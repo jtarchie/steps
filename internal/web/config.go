@@ -159,7 +159,7 @@ func highlightConfig(source string, links configLinker) (result template.HTML) {
 		}
 	}()
 
-	tokens, err := chroma.Coalesce(lexers.Get("yaml")).Tokenise(nil, source)
+	tokens, err := chroma.Coalesce(lexers.Get("yaml")).Tokenise(source)
 	if err != nil {
 		//nolint:gosec // G203: escaped, no markup added
 		return template.HTML(template.HTMLEscapeString(source))
