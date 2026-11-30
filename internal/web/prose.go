@@ -187,7 +187,7 @@ func highlightCodeUnguarded(body, lang string) template.HTML {
 	// into one <span> per token without this — cheap insurance for a
 	// correctness property this file does not want to have to rediscover.
 	// Coalesce(nil) panics, hence the nil check above running first.
-	iterator, err := chroma.Coalesce(lexer).Tokenise(nil, body)
+	iterator, err := chroma.Coalesce(lexer).Tokenise(body)
 	if err != nil {
 		//nolint:gosec // G203: as above
 		return template.HTML(template.HTMLEscapeString(body))

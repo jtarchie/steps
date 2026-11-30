@@ -86,7 +86,7 @@ func highlightDocsFence(next html.NodeRenderer) html.NodeRenderer {
 
 		if language, found := block.Language(source); found {
 			if lexer := lexers.Get(language); lexer != nil {
-				iterator, err := chroma.Coalesce(lexer).Tokenise(nil, block.Value.Str(source))
+				iterator, err := chroma.Coalesce(lexer).Tokenise(block.Value.Str(source))
 				if err == nil {
 					_ = docsFormatter.Format(w, docsCodeStyle, iterator)
 

@@ -204,7 +204,7 @@ type panicLexer struct{}
 
 func (panicLexer) Config() *chroma.Config { return &chroma.Config{Name: "panic-test-lexer"} }
 
-func (panicLexer) Tokenise(*chroma.TokeniseOptions, string) (iter.Seq[chroma.Token], error) {
+func (panicLexer) Tokenise(string, ...chroma.TokeniseOption) (iter.Seq[chroma.Token], error) {
 	panic("boom")
 }
 
