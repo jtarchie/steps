@@ -32,7 +32,12 @@ func (c *Config) validateTagRules() error {
 		return err
 	}
 
-	return c.validateTagsRejectNonShell()
+	err = c.validateTagsRejectNonShell()
+	if err != nil {
+		return err
+	}
+
+	return c.validateDefaultTagCheckouts()
 }
 
 // validateTagValues rejects a tag that cannot name anything, on a step or on
@@ -200,13 +205,83 @@ func (c *Config) rejectNonShellPlacement(label, typeName string) error {
 		return nil //nolint:nilerr // reported by the rule that owns unknown types
 	}
 
-	backend := resourceType.Config.Backend()
-	if backend == BackendShell || backend == BackendConcourse || backend == BackendS3 {
+	if placeableBackend(resourceType.Config.Backend()) {
 		return nil
 	}
 
+	backend := resourceType.Config.Backend()
+
 	return fmt.Errorf("%s: tags: is not valid on a resource of type %q — its %s in/out run inside this process, so only their files could move; make the type shell-backed to place it",
 		label, typeName, backend)
+}
+
+// placeableBackend is whether a type's check/in/out are commands a worker can run whole.
+func placeableBackend(backend ResourceBackend) bool {
+	return backend == BackendShell || backend == BackendConcourse || backend == BackendS3
+}
+
+// placeableResource is placeableBackend for a resource by name; an unknown resource or type answers true, leaving the refusal to whichever rule owns it.
+func (c *Config) placeableResource(name string) bool {
+	resource, err := c.FindResource(name)
+	if err != nil {
+		return true
+	}
+
+	resourceType, err := c.FindResourceType(resource.Type)
+	if err != nil {
+		return true
+	}
+
+	return placeableBackend(resourceType.Config.Backend())
+}
+
+// validateDefaultTagCheckouts refuses, under a default tag, a github-prs or github-comments get that lays a pull request's tree down: its in: runs in this process, so the tree lands on the daemon's machine and is relayed to the worker on every build, the load the default exists to keep off it. The one place this rule lives, so a placed checkout route can relax it.
+func (c *Config) validateDefaultTagCheckouts() error {
+	if c.defaultTag == "" {
+		return nil
+	}
+
+	for _, job := range c.Jobs {
+		err := job.visitSteps(func(label string, step *Step) error {
+			if kind, _ := step.Kind(); kind != StepKindGet {
+				return nil
+			}
+
+			resource, err := c.FindResource(step.GetResourceName())
+			if err != nil {
+				return nil //nolint:nilerr // reported by the rule that owns unknown resources
+			}
+
+			resourceType, err := c.FindResourceType(resource.Type)
+			if err != nil || !githubLaysTree(resourceType.Config.GitHub, resource.Source) {
+				return nil //nolint:nilerr // reported by the rule that owns unknown types
+			}
+
+			return fmt.Errorf("%s: get %q lays the pull request's tree on the daemon's machine, which the daemon's default-tag %q keeps work off; set checkout: false on resource %q and clone the repository in a task on the worker",
+				label, resource.Name, c.defaultTag, resource.Name)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// githubLaysTree is whether a github-* get lays a pull request down: github-prs unless checkout: false, and github-comments the same unless it watches only issues, which have no tree.
+func githubLaysTree(kind string, source map[string]any) bool {
+	switch kind {
+	case GitHubPRsType:
+		parsed, err := ParseGitHubPRsSource(source)
+
+		return err == nil && parsed.Checkout != GitHubCheckoutNone
+	case GitHubCommentsType:
+		parsed, _, err := ParseGitHubCommentsSource(source)
+
+		return err == nil && parsed.Checkout != GitHubCheckoutNone && !slices.Equal(parsed.WatchedKinds(), []string{GitHubCommentIssue})
+	}
+
+	return false
 }
 
 // checkPlacedAgent is the three things a tagged agent must be. A resolution failure answers nil rather than inventing a second error for it: whichever validator owns that failure reports it with the context this one lacks.
@@ -280,6 +355,8 @@ type placement struct {
 	// from labels the job or block the tags were inherited from; empty when
 	// the step or its resource declared them.
 	from string
+	// byDefault marks the daemon's default-tag, which an in-process type ignores rather than refuses.
+	byDefault bool
 }
 
 // describe is label, plus where an inherited tag came from — the one thing a
@@ -300,12 +377,16 @@ func (p placement) hint(err error) error {
 		return err
 	}
 
+	if p.byDefault {
+		return fmt.Errorf("%w; give the step what it needs — the daemon's default-tag places every step that names no tag of its own", err)
+	}
+
 	return fmt.Errorf("%w; give the step what it needs, or move tags: onto a do: around only the steps that belong on the worker", err)
 }
 
 // visitPlacements calls fn for every step with the tags it runs under: its
 // own, else its resource's (a get or put), else the nearest enclosing do: or
-// in_parallel:, else the job's. Override, never union.
+// in_parallel:, else the job's, else the daemon's default-tag. Override, never union.
 //
 // A step's hooks inherit what that step resolved to, as in Concourse
 // (concourse#9606): a tagged step's untagged on_failure:/ensure: runs on the
@@ -316,8 +397,12 @@ func (p placement) hint(err error) error {
 func (c *Config) visitPlacements(fn func(label string, step *Step, placed placement) error) error {
 	for _, job := range c.Jobs {
 		var start placement
-		if len(job.Tags) > 0 {
+
+		switch {
+		case len(job.Tags) > 0:
 			start = placement{tags: job.Tags, from: job.label()}
+		case c.defaultTag != "":
+			start = placement{tags: []string{c.defaultTag}, from: "the daemon's default-tag", byDefault: true}
 		}
 
 		err := walkJob(job, start, c.handDownPlacement, func(label string, step *Step, received placement) error {
@@ -353,7 +438,12 @@ func (c *Config) handDownPlacement(label string, step *Step, received placement)
 		return received, received
 	case StepKindGet, StepKindTask, StepKindPut, StepKindAgent:
 		resolved := c.effectivePlacement(step, received)
-		if resolved.from == "" && len(resolved.tags) > 0 {
+		// Only an in-process get or put ignoring the default resolves to nothing under a tag; its hooks run commands, which the default still places.
+		if len(resolved.tags) == 0 {
+			return received, received
+		}
+
+		if resolved.from == "" {
 			resolved.from = label
 		}
 
@@ -389,6 +479,10 @@ func (c *Config) effectivePlacement(step *Step, received placement) placement {
 		resource, err := c.FindResource(name)
 		if err == nil && len(resource.Tags) > 0 {
 			return placement{tags: resource.Tags}
+		}
+
+		if received.byDefault && !c.placeableResource(name) {
+			return own
 		}
 
 		return received
@@ -429,4 +523,15 @@ func (c *Config) resolveTags() {
 
 		return nil
 	})
+
+	if c.defaultTag == "" {
+		return
+	}
+
+	// After the steps, never before: a stamped default would read as the resource's own tag and beat a job's.
+	for i := range c.Resources {
+		if len(c.Resources[i].Tags) == 0 && c.placeableResource(c.Resources[i].Name) {
+			c.Resources[i].Tags = []string{c.defaultTag}
+		}
+	}
 }
