@@ -73,6 +73,8 @@ type WebCmd struct {
 	ExternalURL string `help:"the URL steps publish to every step as STEPS_URL (default http://<listen>)" name:"external-url"`
 	// Not an enum tag: a mistyped word is refused naming all three (checkFence).
 	Fence string `default:"off" help:"what to do about a pipeline that runs a command unfenced (no image:, sandbox: where this machine has one, or privileged: true): off; warn to accept it and list each one on set and on its page; or enforce to refuse it unless the pipeline says unfenced: on it and --config's allow-unfenced: names it" name:"fence" placeholder:"POLICY"`
+	// The daemon's alone: a pipeline cannot loosen it, and the same file still runs untagged under `steps run`.
+	DefaultTag string `help:"the tag every step and resource that names none runs under, so nothing runs on this machine unless it cannot be placed (steps that run no command, in-process resource types); a pipeline that cannot comply is refused at set. Must be mapped by --worker" name:"default-tag" placeholder:"TAG"`
 	// Web's alone, not global: `pipeline set` and `mcp login` already own --config, and only the daemon has settings that cannot be flags (configfile.go).
 	Config string `env:"STEPS_CONFIG" help:"a YAML file of these flags, under a web: key (a flag on the command line wins; see docs/web.md)" name:"config" placeholder:"PATH"`
 
@@ -83,6 +85,23 @@ type WebCmd struct {
 
 	// published is the external URL Run resolved, which every OAuth address the daemon publishes is built from.
 	published string
+}
+
+// checkDefaultTag refuses a default no --worker maps here rather than as every set's refusal.
+func checkDefaultTag(tag string, workers map[string]string) error {
+	if tag == "" {
+		return nil
+	}
+
+	if strings.TrimSpace(tag) != tag || strings.Contains(tag, ",") {
+		return fmt.Errorf("--default-tag %q is not a tag; name one worker's tag", tag)
+	}
+
+	if _, ok := workers[tag]; !ok {
+		return fmt.Errorf("--default-tag %s names no worker; map it with --worker %s=<url>", tag, tag)
+	}
+
+	return nil
 }
 
 // externalURL is the STEPS_URL a daemon publishes: the flag, validated, or http://<listen>. Empty means unset — a wildcard listen address is no address a link could use.
@@ -348,6 +367,11 @@ func (w *WebCmd) Run(streams Streams) error {
 		return fmt.Errorf("web: %w", err)
 	}
 
+	err = checkDefaultTag(w.DefaultTag, w.Worker)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
 	// Before anything is opened or bound, so a half-configured credential pair costs nothing.
 	opts, err := w.authOptions()
 	if err != nil {
@@ -437,6 +461,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	held := newDaemon(ctx, server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
 	held.secretCache = w.SecretCache
 	held.fence = fencePolicy{mode: w.Fence, allow: w.allowUnfenced}
+	held.defaultTag = w.DefaultTag
 	held.oneOffHistory = w.OneOffHistory
 	held.oneOffInputMax = w.OneOffInputMax
 	defer held.Close()

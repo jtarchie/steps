@@ -213,6 +213,28 @@ func fenceFromConfigFile(path string) (fencePolicy, error) {
 	return policy, nil
 }
 
+// defaultTagFromConfigFile reads only web.default-tag, for `steps validate --config` to load a pipeline under the placement the daemon would.
+func defaultTagFromConfigFile(path string) (string, error) {
+	top, err := readConfigFile(path)
+	if err != nil {
+		return "", err
+	}
+
+	web, _ := top["web"].(map[string]any)
+
+	raw, ok := web["default-tag"]
+	if !ok {
+		return "", nil
+	}
+
+	tag, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("--config %s: web.default-tag must be one tag", path)
+	}
+
+	return tag, nil
+}
+
 // secretsFromConfigFile reads only the secret: section, for `steps validate --live` to resolve references as the daemon would; nil when the file has none, since --config also carries the fence: policy alone. The file is held to the same ownership and mode rules, since it names commands this user then runs.
 func secretsFromConfigFile(path string) (*secret.Resolver, error) {
 	top, err := readConfigFile(path)

@@ -1108,13 +1108,58 @@ included: a daemon nobody signs in to treats every request as admin, and every
 step is handed `STEPS_URL`, so any step could set a pipeline that reads another
 pipeline's secrets.
 
-`steps web` reads all of it. `steps validate` reads only `fence:` and `allow-unfenced:` (below) and,
+`steps web` reads all of it. `steps validate` reads only `fence:`, `allow-unfenced:` and `default-tag:` (below) and,
 with `--live`, `secret:`. `steps run` and `steps test` take `--config` too (and
 never `STEPS_CONFIG`) but read only `secret:`,
 so a pipeline with secrets can be run without a daemon; see
 [secrets.md](secrets.md#running-from-the-cli).
 `steps pipeline set` and the rest take their flags on the command line as
 before.
+
+## Keeping work off this machine (`default-tag:`)
+
+A step, resource or job that names no [`tags:`](infra.md#remote-workers-tags)
+runs on the daemon's own machine. For a small web machine with the heavy work on
+workers, that rests on every pipeline author tagging everything. `default-tag:`
+(or `--default-tag`) makes it the operator's setting instead:
+
+```yaml config
+web:
+  default-tag: build
+  worker:
+    build: docker+ssh://ci@build-box
+```
+
+- **It is the lowest rung of [nearest tag wins](infra.md#a-whole-job-or-a-block-on-one-worker)**: a
+  step's own `tags:`, then its resource's, then a `do:`/`in_parallel:`'s, then
+  the job's, then the default. Override, never union, so a pipeline's own tag
+  always beats it.
+- **It reaches resources**: an untagged resource is checked, fetched and put on
+  the default's worker, by the poller as by a build.
+- **What cannot be placed ignores it**: steps that run no command
+  (`approval:`, `load_var:`) and resources whose type runs inside this process
+  (`github-*`, `webhook`, `cron`, `linear-*`, `registry-image`, `mcp:`/`expr:`
+  types) stay here, as they do under an inherited job tag. A hook on such a
+  `get` still takes the default.
+- **A step that cannot be placed whole is refused at `steps pipeline set`**,
+  exactly as under an inherited job tag (an agent without `image:`, a task with
+  `fix:`, a step with `sandbox: true`), and the error says the tag was
+  `inherited from the daemon's default-tag`. Give the step what it needs; there
+  is no opt-out, since `tags: []` stays refused.
+- **A pull request's tree laid down here is refused**: a `github-prs` or
+  `github-comments` `get` with the default `checkout:` (or `checkout: git`)
+  fetches the tree onto this machine and relays it to the worker on every build.
+  Set `checkout: false` on the resource and clone the repository in a task on
+  the worker. A `github-comments` resource watching only `kinds: [issue]` lays
+  no tree and is allowed.
+- **It must name a `--worker`**: a default no mapping names is a startup error.
+- **It re-runs nothing**: tags are outside the cache key, so a step that ran
+  here is not run again on the worker because the option was turned on.
+- **It is the daemon's alone.** A pipeline cannot loosen it, and the same file
+  still runs untagged under `steps run` and `steps test`, which do not take it.
+  `steps validate --config` loads the pipeline under it, so a refusal shows
+  before a set. A stored pipeline the default refuses is shown broken after a
+  restart, until a set repairs it.
 
 ## Fencing commands (`fence:`)
 

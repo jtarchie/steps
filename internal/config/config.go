@@ -38,6 +38,17 @@ type Config struct {
 	Name string `yaml:"-"`
 	// Revision is WHICH configuration this is, stamped by the loader, never YAML, never hashed into a node: folding it into step content would re-run every step of an edited file, which is the merkle cache's call. Computed AFTER ((var)) substitution, so one file under two --vars-files is two configurations. A Config built in a test has an empty Revision and records none (store.Store.RecordRevision).
 	Revision Revision `yaml:"-"`
+
+	// defaultTag is the daemon's default-tag (WithDefaultTag): the lowest rung of visitPlacements, below the job's tags:. Never hashed, as no tag is.
+	defaultTag string
+}
+
+// ParseOption is something the machine loading a pipeline decides about it, which the file cannot say for itself.
+type ParseOption func(*Config)
+
+// WithDefaultTag places every step and resource that would otherwise run on this machine as if it named tag; see visitPlacements.
+func WithDefaultTag(tag string) ParseOption {
+	return func(c *Config) { c.defaultTag = tag }
 }
 
 // LoadConfig reads and parses a pipeline YAML file at path, under the
@@ -51,27 +62,27 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 // Load is the on-disk form of Parse: substitution happens BEFORE the parse so a var may appear anywhere a value does, and a substituted value is ORDINARY CONFIG, hashed and stored — vars are parameters, never secrets.
-func Load(path string, name string, vars map[string]string) (*Config, error) {
+func Load(path string, name string, vars map[string]string, opts ...ParseOption) (*Config, error) {
 	source, err := ReadSource(path, vars)
 	if err != nil {
 		return nil, err
 	}
 
-	return parseSource(source, name, path, DirFS(filepath.Dir(path)))
+	return parseSource(source, name, path, DirFS(filepath.Dir(path)), opts...)
 }
 
 // Parse builds a Config from already-substituted source with its includes read through fsys, which is what a daemon does with a `steps pipeline set` upload it has no directory for.
-func Parse(source []byte, name string, fsys Files) (*Config, error) {
-	return parseSource(source, name, name, fsys)
+func Parse(source []byte, name string, fsys Files, opts ...ParseOption) (*Config, error) {
+	return parseSource(source, name, name, fsys, opts...)
 }
 
 // parseSource takes the identity separately from the label because a daemon's errors cite the name it was given and a local load cites the path that was typed.
-func parseSource(source []byte, name string, label string, fsys Files) (*Config, error) {
-	return parseQuietly(source, name, label, fsys, true)
+func parseSource(source []byte, name string, label string, fsys Files, opts ...ParseOption) (*Config, error) {
+	return parseQuietly(source, name, label, fsys, true, opts...)
 }
 
 // parseQuietly is parseSource with the load announcement optional: `steps fmt` loads every file twice to prove it changed nothing, which is not a load an operator reads about.
-func parseQuietly(source []byte, name string, label string, fsys Files, logged bool) (*Config, error) {
+func parseQuietly(source []byte, name string, label string, fsys Files, logged bool, opts ...ParseOption) (*Config, error) {
 	slog.Debug("config.load", "pipeline", label)
 
 	var cfg Config
@@ -89,6 +100,10 @@ func parseQuietly(source []byte, name string, label string, fsys Files, logged b
 	err = strictUnmarshal(expanded, &cfg)
 	if err != nil {
 		return nil, fmt.Errorf("could not parse pipeline YAML %q: %w", label, remap(err))
+	}
+
+	for _, opt := range opts {
+		opt(&cfg)
 	}
 
 	cfg.stampLines(doc)
