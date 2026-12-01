@@ -737,6 +737,40 @@ run this daemon is not executing — one a `steps run` started against the same
 file, or one a crashed daemon left marked running — is refused with a message
 saying so.
 
+## Keeping workers warm
+
+A `--worker` mapping with `?min=` keeps that many machines of an exclusive pool
+launched (see [infra.md](infra.md#remote-workers-tags)). The daemon's floor can
+be changed without a restart:
+
+```bash
+steps workers floor linux 2   # keep two of linux's machines launched
+steps workers floor linux 0   # give back the idle ones; keep none warm
+```
+
+- **A raised floor launches at once**, up to the pool's `?max=`; a floor above
+  `?max=` is refused, and so is one on a tag whose mapping is not an exclusive
+  launch rung, or a tag the daemon's `--worker` flags do not map.
+- **A lowered floor gives back the idle machines above it** — at once, or after
+  their `?idle=` window if the mapping has one. A machine a job is using is
+  never taken from it; it goes back when its job ends, if the pool is still
+  above the floor.
+- **The value lives in the daemon's memory.** A restart goes back to what the
+  `--worker` URL says, so a schedule that lowers the floor in the evening must
+  also run after a restart it might have missed. Run it from cron or launchd
+  for working hours:
+
+  ```bash
+  0 8 * * 1-5  steps workers floor linux 2
+  0 19 * * 1-5 steps workers floor linux 0
+  ```
+
+It takes `--target` like `steps pipeline` does, asks for the **admin** role
+(it decides how many machines the daemon pays for), and, like `steps pipeline
+set`, is not withheld by `--read-only`. The daemon logs each change as
+`worker.floor_set`, and each floor machine it launches, refills or loses as
+`worker.warming`, `worker.warm`, `worker.warm_failed` and `worker.warm_reclaimed`.
+
 ## One daemon
 
 `steps web` is the whole long-running mode: it serves the UI, holds the

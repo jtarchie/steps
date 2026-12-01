@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jtarchie/steps/internal/events"
@@ -39,6 +40,15 @@ type Registry struct {
 	closed  bool
 	// expiring counts idle timers that may still fire, so Close can wait for a give-back already in flight.
 	expiring sync.WaitGroup
+	// keepCtx outlives every scope and ends at Close: what a floor's launches and probes run under, since no job asked for them.
+	keepCtx  context.Context //nolint:containedctx // the registry's own lifetime, which no caller's context spans
+	keepStop context.CancelFunc
+	// keeping counts the floor's launches and its probing loop, so Close waits for them.
+	keeping sync.WaitGroup
+	// probing is whether the floor's loop has started.
+	probing bool
+	// gone asks a machine's cloud whether it was taken while nobody was using it.
+	gone func(context.Context, Worker) (string, bool)
 }
 
 type entry struct {
@@ -76,6 +86,7 @@ func NewRegistry(owner string) *Registry {
 		return acquire(withOwner(ctx, owner), worker)
 	})
 	registry.owner = owner
+	registry.gone = reclaimedNow
 
 	return registry
 }
@@ -132,7 +143,13 @@ func (r *Registry) Sweep(ctx context.Context, workers map[string]Worker) error {
 
 // NewRegistryWith exists for a borrowable venue that is not a cloud — the only way to prove sharing without an account.
 func NewRegistryWith(acquirer Acquirer) *Registry {
-	return &Registry{acquire: acquirer, current: map[string]*entry{}, pools: map[string]*pool{}, live: map[*entry]struct{}{}}
+	keepCtx, keepStop := context.WithCancel(context.Background())
+
+	return &Registry{
+		acquire: acquirer, current: map[string]*entry{}, pools: map[string]*pool{}, live: map[*entry]struct{}{},
+		keepCtx: keepCtx, keepStop: keepStop,
+		gone: func(context.Context, Worker) (string, bool) { return "", false },
+	}
 }
 
 // Leases opens one job's scope over the registry: on an exclusive mapping it holds a machine of its own.
@@ -200,26 +217,50 @@ func (r *Registry) drop(ctx context.Context, held *entry, scope *Leases) error {
 		return nil
 	}
 
+	then := r.settle(held, immediate)
+	r.mu.Unlock()
+
+	return then(ctx)
+}
+
+// settle decides what a machine nobody is using becomes — kept under its pool's floor, kept for its ?idle= window, or given back — and answers what to do about it once r.mu, which the caller holds, is let go.
+//
+//nolint:contextcheck,nolintlint // the ?idle= window outlives every caller's context, and the release bounds its own calls; nolintlint because the analyzer reports this at the callers
+func (r *Registry) settle(held *entry, immediate bool) func(context.Context) error {
+	if !immediate && r.keeps(held) {
+		floor, floorBy := held.pool.floor, held.pool.floorBy.URL
+
+		return func(ctx context.Context) error {
+			events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: nothing is using it; keeping it warm as one of the %d its pool keeps launched (?min=)", floorBy, floor))
+
+			return nil
+		}
+	}
+
 	if immediate || r.closed || held.retired || held.window <= 0 || !held.holding() {
 		r.takeOut(held)
-		r.mu.Unlock()
 
-		return r.giveBack(ctx, held)
+		return func(ctx context.Context) error { return r.giveBack(ctx, held) }
 	}
 
 	held.gen++
 	gen := held.gen
 
 	r.expiring.Add(1)
-	//nolint:contextcheck // the window outlives every caller's context, and the release bounds its own calls
 	held.idle = time.AfterFunc(held.window, func() { r.expire(held, gen) })
 	// Read under the lock: a joiner with a longer ?idle= rewrites both from its own goroutine.
 	window, windowBy := held.window, held.windowBy
-	r.mu.Unlock()
 
-	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: nothing is using it; keeping it for %s (?idle=)", windowBy, window))
+	return func(ctx context.Context) error {
+		events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: nothing is using it; keeping it for %s (?idle=)", windowBy, window))
 
-	return nil
+		return nil
+	}
+}
+
+// keeps is a machine its pool's floor holds on to; the caller holds r.mu.
+func (r *Registry) keeps(held *entry) bool {
+	return !r.closed && !held.retired && held.holding() && held.floorHolds()
 }
 
 func (r *Registry) expire(held *entry, gen int) {
@@ -234,6 +275,14 @@ func (r *Registry) expire(held *entry, gen int) {
 	}
 
 	held.idle = nil
+
+	// The floor may have risen, or a sibling been given back, while the window ran.
+	if held.floorHolds() {
+		r.mu.Unlock()
+
+		return
+	}
+
 	r.takeOut(held)
 	r.mu.Unlock()
 
@@ -303,6 +352,9 @@ func (r *Registry) isRetired(held *entry) bool {
 
 // Close leaves reporting to its caller, because an instance left running bills until somebody finds it.
 func (r *Registry) Close(ctx context.Context) error {
+	// First: a floor's launch in flight is aborted rather than waited out, and its acquirer gives back whatever it had started.
+	r.keepStop()
+
 	r.mu.Lock()
 
 	r.closed = true
@@ -341,6 +393,7 @@ func (r *Registry) Close(ctx context.Context) error {
 	}
 
 	r.expiring.Wait()
+	r.keeping.Wait()
 
 	return err
 }
@@ -409,6 +462,8 @@ type Leases struct {
 	rides bool
 	// claiming is closed when this scope's claim on a pool, by registryKey, settles, so its parallel steps join the one machine rather than queueing for a second.
 	claiming map[string]chan struct{}
+	// floorNoted are the tags this one-shot scope has already said ignore their ?min=.
+	floorNoted map[string]bool
 }
 
 // lease is a mutex rather than a sync.Once because a release has to WAIT for an acquisition in flight: a Once orders completion only against callers of Do, so a release reading its fields would race, and a live instance's release closure could be dropped while it bills.
@@ -419,6 +474,8 @@ type lease struct {
 	worker  Worker
 	err     error
 	release func(ctx context.Context) error
+	// stuck is acquired with err, readable while an acquisition holds mu: see failed.
+	stuck atomic.Bool
 }
 
 func (l *lease) resolve(ctx context.Context, worker Worker, acquirer Acquirer) (Worker, error) {
@@ -446,6 +503,7 @@ func (l *lease) resolve(ctx context.Context, worker Worker, acquirer Acquirer) (
 	}
 
 	l.acquired, l.worker, l.err = true, machine, err
+	l.stuck.Store(err != nil)
 
 	return machine, err
 }
@@ -490,6 +548,10 @@ func (l *Leases) Resolve(ctx context.Context, tag string) (Worker, error) {
 
 	if !worker.needsAcquisition() {
 		return worker, nil
+	}
+
+	if l.own && worker.Min > 0 {
+		l.noteNoFloor(ctx, tag, worker)
 	}
 
 	held, err := l.hold(ctx, tag, worker)

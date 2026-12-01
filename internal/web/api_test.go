@@ -46,6 +46,8 @@ func (f *fakeManager) Rename(_ context.Context, from, to string) error {
 	return f.otherErr
 }
 
+func (f *fakeManager) SetWorkerFloor(context.Context, string, int) error { return f.otherErr }
+
 func (f *fakeManager) OneOff(_ context.Context, req OneOffRequest) (OneOffResult, error) {
 	f.set = append(f.set, "one-off:"+req.Job)
 
