@@ -48,7 +48,22 @@ func TestASupersededRunSaysWhatReplacedItAndNotWhereItFailed(t *testing.T) {
 		t.Errorf("the cause is not in the neutral superseded note:\n%s", body)
 	}
 
+	assertStepsNotFailed(t, body)
 	assertSupersededChip(t, server, pipeline)
+}
+
+func assertStepsNotFailed(t *testing.T, body string) {
+	t.Helper()
+
+	for _, drawn := range []string{`class="step failed`, `aria-label="failed"`, `class="err"`} {
+		if strings.Contains(body, drawn) {
+			t.Errorf("a step the superseding stopped is drawn as a failure (%s):\n%s", drawn, body)
+		}
+	}
+
+	if !strings.Contains(body, `class="step superseded`) || !strings.Contains(body, `aria-label="superseded">»</span>`) {
+		t.Errorf("the stopped step is not drawn superseded:\n%s", body)
+	}
 }
 
 func assertSupersededChip(t *testing.T, server *Server, pipeline *Pipeline) {

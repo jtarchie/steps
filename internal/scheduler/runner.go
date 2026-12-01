@@ -91,7 +91,8 @@ type LocalRunner struct {
 type runningBuild struct {
 	cancel context.CancelCauseFunc
 	job    string
-	// supersedable is a run of the job's ordinary trigger: a rerun, a pin or a resume is somebody naming that build, which a newer version does not overrule.
+	// supersedable is a run of the job's ordinary trigger: a rerun, a pin or a person's resume is somebody naming that build, which a newer version does not overrule.
+	// ponytail: a restart's own resume of an interrupted build is exempt too, since ordinaryRow cannot tell it from a person's; thread resumeAsked's answer here to make it eligible.
 	supersedable bool
 	// superseded is set once the cancel is sent, so a run still unwinding is neither asked nor cancelled again.
 	superseded bool

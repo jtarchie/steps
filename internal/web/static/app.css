@@ -547,8 +547,8 @@ td.faint, .faint { color: var(--faint); }
 .tick.st-queued { background: none; box-shadow: inset 0 -2px 0 currentColor; }
 .tick.st-errored { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
 .tick.st-aborted { background: var(--faint-line); }
-/* Half a tick: a build cut short because a newer one replaced it, and not the full block a person's abort is. */
-.tick.st-superseded { height: 3px; background: var(--faint-line); }
+/* A struck-through box: a build a newer one replaced. A short stub read as an empty slot beside the floor lines. */
+.tick.st-superseded { background: linear-gradient(to top right, transparent 40%, currentColor 40% 60%, transparent 60%); box-shadow: inset 0 0 0 1px var(--faint-line); }
 /* A slot no run fills yet: a floor line, not a block, so it cannot read as an aborted run. */
 .tick.empty { background: none; box-shadow: inset 0 -1px 0 var(--faint-line); }
 .tick.st-running { animation: tick-pulse 1.4s ease-in-out infinite; }
@@ -567,7 +567,7 @@ td.faint, .faint { color: var(--faint); }
 .mapjob.st-none { background: none; box-shadow: inset 0 -1px 0 var(--faint-line); }
 .mapjob.st-queued { background: none; box-shadow: inset 0 -2px 0 currentColor; }
 .mapjob.st-aborted { background: var(--faint-line); }
-.mapjob.st-superseded { height: 3px; background: var(--faint-line); }
+.mapjob.st-superseded { background: linear-gradient(to top right, transparent 40%, currentColor 40% 60%, transparent 60%); box-shadow: inset 0 0 0 1px var(--faint-line); }
 @media (prefers-reduced-motion: reduce) { .mapjob.st-running { animation: none; } }
 .tally, .moremap { color: var(--dim); white-space: nowrap; }
 @media (hover: none) {
@@ -813,6 +813,7 @@ svg.dag.tracing .dagedge.lit { stroke: var(--fg); }
 .step.running > .stephead::before { background: var(--yellow); }
 .step.skipped > .stephead::before { background: var(--line); }
 .step.unreported > .stephead::before { background: var(--line); }
+.step.superseded > .stephead::before { background: var(--line); }
 
 /* The rail tick's readable twin: same outcome as a glyph, so a row's status
    survives colorblindness and screen readers. */
@@ -842,6 +843,8 @@ svg.dag.tracing .dagedge.lit { stroke: var(--fg); }
 .step.running > .stephead .stmark { color: var(--yellow); }
 .step.skipped > .stephead .stmark { color: var(--faint); }
 .step.unreported > .stephead .stmark { color: var(--dim); }
+/* Stopped because a newer version replaced the run: no failure of its own, so the run's own dim and glyph rather than red. */
+.step.superseded > .stephead .stmark, .log .stopped { color: var(--dim); }
 
 /* ---- depth ----
  *
