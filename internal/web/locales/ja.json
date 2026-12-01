@@ -520,6 +520,7 @@
  "status.routedto": "%[1]s へルート変更",
  "status.running": "実行中",
  "status.skipped": "スキップ",
+ "status.superseded": "置き換え済み",
  "status.tolerated": "失敗、許容",
  "status.unreported": "未報告",
  "step.as": "%[1]s として",

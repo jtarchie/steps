@@ -346,6 +346,11 @@ func publishJobStarted(ctx context.Context, jobName string) {
 
 // runOutcome is how a run ended, as its finish event and its span both report it.
 func runOutcome(ctx context.Context, err error) (string, string) {
+	// The cause, not err: err is a step's context canceled, and the cause names the version that replaced the run.
+	if err != nil && outcome.Classify(ctx, err) == outcome.Aborted && outcome.Superseded(ctx) {
+		return events.StatusSuperseded, context.Cause(ctx).Error()
+	}
+
 	if err != nil {
 		return string(outcome.Classify(ctx, err)), err.Error()
 	}

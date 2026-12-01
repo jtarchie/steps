@@ -91,7 +91,14 @@ type LocalRunner struct {
 type runningBuild struct {
 	cancel context.CancelCauseFunc
 	job    string
+	// supersedable is a run of the job's ordinary trigger: a rerun, a pin or a resume is somebody naming that build, which a newer version does not overrule.
+	supersedable bool
+	// superseded is set once the cancel is sent, so a run still unwinding is neither asked nor cancelled again.
+	superseded bool
 }
+
+// SupersedeInterval is how often a pipeline's running builds are asked whether a newer version replaced them. Its own loop rather than the drain's or the newer build's claim, since one worker and max_in_flight: 1 both hold those behind the very build to stop.
+const SupersedeInterval = time.Second
 
 // RunningBuild is a run in flight: what a refusal names so a person can find it and abort it.
 type RunningBuild struct {
@@ -395,7 +402,81 @@ func (r *LocalRunner) DrainPipeline(ctx context.Context, target *Pipeline) {
 		}()
 	}
 
+	wg.Go(func() { r.watchSuperseded(ctx, target) })
+
 	wg.Wait()
+}
+
+func (r *LocalRunner) watchSuperseded(ctx context.Context, target *Pipeline) {
+	ticker := time.NewTicker(SupersedeInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.supersede(ctx, target)
+		}
+	}
+}
+
+// supersede stops each running build of the pipeline that a newer version of its supersede: group replaced, through the same cancel an abort sends.
+func (r *LocalRunner) supersede(ctx context.Context, target *Pipeline) {
+	candidates := map[string]string{}
+
+	r.mu.Lock()
+
+	for key, build := range r.running {
+		if key.slug == target.Slug && build.supersedable && !build.superseded {
+			candidates[key.runID] = build.job
+		}
+	}
+
+	r.mu.Unlock()
+
+	cfg := target.Config()
+
+	for runID, jobName := range candidates {
+		job, err := cfg.FindJob(jobName)
+		if err != nil {
+			continue
+		}
+
+		r.stopIfSuperseded(ctx, target, job, runID)
+	}
+}
+
+func (r *LocalRunner) stopIfSuperseded(ctx context.Context, target *Pipeline, job *config.Job, runID string) {
+	jobName := job.Name
+
+	reason, found, err := pipeline.SupersededBy(ctx, target.Store, job, runID)
+	if err != nil {
+		slog.WarnContext(ctx, "web.job.supersede_unread", "pipeline", target.Slug, "job", jobName, "run", runID, "error", err)
+
+		return
+	}
+
+	if !found {
+		return
+	}
+
+	key := runKey{target.Slug, runID}
+
+	r.mu.Lock()
+	build, running := r.running[key]
+
+	if running {
+		build.superseded = true
+		r.running[key] = build
+	}
+
+	r.mu.Unlock()
+
+	if running {
+		slog.InfoContext(ctx, "web.job.superseded", "pipeline", target.Slug, "job", jobName, "run", runID, "by", reason)
+		build.cancel(&pipeline.Superseded{Reason: reason, Abort: errAborted})
+	}
 }
 
 // drainWorker is one worker's loop: claim and run until the queue is empty,
@@ -742,7 +823,7 @@ func (r *LocalRunner) runJob(
 	defer end()
 
 	r.mu.Lock()
-	r.running[key] = runningBuild{cancel: cancel, job: job.Name}
+	r.running[key] = runningBuild{cancel: cancel, job: job.Name, supersedable: ordinaryRow(trigger)}
 	r.mu.Unlock()
 
 	defer func() {

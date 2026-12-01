@@ -77,6 +77,8 @@ const (
 	StatusErrored   = "errored"
 	StatusAborted   = "aborted"
 	StatusSkipped   = "skipped"
+	// StatusSuperseded is a run's status alone, never a step's: its steps were aborted, and the run was aborted because a newer version replaced it.
+	StatusSuperseded = "superseded"
 )
 
 // Output streams, carried in Status of a TypeStepOutputChunk event.

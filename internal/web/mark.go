@@ -20,6 +20,7 @@ type disc int
 const (
 	discNone disc = iota
 	discQueued
+	discSuperseded
 	discAborted
 	discPassed
 	discPaused
@@ -50,21 +51,23 @@ func (m mark) fold(other mark) mark {
 }
 
 var discGlyphs = map[disc]string{
-	discQueued:  "○",
-	discAborted: "■",
-	discPassed:  "✓",
-	discPaused:  "⏸",
-	discFailed:  "✗",
-	discErrored: "!",
+	discQueued:     "○",
+	discSuperseded: "»",
+	discAborted:    "■",
+	discPassed:     "✓",
+	discPaused:     "⏸",
+	discFailed:     "✗",
+	discErrored:    "!",
 }
 
 var discWords = map[disc]string{
-	discQueued:  "queued",
-	discAborted: "aborted",
-	discPassed:  "passed",
-	discPaused:  "paused",
-	discFailed:  "failed",
-	discErrored: "errored",
+	discQueued:     "queued",
+	discSuperseded: "superseded",
+	discAborted:    "aborted",
+	discPassed:     "passed",
+	discPaused:     "paused",
+	discFailed:     "failed",
+	discErrored:    "errored",
 }
 
 // DiscGlyph and Word are the disc alone, for markup that colors the disc and
@@ -130,6 +133,8 @@ func discOf[S ~string](status S) disc {
 		return discErrored
 	case "aborted":
 		return discAborted
+	case "superseded":
+		return discSuperseded
 	case "queued":
 		return discQueued
 	default:
@@ -253,13 +258,14 @@ const (
 )
 
 var discColors = map[disc]string{
-	discNone:    colorDim,
-	discQueued:  colorFaint,
-	discAborted: colorDim,
-	discPassed:  colorGreen,
-	discPaused:  colorBlue,
-	discFailed:  colorRed,
-	discErrored: colorRed,
+	discNone:       colorDim,
+	discQueued:     colorFaint,
+	discSuperseded: colorDim,
+	discAborted:    colorDim,
+	discPassed:     colorGreen,
+	discPaused:     colorBlue,
+	discFailed:     colorRed,
+	discErrored:    colorRed,
 }
 
 // svgEscaper writes the URI already in html/template's normalized form, so

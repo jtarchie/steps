@@ -539,6 +539,7 @@
  "status.routedto": "desviada a %[1]s",
  "status.running": "en ejecución",
  "status.skipped": "omitida",
+ "status.superseded": "reemplazada",
  "status.tolerated": "falló, tolerada",
  "status.unreported": "sin informar",
  "step.as": "como %[1]s",

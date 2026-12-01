@@ -520,6 +520,7 @@
  "status.routedto": "已转到 %[1]s",
  "status.running": "运行中",
  "status.skipped": "已跳过",
+ "status.superseded": "已被取代",
  "status.tolerated": "失败，已容忍",
  "status.unreported": "未报告",
  "step.as": "作为 %[1]s",

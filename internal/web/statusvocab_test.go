@@ -235,6 +235,7 @@ func TestEveryStateHasOneWordGlyphAndColour(t *testing.T) {
 		{"failed", "failed", "✗", "--red"},
 		{"errored", "errored", "!", "--red"},
 		{"aborted", "aborted", "■", "--dim"},
+		{"superseded", "superseded", "»", "--dim"},
 		{"paused", "paused", "⏸", "--blue"},
 		{"held", "held", "⊘", "--red"},
 	} {

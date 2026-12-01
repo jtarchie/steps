@@ -22,6 +22,7 @@ func TestEveryFinishStatusHasAWebMapping(t *testing.T) {
 		{events.StatusFailed, "failed", "✗", discFailed},
 		{events.StatusErrored, "errored", "!", discErrored},
 		{events.StatusAborted, "aborted", "■", discAborted},
+		{events.StatusSuperseded, "superseded", "»", discSuperseded},
 		{events.StatusSkipped, "skipped", "", discNone},
 	}
 
