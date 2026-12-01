@@ -186,8 +186,8 @@ type VarFlags struct {
 // StateFlags and this embed cannot see it: a caller resolves the identity once
 // (resolvePipelineName) and hands the same string to the store and to here, so
 // the two cannot disagree. Positional for the reason config.Load makes it so.
-func (v VarFlags) Load(path string, name string) (*config.Config, error) {
-	return loadWithVars(path, name, v.Var, v.VarsFile)
+func (v VarFlags) Load(path string, name string, opts ...config.ParseOption) (*config.Config, error) {
+	return loadWithVars(path, name, v.Var, v.VarsFile, opts...)
 }
 
 // ExecFlags shape how a command that RUNS steps executes them: which machines
@@ -454,13 +454,13 @@ func capRunHistory(cfg *config.Config, ceiling int) {
 // Flags win over the file: the file is the shared, checked-in set and the flag
 // is the one-off override, which is the only ordering that makes overriding
 // possible at all.
-func loadWithVars(path string, name string, flags map[string]string, varsFile string) (*config.Config, error) {
+func loadWithVars(path string, name string, flags map[string]string, varsFile string, opts ...config.ParseOption) (*config.Config, error) {
 	vars, err := resolveVars(flags, varsFile)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := config.Load(path, name, vars)
+	cfg, err := config.Load(path, name, vars, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("could not load pipeline: %w", err)
 	}

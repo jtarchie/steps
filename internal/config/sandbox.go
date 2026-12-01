@@ -22,7 +22,7 @@ func (c *Config) validateSandbox() error {
 
 	return c.visitPlacements(func(label string, step *Step, placed placement) error {
 		if len(placed.tags) > 0 && c.resolvedStepSandbox(*step) {
-			return fmt.Errorf("%s: sandbox fences commands on this machine, and tags: %v places this step on a worker", label, placed.tags)
+			return placed.hint(fmt.Errorf("%s: sandbox fences commands on this machine, and tags: %v places this step on a worker", placed.describe(label), placed.tags))
 		}
 
 		return nil
