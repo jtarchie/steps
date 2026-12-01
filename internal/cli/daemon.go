@@ -37,6 +37,8 @@ type daemon struct {
 	secretCache time.Duration
 	// fence is the --fence policy, with its allow-unfenced:, every pipeline this daemon accepts is judged by; see fence.go.
 	fence fencePolicy
+	// defaultTag is --default-tag, the placement every pipeline this daemon accepts is loaded under.
+	defaultTag string
 
 	// wrapStore is a test seam: it wraps each store the daemon opens, so a fault is in place before the drain goroutine reads the store.
 	wrapStore func(store.Store) store.Store
@@ -426,7 +428,7 @@ var errCannotRunHere = errors.New("cannot run here")
 
 // accept is everything `steps validate` checks except the network, run HERE because every one of those answers is about this machine — and it is the bar `steps run` enforces, so a set that passes cannot produce a run that dies at preflight.
 func (d *daemon) accept(name, source string, includes map[string]string) (*config.Config, error) {
-	cfg, err := config.Parse([]byte(source), name, config.Bundle(includes))
+	cfg, err := config.Parse([]byte(source), name, config.Bundle(includes), config.WithDefaultTag(d.defaultTag))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
 	}

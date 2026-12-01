@@ -38,7 +38,7 @@ type ValidateCmd struct {
 	Live bool   `help:"also probe the models and MCP servers, live"                                    name:"live"`
 	Job  string `help:"with --live, probe only this job's models and MCP servers (default: every job)"`
 	// Config is the daemon's file, never read from STEPS_CONFIG (see WebCmd.BeforeResolve): resolving a reference runs the source commands it names, which only an explicit flag should start.
-	Config string `help:"the daemon's config file (steps web --config): the pipeline is reported against its fence: policy, and with --live every secret reference is resolved as the daemon would, and the path that answered is shown, never the value" name:"config" placeholder:"FILE" type:"path"`
+	Config string `help:"the daemon's config file (steps web --config): the pipeline is loaded under its default-tag: and reported against its fence: policy, and with --live every secret reference is resolved as the daemon would, and the path that answered is shown, never the value" name:"config" placeholder:"FILE" type:"path"`
 	// Name is here because --live dials oauth servers with the pipeline's own login, which is filed under this name, and --config renders it as {{ .pipeline }} in every lookup path.
 	Name map[string]string `help:"name the pipeline is set as: what its mcp logins are filed under and what {{ .pipeline }} renders as in a secret lookup path, e.g. --name infra=infra/pipeline.yml (repeatable)" name:"name"`
 	// RequireImage is a policy gate rather than a depth: whether the file runs anything outside a container is knowable from the file alone, so it holds under --syntax-only too.
@@ -59,7 +59,7 @@ func (v *ValidateCmd) Run(streams Streams) error {
 		return err
 	}
 
-	cfg, err := v.Load(v.Pipeline, resolvePipelineName(v.Pipeline, v.Name))
+	cfg, err := v.loadAsSet()
 	if err != nil {
 		return err
 	}
@@ -162,6 +162,22 @@ func (v *ValidateCmd) hostProblems(cfg *config.Config) error {
 	}
 
 	return nil
+}
+
+// loadAsSet loads the pipeline under the daemon file's default-tag:, as a set would.
+func (v *ValidateCmd) loadAsSet() (*config.Config, error) {
+	defaultTag := ""
+
+	if v.Config != "" {
+		var err error
+
+		defaultTag, err = defaultTagFromConfigFile(v.Config)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return v.Load(v.Pipeline, resolvePipelineName(v.Pipeline, v.Name), config.WithDefaultTag(defaultTag))
 }
 
 // fenceReport is what the daemon's fence: policy would do on a set under name: list as warnings what it accepts, and refuse what enforce would.
