@@ -108,6 +108,8 @@ type Worker struct {
 	Exclusive bool
 	// Max caps how many machines an exclusive mapping keeps at once; zero is no cap.
 	Max int
+	// Min is how many machines an exclusive mapping keeps launched under steps web, busy or idle, so a job seldom waits for a boot (#317). A policy on the pool rather than part of its identity: see registryKey.
+	Min int
 	// Region overrides the ambient AWS region for an aws:// worker, and is the region a do:// droplet is created in.
 	Region string
 	// Size is a do:// droplet's size slug.
@@ -164,7 +166,7 @@ func (w Worker) CappedPool() string {
 	return w.registryKey()
 }
 
-// registryKey keys a machine on what decides it — a parked instance by where it lives, a launched one by the template, version, capacity and location it is born from — so every mapping of it, a root, an ?idle= or a parameter order apart, is one machine rather than one each.
+// registryKey keys a machine on what decides it — a parked instance by where it lives, a launched one by the template, version, capacity and location it is born from — so every mapping of it, a root, an ?idle= or a parameter order apart, is one machine rather than one each. ?min= is left out as ?idle= is: a floor is how long machines are kept, not which machines they are, and two tags a floor apart sharing one pool keep the larger.
 //
 // ponytail: an ambient region, project or zone and the same one spelled out are two keys, so two machines again; resolve the ambient location here, and carry it into each spelling's dial, if mappings ever mix the two.
 func (w Worker) registryKey() string {
@@ -395,6 +397,11 @@ func applyQuery(worker Worker, parsed *url.URL) (Worker, error) {
 		return Worker{}, err
 	}
 
+	worker.Min, err = parseFloor(worker, query)
+	if err != nil {
+		return Worker{}, err
+	}
+
 	return worker, nil
 }
 
@@ -429,6 +436,32 @@ func parsePool(worker Worker, query url.Values) (bool, int, error) {
 	return true, limit, nil
 }
 
+// parseFloor refuses a ?min= that could never be kept: on a machine that already exists, on a shared mapping (always one machine), or above the pool's own cap.
+func parseFloor(worker Worker, query url.Values) (int, error) {
+	if !query.Has("min") {
+		return 0, nil
+	}
+
+	if worker.Rung != RungLaunch {
+		return 0, fmt.Errorf("%w %q: min= keeps launched machines warm, and this worker names one that already exists", ErrWorker, worker.URL)
+	}
+
+	if !worker.Exclusive {
+		return 0, fmt.Errorf("%w %q: min= keeps a floor under an exclusive pool, and without ?exclusive every job shares one machine — add ?exclusive, or ?idle= to keep the one machine warm", ErrWorker, worker.URL)
+	}
+
+	floor, err := strconv.Atoi(query.Get("min"))
+	if err != nil || floor < 0 {
+		return 0, fmt.Errorf("%w %q: min= must be a whole number of machines from 0: %q", ErrWorker, worker.URL, query.Get("min"))
+	}
+
+	if worker.Max > 0 && floor > worker.Max {
+		return 0, fmt.Errorf("%w %q: min=%d is more machines than max=%d lets the pool hold", ErrWorker, worker.URL, floor, worker.Max)
+	}
+
+	return floor, nil
+}
+
 // queryKeys is every option a worker URL can carry, and which schemes each
 // describes. Refusal on anything else is typo protection with money attached:
 // ?capactiy=od silently launching spot, or ?identity= silently ignored on a
@@ -447,6 +480,7 @@ var queryKeys = map[string][]Scheme{
 	"idle":        {SchemeAWS, SchemeGCP, SchemeDO},
 	"exclusive":   {SchemeAWS, SchemeGCP, SchemeDO},
 	"max":         {SchemeAWS, SchemeGCP, SchemeDO},
+	"min":         {SchemeAWS, SchemeGCP, SchemeDO},
 	"version":     {SchemeAWS},
 	"project":     {SchemeGCP},
 	"zone":        {SchemeGCP},
@@ -467,7 +501,7 @@ var removedKeys = map[string]string{
 // staticURL strips exactly this set when it rebuilds an acquired worker's URL, and it lives here rather than there so the two facts cannot drift: version= was added to queryKeys without being added to the strip list, and the resulting URL launched a billed instance and then failed to re-parse.
 //
 //nolint:gochecknoglobals // as queryKeys: a fact about the grammar, not state
-var acquisitionKeys = []string{"capacity", "idle", "version", "exclusive", "max", "size"}
+var acquisitionKeys = []string{"capacity", "idle", "version", "exclusive", "max", "min", "size"}
 
 // checkQueryKeys refuses an option the grammar does not know, or one that
 // describes a different scheme than the mapping uses.

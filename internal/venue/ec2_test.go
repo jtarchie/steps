@@ -756,6 +756,7 @@ func TestResolvedWorkerDropsEveryAcquisitionOptionAsAStruct(t *testing.T) {
 		"version":   {poolTemplate, poolTemplate + "?version=7"},
 		"exclusive": {poolTemplate, poolTemplate + "?exclusive"},
 		"max":       {poolTemplate + "?exclusive", poolTemplate + "?exclusive&max=3"},
+		"min":       {poolTemplate + "?exclusive", poolTemplate + "?exclusive&min=2"},
 		"size":      {"do://launch/", "do://launch/?size=s-2vcpu-4gb"},
 	} {
 		if !slices.Contains(acquisitionKeys, key) {
@@ -770,7 +771,7 @@ func TestResolvedWorkerDropsEveryAcquisitionOptionAsAStruct(t *testing.T) {
 		}
 	}
 
-	if len(acquisitionKeys) != 6 {
+	if len(acquisitionKeys) != 7 {
 		t.Errorf("acquisitionKeys = %v: a new acquisition option needs a case above", acquisitionKeys)
 	}
 }

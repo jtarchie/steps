@@ -93,7 +93,7 @@ steps run --worker "do=do://launch/?region=sfo3" pipeline.yml
 steps web --worker "do=do://launch/?idle=10m"
 ```
 
-Acquisition is **per job**: the first placed step creates the droplet and every later placed step in that job reuses it; a job whose placed steps are all cache hits creates nothing. Under `steps web`, concurrent jobs share one droplet per mapping, as on the other clouds; `do://launch/?exclusive&max=3` gives each job a droplet of its own instead, at most three at once ([infra.md](infra.md#remote-workers-tags)).
+Acquisition is **per job**: the first placed step creates the droplet and every later placed step in that job reuses it; a job whose placed steps are all cache hits creates nothing. Under `steps web`, concurrent jobs share one droplet per mapping, as on the other clouds; `do://launch/?exclusive&max=3` gives each job a droplet of its own instead, at most three at once, and `&min=1` keeps one launched and warm between jobs ([infra.md](infra.md#remote-workers-tags)).
 
 ## Finding what a crash left behind
 

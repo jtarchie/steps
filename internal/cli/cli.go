@@ -47,6 +47,7 @@ type CLI struct {
 	ClearTaskCache ClearTaskCacheCmd `cmd:""                                  help:"empty a step's caches: so its next run starts cold"`
 	Web            WebCmd            `cmd:""                                  help:"serve the UI, poll trigger: true resources, and run affected jobs"`
 	Pipeline       PipelineCmd       `cmd:""                                  help:"tell a steps web daemon which pipelines to serve"`
+	Workers        WorkersCmd        `cmd:""                                  help:"change how a steps web daemon keeps its --worker machines"`
 	Docs           DocsCmd           `cmd:""                                  help:"read the docs in the terminal (no page name lists them)"`
 	Sandbox        SandboxCmd        `cmd:""                                  help:"fence a command with Landlock (steps runs this)"                   hidden:""                    name:"__sandbox"`
 }

@@ -42,19 +42,8 @@ func (s *plusSession) evictionOf(ctx context.Context, err error, up bool) error 
 
 // goneAway asks the worker's cloud whether its instance is being taken away, waiting out a status that has not caught up with the drop yet. Anything but the cloud's clear word is no, so a blip on a healthy machine stays the error it was.
 func goneAway(ctx context.Context, worker Worker) (string, bool) {
-	var ask func(context.Context, Worker) (string, bool)
-
-	switch worker.Scheme {
-	case SchemeGCP:
-		ask = gceGoneAway
-	case SchemeAWS:
-		ask = ec2GoneAway
-	case SchemeLocal, SchemeSSH, SchemeDockerSSH, SchemeDO:
-		// No control plane to ask: DO has no spot capacity, and the rest are machines steps never acquired.
-		return "", false
-	}
-
-	if worker.Instance == "" {
+	ask := goneAsk(worker)
+	if ask == nil {
 		return "", false
 	}
 
@@ -73,6 +62,37 @@ func goneAway(ctx context.Context, worker Worker) (string, bool) {
 		case <-time.After(goneEvery):
 		}
 	}
+}
+
+// reclaimedNow asks once, for a machine kept warm with no connection to have dropped: nothing lags behind a drop, so there is nothing to wait out.
+func reclaimedNow(ctx context.Context, worker Worker) (string, bool) {
+	ask := goneAsk(worker)
+	if ask == nil {
+		return "", false
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, goneWindow)
+	defer cancel()
+
+	return ask(ctx, worker)
+}
+
+// goneAsk is how to ask a worker's cloud about its instance, nil when there is no control plane to ask: DO has no spot capacity, and the rest are machines steps never acquired.
+func goneAsk(worker Worker) func(context.Context, Worker) (string, bool) {
+	if worker.Instance == "" {
+		return nil
+	}
+
+	switch worker.Scheme {
+	case SchemeGCP:
+		return gceGoneAway
+	case SchemeAWS:
+		return ec2GoneAway
+	case SchemeLocal, SchemeSSH, SchemeDockerSSH, SchemeDO:
+		return nil
+	}
+
+	return nil
 }
 
 func gceGoneAway(ctx context.Context, worker Worker) (string, bool) {
