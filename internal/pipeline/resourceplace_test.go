@@ -1,8 +1,12 @@
 package pipeline
 
 import (
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	"github.com/jtarchie/steps/internal/config"
 
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/venue"
@@ -58,5 +62,39 @@ jobs:
 
 	if got := commands.Load(); got != 2 {
 		t.Errorf("the reclaimed machines were sent %d commands, want the one check each lost", got)
+	}
+}
+
+// A tag on a github-prs resource places its clone and not its check, which is a request this process makes: a poll or refresh of it dials no worker, and needs none mapped.
+func TestATaggedCloneDialsNoWorkerToCheck(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "p.yml")
+
+	err := os.WriteFile(path, []byte(`
+resource_types:
+- {name: github-prs, image: alpine/git}
+resources:
+- name: pr
+  type: github-prs
+  tags: [box]
+  source: {repo: acme/app, checkout: git}
+`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	if tags := resourceStep(cfg, "pr").Tags; len(tags) != 0 {
+		t.Errorf("the check stands in as a get tagged %v, want none", tags)
+	}
+
+	err = ValidatePipelinePlacement(t.Context(), cfg, []string{"pr"})
+	if err != nil {
+		t.Errorf("a poll of the resource wanted a worker: %v", err)
 	}
 }

@@ -115,6 +115,41 @@ jobs:
 	}
 }
 
+// A github-prs or github-comments resource takes tags: only when they place its one command, checkout: git in the type's image; anything else would move nothing but files.
+func TestTagsOnAGitHubCheckout(t *testing.T) {
+	t.Parallel()
+
+	const image = "resource_types:\n- {name: github-prs, image: alpine/git}\n"
+
+	pipeline := func(types, source, where string) string {
+		resourceTags, stepTags := "", ""
+		if where == "resource" {
+			resourceTags = "\n  tags: [box]"
+		} else {
+			stepTags = "\n    tags: [box]"
+		}
+
+		return types + "resources:\n- name: pr\n  type: github-prs" + resourceTags + "\n  source: " + source +
+			"\njobs:\n- name: review\n  plan:\n  - get: pr" + stepTags + "\n"
+	}
+
+	for _, where := range []string{"resource", "step"} {
+		cfg, err := LoadConfig(writeConfig(t, pipeline(image, "{repo: acme/app, checkout: git}", where)))
+		if err != nil {
+			t.Fatalf("%s tag on a clone in an image: %v", where, err)
+		}
+
+		if got := strings.Join(cfg.Jobs[0].Plan[0].Tags, ","); got != "box" {
+			t.Errorf("%s tag: the get has tags %q, want box", where, got)
+		}
+
+		// The default tree in an image, and git on the host.
+		for _, refused := range []string{pipeline(image, "{repo: acme/app}", where), pipeline("", "{repo: acme/app, checkout: git}", where)} {
+			wantLoadError(t, writeConfig(t, refused), `tags: is not valid on a resource of type "github-prs" unless it clones on the worker — set source.checkout: git and give the type an image:`)
+		}
+	}
+}
+
 // TestGetAndPutInheritResourceTags: a resource's tags: reach every get and
 // put of it that names none of its own, resolved at load so every reader of
 // a step's tags: sees one answer. A step's own tags: wins.

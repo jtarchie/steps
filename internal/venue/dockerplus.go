@@ -351,7 +351,14 @@ func (s *plusSession) connect(ctx context.Context) error {
 	spec.DockerHost = s.daemonName()
 	spec.DockerDial = dial
 	spec.Redial = s.redialUnder
-	spec.EnvValues = withWorkerTag(resolveEnv(spec.Env), s.spec.WorkerTag)
+	// The caller's values too: checkout: git's credential header exists nowhere in this process's environment.
+	env := resolveEnv(spec.Env)
+	if len(s.spec.EnvValues) > 0 {
+		env = maps.Collect(maps.All(env))
+		maps.Copy(env, s.spec.EnvValues)
+	}
+
+	spec.EnvValues = withWorkerTag(env, s.spec.WorkerTag)
 	spec.Volumes = mounts
 	spec.MountPath = s.workdir()
 

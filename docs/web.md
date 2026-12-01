@@ -1147,11 +1147,14 @@ web:
   `inherited from the daemon's default-tag`. Give the step what it needs; there
   is no opt-out, since `tags: []` stays refused.
 - **A pull request's tree laid down here is refused**: a `github-prs` or
-  `github-comments` `get` with the default `checkout:` (or `checkout: git`)
-  fetches the tree onto this machine and relays it to the worker on every build.
-  Set `checkout: false` on the resource and clone the repository in a task on
-  the worker. A `github-comments` resource watching only `kinds: [issue]` lays
-  no tree and is allowed.
+  `github-comments` `get` with the default `checkout:` (or `checkout: git` with
+  no image) fetches the tree onto this machine and relays it to the worker on
+  every build. Either set `checkout: git` and give the type an image (a
+  `resource_types:` entry of its name with only `image:`), so the get takes the
+  default and [clones on the worker](resources.md#on-a-worker), or set
+  `checkout: false` and clone the repository in a task there. The check and the
+  metadata files stay here either way. A `github-comments` resource watching
+  only `kinds: [issue]` lays no tree and is allowed.
 - **It must name a `--worker`**: a default no mapping names is a startup error.
 - **It re-runs nothing**: tags are outside the cache key, so a step that ran
   here is not run again on the worker because the option was turned on.

@@ -159,7 +159,7 @@ func (c *Config) validateTagsOnAgent() error {
 // Concourse type's check/in/out are commands a worker can run whole.
 func (c *Config) validateTagsRejectNonShell() error {
 	for _, resource := range c.Resources {
-		if len(resource.Tags) == 0 {
+		if len(resource.Tags) == 0 || c.placeableClone(resource) {
 			continue
 		}
 
@@ -176,7 +176,7 @@ func (c *Config) validateTagsRejectNonShell() error {
 		}
 
 		resource, err := c.FindResource(name)
-		if err != nil {
+		if err != nil || c.placeableClone(*resource) {
 			return nil //nolint:nilerr // reported by the rule that owns unknown resources
 		}
 
@@ -211,6 +211,11 @@ func (c *Config) rejectNonShellPlacement(label, typeName string) error {
 
 	backend := resourceType.Config.Backend()
 
+	if clonesWithGit(typeName) {
+		return fmt.Errorf("%s: tags: is not valid on a resource of type %q unless it clones on the worker — set source.checkout: git and give the type an image: (a resource_types: entry of its name with only image:); its check and metadata stay in this process",
+			label, typeName)
+	}
+
 	return fmt.Errorf("%s: tags: is not valid on a resource of type %q — its %s in/out run inside this process, so only their files could move; make the type shell-backed to place it",
 		label, typeName, backend)
 }
@@ -218,6 +223,32 @@ func (c *Config) rejectNonShellPlacement(label, typeName string) error {
 // placeableBackend is whether a type's check/in/out are commands a worker can run whole.
 func placeableBackend(backend ResourceBackend) bool {
 	return backend == BackendShell || backend == BackendConcourse || backend == BackendS3
+}
+
+// placeableClone is a github-prs or github-comments resource whose checkout: git runs in its type's image: the one command an in-process type has, and so the one stage a tag can move. The check and the metadata files stay in this process.
+func (c *Config) placeableClone(resource Resource) bool {
+	resourceType, err := c.FindResourceType(resource.Type)
+	if err != nil || resourceType == nil {
+		return false
+	}
+
+	return resourceType.Image != "" && githubClonesWithGit(resourceType.Config.GitHub, resource.Source)
+}
+
+// PlaceableCheck is whether a resource's check runs commands a worker can run; an in-process check, a placed clone's included, is asked from here whatever the resource's tags.
+func (c *Config) PlaceableCheck(name string) bool {
+	return c.placeableResource(name)
+}
+
+// placesGet is whether a get or put of the named resource runs anything a tag can move.
+func (c *Config) placesGet(name string) bool {
+	if c.placeableResource(name) {
+		return true
+	}
+
+	resource, err := c.FindResource(name)
+
+	return err == nil && resource != nil && c.placeableClone(*resource)
 }
 
 // placeableResource is placeableBackend for a resource by name; an unknown resource or type answers true, leaving the refusal to whichever rule owns it.
@@ -235,7 +266,7 @@ func (c *Config) placeableResource(name string) bool {
 	return placeableBackend(resourceType.Config.Backend())
 }
 
-// validateDefaultTagCheckouts refuses, under a default tag, a github-prs or github-comments get that lays a pull request's tree down: its in: runs in this process, so the tree lands on the daemon's machine and is relayed to the worker on every build, the load the default exists to keep off it. The one place this rule lives, so a placed checkout route can relax it.
+// validateDefaultTagCheckouts refuses, under a default tag, a github-prs or github-comments get that lays a pull request's tree down in this process: the tree lands on the daemon's machine and is relayed to the worker on every build, the load the default exists to keep off it. A checkout: git in the type's image clones on the worker instead (placeableClone) and passes.
 func (c *Config) validateDefaultTagCheckouts() error {
 	if c.defaultTag == "" {
 		return nil
@@ -253,12 +284,12 @@ func (c *Config) validateDefaultTagCheckouts() error {
 			}
 
 			resourceType, err := c.FindResourceType(resource.Type)
-			if err != nil || !githubLaysTree(resourceType.Config.GitHub, resource.Source) {
+			if err != nil || !githubLaysTree(resourceType.Config.GitHub, resource.Source) || c.placeableClone(*resource) {
 				return nil //nolint:nilerr // reported by the rule that owns unknown types
 			}
 
-			return fmt.Errorf("%s: get %q lays the pull request's tree on the daemon's machine, which the daemon's default-tag %q keeps work off; set checkout: false on resource %q and clone the repository in a task on the worker",
-				label, resource.Name, c.defaultTag, resource.Name)
+			return fmt.Errorf("%s: get %q lays the pull request's tree on the daemon's machine, which the daemon's default-tag %q keeps work off; set checkout: git on resource %q and give type %q an image: (a resource_types: entry of its name with only image:) so the clone runs on the worker, or set checkout: false and clone the repository in a task there",
+				label, resource.Name, c.defaultTag, resource.Name, resource.Type)
 		})
 		if err != nil {
 			return err
@@ -481,7 +512,7 @@ func (c *Config) effectivePlacement(step *Step, received placement) placement {
 			return placement{tags: resource.Tags}
 		}
 
-		if received.byDefault && !c.placeableResource(name) {
+		if received.byDefault && !c.placesGet(name) {
 			return own
 		}
 

@@ -555,12 +555,7 @@ func githubCommentsIn(ctx context.Context, raw, version map[string]any, destDir 
 		return writeMetadata(destDir, files)
 	}
 
-	err = fetchCommentedPR(ctx, client, source, version, files, destDir)
-	if err != nil {
-		return err
-	}
-
-	return writeGetFiles(destDir, files, source.Checkout)
+	return fetchCommentedPR(ctx, client, source, version, files, destDir)
 }
 
 // reviewThreadLink is how a review comment names its thread: GitHub keeps
@@ -790,7 +785,7 @@ func fetchCommentedPR(ctx context.Context, client *githubClient, source config.G
 	}
 
 	if sha != "" {
-		err = fetchPullRequest(ctx, client, source.Repo, number, sha, source.Checkout, nil, destDir)
+		err = fetchPullRequest(ctx, client, source.Repo, number, sha, source.Checkout, files, destDir)
 		if err != nil {
 			return fmt.Errorf("pull request #%s at %s, its head when comment %s was first seen (a commit force-pushed away or on a deleted fork cannot be fetched; a new comment is bound to the head it finds): %w", number, sha, versionField(version, "id"), err)
 		}
@@ -809,5 +804,5 @@ func fetchCommentedPR(ctx context.Context, client *githubClient, source config.G
 		return err
 	}
 
-	return fetchPullRequest(ctx, client, source.Repo, number, pull.Head.SHA, source.Checkout, nil, destDir)
+	return fetchPullRequest(ctx, client, source.Repo, number, pull.Head.SHA, source.Checkout, files, destDir)
 }
