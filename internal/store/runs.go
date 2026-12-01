@@ -66,6 +66,8 @@ const (
 	RunSucceeded RunStatus = "succeeded"
 	RunFailed    RunStatus = "failed"
 	RunAborted   RunStatus = "aborted"
+	// RunSuperseded is a run stopped because a newer version of what it built arrived (supersede:): an abort the pipeline asked for, never a failure.
+	RunSuperseded RunStatus = "superseded"
 )
 
 // NewRun is what StartRun mints a run from.

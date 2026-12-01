@@ -1451,6 +1451,50 @@ assert:
 - **Only a shutdown waits.** Destroying a pipeline cancels its running build at once, whatever this field says, and so does renaming one — which re-queues the build under the new name.
 - **This affects `steps web` only.** `steps run` is a person at a terminal, and ctrl-C there is always immediate.
 
+## `supersede:` — a newer push replaces the build of an older one
+
+Somebody pushes three fixes to one pull request in five minutes. With `version: every` each push is its own build, and the first two answer a question nobody is asking any more while they hold the workers the third waits for. `supersede:` on that get names the version field that says which builds are the same piece of work, and an older build of the same value is stopped once a newer version of it arrives:
+
+```yaml
+resource_types:
+  - name: prs
+    config:
+      # Three pushes: two to pull request 7, one to pull request 8 between them.
+      check: |
+        echo '[{"number":"7","sha":"a1"},{"number":"8","sha":"c3"},{"number":"7","sha":"b2"}]'
+      in: |
+        echo {{ .version.number | shellquote }} > number
+        echo {{ .version.sha | shellquote }} > sha
+
+resources:
+  - name: pr
+    type: prs
+    source: {}
+
+jobs:
+  - name: test
+    plan:
+      - get: pr
+        trigger: true
+        version: every
+        supersede: number      # one build per pull request: a newer push replaces the older one
+      - task: check
+        inputs: [pr]
+        run: echo "testing pull request $(cat pr/number) at $(cat pr/sha)"
+        assert:
+          stdout: testing pull request
+    assert:
+      execution: [pr, check, pr, check]   # 8 at c3, then 7 at b2; 7 at a1 never builds
+      outcome: succeeded
+```
+
+- **The field is the pipeline's to name.** "The same pull request" is `number` on a `github-prs` version, a branch on a [webhook](webhooks.md) push's `version:`; steps does not guess. A version without the field is in no group: it is never stopped and stops nothing.
+- **Waiting versions are dropped before they start**, without a worker: a build takes only the newest waiting version of each group, and the older ones are passed over as the job's cursor moves past them. They leave no run of their own.
+- **A running build is stopped the way [an abort](web.md) stops it**, through the same cancel: its `on_abort` and `ensure` hooks run, it caches nothing, and its run reads **superseded**, naming the newer version, rather than aborted. It is not a failure — the [circuit breaker](#circuit-breaker-max_consecutive_failures) neither counts it nor clears its count, and a restart does not build it again. The daemon asks each running build once a second, so the stop does not wait on the newer build's own claim, which `max_in_flight:` and the worker pool may be holding behind the very build it replaces.
+- **Only the job's ordinary builds.** A retry, a resume or a run pinned to a version is somebody naming that build, and a newer version does not overrule them.
+- **Only where `version: every` is**, on a top-level get, and on one get per job: anywhere else it is a load error. A job without it — a main-branch job, where every commit's result matters — builds every version to the end, beside one that sets it on the same resource.
+- **A deliberate divergence from Concourse**, which has no such setting (see [conformance.md](conformance.md)).
+
 ## Webhooks
 
 `steps web` polls on an interval. For a service that sends webhooks, a `type: webhook` resource skips the poll entirely: each delivery the daemon receives **is** a version, recorded before the sender is answered, and a job that gets it reads the payload. See [webhooks.md](webhooks.md) for the providers, filtering, and how to expose only the delivery route through a tunnel.

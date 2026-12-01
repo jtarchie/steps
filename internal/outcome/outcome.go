@@ -28,6 +28,14 @@ const (
 	Aborted Class = "aborted"
 )
 
+// ErrSuperseded is the cause a run is cancelled with when a newer version of what it builds replaced it (supersede:). The run is still an abort to every hook and exit code; only its recorded status says superseded.
+var ErrSuperseded = errors.New("superseded")
+
+// Superseded reports whether ctx was cancelled because a newer version replaced its run.
+func Superseded(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), ErrSuperseded)
+}
+
 // Failure marks an error as a task-level failure rather than an
 // infrastructure error. It wraps, so errors.As sees through fmt.Errorf chains.
 type Failure struct{ Err error }

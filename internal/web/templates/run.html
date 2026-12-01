@@ -10,7 +10,7 @@
       <span class="st st-{{statusWord $run.Run.Status}}">{{statusText $run.Run.Status}}</span>
       {{/* The step that actually broke, first: the same row the f key finds,
            for a reader who does not know the key. */}}
-      {{with $run.InnermostFailure}}<span class="sep">·</span>{{th "run.failedat" (runlink (printf "#%s" .Anchor) .Name)}}{{end}}<span class="sep">·</span>
+      {{if not $run.Superseded}}{{with $run.InnermostFailure}}<span class="sep">·</span>{{th "run.failedat" (runlink (printf "#%s" .Anchor) .Name)}}{{end}}{{end}}<span class="sep">·</span>
       <span id="run-duration">{{elapsedTag $run.Run}}</span><span class="sep">·</span>
       {{stamp $run.Run.StartedAt}}
       {{- if $run.Run.Rerun}}<span class="sep">·</span>{{th "run.rerunof" (runhash (printf "/p/%s/runs/%s" .Nav.Current $run.Run.RerunOf) (printf "#%s" (short $run.Run.RerunOf)))}}{{end}}
@@ -51,7 +51,7 @@
      IS (the plan wraps it), and it is read on the step, once — the head names
      that step in the outcome line and links to it. */}}
 {{with $run.HeadError}}
-<div class="errblock"><span class="lbl">{{t "run.joberror"}}</span> {{.}}</div>
+{{if $run.Superseded}}<div class="errblock superseded">{{.}}</div>{{else}}<div class="errblock"><span class="lbl">{{t "run.joberror"}}</span> {{.}}</div>{{end}}
 {{/* A SIBLING of the block, not a child: .errblock is pre-wrap, so a nested
      element renders this template's own indentation as blank lines inside the
      error. The reader asking whether a server is wired up arrives here, from a

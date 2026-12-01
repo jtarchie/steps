@@ -192,8 +192,8 @@ func followedOutcome(run store.RunRow) error {
 		return nil
 	case store.RunFailed:
 		return outcome.Fail(fmt.Errorf("run %s failed", run.ID)) //nolint:wrapcheck // Fail is the wrap: it marks the error the way RunJob does
-	case store.RunAborted:
-		return fmt.Errorf("run %s aborted: %w", run.ID, context.Canceled)
+	case store.RunAborted, store.RunSuperseded:
+		return fmt.Errorf("run %s %s: %w", run.ID, run.Status, context.Canceled)
 	case store.RunRunning:
 		fallthrough
 	default:

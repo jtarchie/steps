@@ -307,7 +307,7 @@ func resultOf(status string) string {
 		return "failure"
 	case events.StatusErrored:
 		return "error"
-	case events.StatusAborted:
+	case events.StatusAborted, events.StatusSuperseded:
 		return "cancellation"
 	case events.StatusSkipped:
 		return "skip"
