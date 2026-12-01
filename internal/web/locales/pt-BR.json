@@ -579,6 +579,7 @@
  "step.r.routed": "%[1]d desviados",
  "step.r.running": "%[1]d em execução",
  "step.r.skipped": "%[1]d ignorados",
+ "step.r.superseded": "%[1]d substituídos",
  "step.r.tolerated": "%[1]d tolerados",
  "step.r.unreported": "%[1]d sem relato",
  "step.ran": "executou %[1]s",

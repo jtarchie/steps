@@ -762,14 +762,3 @@ func UnionEnv(typeEnv, extraEnv []string) []string {
 func (r Resource) HashedEnv() []string {
 	return UnionEnv(r.Env, slices.Sorted(maps.Keys(r.Secrets)))
 }
-
-// SupersedeGet is the get whose supersede: groups this job's builds, ok false for a job that declares none.
-func (j Job) SupersedeGet() (Step, bool) {
-	for _, step := range j.Plan {
-		if step.Supersede != "" {
-			return step, true
-		}
-	}
-
-	return Step{}, false
-}

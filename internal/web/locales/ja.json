@@ -559,6 +559,7 @@
  "step.r.routed": "%[1]d 件ルート変更",
  "step.r.running": "%[1]d 件実行中",
  "step.r.skipped": "%[1]d 件スキップ",
+ "step.r.superseded": "%[1]d 件置き換え済み",
  "step.r.tolerated": "%[1]d 件許容",
  "step.r.unreported": "%[1]d 件未報告",
  "step.ran": "%[1]s に実行",
