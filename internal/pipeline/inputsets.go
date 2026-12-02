@@ -40,6 +40,8 @@ type setResolution struct {
 	// unconsumed version, no held version — which is what stops sets being
 	// built and what the "no versions" report should say.
 	blocking []string
+	// superseded counts the waiting versions supersede: dropped because a newer one of the same group waits behind them.
+	superseded int
 }
 
 // everyInput is one fanning get: the name it binds under in a set, and the
@@ -183,6 +185,14 @@ func gatherOneInput(
 	}
 
 	resolution.everyInputs = append(resolution.everyInputs, everyInput{input: step.Get, resource: res.Name})
+
+	if step.Supersede != "" {
+		var dropped int
+
+		versions, dropped = newestPerGroup(versions, step.Supersede)
+		resolution.superseded += dropped
+	}
+
 	inputs.unconsumed[step.Get] = versions
 
 	if len(versions) == 0 {

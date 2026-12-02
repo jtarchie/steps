@@ -326,6 +326,7 @@ func (c *Config) validateVersionEvery() error {
 		job := &c.Jobs[i]
 
 		everySeen := map[string]string{} // resource name -> the get that fans on it
+		superseding := ""
 
 		topLevel := map[*Step]bool{}
 		for k := range job.Plan {
@@ -333,6 +334,22 @@ func (c *Config) validateVersionEvery() error {
 		}
 
 		err := job.visitSteps(func(label string, step *Step) error {
+			if step.Supersede != "" {
+				if !step.VersionEvery() {
+					return fmt.Errorf(
+						"%s: supersede: is only valid on a get with version: every, where each version is its own build that a newer one can replace; add version: every, or drop the supersede field",
+						label)
+				}
+
+				if superseding != "" {
+					return fmt.Errorf(
+						"%s: get %q and get %q both declare supersede:; a job's builds are grouped by one version field, so keep it on one get",
+						label, superseding, step.Get)
+				}
+
+				superseding = step.Get
+			}
+
 			if !step.VersionEvery() {
 				return nil
 			}

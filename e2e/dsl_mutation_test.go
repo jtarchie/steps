@@ -105,6 +105,8 @@ var stepOperators = []stepOperator{
 	{tag: "run", apply: setString("run", "echo "+mutantMarker)},
 
 	{tag: "version", apply: mutateVersion},
+	// The older push of a group builds too, one build more than the fixture asserts.
+	{tag: "supersede", apply: deleteKey("supersede")},
 	{tag: "params", apply: mutateFirstMapValue("params")},
 	{tag: "input_mapping", apply: mutateFirstMapValue("input_mapping")},
 	{tag: "output_mapping", apply: mutateFirstMapValue("output_mapping")},

@@ -254,6 +254,10 @@ func interruptedByShutdown(ctx context.Context, opts Run, err error) bool {
 
 // failedStatus is Concourse's split: somebody stopping a build is not the build saying no, and a reader deciding whether to look for a bug has to tell them apart.
 func failedStatus(ctx context.Context, err error) store.RunStatus {
+	if outcome.Classify(ctx, err) == outcome.Aborted && outcome.Superseded(ctx) {
+		return store.RunSuperseded
+	}
+
 	if outcome.Classify(ctx, err) == outcome.Aborted {
 		return store.RunAborted
 	}
@@ -401,6 +405,11 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 	}
 
 	takeBuild(ctx, r.st, job.Name, cursor, resolution, len(pinned) > 0, waiting, opts.Backlog)
+
+	// ponytail: a waiting version supersede: drops leaves only this line, never a run of its own; record it as a superseded run if people want to see it on the board.
+	if resolution.superseded > 0 && len(resolution.sets) > 0 {
+		slog.InfoContext(ctx, "job.superseded_waiting", "job", job.Name, "dropped", resolution.superseded)
+	}
 
 	unlock()
 	locked = false

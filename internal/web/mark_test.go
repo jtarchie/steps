@@ -17,7 +17,7 @@ import (
 func TestMarkDiscsRankByHowLoudlyTheyClaimAReader(t *testing.T) {
 	t.Parallel()
 
-	order := []disc{discNone, discQueued, discAborted, discPassed, discPaused, discFailed, discErrored}
+	order := []disc{discNone, discQueued, discSuperseded, discAborted, discPassed, discPaused, discFailed, discErrored}
 
 	for i := 1; i < len(order); i++ {
 		quiet, loud := mark{Disc: order[i-1]}, mark{Disc: order[i]}

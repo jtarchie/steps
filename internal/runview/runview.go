@@ -54,7 +54,7 @@ func (r Transcript) Running() bool { return r.Run.Status == store.RunRunning }
 func (r Transcript) ended() bool {
 	switch r.Run.Status {
 	// "errored" is no RunStatus (FinishRun records such a run failed) but outcome's word for it, and a fold handed an event-side run status must still end its steps.
-	case store.RunSucceeded, store.RunFailed, store.RunAborted, events.StatusErrored:
+	case store.RunSucceeded, store.RunFailed, store.RunAborted, store.RunSuperseded, events.StatusErrored:
 		return true
 	case store.RunRunning:
 		return false
@@ -159,6 +159,8 @@ type Step struct {
 	// collateral is set by settle: an abort beside a sibling that really
 	// failed, which is what fail_fast does to the rest of its branches.
 	collateral bool
+	// superseded is set by settle: an abort under a run a newer version replaced, which stopped the step without it failing.
+	superseded bool
 	// pending is when each conversation depth last sent the model a request
 	// still unanswered. On the step rather than rebuilt per View because the
 	// live Folder folds in batches and a request can straddle two.
@@ -399,8 +401,11 @@ func (s Step) Skipped() bool { return s.Status == events.StatusSkipped }
 
 // Failed reports a step that ended badly, by any classification.
 func (s Step) Failed() bool {
-	return s.Status == events.StatusFailed || s.Status == events.StatusErrored || s.Status == events.StatusAborted
+	return s.Status == events.StatusFailed || s.Status == events.StatusErrored || s.Status == events.StatusAborted && !s.superseded
 }
+
+// Superseded reports a step stopped because a newer version replaced its run: aborted, and no failure of its own.
+func (s Step) Superseded() bool { return s.superseded }
 
 // Routed reports a failure a to: route consumed: the step failed, and the plan went where the route said instead of failing the job.
 func (s Step) Routed() bool { return s.Status == events.StatusFailed && s.RoutedTo != "" }
@@ -576,6 +581,7 @@ type Tally struct {
 	Tolerated  int
 	Running    int
 	Skipped    int
+	Superseded int
 	Unreported int
 }
 
@@ -599,26 +605,32 @@ func (s Step) Rollup() Tally {
 		}
 
 		out.Cells++
-
-		switch {
-		case child.Skipped():
-			out.Skipped++
-		case child.Routed():
-			out.Routed++
-		case child.Tolerated():
-			out.Tolerated++
-		case child.Failed():
-			out.Failed++
-		case child.Unreported():
-			out.Unreported++
-		case child.Running():
-			out.Running++
-		default:
-			out.Passed++
-		}
+		*bucket(&out, child)++
 	}
 
 	return out
+}
+
+// bucket is the count a child step's outcome adds to.
+func bucket(t *Tally, child *Step) *int {
+	switch {
+	case child.Skipped():
+		return &t.Skipped
+	case child.Routed():
+		return &t.Routed
+	case child.Tolerated():
+		return &t.Tolerated
+	case child.Failed():
+		return &t.Failed
+	case child.Superseded():
+		return &t.Superseded
+	case child.Unreported():
+		return &t.Unreported
+	case child.Running():
+		return &t.Running
+	default:
+		return &t.Passed
+	}
 }
 
 // HasBody reports whether the step produced anything to show under its own
@@ -1350,6 +1362,7 @@ func settle(view *Transcript) {
 	ended := view.ended()
 
 	for _, step := range view.Steps {
+		step.superseded = view.Run.Status == store.RunSuperseded && step.Status == events.StatusAborted
 		// Cleared as well as set: a step closed since the last View keeps
 		// the flag otherwise, and a late close would lose to the guard.
 		step.unreported = ended && step.open()

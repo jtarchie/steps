@@ -631,6 +631,8 @@ func statusMark[S ~string](status S) string {
 		return "!"
 	case "aborted":
 		return "■"
+	case "superseded":
+		return "»"
 	case "running":
 		return "◐"
 	case "queued":

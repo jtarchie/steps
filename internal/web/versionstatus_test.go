@@ -35,7 +35,7 @@ func TestRunlessStateSaysWhyThereIsNoRun(t *testing.T) {
 		{"pinned, the pin, queued", pinned, 2, 0, 0, true, true, "queued"},
 		{"pinned, not the pin", pinned, 9, 0, 0, false, true, "not pinned"},
 	} {
-		got := runlessState(tc.c, tc.order, tc.mark, tc.newest, tc.pinned, tc.queued)
+		got := runlessState(tc.c, tc.order, tc.mark, tc.newest, tc.pinned, tc.queued, false)
 		if got != tc.want {
 			t.Errorf("%s: runlessState = %q, want %q", tc.name, got, tc.want)
 		}
@@ -111,7 +111,37 @@ func TestAnEveryJobsCellIsReadAgainstWhatItConsumed(t *testing.T) {
 	}
 }
 
-// TestANeverCheckedResourceSpansEveryColumn: the placeholder row is one cell across the version column and one per consuming job, or the table draws it ragged.
+// A supersede: job never builds a version a newer one of its group replaced, whether the cursor has passed it or not yet: neither "reaped" nor "waiting" is true of it.
+func TestASupersedeJobsReplacedVersionReadsSuperseded(t *testing.T) {
+	t.Parallel()
+
+	server, pipeline := testPipeline(t)
+	ctx := t.Context()
+
+	cfg := pipeline.Config()
+	cfg.Jobs = cfg.Jobs[:1]
+	step := &cfg.Jobs[0].Plan[0]
+	step.Version, step.Supersede = "every", "branch"
+
+	_, err := pipeline.Store.RecordVersions(ctx, "repo", []map[string]any{
+		{"ref": "aaa", "branch": "fix"}, {"ref": "bbb", "branch": "main"}, {"ref": "ccc", "branch": "fix"}, {"ref": "ddd"},
+	}, 0)
+	if err != nil {
+		t.Fatalf("RecordVersions: %v", err)
+	}
+
+	_, body := get(t, server, "/p/demo/resources/repo")
+
+	if got := strings.Count(body, ">superseded</span>"); got != 1 {
+		t.Errorf("%d cells read superseded, want only fix@aaa's, which fix@ccc replaced:\n%s", got, body)
+	}
+
+	if got := strings.Count(body, ">waiting</span>") + strings.Count(body, ">queued</span>"); got != 3 {
+		t.Errorf("%d cells wait, want main@bbb, fix@ccc and the ungrouped ddd:\n%s", got, body)
+	}
+}
+
+// TestANeverCheckedResourceSpansEveryColumn:the placeholder row is one cell across the version column and one per consuming job, or the table draws it ragged.
 func TestANeverCheckedResourceSpansEveryColumn(t *testing.T) {
 	t.Parallel()
 

@@ -259,7 +259,7 @@ func TestRunHistoryTicksDifferBeyondHue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ticksDifferBeyondHue(t, css, "tick", []string{"passed", "failed", "errored", "aborted", "running", "queued"})
+	ticksDifferBeyondHue(t, css, "tick", []string{"passed", "failed", "errored", "aborted", "superseded", "running", "queued"})
 }
 
 // TestJobMapTicksDifferBeyondHue: a map row's ticks are the strip's squares for jobs instead of runs, with held and never ran added — held is red like failed, so only its shape tells them apart.
@@ -271,7 +271,7 @@ func TestJobMapTicksDifferBeyondHue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ticksDifferBeyondHue(t, css, "mapjob", []string{"passed", "failed", "errored", "held", "aborted", "running", "queued", "none"})
+	ticksDifferBeyondHue(t, css, "mapjob", []string{"passed", "failed", "errored", "held", "aborted", "superseded", "running", "queued", "none"})
 }
 
 func ticksDifferBeyondHue(t *testing.T, css []byte, class string, statuses []string) {

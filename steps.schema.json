@@ -2054,6 +2054,11 @@
         "version": {
           "description": "get only: `latest` (default), `every`, or a pinned version object."
         },
+        "supersede": {
+          "type": "string",
+          "minLength": 1,
+          "description": "get with version: every only: the version field that groups builds (a pull request's number, a branch). An older build of the same value, queued or running, is stopped once a newer version of it arrives; a version without the field is never grouped."
+        },
         "resource": {
           "type": "string",
           "description": "get/put: the resource to fetch or publish to when it differs from the step's name."
