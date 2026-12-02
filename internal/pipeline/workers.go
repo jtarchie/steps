@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -87,6 +88,34 @@ func SweepWorkers(ctx context.Context) {
 		slog.ErrorContext(ctx, "worker.sweep_failed", "error", err,
 			"consequence", "a machine this daemon started before it restarted may still be running and billing")
 	}
+}
+
+// WarmWorkers launches every exclusive mapping's ?min= floor and keeps it launched until the registry closes. After SweepWorkers, which would give back what this launches.
+func WarmWorkers(ctx context.Context) {
+	registry, _ := ctx.Value(registryKey{}).(*venue.Registry)
+	if registry == nil {
+		return
+	}
+
+	registry.Warm(workersFrom(ctx))
+}
+
+// ErrNoSuchWorker is a tag no --worker maps.
+var ErrNoSuchWorker = errors.New("no worker is mapped to that tag")
+
+// ErrWorkerFloor is a floor the worker a tag maps to cannot keep.
+var ErrWorkerFloor = venue.ErrFloor
+
+// SetWorkerFloor replaces the floor of the pool a tag maps to, until the daemon restarts and its --worker ?min= applies again.
+func SetWorkerFloor(ctx context.Context, tag string, floor int) error {
+	registry, _ := ctx.Value(registryKey{}).(*venue.Registry)
+
+	worker, ok := workersFrom(ctx)[tag]
+	if registry == nil || !ok {
+		return fmt.Errorf("%w: %q", ErrNoSuchWorker, tag)
+	}
+
+	return registry.SetFloor(ctx, worker, floor) //nolint:wrapcheck // the venue's error names the worker
 }
 
 func withRegistry(ctx context.Context, registry *venue.Registry) (context.Context, func()) {

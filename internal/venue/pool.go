@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/jtarchie/steps/internal/events"
 )
@@ -22,6 +23,11 @@ type pool struct {
 	waiters []*waiter
 	// used counts let-gos, so the most recently used machine is handed out first and the extras a burst made expire on ?idle=.
 	used int
+	// floor is how many machines the pool keeps launched, busy or idle (?min=, or the last steps workers floor), and floorBy the spelling it launches them with.
+	floor   int
+	floorBy Worker
+	// retryAt holds the floor's next launch back after one failed, so a cloud refusing every launch is not asked again in a tight loop.
+	retryAt time.Time
 }
 
 type waiter struct {
@@ -62,13 +68,8 @@ func (p *pool) warmest(forJob bool) *entry {
 	return best
 }
 
-// failed is an acquisition that answered with an error, which a new job must not be handed: the error sticks to the entry.
-func (l *lease) failed() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	return l.acquired && l.err != nil
-}
+// failed is an acquisition that answered with an error, which a new job must not be handed: the error sticks to the entry. Read without l.mu, which an acquisition holds for its whole cloud call: it is asked under r.mu, and a floor's launch is an acquisition with no job on it.
+func (l *lease) failed() bool { return l.stuck.Load() }
 
 // pending is what a claim has to wait on before it can be counted: a park landing, a sibling step's claim on the same pool, or this scope's turn in the pool.
 type pending struct {
@@ -162,13 +163,7 @@ func (r *Registry) take(scope *Leases, worker Worker) (*entry, *waiter, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	key := worker.registryKey()
-
-	p := r.pools[key]
-	if p == nil {
-		p = &pool{key: key, max: worker.Max, reserved: map[*Leases]int{}}
-		r.pools[key] = p
-	}
+	p := r.poolFor(worker)
 
 	if scope.rides {
 		return r.takeRide(p, scope, worker)
@@ -193,6 +188,19 @@ func (r *Registry) take(scope *Leases, worker Worker) (*entry, *waiter, bool) {
 	}
 
 	return nil, p.enqueue(scope, worker), false
+}
+
+// poolFor is the worker's pool, made empty if it has none yet; the caller holds r.mu.
+func (r *Registry) poolFor(worker Worker) *pool {
+	key := worker.registryKey()
+
+	p := r.pools[key]
+	if p == nil {
+		p = &pool{key: key, max: worker.Max, reserved: map[*Leases]int{}}
+		r.pools[key] = p
+	}
+
+	return p
 }
 
 // takeRide counts a check toward any machine of the pool, or queues it when there is none and every place is taken; the caller holds r.mu.
@@ -328,6 +336,7 @@ func (r *Registry) leavePool(held *entry) {
 
 	p.members = slices.Delete(p.members, at, at+1)
 	r.serve(p)
+	r.refill(p)
 }
 
 // serve hands free machines, then room for new ones, to waiters in the order they came; the caller holds r.mu. A closed registry serves nobody: every scope was cancelled before Close.

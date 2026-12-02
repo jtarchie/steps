@@ -166,6 +166,7 @@ func newDaemon(
 func (d *daemon) load(ctx context.Context) error {
 	// Before any pipeline is restored, so no loop can be using a machine the previous life of this daemon left running.
 	pipeline.SweepWorkers(d.base)
+	pipeline.WarmWorkers(d.base)
 
 	reader, err := openStateReader(d.state)
 
@@ -213,6 +214,22 @@ func (d *daemon) load(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// SetWorkerFloor is `steps workers floor`: in the registry's memory only, so a restart goes back to the --worker ?min=.
+//
+//nolint:contextcheck // the daemon's context, not the request's: a floor's give-backs must not end with the HTTP call that asked for them
+func (d *daemon) SetWorkerFloor(_ context.Context, tag string, floor int) error {
+	err := pipeline.SetWorkerFloor(d.base, tag, floor)
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoSuchWorker):
+		return fmt.Errorf("%w: %q", web.ErrNoSuchWorker, tag)
+	case errors.Is(err, pipeline.ErrWorkerFloor):
+		return fmt.Errorf("%w: %w", web.ErrFloorRefused, err)
+	}
+
+	return err //nolint:wrapcheck // the venue names the worker and what failed
 }
 
 // restoreHint says who can repair a pipeline restore refused: a set, unless what refused it is this machine or this daemon's own policy.
