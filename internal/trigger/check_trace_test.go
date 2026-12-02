@@ -15,6 +15,7 @@ type checkTracer struct {
 
 	started []string
 	ended   []error
+	polled  []bool
 }
 
 type checkSpanKey struct{}
@@ -31,7 +32,9 @@ func (c *checkTracer) Carry(context.Context) func(context.Context) context.Conte
 
 func (c *checkTracer) ChildUsage(context.Context, *os.ProcessState) {}
 
-func (c *checkTracer) CheckPolled(context.Context, bool) {}
+func (c *checkTracer) CheckPolled(_ context.Context, foundNew bool) {
+	c.polled = append(c.polled, foundNew)
+}
 
 func (c *checkTracer) Traceparent(ctx context.Context) string {
 	parent, _ := ctx.Value(checkSpanKey{}).(string)
@@ -85,5 +88,24 @@ func TestAFailedCheckEndsItsSpanWithTheError(t *testing.T) {
 
 	if len(tracer.ended) != 1 || tracer.ended[0] == nil || !strings.Contains(tracer.ended[0].Error(), "items") {
 		t.Errorf("checks ended = %v, want the failure naming items", tracer.ended)
+	}
+}
+
+// A check that re-reports a version the store already filed found nothing new: only the first poll counts as new, which is what makes the poll counter a steady-state signal for cursorless checks.
+func TestARepeatedFeedIsOnlyNewOnce(t *testing.T) {
+	dir := t.TempDir()
+	cfg := loadConfig(t, dir, strings.Replace(pollFeed, "cat VERSIONS", `echo '[{"n":"1"}]'`, 1))
+	st := mustOpenStore(t, dir)
+	tracer := traceChecks(t)
+
+	for range 2 {
+		_, err := pollOnce(t.Context(), cfg, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(tracer.polled) != 2 || !tracer.polled[0] || tracer.polled[1] {
+		t.Errorf("polls found new = %v, want [true false]", tracer.polled)
 	}
 }
