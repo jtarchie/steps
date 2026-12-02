@@ -17,6 +17,7 @@ package resource
 // one case deepens both to full history rather than guessing a depth again.
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -44,6 +45,8 @@ type gitClone struct {
 	base          string
 	ahead, behind int
 	dir           string
+	// files are the get's metadata, written beside the tree by whatever ran the clone, so a clone on a worker leaves them there too.
+	files map[string][]byte
 	// image and runner are the type's image: and the container the clone's commands run in; nil runs git on this machine.
 	image  string
 	runner shell.Runner
@@ -112,22 +115,75 @@ func checkoutGit(ctx context.Context, c gitClone) error {
 		return fmt.Errorf("pull request #%s: commit %s is not on it any more: %w", c.number, c.sha, err)
 	}
 
-	if c.git(ctx, "merge-base", "HEAD", "origin/"+c.base) == nil {
-		return nil
+	if c.git(ctx, "merge-base", "HEAD", "origin/"+c.base) != nil {
+		err = c.git(ctx, append(c.fetchArgs(), "--unshallow", c.pullRef(), c.baseRef())...)
+		if err != nil {
+			return err
+		}
+
+		err = c.git(ctx, "merge-base", "HEAD", "origin/"+c.base)
+		if err != nil {
+			return fmt.Errorf("pull request #%s shares no history with %s: %w", c.number, c.base, err)
+		}
 	}
 
-	err = c.git(ctx, append(c.fetchArgs(), "--unshallow", c.pullRef(), c.baseRef())...)
-	if err != nil {
-		return err
+	if c.runner == nil {
+		return writeGetFiles(c.dir, c.files, config.GitHubCheckoutGit)
 	}
 
-	err = c.git(ctx, "merge-base", "HEAD", "origin/"+c.base)
+	return c.writeFilesInImage(ctx)
+}
+
+// writeFilesInImage is writeGetFiles in the clone's container: the tree is held where the clone ran (a worker's, or this machine's docker), and a file written here would be replaced by it. The bytes go in as a tar on stdin, never in a command line.
+func (c gitClone) writeFilesInImage(ctx context.Context) error {
+	names := slices.Sorted(maps.Keys(c.files))
+
+	var archive bytes.Buffer
+
+	writer := tar.NewWriter(&archive)
+
+	for _, name := range names {
+		err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(c.files[name])), Typeflag: tar.TypeReg})
+		if err != nil {
+			return fmt.Errorf("%w", err)
+		}
+
+		_, err = writer.Write(c.files[name])
+		if err != nil {
+			return fmt.Errorf("%w", err)
+		}
+	}
+
+	err := writer.Close()
 	if err != nil {
-		return fmt.Errorf("pull request #%s shares no history with %s: %w", c.number, c.base, err)
+		return fmt.Errorf("%w", err)
+	}
+
+	quoted, excluded := make([]string, len(names)), make([]string, len(names))
+	for i, name := range names {
+		quoted[i], excluded[i] = shellQuote(name), shellQuote("/"+name)
+	}
+
+	script := "for f in " + strings.Join(quoted, " ") + `; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s' "$f" >&2; exit 3; fi; done
+tar -x -f - && mkdir -p .git/info && printf '%s\n' ` + strings.Join(excluded, " ") + " >> .git/info/exclude"
+
+	res, err := c.runner.Exec(ctx, shell.Command{Script: script, Input: archive.String(), Capture: true, ExitAsData: true})
+
+	switch {
+	case err != nil:
+		return fmt.Errorf("writing the pull request's files in image %q: %w", c.image, err)
+	case res.Code == 3:
+		return collision(strings.TrimSpace(res.Stderr))
+	case res.Code == 127:
+		return fmt.Errorf("checkout: git needs tar in image %q, to write the pull request's files beside the clone", c.image)
+	case res.Code != 0:
+		return fmt.Errorf("writing the pull request's files in image %q: exit status %d: %s", c.image, res.Code, strings.TrimSpace(res.Stderr))
 	}
 
 	return nil
 }
+
+func shellQuote(arg string) string { return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'" }
 
 // fetch makes the repository and fetches the head and the base, each as deep as the compare said reaches the merge base.
 func (c gitClone) fetch(ctx context.Context) error {
@@ -220,7 +276,7 @@ func (c gitClone) git(ctx context.Context, args ...string) error {
 func (c gitClone) gitInImage(ctx context.Context, args []string) error {
 	quoted := make([]string, len(args))
 	for i, arg := range args {
-		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+		quoted[i] = shellQuote(arg)
 	}
 
 	res, err := c.runner.Exec(ctx, shell.Command{Script: "git " + strings.Join(quoted, " "), Capture: true, ExitAsData: true})

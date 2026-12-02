@@ -426,7 +426,7 @@ Besides `version.json`, `thread.json` and `user` (who wrote the reacted message)
 
 Ten built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-issue` and `github-pr` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
 
-steps talks to GitHub itself. Nothing needs `gh`, `git` or `curl`, on this machine or any other, and the tree a get fetches is an ordinary artifact here: a task under [`image:`](infra.md#container-execution-image) or [`tags:`](infra.md#remote-workers-tags) reads it the way it reads any other. That also means none of the ten can be placed with `tags:` themselves, as for every type that runs inside this process.
+steps talks to GitHub itself. Nothing needs `gh`, `git` or `curl`, on this machine or any other, and the tree a get fetches is an ordinary artifact here: a task under [`image:`](infra.md#container-execution-image) or [`tags:`](infra.md#remote-workers-tags) reads it the way it reads any other. That also means none of the ten can be placed with `tags:` themselves, as for every type that runs inside this process. The one exception is the clone of a [`checkout: git` in an image](#on-a-worker), which is a command and goes where the get is placed.
 
 All ten read a token from `GH_TOKEN`, the variable `gh` reads first, so `export GH_TOKEN=$(gh auth token)` is the whole setup on a machine where `gh` is logged in. `source.token_env` names a different variable, for a second identity. The token is required, not optional: GitHub gives an unauthenticated caller sixty requests an hour, which a poller spends in minutes. `steps validate` refuses a pipeline whose token variable is unset, before anything runs.
 
@@ -579,6 +579,38 @@ jobs:
       execution: [pr, changed]
       outcome: succeeded
 ```
+
+##### On a worker
+
+A `checkout: git` in an image is the one part of a GitHub get that runs a command, so it is the one part `tags:` can move. Placed, by the resource's `tags:`, the get's own, an enclosing job's or `do:`'s, or `steps web --default-tag`, the clone runs in the type's image on that worker, and the metadata files are written into the same tree there. The repository goes from GitHub to the worker and stays there for the next step placed on it, [as any placed get's tree does](infra.md#remote-workers-tags); it never passes through the machine steps runs on.
+
+What stays here: the check, and the requests that fetch `pr.json`, the diff and the rest of the metadata. They are steps' own calls to GitHub's API, made from this process wherever the clone goes, so a poll of a tagged resource dials no worker. The token goes to the worker only for the clone, as the same header scoped to the clone URL, set in the clone's container environment and written nowhere in the tree.
+
+```yaml github=checkout-git noexec=docker
+resource_types:
+  - name: github-prs
+    image: concourse/git-resource   # git, tar and sh, and no ENTRYPOINT
+
+resources:
+  - name: pr
+    type: github-prs
+    tags: [builder]                 # the clone runs on the worker --worker builder=... names
+    source:
+      repo: acme/app
+      checkout: git
+
+jobs:
+  - name: review
+    plan:
+      - get: pr
+      - task: changed
+        tags: [builder]
+        image: concourse/git-resource
+        inputs: [pr]
+        run: cd pr && git diff --name-only "$(cat pr.mergebase)" HEAD
+```
+
+A placed clone needs an image, which needs a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`). The image needs `git`, `sh` and `tar` (the metadata files go into the tree as one archive), and no `ENTRYPOINT` that swallows the command steps runs in it. The default tree checkout and a `checkout: git` with no image are fetched by steps itself and cannot be placed: a tag on them is refused at load. Each placed get clones afresh; a warm worker does not yet reuse the previous clone.
 
 **Being assigned is a trigger.** An assignment brings a pull request into the filtered set, which makes it a version the resource has never seen:
 
