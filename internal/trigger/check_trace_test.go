@@ -29,6 +29,10 @@ func (c *checkTracer) Carry(context.Context) func(context.Context) context.Conte
 	return func(ctx context.Context) context.Context { return ctx }
 }
 
+func (c *checkTracer) ChildUsage(context.Context, *os.ProcessState) {}
+
+func (c *checkTracer) CheckPolled(context.Context, bool) {}
+
 func (c *checkTracer) Traceparent(ctx context.Context) string {
 	parent, _ := ctx.Value(checkSpanKey{}).(string)
 

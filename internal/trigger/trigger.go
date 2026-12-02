@@ -864,6 +864,8 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 	// cursor-driven pipeline to expose it. Concourse has the same notion for
 	// free: its version DB always knows a resource's current version,
 	// whatever the latest check happened to return.
+	events.RecordCheck(ctx, len(versions) > 0)
+
 	if len(versions) == 0 {
 		if !found {
 			return observedResource{}, false, nil

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/dockerapi"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/redact"
 )
 
@@ -813,6 +814,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	if runErr == nil {
 		runErr = proc.Wait()
 
+		events.RecordChild(ctx, proc.ProcessState)
 		release()
 	}
 
