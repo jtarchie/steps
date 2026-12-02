@@ -259,8 +259,9 @@ func stepResourceName(step config.Step) (string, bool) {
 func resourceStep(cfg *config.Config, name string) config.Step {
 	step := config.Step{Get: name}
 
+	// An in-process check dials no worker, even on a resource whose tag places its clone.
 	resource, err := cfg.FindResource(name)
-	if err == nil {
+	if err == nil && cfg.PlaceableCheck(name) {
 		step.Tags = resource.Tags
 	}
 

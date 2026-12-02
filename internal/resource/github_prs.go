@@ -348,18 +348,6 @@ func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, s
 		return githubFailure(http.MethodGet, compare, diff)
 	}
 
-	if checkout == config.GitHubCheckoutGit {
-		err = checkoutGit(ctx, gitClone{
-			url: pull.Base.Repo.CloneURL, token: client.token, number: number, sha: sha, base: pull.Base.Ref,
-			ahead: comparison.AheadBy, behind: comparison.BehindBy, dir: destDir,
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	reportFacts(ctx, []events.Fact{{Name: "url", Value: pull.HTMLURL}, {Name: "title", Value: pull.Title}, {Name: "author", Value: pull.User.Login}})
-
 	files := map[string][]byte{
 		prJSONFile:      pullJSON,
 		prDiffFile:      diff.body,
@@ -369,6 +357,22 @@ func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, s
 		prURLFile:       []byte(pull.HTMLURL),
 	}
 	maps.Copy(files, extra)
+
+	if checkout == config.GitHubCheckoutGit {
+		err = checkoutGit(ctx, gitClone{
+			url: pull.Base.Repo.CloneURL, token: client.token, number: number, sha: sha, base: pull.Base.Ref,
+			ahead: comparison.AheadBy, behind: comparison.BehindBy, dir: destDir, files: files,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	reportFacts(ctx, []events.Fact{{Name: "url", Value: pull.HTMLURL}, {Name: "title", Value: pull.Title}, {Name: "author", Value: pull.User.Login}})
+
+	if checkout == config.GitHubCheckoutGit {
+		return nil
+	}
 
 	return writeGetFiles(destDir, files, checkout)
 }
@@ -396,6 +400,11 @@ func fetchTree(ctx context.Context, client *githubClient, repo, sha string, dest
 	return unpackTarball(archive, destDir)
 }
 
+// collision is a metadata file the tree already has.
+func collision(name string) error {
+	return fmt.Errorf("the tree already has a %s at its root, which is where this resource writes its own; set source.checkout: false and fetch the tree with a git resource instead", name)
+}
+
 func writeMetadata(destDir string, files map[string][]byte) error {
 	root, err := os.OpenRoot(destDir)
 	if err != nil {
@@ -414,7 +423,7 @@ func writeMetadata(destDir string, files map[string][]byte) error {
 	for _, name := range names {
 		file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("the tree already has a %s at its root, which is where this resource writes its own; set source.checkout: false and fetch the tree with a git resource instead", name)
+			return collision(name)
 		}
 
 		if err != nil {
