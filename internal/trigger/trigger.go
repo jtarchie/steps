@@ -864,9 +864,9 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 	// cursor-driven pipeline to expose it. Concourse has the same notion for
 	// free: its version DB always knows a resource's current version,
 	// whatever the latest check happened to return.
-	events.RecordCheck(ctx, len(versions) > 0)
-
 	if len(versions) == 0 {
+		events.RecordCheck(ctx, false)
+
 		if !found {
 			return observedResource{}, false, nil
 		}
@@ -879,6 +879,9 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 		return observedResource{}, false, fmt.Errorf("trigger resource %q: %w", resourceName, err)
 	}
 
+	// A cursorless check re-reports its window every poll, so "reported something" is not "found something new": new is a version the store has not filed.
+	events.RecordCheck(ctx, unfiled(found, previous, latest))
+
 	return observedResource{
 		version:   versions[len(versions)-1],
 		latest:    latest,
@@ -886,6 +889,11 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 		versions:  versions,
 		coldStart: !found,
 	}, true, nil
+}
+
+// unfiled is whether a check's newest version is one the store has not filed: the first ever, or one that differs from the recorded.
+func unfiled[V comparable](found bool, previous, latest V) bool {
+	return !found || previous != latest
 }
 
 // filedVersions reads a resource's version history for a check that reports what it filed before as it filed it (rsrc.Call.Recorded).
