@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/shell"
 )
 
@@ -108,6 +109,8 @@ func execCLI(
 	}
 
 	waitErr := cmd.Wait()
+
+	events.RecordChild(ctx, cmd.ProcessState)
 
 	switch {
 	case errors.Is(parseErr, errCLIToolSurface):
