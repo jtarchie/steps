@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -275,6 +276,12 @@ func (t *runTracer) Traceparent(ctx context.Context) string {
 
 	return carrier.Get("traceparent")
 }
+
+func (t *runTracer) ChildUsage(ctx context.Context, state *os.ProcessState) {
+	recordChildUsage(ctx, state)
+}
+
+func (t *runTracer) CheckPolled(ctx context.Context, foundNew bool) { recordCheck(ctx, foundNew) }
 
 func (t *runTracer) Carry(ctx context.Context) func(context.Context) context.Context {
 	span := trace.SpanFromContext(ctx)

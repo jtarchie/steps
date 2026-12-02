@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"log/slog"
+	"os"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,10 @@ type Tracer interface {
 	Traceparent(ctx context.Context) string
 	// Carry returns what puts another context under the span ctx is under.
 	Carry(ctx context.Context) func(context.Context) context.Context
+	// ChildUsage puts a finished child's own CPU and peak memory on the span ctx is under.
+	ChildUsage(ctx context.Context, state *os.ProcessState)
+	// CheckPolled counts a resource check by whether it reported a version.
+	CheckPolled(ctx context.Context, foundNew bool)
 }
 
 // ponytail: process-wide, like the tracer provider it fronts; a ctx-carried tracer would need every command's context to be built through one funnel first.
@@ -103,6 +108,20 @@ func StartCheck(ctx context.Context, resource string) (context.Context, func(err
 	}
 
 	return ctx, func(error) {}
+}
+
+// RecordChild puts a finished child's CPU and peak memory on the span ctx is under, when a tracer is installed; state is the child's, from its own wait, so it stays right under concurrent steps.
+func RecordChild(ctx context.Context, state *os.ProcessState) {
+	if t := currentTracer(); t != nil {
+		t.ChildUsage(ctx, state)
+	}
+}
+
+// RecordCheck counts a resource check, when a tracer is installed, by whether it found a version.
+func RecordCheck(ctx context.Context, foundNew bool) {
+	if t := currentTracer(); t != nil {
+		t.CheckPolled(ctx, foundNew)
+	}
 }
 
 func traceEvent(ctx context.Context, event Event) Event {
