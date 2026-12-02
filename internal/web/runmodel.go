@@ -488,6 +488,9 @@ func (r runView) MCPMissingTool() *missingTool {
 	return &missingTool{Server: found[1], Tool: found[2]}
 }
 
+// Superseded reports a run a newer version replaced: its steps were stopped, none of them failed, and its head says what replaced it rather than where it broke.
+func (r runView) Superseded() bool { return r.Run.Status == store.RunSuperseded }
+
 // HeadError is the run's error when no failed step holds it: a failing step's error is what the job error IS (the plan wraps it and returns it), so it is read on the step and the head only names that step — but a run that died before any step failed (a pull, a placement, a resource check) has no row to carry it.
 func (r runView) HeadError() string {
 	for _, step := range r.Steps {

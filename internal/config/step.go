@@ -25,6 +25,8 @@ type Step struct {
 	// internal/pipeline/conformance_test.go's
 	// TestConformanceGetVersionEveryContinuesPastFailure.
 	Version any `yaml:"version,omitempty"`
+	// Supersede, on a version: every get, names the version field that groups the job's builds (a pull request's number, a push's branch): an older build of the same value, queued or running, is stopped once a newer version of it arrives. A deliberate divergence from Concourse, which has no such setting. Never hashed: it decides which versions are built at all, and a built version's key already holds the version.
+	Supersede string `yaml:"supersede,omitempty"`
 	// Task labels a task step. If Run is also set, the step is inline and
 	// Run/Fix below are used as-is. If Run is empty, Task instead names a
 	// tasks: entry (see Task) to resolve run/fix from; this step's own Fix,

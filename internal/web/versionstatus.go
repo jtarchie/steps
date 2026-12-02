@@ -70,6 +70,8 @@ type consumer struct {
 	Job  string
 	mode string
 	pin  map[string]string
+	// supersede is an every get's supersede: field, "" for none.
+	supersede string
 }
 
 // consumersOf is every job that gets the resource. A job with any
@@ -88,7 +90,7 @@ func consumersOf(cfg *config.Config, resource string) []consumer {
 
 		for _, get := range gets {
 			if get.VersionEvery() {
-				one.mode, one.pin = "every", nil
+				one.mode, one.pin, one.supersede = "every", nil, get.Supersede
 
 				break
 			}
@@ -116,8 +118,9 @@ func consumersOf(cfg *config.Config, resource string) []consumer {
 // still ahead of it. waiting: still ahead, but nothing will start it yet.
 // reaped: the job took it, but run_history: has since removed the run.
 // superseded: a latest-mode job only ever builds the newest version, and this
-// is not it. not pinned: the job only ever builds its pin.
-func runlessState(c consumer, order, mark, newest int64, pinned, queued bool) string {
+// is not it; or a newer version of the same supersede: group replaced it
+// (replaced). not pinned: the job only ever builds its pin.
+func runlessState(c consumer, order, mark, newest int64, pinned, queued, replaced bool) string {
 	ahead := "waiting"
 	if queued {
 		ahead = "queued"
@@ -125,6 +128,10 @@ func runlessState(c consumer, order, mark, newest int64, pinned, queued bool) st
 
 	switch c.mode {
 	case "every":
+		if replaced {
+			return "superseded"
+		}
+
 		if order > mark {
 			return ahead
 		}
@@ -215,14 +222,44 @@ func factRows(ctx context.Context, st store.Versions, resource string, versions 
 
 // fillColumn draws one consumer's cell on every row.
 func fillColumn(rows []versionRow, col int, c consumer, runs map[store.VersionKey][]store.RunRow, orders map[store.VersionKey]int64, mark, newest int64, queued bool) {
+	groups := newestByGroup(orders, c.supersede)
+
 	for i := range rows {
 		cell := versionCell{Job: c.Job, Runs: runs[rows[i].Version]}
 		if len(cell.Runs) == 0 {
-			cell.State = runlessState(c, orders[rows[i].Version], mark, newest, matchesPin(rows[i].Version, c.pin), queued)
+			order := orders[rows[i].Version]
+			group, grouped := versionGroup(rows[i].Version, c.supersede)
+			cell.State = runlessState(c, order, mark, newest, matchesPin(rows[i].Version, c.pin), queued, grouped && groups[group] > order)
 		}
 
 		rows[i].Cells[col] = cell
 	}
+}
+
+// newestByGroup is the newest order of each supersede: group among the resource's versions; empty for a job that declares none.
+func newestByGroup(orders map[store.VersionKey]int64, field string) map[string]int64 {
+	newest := map[string]int64{}
+
+	for version, order := range orders {
+		if group, ok := versionGroup(version, field); ok {
+			newest[group] = max(newest[group], order)
+		}
+	}
+
+	return newest
+}
+
+func versionGroup(version store.VersionKey, field string) (string, bool) {
+	if field == "" {
+		return "", false
+	}
+
+	decoded, err := store.DecodeVersion(version)
+	if err != nil {
+		return "", false
+	}
+
+	return config.SupersedeGroup(decoded, field)
 }
 
 // runsByJob indexes runs as [job][version], each list newest first because
