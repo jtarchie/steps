@@ -130,6 +130,7 @@ var notRecorded = map[string]string{ //nolint:gosec // route keys and reasons, n
 	"POST " + pauseAllPath:              "recorded by setAllPausedFromPage itself, against every pipeline it paused — this route carries none in its path",
 	"POST " + unpauseAllPath:            "as POST /pause-all",
 	"POST " + oneOffPath:                "the run it queues records who started it, and the pipeline an entry would be written through is the one-off's own, forgotten with it once it falls out of the daemon's last finished one-offs",
+	"POST /api" + workerFloorPath:       "a floor is the daemon's, not a pipeline's, and the log is written through a pipeline's handle; the daemon's log line worker.floor_set records it",
 	"POST /p/:pipeline/hooks/:resource": "a webhook delivery is automatic: the run it starts already says webhook: <resource>",
 }
 

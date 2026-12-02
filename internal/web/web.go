@@ -222,6 +222,8 @@ type Manager interface {
 	Rename(ctx context.Context, from, to string) error
 	// OneOff serves a configuration under a pipeline it names itself and queues one job of it, keeping the pipeline until it falls out of the last finished one-offs: `steps run --target`.
 	OneOff(ctx context.Context, req OneOffRequest) (OneOffResult, error)
+	// SetWorkerFloor replaces how many machines the exclusive pool a --worker tag maps to keeps launched, until the daemon restarts: `steps workers floor`.
+	SetWorkerFloor(ctx context.Context, tag string, floor int) error
 }
 
 // OneOffRequest is a set with no name and no compare-and-set, since the pipeline is new by construction, plus the job to run.
@@ -553,6 +555,7 @@ func (s *Server) routes() error {
 	api.POST("/pipelines/:pipeline/jobs/:job/queued/abort", s.handleAPIAbortQueued)
 	api.POST("/pipelines/:pipeline/mcp/:server/login", s.handleAPIStartLogin)
 	api.GET("/pipelines/:pipeline/mcp/:server/login", s.handleAPILoginStatus)
+	api.POST(workerFloorPath, s.handleAPIWorkerFloor)
 
 	// Top level rather than under /api, whose refuseBrowsers turns away exactly what this is: a browser, sent here by an authorization server.
 	e.GET(MCPCallbackPath, s.handleMCPCallback)

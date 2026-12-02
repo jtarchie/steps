@@ -210,6 +210,8 @@ var routeRoles = map[string]Role{
 	"POST " + pauseAllPath:   RoleAdmin,
 	"POST " + unpauseAllPath: RoleAdmin,
 	"POST " + oneOffPath:     RoleAdmin,
+	// Admin, as a set is: it decides how many machines the daemon pays for.
+	"POST /api" + workerFloorPath: RoleAdmin,
 	// A person ending their own session, letting their own agent connect, or cutting it off again.
 	"POST " + logoutPath:    RoleViewer,
 	"POST " + authorizePath: RoleViewer,
