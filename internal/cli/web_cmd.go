@@ -468,6 +468,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 
 	// Deferred after Close, so it stops first: a collection must never read a store Close has shut.
 	defer telemetry.ObserveQueue(held.pending)()
+	defer telemetry.ObserveProcess()()
 
 	// NOT withheld by --read-only, which has always been a statement about
 	// the BROWSER's surface: `steps pipeline set` is the deployment path, and
