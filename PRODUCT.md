@@ -10,7 +10,7 @@ steps is a Go CLI first: the terminal is where pipelines are authored, run, and 
 
 ## Users
 
-Engineers evaluating or adopting steps as an open-source pipeline runner — people who already think in Concourse-style `get`/`task`/`put` pipelines (or want to) and want an LLM agent invocation to be a first-class step type, not a bolt-on script. They author YAML pipelines, run them locally via `steps run`/`steps test`, and `steps pipeline set` them into a `steps web` daemon for downstream-trigger automation.
+Engineers evaluating or adopting steps as a source-available pipeline runner — people who already think in Concourse-style `get`/`task`/`put` pipelines (or want to) and want an LLM agent invocation to be a first-class step type, not a bolt-on script. They author YAML pipelines, run them locally via `steps run`/`steps test`, and `steps pipeline set` them into a `steps web` daemon for downstream-trigger automation.
 
 ## Product Purpose
 
@@ -32,7 +32,7 @@ Primarily terminal: `steps run|test|validate|runs|mcp`, plus `steps web` — the
 
 ## Brand Commitments
 
-Project name is "steps," lowercase. No logo or visual identity beyond the name. Documentation-first open-source style: README.md for quick start, CLAUDE.md for architecture/contribution reference, docs/ for feature deep-dives.
+Project name is "steps," lowercase. No logo or visual identity beyond the name. Documentation-first source-available style: README.md for quick start, CLAUDE.md for architecture/contribution reference, docs/ for feature deep-dives.
 
 ## Evidence on Hand
 
@@ -40,7 +40,7 @@ Project name is "steps," lowercase. No logo or visual identity beyond the name. 
 - `CLAUDE.md` — lean onboarding: architecture and build/test constraints.
 - `docs/` — feature-by-feature reference (agents, control flow, infra, workspace, templating, MCP).
 - `examples/` — runnable example pipelines, several self-verifying via `assert:` + `steps test`.
-- No testimonials, published-user stories, or usage benchmarks exist yet; do not fabricate any for an open-source project still early in adoption.
+- No testimonials, published-user stories, or usage benchmarks exist yet; do not fabricate any for a source-available project still early in adoption.
 
 ## Product Principles
 

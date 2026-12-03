@@ -175,3 +175,7 @@ task            # the whole validation sequence: fmt, lint, test (-race), build,
 ```
 
 Tests against real AWS, GCP and DigitalOcean machines are opt-in. [hack/README.md](hack/README.md) has the commands to set up credentials and bring the fixtures up and down.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE): free for personal use, noncommercial organizations and open source projects. Companies using steps commercially, including internally, need a commercial license. [COMMERCIAL.md](COMMERCIAL.md) has the details and the open source grant. Everything published before this change, including releases through v0.4.0, stays MIT ([LICENSE-MIT](LICENSE-MIT)). steps is source-available, not OSI open source. Contributions need [CLA.md](CLA.md).

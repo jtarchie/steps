@@ -22,6 +22,10 @@ builds:
 archives:
   - id: steps
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE*
+      - README.md
+      - THIRD_PARTY_NOTICES.txt
 
 checksum:
   name_template: "checksums.txt"

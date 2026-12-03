@@ -23,6 +23,7 @@ tasks:
       - go run ./tools/stamp begin
       - task: lint
       - task: kindswitch
+      - task: licenses
       # The two static gates run before the suite: they cost two minutes
       # between them, and a finding that would fail the build anyway should
       # not take the two the tests need to be heard.
@@ -125,6 +126,11 @@ tasks:
     desc: Report tagless switches over config.Step kind fields (tools/kindswitch), which exhaustive cannot check. Must exit 0.
     cmds:
       - go run ./tools/kindswitch ./...
+
+  licenses:
+    desc: Hold the shipped binary's dependencies to MIT, Apache-2.0, BSD and ISC, and check THIRD_PARTY_NOTICES.txt is current (tools/licenses). A stale file is fixed with `go run ./tools/licenses -w`. Must exit 0.
+    cmds:
+      - go run ./tools/licenses
 
   test:
     desc: Run the test suite — plain go test, every package but ./e2e under the race detector (task test:race is ./e2e's race sweep). Every goroutine-spawning package's goleak TestMain fails if a test leaves one running.
