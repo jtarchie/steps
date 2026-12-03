@@ -1,7 +1,5 @@
 # Contributor License Agreement
 
-DRAFT: have a lawyer review before relying on it. Not legal advice.
-
 This lets the maintainer keep offering steps under the PolyForm Noncommercial license and a separate commercial license. Without it, a contribution would stop the maintainer from relicensing that code.
 
 By submitting a contribution (code, docs, tests, or anything else) to this repository, you agree that:

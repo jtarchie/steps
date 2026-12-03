@@ -1,7 +1,5 @@
 # Using steps: free and commercial
 
-DRAFT: have a lawyer review before relying on it. Not legal advice.
-
 steps is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). That license, not this page, is the binding text; this page says how it is applied and what is granted on top of it.
 
 ## Free

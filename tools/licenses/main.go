@@ -183,5 +183,33 @@ func render(byText map[string][]module) string {
 		b.WriteString(strings.Repeat("-", 80) + "\n" + g.text + "\n")
 	}
 
+	for _, p := range ported {
+		b.WriteString("\n" + strings.Repeat("=", 80) + "\n" + p.source + "\n" + strings.Repeat("-", 80) + "\nMIT License\n\nCopyright (c) " + p.holders + "\n\n" + mitBody + "\n")
+	}
+
 	return b.String()
 }
+
+// ported lists MIT sources ported into this repo rather than imported, which go.mod cannot see; keep in step with the "(MIT," credits in internal/venue/ssmdial/protocol.go and internal/resource/semisemantic.go.
+var ported = []struct{ source, holders string }{
+	{"github.com/alexbacchin/ssm-session-client (ported into internal/venue/ssmdial)", "2020 Mike Morris, 2026 Alex Bacchin"},
+	{"github.com/cppforlife/go-semi-semantic (ported into internal/resource)", "2016 Dmitriy Kalinin"},
+}
+
+const mitBody = `Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`
