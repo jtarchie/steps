@@ -3,19 +3,18 @@
 # Release the steps CLI (.goreleaser.yml in the steps repo).
 #
 #   snapshot   main: gate, goreleaser snapshot, run the binary. Publishes nothing.
-#   release    new v* tag: gate, approval, goreleaser release, check the published archive.
+#   release    new v* tag: gate, goreleaser release, check the published archive.
 #   bump       08:00 daily: go get -u, gate, push to main; tags the next patch when the bump cleared a govulncheck finding, which release then takes.
 #
 #   git tag v0.1.0 && git push origin v0.1.0
-#   steps approvals list -p release                          # the release job parks here; approve <id>
 #   steps web --config steps.yml --worker docker-box=docker+ssh://me@box && steps pipeline set -c examples/release.yml
 #
 # Needs: a docker+ssh worker for docker-box, a daemon secret source named `op` answering `gh_token` (`repo` scope), and vars git_name and git_email (bump's commit author).
 # `steps run`/`steps test` refuse a ((source:name)) reference without `--config steps.yml`, the daemon's file: it alone defines `op` (docs/secrets.md).
 #
-# The tag is the trigger and the approval is the decision: only bump writes to
-# the source repo (dependency bumps, and a patch tag for a security fix), and
-# nothing is published without a person. Built from github.com, not the local clone,
+# The tag is the trigger and the decision, so pushing one publishes: only bump
+# writes to the source repo (dependency bumps, and a patch tag for a security
+# fix), and the gate is all that stands between a tag and a release. Built from github.com, not the local clone,
 # because a release must come from what is pushed. The gate is `task` (the
 # repo has no CI); --skip=before stops goreleaser's own `go test` running twice.
 
@@ -216,7 +215,7 @@ jobs:
 
   - name: release
     serial: true
-    timeout: 25h                       # must outlive the 24h approval below; the deadline is only checked between steps
+    timeout: 90m                       # the gate's 40m, goreleaser, and verify
     plan:
       - get: repo
         resource: tag
@@ -224,19 +223,6 @@ jobs:
         version: every
       - task: gate
         tags: [docker-box]
-      # Separate artifact: a file in the checkout would dirty the tree for goreleaser.
-      - task: name
-        image: buildpack-deps:bookworm-scm
-        inputs: [repo]
-        outputs: [meta]
-        run: git -c safe.directory='*' -C repo describe --tags --exact-match > meta/tag
-      - load_var: tag
-        inputs: [meta]
-        file: meta/tag
-        reveal: true
-      - approval:
-          message: "Publish ((.:tag)) of steps to github.com/jtarchie/steps (release + homebrew cask on main)?"
-          timeout: 24h
       - put: release
         inputs: [repo]
       # Checks what GitHub serves, not the local dist. 4 archives + checksums.txt.
