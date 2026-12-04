@@ -26,6 +26,12 @@ func TestReapOrphansKillsTheGroupUnderDash(t *testing.T) {
 	// No ps in a slim image; /proc says what runs.
 	count := `for p in /proc/[0-9]*; do tr '\0' ' ' < "$p/cmdline" 2>/dev/null; echo; done | grep -c 'slee[p] ` + seconds + `'`
 
+	// A cold docker (the release gate's dind) spent the whole 3s deadline pulling the image.
+	_, _, _, err = RunCaptureFull(t.Context(), runner, "true")
+	if err != nil {
+		t.Fatalf("warm-up: %v", err)
+	}
+
 	deadline, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 
