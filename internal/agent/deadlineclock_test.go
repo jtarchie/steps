@@ -82,7 +82,7 @@ func TestCLIBridgeAppendsTheClockToAToolResult(t *testing.T) {
 	}
 }
 
-// Real time, as the wrap-up tests: request 2 is checked a tenth of a 2s deadline before any reading is due, request 3 ~500ms in with ~1.5s left against a 1s bar, request 4 under two of the 1.2s request it just made.
+// Real time, as the wrap-up tests, scaled so a loaded machine has margin: request 2 is checked before a tenth (800ms) of an 8s deadline, request 3 ~2s in with ~6s left against a 4s bar, request 4 under two of the 4.8s request it just made.
 func TestAHostedConversationIsToldTheTime(t *testing.T) {
 	t.Parallel()
 
@@ -94,12 +94,12 @@ func TestAHostedConversationIsToldTheTime(t *testing.T) {
 
 	fake := &fakeLLM{
 		responses: []*model.LLMResponse{call("c1"), call("c2"), call("c3"), call("c4"), textResponse("done")},
-		delays:    []time.Duration{0, 500 * time.Millisecond, 1200 * time.Millisecond},
+		delays:    []time.Duration{0, 2 * time.Second, 4800 * time.Millisecond},
 	}
 
 	conv := newTestConversation(t, "do the thing", t.TempDir())
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
 	_, err := runAgentConversation(ctx, fake, conv)
