@@ -147,6 +147,11 @@ func newLLMFuncs(m *chatModel, baseURL string) llmFuncs {
 
 func (f llmFuncs) Name() string { return f.name() }
 
+// Capabilities says an output schema rides with tools: chat.go sends ResponseSchema as response_format beside the tool list, as adk's own openaimodel does.
+func (f llmFuncs) Capabilities() model.Capabilities {
+	return model.Capabilities{AcceptsOutputSchemaAndTools: true}
+}
+
 // GenerateContent is one model call, traced as a GenAI chat span whose context the HTTP request inherits, so a retried attempt shows under the turn it belongs to.
 func (f llmFuncs) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {

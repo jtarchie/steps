@@ -18,6 +18,8 @@ type callCountingLLM struct {
 
 func (l *callCountingLLM) Name() string { return "call-counter" }
 
+func (l *callCountingLLM) Capabilities() model.Capabilities { return model.Capabilities{} }
+
 func (l *callCountingLLM) GenerateContent(
 	_ context.Context,
 	_ *model.LLMRequest,

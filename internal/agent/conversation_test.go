@@ -47,6 +47,8 @@ type fakeLLM struct {
 
 func (f *fakeLLM) Name() string { return "fake" }
 
+func (f *fakeLLM) Capabilities() model.Capabilities { return model.Capabilities{} }
+
 func (f *fakeLLM) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		i := f.calls

@@ -249,7 +249,8 @@ func startTraces(ctx context.Context, res *resource.Resource, on bool) (trace.Tr
 		return tracenoop.NewTracerProvider().Tracer(""), noShutdown, nil
 	}
 
-	exporter, err := otlptracehttp.New(ctx)
+	// No retry: since otel 1.48 a refused connection is retried until the 10s export timeout, so a collector that is down stalled every command's exit for the whole shutdownBound and left the export running past it. A failed batch is still warned.
+	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}))
 	if err != nil {
 		return nil, nil, fmt.Errorf("telemetry: %w", err)
 	}

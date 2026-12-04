@@ -51,7 +51,13 @@ func TestAnUnreachableCollectorIsOneWarningPerSignal(t *testing.T) {
 		span.End()
 	}
 
+	started := time.Now()
+
 	flush(context.Background())
+
+	if elapsed := time.Since(started); elapsed > shutdownBound/2 {
+		t.Errorf("flush took %s against a refused collector, want it to fail fast rather than retry into shutdownBound (%s)", elapsed, shutdownBound)
+	}
 
 	lines := logLines(out)
 	for _, signal := range []string{"traces", "metrics"} {

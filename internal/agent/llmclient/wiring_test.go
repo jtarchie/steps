@@ -55,3 +55,13 @@ func TestAgentHTTPClientSkipsNonOpenRouter(t *testing.T) {
 		t.Errorf("transport = %T, want *repairTransport for a non-OpenRouter base url", client.Transport)
 	}
 }
+
+// TestNewAcceptsOutputSchemaAndTools guards the capability adk reads to decide whether a schema-plus-tools request keeps its native ResponseSchema; false would swap it for a synthetic set_model_response tool this client never needed (the parity "schema" case sends both).
+func TestNewAcceptsOutputSchemaAndTools(t *testing.T) {
+	t.Parallel()
+
+	llm := New(config.ResolvedInvocation{BaseURL: "http://127.0.0.1:1/v1", ModelName: "m"}, "")
+	if !llm.Capabilities().AcceptsOutputSchemaAndTools {
+		t.Error("AcceptsOutputSchemaAndTools = false, want true")
+	}
+}
