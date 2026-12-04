@@ -21,6 +21,8 @@ type ResourceType struct {
 	// container from this image instead of on the host. Empty (the default)
 	// keeps host execution, byte-identical to before this field existed.
 	Image string `yaml:"image,omitempty"`
+	// ContainerImage is a built-in's image for a worker that only runs containers, used when Image is empty; no YAML can set it, and it is outside the version history's hash, so placing a resource on such a worker keeps its history.
+	ContainerImage string `json:"-" yaml:"-"`
 	// Env names host environment variables check/in/out are allowed to see,
 	// on top of the always-allowed baseline (see shell.HostEnv). Names only —
 	// see validateEnvValues. This is how a resource type reaches a registry

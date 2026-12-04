@@ -293,7 +293,7 @@ func keyProbes() []keyProbe {
 	// desugared is type: registry-image: rewritten at load into Image, the three scripts and each resource's source:, all of which the key reads (steps#237).
 	const desugared = "rewritten at load into Image, Config and the resources' source:, which are keyed"
 
-	resourceType := map[string]string{"Name": "source: config.ResourceType — a step is keyed by what the type DOES, so a rename re-runs nothing and two types doing the same thing share an entry", "Config.Check": notThisVerb, "Config.Webhook": derivedFlag, "Config.Cron": derivedFlag, "Config.Concourse": derivedFlag, "Type": desugared, "Source": desugared, "Defaults": desugared, "ImageLogin": "auth: who pulls image:, not which image; image: is keyed, and the login names a variable, never anything the step runs", "Unfenced": fenceOptOut}
+	resourceType := map[string]string{"Name": "source: config.ResourceType — a step is keyed by what the type DOES, so a rename re-runs nothing and two types doing the same thing share an entry", "Config.Check": notThisVerb, "Config.Webhook": derivedFlag, "Config.Cron": derivedFlag, "Config.Concourse": derivedFlag, "Type": desugared, "Source": desugared, "Defaults": desugared, "ImageLogin": "auth: who pulls image:, not which image; image: is keyed, and the login names a variable, never anything the step runs", "Unfenced": fenceOptOut, "ContainerImage": "where a built-in runs on a worker that only runs containers, as tags: are: the same command answers the same tree, and Image, which a pipeline names, is keyed"}
 
 	agentSilent := map[string]string{
 		"Attempts": operational, "Budget": operational, "DelegateBudgetPercent": operational, "Timeout": operational,

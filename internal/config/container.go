@@ -239,7 +239,7 @@ func (c *Config) PlacedImage(step Step) string {
 	return resourceType.Image
 }
 
-// FitsAnyWorker is a get or put that names no image and brings a default of its own for a worker that only runs containers (the built-in s3's curl), so neither kind of worker has to refuse it.
+// FitsAnyWorker is a get or put that names no image and brings a default of its own for a worker that only runs containers (the built-in s3's curl, the built-in git's DefaultGitImage), so neither kind of worker has to refuse it.
 func (c *Config) FitsAnyWorker(step Step) bool {
 	name, ok := step.resourceName()
 	if !ok || c.PlacedImage(step) != "" {
@@ -253,7 +253,7 @@ func (c *Config) FitsAnyWorker(step Step) bool {
 
 	resourceType, err := c.FindResourceType(resource.Type)
 
-	return err == nil && resourceType != nil && resourceType.Config.Backend() == BackendS3
+	return err == nil && resourceType != nil && (resourceType.Config.Backend() == BackendS3 || resourceType.ContainerImage != "")
 }
 
 // resolvedStepImage reports the image a task/agent step would actually run

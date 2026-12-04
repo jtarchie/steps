@@ -184,7 +184,7 @@ func putGuardRuntime(cfg *config.Config, step config.Step) (shell.RunnerSpec, gu
 		return shell.RunnerSpec{}, guardInputs{}, fmt.Errorf("resolve put: %w", err)
 	}
 
-	spec := withIsolation(shell.RunnerSpec{Image: resourceType.Image, Env: resourceType.Env, Workdir: shell.PutDir}, resourceType.Isolation())
+	spec := withIsolation(shell.RunnerSpec{Image: resourceType.Image, ContainerImage: resourceType.ContainerImage, Env: resourceType.Env, Workdir: shell.PutDir}, resourceType.Isolation())
 	spec.Sandbox = spec.Sandbox || step.Sandboxed()
 
 	return spec, guardInputs{inputs: step.InputNames(), all: step.InputsAll()}, nil

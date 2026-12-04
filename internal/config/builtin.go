@@ -318,10 +318,17 @@ func (c *Config) registerYAMLTypes() {
 		}
 
 		resourceType.Name = name
+		resourceType.ContainerImage = builtinContainerImages[name]
 		c.ResourceTypes = append(c.ResourceTypes, resourceType)
 		slog.Debug("builtin.resource_types.register", "name", name)
 	}
 }
+
+// DefaultGitImage is where the built-in git type runs on a worker that runs containers (local: and docker+ kinds): Docker's official image with git and ssh and no ENTRYPOINT (alpine/git's would swallow the keepalive), so nobody builds one to move a git resource off this machine.
+const DefaultGitImage = "buildpack-deps:bookworm-scm"
+
+// builtinContainerImages gives a YAML built-in its ContainerImage, by name.
+var builtinContainerImages = map[string]string{"git": DefaultGitImage} //nolint:gochecknoglobals // a fixed table
 
 // runsBuiltinIn reports a declared type that is the built-in of its name run in its image (#263): image: and no commands or Concourse spelling of its own. Concourse runs every type, git included, in an image; steps' built-ins are commands, so the image is where they run. An entry with only unfenced: is the built-in too, opted out of fence: enforce rather than fenced.
 func runsBuiltinIn(declared ResourceType) bool {

@@ -63,7 +63,7 @@ It fetches the exact commit the plan pinned, shallowly, so a branch that moves m
 
 ### Running it in an image
 
-The type runs the `git` binary on the machine steps runs on. To run it in a container instead, as Concourse runs every resource type, name it in `resource_types:` with only `image:`: the entry is the built-in, with all of its rules, run in that image. The image needs `git` and `sh`. steps picks no default, so nothing is downloaded that the pipeline does not name. An entry that sets `config:` is a type of its own and replaces the built-in.
+The type runs the `git` binary on the machine steps runs on. To run it in a container instead, as Concourse runs every resource type, name it in `resource_types:` with only `image:`: the entry is the built-in, with all of its rules, run in that image. The image needs `git` and `sh`. Here steps picks no default, so nothing is downloaded that the pipeline does not name; a worker is the exception, below. An entry that sets `config:` is a type of its own and replaces the built-in.
 
 ```yaml noexec=network
 resource_types:
@@ -90,6 +90,8 @@ jobs:
 `env:`, `user:`, `network:` and the rest of a type's [container settings](infra.md#container-execution-image) apply as they would to any type. The `github-prs` and `github-comments` types take the same entry for [`checkout: git`](#checkout-git-a-repository-to-run-git-in). The other built-ins run no command, so an entry giving one of them an image is a load error.
 
 A `uri:` that is a path on this machine (an absolute or relative path, or `file://`, which `fetch: true` always is) is refused under an image: the container cannot see the path. Give a remote uri, or drop the image.
+
+Placed by [`tags:`](infra.md#remote-workers-tags) (the resource's, an inherited one, or `steps web --default-tag`) on a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`), a git resource with no image runs in `buildpack-deps:bookworm-scm`, Docker's official image with `git` and `ssh`, rather than being refused; the check, get and put all run there. An entry with `image:` still wins. On `ssh://` it runs the worker's own `git`, as here. The default image is not part of the resource's [version history](#version-history), so moving a resource onto a worker keeps it. A `uri:` that is a path on this machine is the same problem there: the worker cannot see it.
 
 ### Paths
 
