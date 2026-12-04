@@ -2,8 +2,10 @@ package pipeline
 
 import (
 	"os"
+	"strconv"
 	"testing"
 
+	"github.com/jtarchie/steps/internal/testdocker"
 	"go.uber.org/goleak"
 )
 
@@ -15,5 +17,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 
-	goleak.VerifyTestMain(m)
+	// Its own docker+ cache namespace: un-namespaced, a test's cache entries are a live `steps web`'s on the same daemon, and the exit sweep would take them from under it.
+	err = os.Setenv("STEPS_TEST_CACHE_NAMESPACE", strconv.Itoa(os.Getpid())+"-")
+	if err != nil {
+		panic(err)
+	}
+
+	goleak.VerifyTestMain(testdocker.Sweeping(m, os.Stderr))
 }

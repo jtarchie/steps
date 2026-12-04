@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtarchie/steps/internal/testdocker"
 	"go.uber.org/goleak"
 )
 
@@ -22,10 +23,7 @@ func TestMain(m *testing.M) {
 	// Test processes share one docker VM, and a saturated one was measured taking over 30s to tear a docker+ session down; the bound is margin for a loaded machine, not a claim about teardown speed. A close that hangs still fails.
 	closeTimeout = 2 * time.Minute
 
-	goleak.VerifyTestMain(m, append(sdkPoolIgnores(), goleak.Cleanup(func(code int) {
-		removeProcessCache()
-		os.Exit(code)
-	}))...)
+	goleak.VerifyTestMain(testdocker.Sweeping(m, os.Stderr), sdkPoolIgnores()...)
 }
 
 // sdkPoolIgnores relaxes the leak check for the cloud SDKs' own connection

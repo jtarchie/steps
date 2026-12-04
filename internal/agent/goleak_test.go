@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"os"
 	"testing"
 
+	"github.com/jtarchie/steps/internal/testdocker"
 	"go.uber.org/goleak"
 )
 
@@ -17,5 +19,5 @@ import (
 // the client's standalone SSE stream — go-sdk@v1.7.0; still seen at v1.8.0, no fix in a later
 // release as of this writing). Not steps' leak to fix.
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m, goleak.IgnoreTopFunction("github.com/modelcontextprotocol/go-sdk/mcp.(*streamableServerConn).Read"))
+	goleak.VerifyTestMain(testdocker.Sweeping(m, os.Stderr), goleak.IgnoreTopFunction("github.com/modelcontextprotocol/go-sdk/mcp.(*streamableServerConn).Read"))
 }

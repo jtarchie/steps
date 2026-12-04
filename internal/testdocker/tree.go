@@ -23,7 +23,7 @@ import (
 const TreePath = "/steps/work"
 
 // holderImage carries the volume for the copies in and out; never started.
-const holderImage = "alpine:3"
+var holderImage = "alpine:3" //nolint:gochecknoglobals // a test seam: an image that cannot be had is how a test reaches the skip after the volume exists
 
 // TreeVolume is a seeded tree: Volumes goes in a RunnerSpec beside MountPath: TreePath. A struct so a package depguard keeps off dockerapi can hold one.
 type TreeVolume struct {
@@ -93,10 +93,18 @@ func treeHolder(t testing.TB) (*dockerapi.Client, string, dockerapi.Bind) {
 	client := dial(t)
 	name := "steps-test-tree-" + suffix(t)
 
-	_, err := client.CreateVolume(t.Context(), name, nil, nil)
+	_, err := client.CreateVolume(t.Context(), name, ownScope(), nil)
 	if err != nil {
 		t.Fatalf("creating the tree volume: %v", err)
 	}
+
+	// Registered before anything that can skip or fail the test, and so run after the holder's removal below: a volume a container still names cannot be removed.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		_ = client.RemoveVolume(ctx, name)
+	})
 
 	mount := dockerapi.Bind{Source: name, Target: TreePath}
 
@@ -112,13 +120,6 @@ func treeHolder(t testing.TB) (*dockerapi.Client, string, dockerapi.Bind) {
 		t.Fatalf("creating the tree holder: %v", err)
 	}
 
-	// Registered after the holder so it runs first: a volume a container still names cannot be removed.
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-
-		_ = client.RemoveVolume(ctx, name)
-	})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/jtarchie/steps/internal/testdocker"
 	"go.uber.org/goleak"
 )
 
@@ -80,9 +81,8 @@ func TestMain(m *testing.M) {
 	// replaces the exit, so it exits.
 	options = append(options, goleak.Cleanup(func(code int) {
 		stopPostgresE2E()
-		removeCacheVolumes()
 		os.Exit(code)
 	}))
 
-	goleak.VerifyTestMain(m, options...)
+	goleak.VerifyTestMain(testdocker.Sweeping(m, os.Stderr), options...)
 }
