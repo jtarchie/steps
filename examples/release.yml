@@ -10,7 +10,7 @@
 #   steps approvals list -p release                          # the release job parks here; approve <id>
 #   steps web --config steps.yml --worker docker-box=docker+ssh://me@box && steps pipeline set -c examples/release.yml
 #
-# Needs: git, task, goreleaser, jq, go, a docker+ssh worker for docker-box, a daemon secret source named `op` answering `gh_token` (`repo` scope), and vars git_name and git_email (bump's commit author).
+# Needs: a docker+ssh worker for docker-box, a daemon secret source named `op` answering `gh_token` (`repo` scope), and vars git_name and git_email (bump's commit author).
 # `steps run`/`steps test` refuse a ((source:name)) reference without `--config steps.yml`, the daemon's file: it alone defines `op` (docs/secrets.md).
 #
 # The tag is the trigger and the approval is the decision: only bump writes to
@@ -21,10 +21,15 @@
 
 resource_types:
   # A put, not a task: a succeeded task is cached and skipped, a publish must not be.
+  # Every step has an image: a daemon default-tag on a docker+ worker refuses a step with none.
   - name: github-release
+    image: golang:1.27
     config:
       out: |
         set -e
+        case "$(uname -m)" in x86_64) a=x86_64 ;; aarch64) a=arm64 ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
+        curl -fsSL "https://github.com/goreleaser/goreleaser/releases/latest/download/goreleaser_Linux_$a.tar.gz" | tar -xz -C /usr/local/bin goreleaser
+        git config --global --add safe.directory '*'   # the tree's owner is not the container's root
         cd repo
         tag=$(git describe --tags --exact-match)
         GITHUB_TOKEN=$GH_TOKEN goreleaser release --clean --skip=before 1>&2
@@ -138,19 +143,21 @@ tasks:
       sysctl -w net.ipv4.ip_unprivileged_port_start=1024   # docker opens every port to any user, and a parallel test's server took 127.0.0.1:1, the suite's port nothing answers
       adduser -D -h /home/tester tester
       addgroup tester docker 2>/dev/null || { addgroup -S docker && addgroup tester docker; }
-      dind dockerd --host=unix:///var/run/docker.sock >/tmp/dockerd.log 2>&1 &   # dind nests cgroups; bare dockerd fails on cgroup v2
+      # Out of /tmp first: dind mounts a tmpfs over /tmp unless it is a mountpoint, hiding the step's workdir (/tmp/build/<hash>) and its volumes.
+      mkdir /src && cp -a repo /src/
+      dind dockerd --host=unix:///var/run/docker.sock >/var/log/dockerd.log 2>&1 &   # dind nests cgroups; bare dockerd fails on cgroup v2
       # The docker-backed tests skip silently without a daemon. Refuse instead.
       i=0
       until docker info >/dev/null 2>&1; do
         i=$((i + 1))
         if [ "$i" -gt 60 ]; then
           echo "no docker daemon reachable" >&2
-          tail -20 /tmp/dockerd.log >&2
+          tail -20 /var/log/dockerd.log >&2
           exit 1
         fi
         sleep 1
       done
-      chown -R tester "$PWD/repo"
+      chown -R tester /src/repo
       cat > /tmp/asuser.sh <<'INNER'
       set -e
       export HOME=/home/tester PATH="/usr/local/go/bin:/home/tester/go/bin:/usr/local/bin:$PATH"
@@ -163,7 +170,7 @@ tasks:
       # `task fmt` minus its stamp: seal refuses a run under a GOFLAGS -skip by design, and nothing here commits. Keep in step with the Taskfile's fmt list.
       task lint kindswitch vuln nilaway test build
       INNER
-      su tester -c "sh /tmp/asuser.sh $PWD"
+      su tester -c "sh /tmp/asuser.sh /src"
 
 jobs:
   - name: snapshot
@@ -174,18 +181,24 @@ jobs:
       - task: gate
         tags: [docker-box]
       - task: build
+        image: golang:1.27
         inputs: [repo]
         outputs: [dist]
         timeout: 15m
         run: |
           set -e
+          case "$(uname -m)" in x86_64) a=x86_64 ;; aarch64) a=arm64 ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
+          curl -fsSL "https://github.com/goreleaser/goreleaser/releases/latest/download/goreleaser_Linux_$a.tar.gz" | tar -xz -C /usr/local/bin goreleaser
+          git config --global --add safe.directory '*'
           cd repo
           goreleaser release --snapshot --clean --skip=before
           mv dist/* ../dist/
       - task: verify
+        image: golang:1.27
         inputs: [dist]
         run: |
           set -e
+          apt-get update -qq && apt-get install -qq -y jq >/dev/null
           version=$(jq -r .version dist/metadata.json)
           archives=$(jq '[.[] | select(.type == "Archive")] | length' dist/artifacts.json)
           [ "$archives" -eq 4 ] || { echo "expected 4 archives, got $archives" >&2; exit 1; }
@@ -213,9 +226,10 @@ jobs:
         tags: [docker-box]
       # Separate artifact: a file in the checkout would dirty the tree for goreleaser.
       - task: name
+        image: buildpack-deps:bookworm-scm
         inputs: [repo]
         outputs: [meta]
-        run: git -C repo describe --tags --exact-match > meta/tag
+        run: git -c safe.directory='*' -C repo describe --tags --exact-match > meta/tag
       - load_var: tag
         inputs: [meta]
         file: meta/tag
@@ -227,16 +241,18 @@ jobs:
         inputs: [repo]
       # Checks what GitHub serves, not the local dist. 4 archives + checksums.txt.
       - task: verify
+        image: golang:1.27
         secrets:
           GH_TOKEN: ((op:gh_token))
         inputs: [repo]
         run: |
           set -e
-          tag=$(git -C repo describe --tags --exact-match)
-          assets=$(gh release view "$tag" --repo jtarchie/steps --json assets --jq '.assets | length')
+          tag=$(git -c safe.directory='*' -C repo describe --tags --exact-match)
+          # curl, not gh: the golang image has no gh, and two calls do not earn installing it.
+          assets=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/jtarchie/steps/releases/tags/$tag" | grep -o '"browser_download_url"' | wc -l)
           [ "$assets" -eq 5 ] || { echo "release $tag has $assets assets, expected 5" >&2; exit 1; }
           archive="steps_${tag#v}_$(go env GOOS)_$(go env GOARCH).tar.gz"
-          gh release download "$tag" --repo jtarchie/steps --pattern "$archive" --dir .
+          curl -fsSLO "https://github.com/jtarchie/steps/releases/download/$tag/$archive"
           tar xzf "$archive"
           got=$(./steps --version)
           [ "$got" = "${tag#v}" ] || { echo "published binary reports '$got', tag is $tag" >&2; exit 1; }
