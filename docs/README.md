@@ -32,6 +32,7 @@ Read the page for what you're doing. Nothing here needs to be read in order. New
 | [secrets.md](secrets.md) | Credentials by reference: `secrets:` maps, `((source:name))`, the daemon's secret sources and lookup paths, and where a value can and cannot go |
 | [authentication.md](authentication.md) | Accounts on `steps web` (Basic, local users, GitHub/Google sign-in), roles and a pipeline's `access:`, the exempt routes, and how the CLI carries credentials |
 | [agents-internals.md](agents-internals.md) | How agent steps work underneath: transport, tool-call repair, compaction, caching |
+| [deployment.md](deployment.md) | Running steps for a team on AWS: one small web machine, a pool of spot workers launched per build, pull requests built and marked on GitHub, where a cold start's time goes, and the arithmetic for the bill |
 | [aws-workers.md](aws-workers.md) | Standing up an `aws://` worker by hand with the AWS CLI: IAM, security group, launch template, instance, bucket — and running a pipeline on it |
 | [gcp-workers.md](gcp-workers.md) | Standing up a `gcp://` worker by hand with gcloud: the IAP firewall rule, instance template, instance — and running a pipeline on it |
 | [do-workers.md](do-workers.md) | A `do://` worker: the droplet defaults, how its host key is trusted, the token and firewall to set up — and running a pipeline on it |

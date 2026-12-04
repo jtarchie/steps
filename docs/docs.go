@@ -189,7 +189,7 @@ func Groups() []Group {
 			"templating.md", "mcp.md", "complete.md", "fmt.md",
 		}},
 		{Title: "Reference", Pages: []string{
-			"web.md", "observability.md", "authentication.md", "secrets.md", "agents-internals.md", "aws-workers.md", "gcp-workers.md", "do-workers.md", "conformance.md",
+			"web.md", "observability.md", "authentication.md", "secrets.md", "agents-internals.md", "deployment.md", "aws-workers.md", "gcp-workers.md", "do-workers.md", "conformance.md",
 		}},
 	}
 }
