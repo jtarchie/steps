@@ -1,0 +1,17 @@
+# GitHub has four commit status states and abort is not one of them, so a put asking for it is refused at load rather than answered with a 422 mid-build.
+
+# expect: params.state: "abort" is not a commit status state
+
+resources:
+  - name: status
+    type: github-status
+    source:
+      repo: acme/app
+
+jobs:
+  - name: test
+    plan:
+      - put: status
+        params:
+          state: abort
+          sha: 4242424242424242424242424242424242424242

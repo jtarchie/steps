@@ -64,6 +64,7 @@ var githubTypes = map[string]githubStages{
 	config.GitHubLabelType:     {out: githubLabelOut},
 	config.GitHubIssueType:     {in: githubIssueIn, out: githubIssueOut},
 	config.GitHubPRType:        {in: githubPRIn, out: githubPROut},
+	config.GitHubStatusType:    {out: githubStatusOut},
 	config.GitHubIssuesType:    {check: cursorCheck(githubIssuesCheck), in: githubIssuesIn},
 	config.GitHubReleaseType:   {check: cursorCheck(githubReleaseCheck), in: githubReleaseIn},
 }

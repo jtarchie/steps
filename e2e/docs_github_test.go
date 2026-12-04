@@ -250,6 +250,31 @@ var docGitHubFixtures = map[string]docGitHubFixture{ //nolint:gochecknoglobals /
 			}
 		},
 	},
+	"status": {
+		prs: []fakePR{docPR()},
+		check: func(t *testing.T, fake *fakeGitHub) {
+			t.Helper()
+
+			// No target_url: steps test publishes no STEPS_URL, and an unset link is left out rather than sent empty.
+			want := []fakeStatus{
+				{SHA: docPR().SHA, State: "pending", Context: "test", Description: "running the tests"},
+				{SHA: docPR().SHA, State: "success", Context: "test"},
+			}
+			if got := fake.postedStatuses(); !slices.Equal(got, want) {
+				t.Errorf("statuses = %+v, want %+v: pending on the fetched head, then success from on_success, both under the job's name", got, want)
+			}
+		},
+	},
+	"status-sha": {
+		check: func(t *testing.T, fake *fakeGitHub) {
+			t.Helper()
+
+			want := []fakeStatus{{SHA: "5151515151515151515151515151515151515151", State: "success", Context: "deploy/production", Description: "deployed to production", TargetURL: "https://app.example/releases"}}
+			if got := fake.postedStatuses(); !slices.Equal(got, want) {
+				t.Errorf("statuses = %+v, want %+v", got, want)
+			}
+		},
+	},
 	"node-releases": {releases: nodeReleases()},
 	"ruby-releases": {releases: rubyReleases()},
 	"post-fixed": {

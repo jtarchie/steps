@@ -2,7 +2,7 @@ package config
 
 // The built-in github-* resource types: their names, the shape of each one's source: and put params:, and the load-time rules that need no network.
 
-// Several types rather than one, split by what they do, the way the Slack built-ins are: four that FIND work (a pull request, an issue, a comment, a release) and have no out, and the rest PUBLISH (a comment, a review, a reaction, a label, an issue, a pull request) and have no check. A put records its version in the resource's own history (recordPutOrder), so a type that both watched and posted would mint a comment-shaped version into the history it fans out over — and under trigger: true, a post would trigger the build that posts again.
+// Several types rather than one, split by what they do, the way the Slack built-ins are: four that FIND work (a pull request, an issue, a comment, a release) and have no out, and the rest PUBLISH (a comment, a review, a reaction, a label, an issue, a pull request, a commit status) and have no check. A put records its version in the resource's own history (recordPutOrder), so a type that both watched and posted would mint a comment-shaped version into the history it fans out over — and under trigger: true, a post would trigger the build that posts again.
 
 // All of them are Go rather than YAML: steps calls GitHub itself and unpacks the tree itself, so nothing needs gh, git or curl on any machine, and a fetched tree is an ordinary artifact on this one — placed and containerized steps read it the way they read any other.
 
@@ -31,7 +31,7 @@ const (
 
 // GitHubTypes is every github-* type, in the order the docs list them.
 func GitHubTypes() []string {
-	return []string{GitHubPRsType, GitHubCommentsType, GitHubIssuesType, GitHubReleaseType, GitHubPRCommentType, GitHubPRReviewType, GitHubReactionType, GitHubLabelType, GitHubIssueType, GitHubPRType}
+	return []string{GitHubPRsType, GitHubCommentsType, GitHubIssuesType, GitHubReleaseType, GitHubPRCommentType, GitHubPRReviewType, GitHubReactionType, GitHubLabelType, GitHubIssueType, GitHubPRType, GitHubStatusType}
 }
 
 // GitHubFinds reports whether kind is one of the types a get reads.
@@ -837,10 +837,7 @@ func checkLabelStep(step *Step, gets []string) error {
 		return err
 	}
 
-	visible := gets
-	if !step.InputsAll() {
-		visible = slices.DeleteFunc(slices.Clone(step.InputNames()), func(name string) bool { return !slices.Contains(gets, name) })
-	}
+	visible := visibleGets(step, gets)
 
 	if params.Number == "" && len(visible) == 0 {
 		return errors.New("no get among its inputs names the issue or pull request; list that get in the put's inputs, or set params.number")
@@ -851,6 +848,15 @@ func checkLabelStep(step *Step, gets []string) error {
 	}
 
 	return nil
+}
+
+// visibleGets is which of gets a put's inputs can name: all of them under inputs: all, else the ones it lists.
+func visibleGets(step *Step, gets []string) []string {
+	if step.InputsAll() {
+		return gets
+	}
+
+	return slices.DeleteFunc(slices.Clone(step.InputNames()), func(name string) bool { return !slices.Contains(gets, name) })
 }
 
 func checkReactionStep(step *Step, comments []string) error {
@@ -913,6 +919,8 @@ func checkGitHubPut(kind string, step *Step, comments, gets []string) error {
 		_, err := ParseGitHubPRParams(step.Params)
 
 		return err
+	case GitHubStatusType:
+		return checkStatusStep(step, gets)
 	}
 
 	return nil

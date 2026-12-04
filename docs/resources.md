@@ -426,13 +426,13 @@ Besides `version.json`, `thread.json` and `user` (who wrote the reacted message)
 
 ## The built-in GitHub types
 
-Ten built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-issue` and `github-pr` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
+Eleven built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-issue`, `github-pr` and `github-status` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
 
-steps talks to GitHub itself. Nothing needs `gh`, `git` or `curl`, on this machine or any other, and the tree a get fetches is an ordinary artifact here: a task under [`image:`](infra.md#container-execution-image) or [`tags:`](infra.md#remote-workers-tags) reads it the way it reads any other. That also means none of the ten can be placed with `tags:` themselves, as for every type that runs inside this process. The one exception is the clone of a [`checkout: git` in an image](#on-a-worker), which is a command and goes where the get is placed.
+steps talks to GitHub itself. Nothing needs `gh`, `git` or `curl`, on this machine or any other, and the tree a get fetches is an ordinary artifact here: a task under [`image:`](infra.md#container-execution-image) or [`tags:`](infra.md#remote-workers-tags) reads it the way it reads any other. That also means none of the eleven can be placed with `tags:` themselves, as for every type that runs inside this process. The one exception is the clone of a [`checkout: git` in an image](#on-a-worker), which is a command and goes where the get is placed.
 
-All ten read a token from `GH_TOKEN`, the variable `gh` reads first, so `export GH_TOKEN=$(gh auth token)` is the whole setup on a machine where `gh` is logged in. `source.token_env` names a different variable, for a second identity. The token is required, not optional: GitHub gives an unauthenticated caller sixty requests an hour, which a poller spends in minutes. `steps validate` refuses a pipeline whose token variable is unset, before anything runs.
+All eleven read a token from `GH_TOKEN`, the variable `gh` reads first, so `export GH_TOKEN=$(gh auth token)` is the whole setup on a machine where `gh` is logged in. `source.token_env` names a different variable, for a second identity. The token is required, not optional: GitHub gives an unauthenticated caller sixty requests an hour, which a poller spends in minutes. `steps validate` refuses a pipeline whose token variable is unset, before anything runs.
 
-Each reports [facts](#facts-what-a-get-or-put-says-about-its-version) from the answers GitHub already sends, at no extra request: a `github-prs` get the pull request's `url`, `title` and `author`; a `github-comments` get the comment's `url` and `author`; a `github-issues` get the issue's `url`, `title` and `author`; a `github-releases` get the release's `url`, `tag`, `name` and `commit_sha`; a `github-pr-comment` or `github-pr-review` put the new comment's or review's `url`; a `github-issue` put the new issue's `url` and `title`; a `github-pr` put the pull request's `url` and `title`. `github-reaction` and `github-label` create nothing with a page of its own and report none.
+Each reports [facts](#facts-what-a-get-or-put-says-about-its-version) from the answers GitHub already sends, at no extra request: a `github-prs` get the pull request's `url`, `title` and `author`; a `github-comments` get the comment's `url` and `author`; a `github-issues` get the issue's `url`, `title` and `author`; a `github-releases` get the release's `url`, `tag`, `name` and `commit_sha`; a `github-pr-comment` or `github-pr-review` put the new comment's or review's `url`; a `github-issue` put the new issue's `url` and `title`; a `github-pr` put the pull request's `url` and `title`; a `github-status` put the status's `state` and `context`. `github-reaction` and `github-label` create nothing with a page of its own and report none.
 
 ### `github-prs`: open pull requests
 
@@ -1333,6 +1333,118 @@ The put's version is `{number, sha}`: the pull request's number and its head com
 **This put is idempotent, which `github-issue` is not.** A title is no identity, so an issue put that runs twice opens two. A head branch is one: GitHub allows one open pull request per head and base, so a retried or repeated put finds the pull request it opened and updates it. A closed or merged one is not found, so pushing the branch again after a merge and putting opens a new one. A head with several open pull requests (onto different bases) is refused rather than guessed at.
 
 Marking ready is a GraphQL mutation, since REST cannot do it; the token needs the same write access to pull requests as for the rest.
+
+### `github-status`: a build's result on the commit
+
+`github-status` sets a **commit status**: the pending, passed or failed mark GitHub shows beside a commit and at the bottom of a pull request, with a link back to the run. A repository's branch protection can require a named status to pass before a pull request may merge, which is how a pipeline gates merging on its build. It calls GitHub's Statuses API, which a plain token can use; check runs, the richer kind with annotations and summaries, need a GitHub App and are not offered.
+
+The usual shape is three puts: pending as the build starts, then success or failure from [hooks](control-flow.md) on a [`do:`](control-flow.md#do--several-steps-as-one) block holding the build:
+
+```yaml github=status
+resources:
+  - name: pr
+    type: github-prs
+    source:
+      repo: acme/app
+      checkout: false
+
+  - name: status
+    type: github-status
+    source:
+      repo: acme/app
+
+jobs:
+  - name: test
+    plan:
+      - get: pr
+        trigger: true
+        version: every
+      - put: started
+        resource: status
+        inputs: [pr]                  # the commit is the one this get fetched
+        params:
+          state: pending
+          description: running the tests
+          from: pr                    # optional here: pr is the only input naming a commit
+      - do:
+          - task: test
+            inputs: [pr]
+            run: echo "testing $(cut -c1-7 pr/pr.sha)"
+            assert:
+              stdout: testing 4242424
+        on_success:
+          put: passed
+          resource: status
+          inputs: [pr]
+          params:
+            state: success
+        on_failure:
+          put: failed
+          resource: status
+          inputs: [pr]
+          params:
+            state: failure
+    assert:
+      execution: [pr, started, test, passed]
+      outcome: succeeded
+```
+
+| `params:` field | meaning |
+|---|---|
+| `state` | required. `pending`, `success`, `failure` or `error`: GitHub's four, and no others |
+| `context` | the status's name, the one branch protection asks for. Default: the job's name. A later status with the same context on the same commit replaces the earlier one, which is how pending becomes success |
+| `description` | a short line shown beside the status, at most 140 characters, GitHub's limit |
+| `target_url` | where the status links to, an `http` or `https` address. Default: the run (below) |
+| `from` | the get whose version names the commit, when more than one input names one |
+| `sha` | the commit, as its full hash, when no input names it; not with `from` |
+
+**Any input whose version carries a commit names it**: a `sha`, as `github-prs` and `github-comments` versions do, or a `ref`, as the built-in [`git`](#the-built-in-git-type) type's do, or a type of your own whose versions carry either. The value must be a full 40- or 64-character hex hash, since it lands in the route; an input whose `ref` is anything else names no commit. A put with no get among its inputs and no `sha` is refused at load, as is a `from` naming something that is not a get among them. A put that is `inputs: all`, or lists two gets that each name a commit, needs `from`.
+
+**The hooks sit on a `do:`, not on the job**, and that is the one place this differs from a Concourse pipeline. A job-level hook takes no `inputs:` (it runs in an empty workspace) and its `on_failure` cannot read a `((.:name))` either, since the failure may have come before the value was captured, so a job-level hook has no way to say which commit. A step-level hook has both: it fires after the get it follows, so the get's version is there to read.
+
+**The link is the run**, `$STEPS_URL/p/<pipeline>/runs/<run id>`, built from the same [build metadata](infra.md#build-metadata-steps_run_id-) every command sees. Under `steps run` and `steps test` there is no `STEPS_URL`, and under `steps web` there is none when it listens on a wildcard address without `--external-url`: then the status goes out with no link at all, never an empty or local one. `target_url` replaces the link, for a status that should point somewhere else:
+
+```yaml github=status-sha
+resources:
+  - name: status
+    type: github-status
+    source:
+      repo: acme/app
+
+jobs:
+  - name: deploy
+    plan:
+      - task: pick
+        outputs: [release]
+        run: echo 5151515151515151515151515151515151515151 > release/sha
+      - load_var: commit
+        inputs: [release]
+        file: release/sha
+        reveal: true                  # a commit is no secret
+      - put: deployed
+        resource: status
+        params:
+          state: success
+          sha: ((.:commit))           # no input names it, so the put says which
+          context: deploy/production  # its own name, beside the build's
+          description: deployed to production
+          target_url: https://app.example/releases
+    assert:
+      execution: [pick, commit, deployed]
+      outcome: succeeded
+```
+
+**`on_error` and `on_abort` are yours to add.** `on_failure` fires when a step said no; a build that broke for another reason (an image that would not pull, a lost worker) fires `on_error`, and a cancelled one `on_abort`. Without a hook for them the status stays `pending`. GitHub's `error` is the state for both, "the check itself broke"; there is no `abort` state, so steps sends none:
+
+```yaml fragment
+        on_error:
+          put: errored
+          resource: status
+          inputs: [pr]
+          params: { state: error }
+```
+
+The put's version is `{id, sha, context, state}`, in the status resource's own history, and it reports GitHub's `state` and `context` for the status it set as [facts](#facts-what-a-get-or-put-says-about-its-version). A status has no page of its own to link to. Setting the same state again is harmless: GitHub keeps every status it was sent, and shows the newest per context. A get of a `github-status` resource is refused at load, as for every publisher.
 
 ## The built-in Linear types
 

@@ -175,6 +175,8 @@ type fakeGitHub struct {
 	refuseSHAWants bool
 	// releases are the repository's releases, in the order a test filed them (fakegithub_release_test.go).
 	releases []fakeRelease
+	// statuses are the commit statuses puts set, in order (fakegithub_status_test.go).
+	statuses []fakeStatus
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -403,6 +405,7 @@ func (f *fakeGitHub) routes() http.Handler {
 	})
 
 	f.releaseRoutes(handle, repo)
+	f.statusRoutes(handle, repo)
 	handle("GET "+repo+"/compare/{basehead...}", func(w http.ResponseWriter, r *http.Request) { f.serveCompare(w, r, r.PathValue("basehead")) })
 	// GitHub answers a tarball with a redirect to codeload; following one is part of the contract. Under the repo prefix, so the one auth check covers it.
 	handle("GET "+repo+"/tarball/{sha}", func(w http.ResponseWriter, r *http.Request) {

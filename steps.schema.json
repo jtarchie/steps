@@ -111,6 +111,10 @@
       "then": {"properties": {"resources": {"items": {"if": {"properties": {"type": {"const": "github-pr"}}, "required": ["type"]}, "then": {"properties": {"source": {"$ref": "#/$defs/githubPostSource"}}}}}}}
     },
     {
+      "if": {"not": {"properties": {"resource_types": {"contains": {"properties": {"name": {"const": "github-status"}}, "required": ["name"]}}}, "required": ["resource_types"]}},
+      "then": {"properties": {"resources": {"items": {"if": {"properties": {"type": {"const": "github-status"}}, "required": ["type"]}, "then": {"properties": {"source": {"$ref": "#/$defs/githubPostSource"}}}}}}}
+    },
+    {
       "if": {"not": {"properties": {"resource_types": {"contains": {"properties": {"name": {"const": "linear-issues"}}, "required": ["name"]}}}, "required": ["resource_types"]}},
       "then": {"properties": {"resources": {"items": {"if": {"properties": {"type": {"const": "linear-issues"}}, "required": ["type"]}, "then": {"properties": {"source": {"$ref": "#/$defs/linearIssuesSource"}}}}}}}
     },
