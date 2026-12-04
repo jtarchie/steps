@@ -161,7 +161,7 @@ tasks:
       export GOFLAGS='-skip=^(TestProbeRefusesAnImageWithoutTheFileUtilities|TestSSHWorkerCancelKillsACommandIgnoringTERM|TestSSHWorkerCancelGivesTERMItsGrace|TestKeepWorkspaceKeepsSpilledToolOutput)$'
       cd "$1/repo"
       # `task fmt` minus its stamp: seal refuses a run under a GOFLAGS -skip by design, and nothing here commits. Keep in step with the Taskfile's fmt list.
-      task lint kindswitch licenses vuln nilaway test build
+      task lint kindswitch vuln nilaway test build
       INNER
       su tester -c "sh /tmp/asuser.sh $PWD"
 
@@ -275,7 +275,9 @@ jobs:
             sed -n 's/^Vulnerability #[0-9]*: \(GO-[0-9]*-[0-9]*\)$/\1/p' "meta/$1.log" | sort -u > "meta/$1"
           }
           scan before
-          (cd repo && go get -u ./... && go mod tidy && go run ./tools/licenses -w)
+          # licenses as the laptop's `task` sees them (darwin/arm64), not this container's linux view, or the notices would differ from what the laptop checks.
+          # ponytail: linux-only deps (go-landlock, libcap/psx) go unchecked and unlisted; tools/licenses should union GOOS and read dual licenses before this goes.
+          (cd repo && go get -u ./... && go mod tidy && go build -o ../licenses ./tools/licenses && GOOS=darwin GOARCH=arm64 ../licenses -w)
           git -C repo status --porcelain > meta/changed
           if [ ! -s meta/changed ]; then : > meta/fixed; echo "no change"; exit 0; fi
           scan after
