@@ -106,6 +106,8 @@ func checkMutantIsCaught(t *testing.T, block docs.Block, mut mutant) {
 		testdocker.Require(t)
 	}
 
+	skipInProcessSandbox(t, mutated.Body)
+
 	// scenarioFlags, not just the vars: a mutant has to be invoked exactly as
 	// the doc harness invokes the original. Missing a flag here makes the run
 	// fail for the wrong reason — an unmapped worker rather than the broken

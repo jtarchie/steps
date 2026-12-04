@@ -159,10 +159,7 @@ func runDocBlock(t *testing.T, schema *jsonschema.Schema, block docs.Block) {
 		testdocker.Require(t)
 	}
 
-	// In-process, sandbox: runs only on darwin (requireSandbox), so its examples run there; they are validated everywhere above.
-	if runtime.GOOS != "darwin" && strings.Contains(block.Body, "sandbox: true") {
-		t.Skip("an in-process sandbox: runs only on darwin; linux re-executes the steps binary, which a test binary is not (TestLandlockSandboxFencesAHostTaskOnLinux covers it)")
-	}
+	skipInProcessSandbox(t, block.Body)
 
 	executeDocBlock(t, block, scenario, dir, path, varFlags, runFlags)
 	checkDocFixtures(t, block, servers)
@@ -1190,4 +1187,13 @@ func isPipeline(block docs.Block) bool {
 	mode := block.Mode()
 
 	return mode != "fragment" && mode != "config"
+}
+
+// skipInProcessSandbox skips a block that would run sandbox: true in-process off darwin, where the fence re-executes os.Executable() as the helper: under go test that is this test binary, which ignores the helper's arguments and runs the whole suite again, so the step never returns. Validated everywhere; TestLandlockSandboxFencesAHostTaskOnLinux covers linux with a real steps binary.
+func skipInProcessSandbox(t *testing.T, body string) {
+	t.Helper()
+
+	if runtime.GOOS != "darwin" && strings.Contains(body, "sandbox: true") {
+		t.Skip("an in-process sandbox: runs only on darwin; linux re-executes the steps binary, which a test binary is not (TestLandlockSandboxFencesAHostTaskOnLinux covers it)")
+	}
 }

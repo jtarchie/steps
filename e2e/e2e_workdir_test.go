@@ -186,6 +186,9 @@ func spillThenReadBack(req capturedRequest) turn {
 func assertNamesNoHostPath(t *testing.T, said, dir string) {
 	t.Helper()
 
+	// The container's own working directory is under /tmp/build, and linux's os.TempDir() is the bare /tmp, a prefix of it.
+	said = strings.ReplaceAll(said, "/tmp/build/", "")
+
 	home, _ := os.UserHomeDir()
 
 	for _, hostPath := range []string{dir, home, os.TempDir()} {
