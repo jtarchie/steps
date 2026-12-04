@@ -4,16 +4,18 @@
 #
 #   snapshot   main: gate, goreleaser snapshot, run the binary. Publishes nothing.
 #   release    new v* tag: gate, approval, goreleaser release, check the published archive.
+#   bump       08:00 daily: go get -u, gate, push to main; tags the next patch when the bump cleared a govulncheck finding, which release then takes.
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #   steps approvals list -p release                          # the release job parks here; approve <id>
 #   steps web --config steps.yml --worker docker-box=docker+ssh://me@box && steps pipeline set -c examples/release.yml
 #
-# Needs: git, task, goreleaser, jq, go, a docker+ssh worker for docker-box, and a daemon secret source named `op` answering `gh_token` (`repo` scope).
+# Needs: git, task, goreleaser, jq, go, a docker+ssh worker for docker-box, a daemon secret source named `op` answering `gh_token` (`repo` scope), and vars git_name and git_email (bump's commit author).
 # `steps run`/`steps test` refuse a ((source:name)) reference without `--config steps.yml`, the daemon's file: it alone defines `op` (docs/secrets.md).
 #
-# The tag is the trigger: pushing it is the decision, and this pipeline never
-# writes to the source repo. Built from github.com, not the local clone,
+# The tag is the trigger and the approval is the decision: only bump writes to
+# the source repo (dependency bumps, and a patch tag for a security fix), and
+# nothing is published without a person. Built from github.com, not the local clone,
 # because a release must come from what is pushed. The gate is `task` (the
 # repo has no CI); --skip=before stops goreleaser's own `go test` running twice.
 
@@ -27,6 +29,32 @@ resource_types:
         tag=$(git describe --tags --exact-match)
         GITHUB_TOKEN=$GH_TOKEN goreleaser release --clean --skip=before 1>&2
         printf '{"tag":"%s"}\n' "$tag"
+
+  # Its own type because the built-in git put writes only refs/heads/; ls-remote because the branch get is shallow and tagless; the sha check so a resume never tags twice.
+  - name: git-patch-tag
+    image: buildpack-deps:bookworm-scm
+    config:
+      out: |
+        set -e
+        export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+        [ -n "$GH_TOKEN" ] || { echo "git-patch-tag: GH_TOKEN is unset or empty" >&2; exit 1; }
+        export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper
+        export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
+        uri={{ .source.uri | shellquote }}
+        sha=$(git -C repo rev-parse HEAD)
+        tags=$(git ls-remote --tags "$uri")
+        have=$(printf '%s\n' "$tags" | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2; exit }')
+        if [ -n "$have" ]; then
+          echo "$sha is already $have" >&2
+          printf '{"tag":"%s","ref":"%s"}\n' "$have" "$sha"
+          exit 0
+        fi
+        last=$(printf '%s\n' "$tags" | sed -n 's#.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | sort -V | tail -1)
+        [ -n "$last" ] || { echo "git-patch-tag: no vX.Y.Z tag on $uri to bump" >&2; exit 1; }
+        next=$(echo "${last#v}" | awk -F. '{ printf "v%d.%d.%d", $1, $2, $3 + 1 }')
+        git -C repo push -q --no-verify "$uri" "$sha:refs/tags/$next" >&2
+        echo "tagged $sha as $next (after $last)" >&2
+        printf '{"tag":"%s","ref":"%s"}\n' "$next" "$sha"
 
 resources:
   - name: main
@@ -47,6 +75,31 @@ resources:
       uri: https://github.com/jtarchie/steps.git
       tag_pattern: "v*"
       token_env: GH_TOKEN # public, but a credential is what keeps the operator's git config out: an https-to-ssh insteadOf would send this 30s poll to the ssh agent
+
+  # fire_immediately: a manual trigger needs a version to get.
+  - name: daily
+    type: cron
+    source:
+      expression: "0 8 * * *"
+      location: America/Denver
+      fire_immediately: true
+
+  # A second git resource for the push, as Concourse has it: a put lands in its own history, not main's.
+  - name: main-push
+    type: git
+    secrets:
+      GH_TOKEN: ((op:gh_token))
+    source:
+      uri: https://github.com/jtarchie/steps.git
+      branch: main
+      token_env: GH_TOKEN
+
+  - name: patch-tag
+    type: git-patch-tag
+    secrets:
+      GH_TOKEN: ((op:gh_token))
+    source:
+      uri: https://github.com/jtarchie/steps.git
 
   - name: release
     type: github-release
@@ -108,7 +161,7 @@ tasks:
       export GOFLAGS='-skip=^(TestProbeRefusesAnImageWithoutTheFileUtilities|TestSSHWorkerCancelKillsACommandIgnoringTERM|TestSSHWorkerCancelGivesTERMItsGrace|TestKeepWorkspaceKeepsSpilledToolOutput)$'
       cd "$1/repo"
       # `task fmt` minus its stamp: seal refuses a run under a GOFLAGS -skip by design, and nothing here commits. Keep in step with the Taskfile's fmt list.
-      task lint kindswitch vuln nilaway test build
+      task lint kindswitch licenses vuln nilaway test build
       INNER
       su tester -c "sh /tmp/asuser.sh $PWD"
 
@@ -192,3 +245,70 @@ jobs:
           stdout: "released v"
     assert:
       outcome: succeeded
+
+  # No fixer: an agent's shell cannot reach the dind gate, and a fix here lands with a sabotage-proven test. A breaking upstream release holds this job red until a person adapts the code or adds a go.mod exclude.
+  - name: bump
+    serial: true
+    timeout: 90m
+    plan:
+      - get: daily
+        trigger: true
+      - get: repo
+        resource: main
+      # volatile: on a day main has not moved the inputs match, and a cache hit would answer with yesterday's upgrade and vuln DB.
+      - task: upgrade
+        image: golang:1.27
+        inputs: [repo]
+        outputs: [repo, meta]
+        volatile: true
+        caches:
+          - path: .go
+        timeout: 20m
+        run: |
+          set -e
+          export GOMODCACHE="$PWD/.go/mod" GOCACHE="$PWD/.go/build"
+          # Exit 3 is findings; anything else (an upgrade that no longer compiles is exit 1) must fail here, not read as clean.
+          scan() {
+            s=0
+            (cd repo && go tool -modfile=go.tool.mod govulncheck ./...) > "meta/$1.log" 2>&1 || s=$?
+            if [ "$s" -ne 0 ] && [ "$s" -ne 3 ]; then cat "meta/$1.log" >&2; exit 1; fi
+            sed -n 's/^Vulnerability #[0-9]*: \(GO-[0-9]*-[0-9]*\)$/\1/p' "meta/$1.log" | sort -u > "meta/$1"
+          }
+          scan before
+          (cd repo && go get -u ./... && go mod tidy && go run ./tools/licenses -w)
+          git -C repo status --porcelain > meta/changed
+          if [ ! -s meta/changed ]; then : > meta/fixed; echo "no change"; exit 0; fi
+          scan after
+          # Both scans in one step, one toolchain and one DB, so a stdlib finding the bump cannot fix appears on both sides and never counts.
+          comm -23 meta/before meta/after > meta/fixed
+          cat meta/changed
+          echo "fixed: $(tr '\n' ' ' < meta/fixed)"
+      # The gate stands in for the seal hook, which a pipeline's push skips.
+      - do:
+          - task: gate
+            tags: [docker-box]
+          - task: commit
+            image: golang:1.27
+            inputs: [repo, meta]
+            outputs: [repo]
+            run: |
+              set -e
+              cd repo
+              git add -A
+              fixed=$(tr '\n' ' ' < ../meta/fixed | sed 's/ $//')
+              git -c user.name='((git_name))' -c user.email='((git_email))' commit -q -F - <<MSG
+              deps: daily module bump${fixed:+, fixes $fixed}
+
+              $(git diff --cached -U0 go.mod | grep -E '^[-+]\s' | sed 's/^/    /')
+              MSG
+              git log --oneline -1
+          # Push landed but tag failed: tomorrow finds nothing to bump and never tags, so recover with --resume, not a re-trigger.
+          - put: main-push
+            inputs: [repo]
+            params:
+              repository: repo
+          - put: patch-tag
+            inputs: [repo, meta]
+            when: test -s meta/fixed
+        inputs: [meta]
+        when: test -s meta/changed
