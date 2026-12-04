@@ -53,6 +53,7 @@ func (s *Server) handleJobs(c *echo.Context) error {
 		"Graph":    buildGraphIn(s.renderer.localeOf(c), views, failingByName(failing)),
 		"Queue":    rows,
 		"SHA":      pipeline.Config().Revision.SHA,
+		"Setter":   setterOf(ctx, s.renderer.localeOf(c), pipeline.Store),
 		"Unfenced": pipeline.Unfenced(),
 	})
 }
