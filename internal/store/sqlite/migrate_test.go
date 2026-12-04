@@ -40,6 +40,7 @@ func TestV010UpgradesToTheFreshSchema(t *testing.T) {
 	}
 
 	assertV010JobIsRetirable(t, st)
+	assertV010SetterIsUnknown(t, st)
 
 	_ = st.Close()
 
@@ -415,6 +416,16 @@ func TestOpeningACurrentDatabaseTakesNoBackup(t *testing.T) {
 }
 
 // assertV010JobIsRetirable: the upgrade files the jobs older rows already name, so a run recorded before the parent tables existed is kept by the upgrade and still goes with its job.
+// assertV010SetterIsUnknown: a pipeline set before setters were recorded has none, which is not the empty actor.
+func assertV010SetterIsUnknown(t *testing.T, st store.Store) {
+	t.Helper()
+
+	by, err := st.Provenance(context.Background())
+	if err != nil || by.SetByKnown {
+		t.Errorf("v0.1.0's pipeline after the upgrade reads its setter as %+v (%v), want unknown", by, err)
+	}
+}
+
 func assertV010JobIsRetirable(t *testing.T, st store.Store) {
 	t.Helper()
 

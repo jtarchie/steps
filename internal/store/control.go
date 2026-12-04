@@ -23,6 +23,8 @@ type Control interface {
 	AllPaused(ctx context.Context) (bool, error)
 	// Rename is one UPDATE and keeps history; the handle goes on answering under its old name, so a caller closes it and re-opens under the new one.
 	Rename(ctx context.Context, name string) error
+	// RecordRename says who renamed the pipeline, now. Its own write rather than Rename's, because Rename also undoes a refused rename, which must not read as one.
+	RecordRename(ctx context.Context, by string) error
 	// Delete forgets the pipeline and everything that cascades off it; the handle is spent afterwards and must be closed.
 	Delete(ctx context.Context) error
 	// SetSourcePath records where this pipeline's YAML lives, so a reader of

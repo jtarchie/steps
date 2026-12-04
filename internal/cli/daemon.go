@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jtarchie/steps/internal/actor"
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	stepsmcp "github.com/jtarchie/steps/internal/mcp"
@@ -208,7 +209,7 @@ func (d *daemon) load(ctx context.Context) error {
 		err = d.restore(ctx, row.Name, row.Path, row.OneOff)
 		if err != nil {
 			hint := restoreHint(row.Name, err)
-			d.server.MarkBroken(web.BrokenPipeline{Name: row.Name, SHA: row.CurrentSHA, From: row.Path, Reason: err.Error() + "\n" + hint})
+			d.server.MarkBroken(web.BrokenPipeline{Name: row.Name, SHA: row.CurrentSHA, From: row.Path, Reason: err.Error() + "\n" + hint, Provenance: row.Provenance})
 			slog.ErrorContext(ctx, "web.not_serving", "pipeline", row.Name, "error", err, "hint", hint)
 		}
 	}
@@ -536,7 +537,7 @@ func (d *daemon) record(ctx context.Context, st store.Store, cfg *config.Config,
 	}
 
 	// The switch is the last write and carries where it came from, because a write after it can fail with the database already naming a configuration nobody started serving.
-	err = st.SetCurrentRevision(writeCtx, cfg.Revision.SHA, req.From)
+	err = st.SetCurrentRevision(writeCtx, cfg.Revision.SHA, req.From, actor.From(ctx).String())
 	if err != nil {
 		return fmt.Errorf("could not set the configuration: %w", err)
 	}

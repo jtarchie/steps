@@ -64,13 +64,13 @@ func (s *Store) RecordRevision(ctx context.Context, sha, source string, includes
 }
 
 // SetCurrentRevision refuses a sha nothing recorded rather than pointing at nothing: a daemon restarting against a NULL would silently serve no pipeline. The path rides in the same UPDATE, because a second write after it could fail with the switch already made.
-func (s *Store) SetCurrentRevision(ctx context.Context, sha, from string) error {
+func (s *Store) SetCurrentRevision(ctx context.Context, sha, from, by string) error {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE pipelines
 		SET current_revision_id = (SELECT id FROM pipeline_revisions WHERE pipeline_id = ? AND sha = ?),
-		    path = ?, set_at = ?
+		    path = ?, set_at = ?, set_by = ?
 		WHERE id = ? AND EXISTS (SELECT 1 FROM pipeline_revisions WHERE pipeline_id = ? AND sha = ?)
-	`, s.pipelineID, sha, from, nowNano(), s.pipelineID, s.pipelineID, sha)
+	`, s.pipelineID, sha, from, nowNano(), by, s.pipelineID, s.pipelineID, sha)
 	if err != nil {
 		return fmt.Errorf("could not set the configuration of pipeline %q: %w", s.pipeline, err)
 	}
@@ -106,6 +106,32 @@ func (s *Store) CurrentRevision(ctx context.Context) (store.Revision, bool, erro
 	}
 
 	return s.FindRevision(ctx, sha.String)
+}
+
+// Provenance reads who set and who renamed this pipeline.
+func (s *Store) Provenance(ctx context.Context) (store.Provenance, error) {
+	var (
+		setBy, setAt, renamedBy, renamedAt sql.NullString
+	)
+
+	err := s.reads.QueryRowContext(ctx, `
+		SELECT set_by, set_at, renamed_by, renamed_at FROM pipelines WHERE id = ?
+	`, s.pipelineID).Scan(&setBy, &setAt, &renamedBy, &renamedAt)
+	if err != nil {
+		return store.Provenance{}, fmt.Errorf("could not read who set pipeline %q: %w", s.pipeline, err)
+	}
+
+	return provenance(setBy, setAt, renamedBy, renamedAt), nil
+}
+
+func provenance(setBy, setAt, renamedBy, renamedAt sql.NullString) store.Provenance {
+	return store.Provenance{
+		SetBy:      setBy.String,
+		SetByKnown: setBy.Valid,
+		SetAt:      parseTimestamp(setAt.String),
+		RenamedBy:  renamedBy.String,
+		RenamedAt:  parseTimestamp(renamedAt.String),
+	}
 }
 
 // FindRevision returns a configuration this pipeline has run, by its hash.

@@ -419,12 +419,12 @@ func (h *hangsUp) RecordRevision(ctx context.Context, sha, source string, includ
 	return err //nolint:wrapcheck // the wrapped store's error, untouched, is what the daemon has to handle
 }
 
-func (h *hangsUp) SetCurrentRevision(ctx context.Context, sha, from string) error {
+func (h *hangsUp) SetCurrentRevision(ctx context.Context, sha, from, by string) error {
 	if h.busy.Load() {
 		return errBusy
 	}
 
-	err := h.Store.SetCurrentRevision(ctx, sha, from)
+	err := h.Store.SetCurrentRevision(ctx, sha, from, by)
 	h.hangUp("SetCurrentRevision")
 
 	return err //nolint:wrapcheck // as above

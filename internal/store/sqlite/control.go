@@ -118,6 +118,16 @@ func (s *Store) Rename(ctx context.Context, name string) error {
 	return nil
 }
 
+// RecordRename stamps the renamer and the time.
+func (s *Store) RecordRename(ctx context.Context, by string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE pipelines SET renamed_by = ?, renamed_at = ? WHERE id = ?`, by, nowNano(), s.pipelineID)
+	if err != nil {
+		return fmt.Errorf("could not record who renamed pipeline %q: %w", s.pipeline, err)
+	}
+
+	return nil
+}
+
 // Delete clears the current revision pointer first because it RESTRICTs, and the pipeline's own cascade would otherwise be refused by the row being deleted.
 func (s *Store) Delete(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)

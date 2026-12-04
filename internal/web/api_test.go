@@ -428,7 +428,7 @@ func TestTheListNamesTheConfigurationEachPipelineServes(t *testing.T) {
 		t.Fatalf("RecordRevision: %v", err)
 	}
 
-	err = pipeline.Store.SetCurrentRevision(t.Context(), revision.SHA, pipeline.Path())
+	err = pipeline.Store.SetCurrentRevision(t.Context(), revision.SHA, pipeline.Path(), "")
 	if err != nil {
 		t.Fatalf("SetCurrentRevision: %v", err)
 	}

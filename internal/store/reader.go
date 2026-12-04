@@ -43,6 +43,7 @@ type PipelineRow struct {
 	Paused     bool
 	// OneOff is a pipeline `steps run --target` handed a daemon: served unpolled, and forgotten once it falls out of the daemon's last finished one-offs.
 	OneOff bool
+	Provenance
 }
 
 // CrossRunRow is a run plus the pipeline it belongs to. The pipeline is not

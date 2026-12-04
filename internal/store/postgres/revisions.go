@@ -56,13 +56,13 @@ func (s *Store) RecordRevision(ctx context.Context, sha, source string, includes
 
 // SetCurrentRevision refuses a sha nothing recorded rather than pointing at
 // nothing.
-func (s *Store) SetCurrentRevision(ctx context.Context, sha, from string) error {
+func (s *Store) SetCurrentRevision(ctx context.Context, sha, from, by string) error {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE pipelines
 		SET current_revision_id = (SELECT id FROM pipeline_revisions WHERE pipeline_id = $1 AND sha = $2),
-		    path = $3, set_at = $4
+		    path = $3, set_at = $4, set_by = $5
 		WHERE id = $1 AND EXISTS (SELECT 1 FROM pipeline_revisions WHERE pipeline_id = $1 AND sha = $2)
-	`, s.pipelineID, sha, clean(from), now())
+	`, s.pipelineID, sha, clean(from), now(), clean(by))
 	if err != nil {
 		return fmt.Errorf("could not set the configuration of pipeline %q: %w", s.pipeline, err)
 	}
@@ -97,6 +97,33 @@ func (s *Store) CurrentRevision(ctx context.Context) (store.Revision, bool, erro
 	}
 
 	return s.FindRevision(ctx, sha)
+}
+
+// Provenance reads who set and who renamed this pipeline.
+func (s *Store) Provenance(ctx context.Context) (store.Provenance, error) {
+	var (
+		setBy, renamedBy sql.NullString
+		setAt, renamedAt sql.NullTime
+	)
+
+	err := s.db.QueryRowContext(ctx, `
+		SELECT set_by, set_at, renamed_by, renamed_at FROM pipelines WHERE id = $1
+	`, s.pipelineID).Scan(&setBy, &setAt, &renamedBy, &renamedAt)
+	if err != nil {
+		return store.Provenance{}, fmt.Errorf("could not read who set pipeline %q: %w", s.pipeline, err)
+	}
+
+	return provenance(setBy, setAt, renamedBy, renamedAt), nil
+}
+
+func provenance(setBy sql.NullString, setAt sql.NullTime, renamedBy sql.NullString, renamedAt sql.NullTime) store.Provenance {
+	return store.Provenance{
+		SetBy:      setBy.String,
+		SetByKnown: setBy.Valid,
+		SetAt:      utc(setAt),
+		RenamedBy:  renamedBy.String,
+		RenamedAt:  utc(renamedAt),
+	}
 }
 
 // FindRevision returns a configuration this pipeline has run, by its hash.

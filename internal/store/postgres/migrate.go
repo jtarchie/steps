@@ -137,6 +137,7 @@ ALTER TABLE resource_versions ADD FOREIGN KEY (pipeline_id, resource_name) REFER
 ALTER TABLE job_version_cursor ADD FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE;
 CREATE INDEX idx_job_version_cursor_resource ON job_version_cursor(pipeline_id, resource_name);
 ` + ensureParents,
+	`ALTER TABLE pipelines ADD COLUMN set_by TEXT, ADD COLUMN renamed_by TEXT, ADD COLUMN renamed_at TIMESTAMPTZ`,
 }
 
 // migrate brings a schema from found to schemaVersion inside the caller's transaction, which also holds the schema lock — so a failed step leaves it exactly as it was, Postgres DDL being transactional.

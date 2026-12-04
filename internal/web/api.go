@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -25,6 +26,16 @@ type PipelineSummary struct {
 	Paused bool   `json:"paused"`
 	// Broken is why a pipeline the daemon holds is not being served — a restart could not restore it — and empty for one that is.
 	Broken string `json:"broken,omitempty"`
+	// SetBy is the setter's stored actor, "" for open access; SetByKnown false is a pipeline set before setters were recorded.
+	SetBy      string    `json:"set_by"`
+	SetByKnown bool      `json:"set_by_known"`
+	SetAt      time.Time `json:"set_at,omitzero"`
+	RenamedBy  string    `json:"renamed_by,omitempty"`
+	RenamedAt  time.Time `json:"renamed_at,omitzero"`
+}
+
+func (row *PipelineSummary) provenance(by store.Provenance) {
+	row.SetBy, row.SetByKnown, row.SetAt, row.RenamedBy, row.RenamedAt = by.SetBy, by.SetByKnown, by.SetAt, by.RenamedBy, by.RenamedAt
 }
 
 // PipelineConfig is what get prints and what set diffs against: the source, its includes (bytes, for the reason SetRequest's are), and the sha that names both.
@@ -55,11 +66,18 @@ func (s *Server) handleAPIList(c *echo.Context) error {
 			row.SHA = revision.SHA
 		}
 
+		by, err := target.Store.Provenance(c.Request().Context())
+		if err == nil {
+			row.provenance(by)
+		}
+
 		rows = append(rows, row)
 	}
 
 	for _, broken := range s.brokenTo(c) {
-		rows = append(rows, PipelineSummary{Name: broken.Name, SHA: broken.SHA, From: broken.From, Broken: broken.Reason})
+		row := PipelineSummary{Name: broken.Name, SHA: broken.SHA, From: broken.From, Broken: broken.Reason}
+		row.provenance(broken.Provenance)
+		rows = append(rows, row)
 	}
 
 	slices.SortFunc(rows, func(a, b PipelineSummary) int { return strings.Compare(a.Name, b.Name) })

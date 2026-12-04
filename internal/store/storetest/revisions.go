@@ -20,7 +20,7 @@ func setRevision(t *testing.T, st store.Store, sha string, edit int, includes ma
 		t.Fatalf("RecordRevision(%s): %v", sha, err)
 	}
 
-	err = st.SetCurrentRevision(ctxFor(t), sha, "/src/app/pipeline.yml")
+	err = st.SetCurrentRevision(ctxFor(t), sha, "/src/app/pipeline.yml", "local:ops")
 	if err != nil {
 		t.Fatalf("SetCurrentRevision(%s): %v", sha, err)
 	}
@@ -79,7 +79,7 @@ func (s suite) TestSettingARevisionNobodyRecordedIsRefused(t *testing.T) {
 	ctx := ctxFor(t)
 	st := s.open(t, "test")
 
-	err := st.SetCurrentRevision(ctx, "sha-nobody-recorded", "/src/app/pipeline.yml")
+	err := st.SetCurrentRevision(ctx, "sha-nobody-recorded", "/src/app/pipeline.yml", "local:ops")
 	if err == nil {
 		t.Fatal("a revision that was never recorded was accepted as the current one")
 	}

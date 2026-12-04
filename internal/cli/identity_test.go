@@ -137,7 +137,7 @@ func setPipelineInto(t *testing.T, name string) string {
 		t.Fatalf("RecordRevision: %v", err)
 	}
 
-	err = st.SetCurrentRevision(t.Context(), cfg.Revision.SHA, path)
+	err = st.SetCurrentRevision(t.Context(), cfg.Revision.SHA, path, "")
 	if err != nil {
 		t.Fatalf("SetCurrentRevision: %v", err)
 	}

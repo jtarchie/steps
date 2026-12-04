@@ -8,6 +8,8 @@ package postgres
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was DROP SCHEMA.
 //
+// 34 added pipelines.set_by, renamed_by and renamed_at, as sqlite's 48 did.
+//
 // 33 added jobs and resources and the references to them, as sqlite's 47 did.
 //
 // 31 added questions.step_key and idx_questions_step, as sqlite's 45 did.
@@ -42,7 +44,7 @@ package postgres
 // 7 added trigger_queue.run_id, the run a claimed row started, which a restart resumes.
 //
 // 6 added identity, which this driver creates only alongside the rest of the schema.
-const schemaVersion = 33
+const schemaVersion = 34
 
 // schema is the sqlite driver's schema in Postgres's own terms; the reason each
 // table and column exists is written there (internal/store/sqlite/schema.go)
@@ -80,7 +82,10 @@ CREATE TABLE IF NOT EXISTS pipelines (
     current_revision_id BIGINT,
     paused_at TIMESTAMPTZ,
     set_at    TIMESTAMPTZ,
-    one_off   BOOLEAN NOT NULL DEFAULT false
+    one_off   BOOLEAN NOT NULL DEFAULT false,
+    set_by     TEXT,
+    renamed_by TEXT,
+    renamed_at TIMESTAMPTZ
 );
 
 -- What every job- and resource-named table cascades off; see sqlite's schema.

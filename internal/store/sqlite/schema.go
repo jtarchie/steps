@@ -8,6 +8,8 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 48 added pipelines.set_by, renamed_by and renamed_at (steps#326): who set the current configuration, and who last renamed it. NULL set_by is a pipeline set before then, shown as unknown.
+//
 // 47 added jobs and resources, the rows every job- and resource-named table now references, so a name a pipeline stops declaring takes what was recorded under it (Pruning.RetireAbsent). An older file has the names and nothing to cascade from.
 //
 // 45 added questions.step_key, an ask: step's question keyed by where in its run it was asked, and narrowed idx_questions_memo to the rows without one.
@@ -116,7 +118,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 47
+const schemaVersion = 48
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -147,7 +149,11 @@ const schema = `
 -- paused_at is the pipeline-level circuit breaker: set, nothing polls and
 -- nothing is admitted. set_at says when the current revision was set, and
 -- path, written by the same UPDATE, where from: for a reader who finds a
--- pipeline serving a configuration nobody remembers sending. one_off is a
+-- pipeline serving a configuration nobody remembers sending. set_by is
+-- who sent it, as an actor's stored form: NULL for a set from before it was
+-- recorded (unknown), '' for an open-access daemon's empty actor.
+-- renamed_by and renamed_at are the last rename, written only once one
+-- could no longer be undone. one_off is a
 -- pipeline a daemon minted for steps run --target: served unpolled, and
 -- kept only among its last finished one-offs.
 CREATE TABLE IF NOT EXISTS pipelines (
@@ -157,7 +163,10 @@ CREATE TABLE IF NOT EXISTS pipelines (
     current_revision_id INTEGER REFERENCES pipeline_revisions(id) ON DELETE RESTRICT,
     paused_at TEXT,
     set_at    TEXT,
-    one_off   INTEGER NOT NULL DEFAULT 0
+    one_off   INTEGER NOT NULL DEFAULT 0,
+    set_by     TEXT,
+    renamed_by TEXT,
+    renamed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pipelines_revision ON pipelines(current_revision_id);
 

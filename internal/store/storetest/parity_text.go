@@ -136,9 +136,13 @@ func hostileDecisionWrites() []hostileWrite {
 				t.Fatalf("FindRevision: found=%v err=%v", found, err)
 			}
 
-			must(t, "SetCurrentRevision", st.SetCurrentRevision(ctx, "sha-hostile", hostile))
+			must(t, "SetCurrentRevision", st.SetCurrentRevision(ctx, "sha-hostile", hostile, hostile))
+			must(t, "RecordRename", st.RecordRename(ctx, hostile))
 
-			return []string{got.Source, pipelinePath(t, st)}
+			by, err := st.Provenance(ctx)
+			must(t, "Provenance", err)
+
+			return []string{got.Source, pipelinePath(t, st), by.SetBy, by.RenamedBy}
 		}},
 		{"source path", func(t *testing.T, st store.Store) []string {
 			must(t, "SetSourcePath", st.SetSourcePath(ctxFor(t), hostile))

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/web"
@@ -323,7 +324,7 @@ func (p *PipelineListCmd) Run(streams Streams) error {
 	}
 
 	writer := newTabWriter(out)
-	_, _ = fmt.Fprintln(writer, "PIPELINE\tJOBS\tCONFIG\tSTATE\tSET FROM")
+	_, _ = fmt.Fprintln(writer, "PIPELINE\tJOBS\tCONFIG\tSTATE\tSET FROM\tSET BY")
 
 	for _, row := range rows {
 		from := row.From
@@ -331,7 +332,7 @@ func (p *PipelineListCmd) Run(streams Streams) error {
 			from = "-"
 		}
 
-		_, _ = fmt.Fprintf(writer, "%s\t%d\t%s\t%s\t%s\n", row.Name, row.Jobs, shortConfig(row.SHA), servedState(row), from)
+		_, _ = fmt.Fprintf(writer, "%s\t%d\t%s\t%s\t%s\t%s\n", row.Name, row.Jobs, shortConfig(row.SHA), servedState(row), from, setBy(row, time.Now()))
 	}
 
 	err = flush(writer)
@@ -358,6 +359,52 @@ func servedState(row web.PipelineSummary) string {
 	default:
 		return "running"
 	}
+}
+
+// setBy is "who, when", plus the last rename. Unknown and open access are different answers: one was never recorded, the other was recorded as nobody signed in.
+func setBy(row web.PipelineSummary, now time.Time) string {
+	said := "unknown"
+	if row.SetByKnown {
+		said = actorWord(row.SetBy)
+	}
+
+	if !row.SetAt.IsZero() {
+		said += ", " + ago(now, row.SetAt)
+	}
+
+	if !row.RenamedAt.IsZero() {
+		said += " (renamed by " + actorWord(row.RenamedBy) + ", " + ago(now, row.RenamedAt) + ")"
+	}
+
+	return said
+}
+
+func actorWord(stored string) string {
+	if stored == "" {
+		return "open access (nobody signed in)"
+	}
+
+	return stored
+}
+
+// ago is the largest whole unit since then: a list is read for "recently or long ago", not to the second.
+func ago(now, then time.Time) string {
+	since := now.Sub(then)
+
+	for _, unit := range []struct {
+		name string
+		size time.Duration
+	}{{"day", 24 * time.Hour}, {"hour", time.Hour}, {"minute", time.Minute}, {"second", time.Second}} {
+		if n := int(since / unit.size); n >= 1 {
+			if n == 1 {
+				return "1 " + unit.name + " ago"
+			}
+
+			return fmt.Sprintf("%d %ss ago", n, unit.name)
+		}
+	}
+
+	return "just now"
 }
 
 // PipelineGetCmd prints what a daemon serves, which after a local edit is the only place that configuration still exists.

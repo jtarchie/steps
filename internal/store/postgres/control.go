@@ -118,6 +118,16 @@ func (s *Store) Rename(ctx context.Context, name string) error {
 	return nil
 }
 
+// RecordRename stamps the renamer and the time.
+func (s *Store) RecordRename(ctx context.Context, by string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE pipelines SET renamed_by = $1, renamed_at = $2 WHERE id = $3`, clean(by), now(), s.pipelineID)
+	if err != nil {
+		return fmt.Errorf("could not record who renamed pipeline %q: %w", s.pipeline, err)
+	}
+
+	return nil
+}
+
 // Delete clears the RESTRICTed current revision first, deletes the pipeline
 // and everything cascading off it, and sweeps the shared content it left
 // unreferenced.

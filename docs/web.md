@@ -89,6 +89,11 @@ Every verb takes `--target` (or `STEPS_TARGET`), defaulting to
 with accounts, the credentials ride in the target URL's userinfo
 (`http://user:password@host`) — see [authentication.md](authentication.md#from-the-cli).
 
+- **`list` says who set each pipeline, and when** (`set by local:ops, 2 hours
+  ago`), and who last renamed it. On a daemon with no accounts the setter is
+  `open access (nobody signed in)`; a pipeline set before steps recorded
+  setters says `unknown` rather than guessing. A restart keeps all of it: it
+  lives in the state database, beside the configuration.
 - **`get` is the only full copy** of a configuration once you have edited the
   file it came from. It prints the served source and every file it carried.
 - **`pause` is the pipeline-level circuit breaker.** Paused, nothing is

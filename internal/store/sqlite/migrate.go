@@ -111,6 +111,9 @@ CREATE INDEX idx_questions_run ON questions(run_id, step_key);
 CREATE UNIQUE INDEX idx_questions_step
     ON questions(run_id, step_key) WHERE step_key <> '' AND (status IN ('pending', 'answered') OR answer <> '');`),
 	execStep(rebuildV47),
+	execStep(`ALTER TABLE pipelines ADD COLUMN set_by TEXT;
+ALTER TABLE pipelines ADD COLUMN renamed_by TEXT;
+ALTER TABLE pipelines ADD COLUMN renamed_at TEXT;`),
 }
 
 func execStep(statements string) func(ctx context.Context, tx *sql.Tx) error {

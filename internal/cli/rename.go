@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/jtarchie/steps/internal/actor"
 	stepsmcp "github.com/jtarchie/steps/internal/mcp"
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/web"
@@ -66,6 +67,9 @@ func (d *daemon) Rename(ctx context.Context, from, to string) error {
 		return d.undoRename(ctx, served, from, to, err)
 	}
 
+	// Past the last undo, so a refused rename never reads as one.
+	recordRenamer(ctx, writeCtx, st, from, to)
+
 	// Held since the lookup above, under the lock this still holds, so it cannot miss.
 	_, _ = d.detach(from)
 
@@ -91,6 +95,14 @@ func (d *daemon) Rename(ctx context.Context, from, to string) error {
 	slog.InfoContext(ctx, "web.pipeline.renamed", "from", from, "to", to)
 
 	return nil
+}
+
+// recordRenamer costs the record, never the rename, when it fails: the name has already moved.
+func recordRenamer(ctx, writeCtx context.Context, st store.Control, from, to string) {
+	err := st.RecordRename(writeCtx, actor.From(ctx).String())
+	if err != nil {
+		slog.WarnContext(ctx, "web.pipeline.rename_unrecorded", "from", from, "to", to, "error", err)
+	}
 }
 
 // renamable is the served pipeline a rename may move. A broken pipeline is refused either way round: onto one the rename hits the name's UNIQUE row, and from one there is no served pipeline to move.

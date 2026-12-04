@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
+
+	"github.com/jtarchie/steps/internal/store"
 )
 
 // Add starts serving a pipeline, refusing a name already held.
@@ -81,6 +83,7 @@ type BrokenPipeline struct {
 	SHA    string
 	From   string
 	Reason string
+	store.Provenance
 }
 
 // brokenReasonLimit bounds what a page and a JSON row carry: a problem list is a few lines, and one pathological error must not become a megabyte on every page's switcher.
