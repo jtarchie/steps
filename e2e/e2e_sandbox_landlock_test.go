@@ -162,7 +162,8 @@ func (b landlockBox) must(ctx context.Context, t *testing.T, stdin string, args 
 func (b landlockBox) put(ctx context.Context, t *testing.T, file, body string) {
 	t.Helper()
 
-	b.must(ctx, t, body, "exec", "-i", "-u", "ubuntu", b.name, "sh", "-c", "cat > /home/ubuntu/work/"+file)
+	// umask stated: docker exec inherits the runtime's, which is 0000 under dind, and steps refuses a --config others can write.
+	b.must(ctx, t, body, "exec", "-i", "-u", "ubuntu", b.name, "sh", "-c", "umask 022; cat > /home/ubuntu/work/"+file)
 }
 
 func (b landlockBox) exec(ctx context.Context, args ...string) error {

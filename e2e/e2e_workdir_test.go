@@ -100,8 +100,11 @@ jobs:
 
 	home, _ := os.UserHomeDir()
 
+	// PWD is the container's /tmp/build/<hex>, and linux's os.TempDir() is the bare /tmp, a prefix of it.
+	env := strings.ReplaceAll(readFileString(t, filepath.Join(out, "env.txt")), "/tmp/build/", "")
+
 	for _, hostPath := range []string{dir, home, os.TempDir()} {
-		if env := readFileString(t, filepath.Join(out, "env.txt")); hostPath != "" && strings.Contains(env, hostPath) {
+		if hostPath != "" && strings.Contains(env, hostPath) {
 			t.Errorf("the container's environment names the host path %s:\n%s", hostPath, env)
 		}
 	}

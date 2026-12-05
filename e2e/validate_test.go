@@ -163,7 +163,8 @@ func TestValidateSecurityAuditExample(t *testing.T) {
 
 // TestValidateFactoryExample holds examples/factory.yml as written: the e2e harness runs it with settings: and token_env: stripped, so only this sees the file a reader copies.
 func TestValidateFactoryExample(t *testing.T) {
-	t.Parallel()
+	// Serial: full validate refuses an agent whose cli is not on PATH, and a machine without claude installed (the release gate) gets a stub, which t.Setenv puts there.
+	writeFakeClaude(t, "")
 
 	path := repoFile("examples", "factory.yml")
 
