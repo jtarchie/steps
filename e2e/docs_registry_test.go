@@ -16,6 +16,8 @@ import (
 
 type docRegistryFixture struct {
 	username, password string
+	// docker: the block builds its image in a container, so it runs only where a daemon answers.
+	docker bool
 	// seed are the tags pushed before the block runs, each a random image.
 	seed []string
 	// pushed are the tags the block must leave in the registry, all naming one digest.
@@ -29,9 +31,9 @@ const baseMarker = "base-marker"
 var docRegistryFixtures = map[string]docRegistryFixture{ //nolint:gochecknoglobals // read-only fixture table, like docGitHubFixtures
 	"private": {username: "robot", password: "fake-registry-token", seed: []string{"latest"}},
 	// publish starts empty: the block pushes what its get then finds.
-	"publish": {username: "robot", password: "fake-registry-token", pushed: []string{"latest", "v1"}},
+	"publish": {username: "robot", password: "fake-registry-token", docker: true, pushed: []string{"latest", "v1"}},
 	// rebuild seeds the base a build names in FROM; the image it pushes must be built on it.
-	"rebuild": {username: "robot", password: "fake-registry-token", base: "acme/base", pushed: []string{"latest"}},
+	"rebuild": {username: "robot", password: "fake-registry-token", docker: true, base: "acme/base", pushed: []string{"latest"}},
 }
 
 var docRegistryToken sync.Once //nolint:gochecknoglobals // one process-wide dummy, as docSlackToken
@@ -131,7 +133,8 @@ func checkDocRegistryPushes(t *testing.T, fake *fakeRegistry, fixture docRegistr
 	}
 
 	t.Cleanup(func() {
-		if t.Failed() {
+		// Skipped too: a block skipped for want of docker pushed nothing.
+		if t.Failed() || t.Skipped() {
 			return
 		}
 
@@ -146,4 +149,9 @@ func checkDocRegistryPushes(t *testing.T, fake *fakeRegistry, fixture docRegistr
 			}
 		}
 	})
+}
+
+// blockNeedsDocker adds what the block's fixtures need to its scenario's.
+func blockNeedsDocker(scenario docScenario, block docs.Block) bool {
+	return scenario.needsDocker() || docRegistryFixtures[block.RegistryID()].docker
 }
