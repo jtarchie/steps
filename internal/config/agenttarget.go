@@ -29,6 +29,12 @@ var agentProviders = map[string]agentProvider{
 	"ollama":     {"http://localhost:11434/v1/", "", false},
 	"opencode":   {"https://opencode.ai/zen/go/v1/", "OPENCODE_API_KEY", true},
 	"anthropic":  {"https://api.anthropic.com/v1/", "ANTHROPIC_API_KEY", true},
+	"gemini":     {"https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", true},
+	"mistral":    {"https://api.mistral.ai/v1/", "MISTRAL_API_KEY", true},
+	"deepseek":   {"https://api.deepseek.com/v1/", "DEEPSEEK_API_KEY", true},
+	"xai":        {"https://api.x.ai/v1/", "XAI_API_KEY", true},
+	"cerebras":   {"https://api.cerebras.ai/v1/", "CEREBRAS_API_KEY", true},
+	"fireworks":  {"https://api.fireworks.ai/inference/v1/", "FIREWORKS_API_KEY", true},
 }
 
 // agentTarget is a source reduced to where the conversation goes and what it

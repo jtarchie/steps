@@ -1306,6 +1306,28 @@ Things worth knowing:
 provider prefix supplies a default (`openrouter/` reads `OPENROUTER_API_KEY`),
 and by itself the name is read from the environment of the `steps` process.
 
+| Prefix | Endpoint | Default key |
+|---|---|---|
+| `openai/` | `api.openai.com` | `OPENAI_API_KEY` |
+| `anthropic/` | `api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| `gemini/` | `generativelanguage.googleapis.com` | `GEMINI_API_KEY` |
+| `mistral/` | `api.mistral.ai` | `MISTRAL_API_KEY` |
+| `deepseek/` | `api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| `xai/` | `api.x.ai` | `XAI_API_KEY` |
+| `groq/` | `api.groq.com` | `GROQ_API_KEY` |
+| `cerebras/` | `api.cerebras.ai` | `CEREBRAS_API_KEY` |
+| `fireworks/` | `api.fireworks.ai` | `FIREWORKS_API_KEY` |
+| `together/` | `api.together.xyz` | `TOGETHER_API_KEY` |
+| `openrouter/` | `openrouter.ai` | `OPENROUTER_API_KEY` |
+| `vercel/` | `ai-gateway.vercel.sh` | `AI_GATEWAY_API_KEY` |
+| `requesty/` | `router.requesty.ai` | `REQUESTY_API_KEY` |
+| `helicone/` | `ai-gateway.helicone.ai` | `HELICONE_API_KEY` |
+| `opencode/` | `opencode.ai` | `OPENCODE_API_KEY` |
+| `lmstudio/` | `localhost:1234` | none |
+| `ollama/` | `localhost:11434` | none |
+
+Any other OpenAI-compatible server works with `source.endpoint:` and `api_key_env:` set explicitly.
+
 With a `secrets:` map beside it, the key comes from one of the daemon's
 [secret sources](secrets.md) instead, and the daemon's environment never
 holds it:
