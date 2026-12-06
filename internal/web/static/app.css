@@ -612,9 +612,10 @@ td.faint, .faint { color: var(--faint); }
 .pipelines tr:hover .rowextra, .pipelines tr:focus-within .rowextra { opacity: 1; }
 /* Pause is rarely wanted from a healthy row; Unpause is what a paused row is for. */
 .pipelines tr.paused .rowextra { opacity: 1; }
-@media (hover: none) {
-  .pipelines .rowextra { opacity: 1; }
-}
+/* Pause lies over the row's right edge rather than taking a column: the main column is ~960px at any desktop width, and a long name plus a button's column came to 123px past it. Its cell stays, empty, to take the slack. */
+.pipelines tr { position: relative; }
+.pipelines .rowextra, .pipelines thead th:last-child { padding: 0; }
+.pipelines .rowextra .inline { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 14px 0 24px; background: linear-gradient(to right, transparent, var(--panel) 18px); }
 /* A job's history offers Retry the same way: there on the row a reader is on,
    out of the way of fifty others. */
 .jobruns .rowextra { text-align: right; white-space: nowrap; width: 1%; opacity: 0; }
@@ -631,7 +632,9 @@ td.faint, .faint { color: var(--faint); }
    is kept for assistive tech only. Up to a tablet, not just a phone: three
    ten-slot lanes beside Latest, Next and Pause need ~880px of table, and the
    main column only reaches its full ~960px from a 1000px window. */
-@media (max-width: 999px) {
+/* A touch screen has no hover, so Pause would always lie over Next: it gets the stacked rows, where Pause has a line, at every width. */
+@media (max-width: 999px), (hover: none) {
+  .pipelines .rowextra .inline { position: static; padding: 0; background: none; }
   .pipelines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .pipelines tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 8px 14px; border-bottom: 1px solid var(--line-soft); }
   .pipelines tbody tr:last-child { border-bottom: 0; }
@@ -1675,7 +1678,7 @@ table.activity td:first-child { white-space: nowrap; }
   table.stack tbody tr:first-child { border-top: 0; }
   table.stack td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: none; }
   table.stack td.wide, table.stack tr.checkfail td, table.stack tr.grouprow td { flex-basis: 100%; }
-  table.stack td.rowextra { margin-left: auto; }
+  table.stack td.rowextra { margin-left: auto; width: auto; }
   /* A cell that holds only a dash says nothing on a card. */
   table.stack td.empty { display: none; }
   table.stack .vline { max-width: 100%; }

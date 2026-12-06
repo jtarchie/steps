@@ -71,13 +71,140 @@ jobs:
     plan: [{task: a, run: "true"}]
 `
 
+// thirtyJobs is drawn as a job map, and its name is the widest the overview sees; with the pause column beside it, the table was 123px over at 1000px.
+const thirtyJobs = `
+jobs:
+  - name: build-image
+    plan:
+      - task: t
+        run: "true"
+  - name: lint-everything
+    plan:
+      - task: t
+        run: "true"
+  - name: unit-tests
+    plan:
+      - task: t
+        run: "true"
+  - name: integration-tests
+    plan:
+      - task: t
+        run: "true"
+  - name: e2e-browser
+    plan:
+      - task: t
+        run: "true"
+  - name: package-linux
+    plan:
+      - task: t
+        run: "true"
+  - name: package-darwin
+    plan:
+      - task: t
+        run: "true"
+  - name: publish-artifacts
+    plan:
+      - task: t
+        run: "true"
+  - name: deploy-staging
+    plan:
+      - task: t
+        run: "true"
+  - name: smoke-staging
+    plan:
+      - task: t
+        run: "true"
+  - name: deploy-production
+    plan:
+      - task: t
+        run: "true"
+  - name: smoke-production
+    plan:
+      - task: t
+        run: "true"
+  - name: notify-release
+    plan:
+      - task: t
+        run: "true"
+  - name: update-docs
+    plan:
+      - task: t
+        run: "true"
+  - name: tag-release
+    plan:
+      - task: t
+        run: "true"
+  - name: bump-homebrew
+    plan:
+      - task: t
+        run: "true"
+  - name: bump-scoop
+    plan:
+      - task: t
+        run: "true"
+  - name: security-scan
+    plan:
+      - task: t
+        run: "true"
+  - name: license-audit
+    plan:
+      - task: t
+        run: "true"
+  - name: benchmark
+    plan:
+      - task: t
+        run: "true"
+  - name: fuzz-nightly
+    plan:
+      - task: t
+        run: "true"
+  - name: mutation-sweep
+    plan:
+      - task: t
+        run: "true"
+  - name: report-coverage
+    plan:
+      - task: t
+        run: "true"
+  - name: cleanup-caches
+    plan:
+      - task: t
+        run: "true"
+  - name: rotate-keys
+    plan:
+      - task: t
+        run: "true"
+  - name: backup-db
+    plan:
+      - task: t
+        run: "true"
+  - name: restore-check
+    plan:
+      - task: t
+        run: "true"
+  - name: approve-release
+    plan:
+      - task: t
+        run: "true"
+  - name: ask-owner
+    plan:
+      - task: t
+        run: "true"
+  - name: archive-logs
+    plan:
+      - task: t
+        run: "true"
+`
+
 // The root's tables never scroll sideways, the recent runs on a phone included (they read as cards there, as every list does). The pipelines table stacks below 1000px each row is a card, and from there every column has to fit in the ~960px main column, which it did not at any width once a row named a time and a trigger.
 func TestTheRootsTableFitsAboveWhereItStacks(t *testing.T) {
 	ctx := browser(t)
 
 	fire := time.Now().Add(56 * time.Minute)
-	server, pipelines := lanePipelines(t, []Option{WithCronNext(askedAbout(new([]string), fire))},
-		"prowalk-release", threeLanes, "spinel-watch", threeLanes, "bumps", handOff, "knowhere-ship", fiveLanes)
+	opts := []Option{WithCronNext(askedAbout(new([]string), fire))}
+	_, pipelines := lanePipelines(t, opts,
+		"prowalk-release", threeLanes, "spinel-watch", threeLanes, "bumps", handOff, "knowhere-ship", fiveLanes, "ship-everything-monorepo", thirtyJobs)
+	server := controlled(t, pipelines, opts)
 	startFinishedRun(t, pipelines[2], "RUNTHREE", "topbanana-deploy", "succeeded")
 	startFinishedRun(t, pipelines[0], "RUNONE", "fix", "failed")
 	startFinishedRun(t, pipelines[1], "RUNTWO", "fix", "failed")
@@ -180,5 +307,60 @@ func TestTheRunsStepCountIsNeverBroken(t *testing.T) {
 		if lines != 1 {
 			t.Errorf("at %dpx the step count drew on %d lines", width, lines)
 		}
+	}
+}
+
+// Pause lies over the row's right edge on a screen that hovers, shown only on the row a pointer or the keys are on; a touch screen shows it on every row, so there it would sit on Next for good, and the rows stack instead.
+func TestPauseNeverCoversNextOnATouchScreen(t *testing.T) {
+	ctx := browser(t)
+
+	fire := time.Now().Add(56 * time.Minute)
+	opts := []Option{WithCronNext(askedAbout(new([]string), fire))}
+	_, pipelines := lanePipelines(t, opts, "prowalk-release", threeLanes, "bumps", handOff)
+	server := controlled(t, pipelines, opts)
+
+	listener := httptest.NewServer(server.Handler())
+	t.Cleanup(listener.Close)
+
+	const covered = `[...document.querySelectorAll('.pipelines tbody tr')].filter(tr => {
+		const pause = tr.querySelector('.rowextra button'), next = tr.querySelector('td.next');
+		if (pause && getComputedStyle(tr.querySelector('.rowextra')).opacity !== '1') return true;
+		if (!pause || !next || !next.textContent.trim()) return false;
+		const range = document.createRange(); range.selectNodeContents(next);
+		const a = pause.getBoundingClientRect(), b = range.getBoundingClientRect();
+		return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+	}).length`
+
+	if n := must(ctx, t, chromedp.Evaluate[int](covered), chromedp.EmulateViewport(1280, 900, chromedp.EmulateTouch), chromedp.Navigate(listener.URL+"/")); n > 0 {
+		t.Errorf("on a touch screen at 1280px, Pause is hidden or covers Next on %d rows", n)
+	}
+}
+
+// controlled serves pipelines with a runner, so every row carries its Pause button as a daemon's does: without one the server is read-only and the column is empty.
+func controlled(t *testing.T, pipelines []*Pipeline, opts []Option) *Server {
+	t.Helper()
+
+	server, err := New(pipelines, stubRunner{}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return server
+}
+
+// A job's history offers Retry on each row; on a phone its table ran 340px past the screen, so Retry, Duration and Config were reached only by swiping the table sideways.
+func TestAJobsRetryIsOnThePhonesScreen(t *testing.T) {
+	ctx := browser(t)
+
+	_, pipeline := testPipeline(t)
+	startFinishedRun(t, pipeline, "RUNRETRY", "build", "failed")
+
+	listener := httptest.NewServer(controlled(t, []*Pipeline{pipeline}, nil).Handler())
+	t.Cleanup(listener.Close)
+
+	const past = `[...document.querySelectorAll('.jobruns td.rowextra button, .jobruns td')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth || r.left < 0); }).map(e => e.textContent.trim()).concat(document.querySelectorAll('.jobruns td.rowextra button').length ? [] : ['no Retry'])`
+
+	if off := must(ctx, t, chromedp.Evaluate[[]string](past), onPhone(), media("dark", false), chromedp.Navigate(listener.URL+"/p/demo/jobs/build/detail")); len(off) > 0 {
+		t.Errorf("on a phone, the job's history runs off the screen: %q", off)
 	}
 }
