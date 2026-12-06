@@ -1318,6 +1318,14 @@ and by itself the name is read from the environment of the `steps` process.
 | `cerebras/` | `api.cerebras.ai` | `CEREBRAS_API_KEY` |
 | `fireworks/` | `api.fireworks.ai` | `FIREWORKS_API_KEY` |
 | `together/` | `api.together.xyz` | `TOGETHER_API_KEY` |
+| `sambanova/` | `api.sambanova.ai` | `SAMBANOVA_API_KEY` |
+| `nebius/` | `api.tokenfactory.nebius.com` | `NEBIUS_API_KEY` |
+| `ovhcloud/` | `oai.endpoints.kepler.ai.cloud.ovh.net` | `OVH_AI_ENDPOINTS_ACCESS_TOKEN` |
+| `huggingface/` | `router.huggingface.co` | `HF_TOKEN` |
+| `moonshot/` | `api.moonshot.ai` | `MOONSHOT_API_KEY` |
+| `zai/` | `api.z.ai` | `ZAI_API_KEY` |
+| `crusoe/` | `api.inference.crusoecloud.com` | `CRUSOE_API_KEY` |
+| `cohere/` | `api.cohere.ai` | `CO_API_KEY` |
 | `openrouter/` | `openrouter.ai` | `OPENROUTER_API_KEY` |
 | `vercel/` | `ai-gateway.vercel.sh` | `AI_GATEWAY_API_KEY` |
 | `requesty/` | `router.requesty.ai` | `REQUESTY_API_KEY` |
