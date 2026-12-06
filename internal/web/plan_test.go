@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/runview"
 	"github.com/jtarchie/steps/internal/store"
 )
@@ -149,5 +151,45 @@ func TestAttachPlanListsWhatTheRunHasNotReached(t *testing.T) {
 				t.Errorf("reached %d of %d, want %d of %d", view.PlanReached, view.PlanTotal, tc.reached, wantTotal)
 			}
 		})
+	}
+}
+
+// The count and the pending list change as a run advances and neither is in the transcript the stream draws, so the run strip's poll has to name both, and the page it polls has to carry the next answer.
+func TestTheRunStripsPollRedrawsThePlan(t *testing.T) {
+	t.Parallel()
+
+	server, pipeline := testPipeline(t)
+
+	err := pipeline.Store.StartRun(t.Context(), store.NewRun{ID: "run-plan", JobName: "build", Workspace: "/tmp/ws", ConfigSHA: recordServed(t, pipeline)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	appendEvents(t, pipeline.Store, "run-plan", []store.RunEventRow{
+		{Type: events.TypeJobStarted, StepIndex: -1},
+		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1},
+	})
+
+	_, before := get(t, server, "/p/demo/runs/run-plan")
+
+	for _, entry := range []string{"#run-progress:outerMorph", "#run-pending:outerMorph"} {
+		if !slices.Contains(oobEntries(before), entry) {
+			t.Errorf("the run page's poll does not redraw %s: %q", entry, oobEntries(before))
+		}
+	}
+
+	if !strings.Contains(before, "1 of 2 steps") || !strings.Contains(before, "1 step not yet run") {
+		t.Errorf("while the get runs, the page does not say one of two with compile to come:\n%s", before)
+	}
+
+	appendEvents(t, pipeline.Store, "run-plan", []store.RunEventRow{
+		{Type: events.TypeStepFinished, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1, Status: "succeeded"},
+		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "compile", StepKind: "task", StepID: 2, ParentStepID: 1},
+	})
+
+	_, after := get(t, server, "/p/demo/runs/run-plan")
+
+	if !strings.Contains(after, "2 of 2 steps") || strings.Contains(after, `class="plan"`) {
+		t.Errorf("once compile starts, the page does not say two of two with nothing to come:\n%s", after)
 	}
 }
