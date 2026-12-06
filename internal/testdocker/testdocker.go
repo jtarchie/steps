@@ -50,11 +50,15 @@ func probe() string {
 	return ""
 }
 
-// Require skips the calling test unless a usable daemon is reachable. Not opt-in: a test guarding a shipped feature does not get to be optional, and one that was is how a containerized placed step shipped not working. A test that needs a tree in its container seeds a volume with Tree.
+// Require skips the calling test unless a usable daemon is reachable. Not opt-in: a test guarding a shipped feature does not get to be optional, and one that was is how a containerized placed step shipped not working. A test that needs a tree in its container seeds a volume with Tree. It fails instead where STEPS_TEST_DOCKER_SSH names a remote daemon: there, no daemon means a dead tunnel, and a skip would turn the whole docker tier green.
 func Require(t testing.TB) {
 	t.Helper()
 
 	if reason := unreachable(); reason != "" {
+		if remote := os.Getenv(remoteDaemonEnv); remote != "" {
+			t.Fatalf("%s=%s names the daemon this run must reach, and it is not answering (run through `task test`, which opens the tunnel, or export DOCKER_HOST=unix://$(hack/docker-tunnel.sh open)/docker.sock): %s", remoteDaemonEnv, remote, reason)
+		}
+
 		t.Skip(reason)
 	}
 }
