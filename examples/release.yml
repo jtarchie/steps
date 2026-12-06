@@ -3,7 +3,7 @@
 # Release the steps CLI (.goreleaser.yml in the steps repo).
 #
 #   snapshot   main: gate, goreleaser snapshot, run the binary. Publishes nothing.
-#   release    new v* tag: gate, goreleaser release, check the published archive.
+#   release    new v* tag: gate and release notes side by side, goreleaser release, check the published archive.
 #   bump       08:00 daily: go get -u, gate, push to main; tags the next patch when the bump cleared a govulncheck finding, which release then takes.
 #
 #   git tag v0.1.0 && git push origin v0.1.0
@@ -29,9 +29,11 @@ resource_types:
         case "$(uname -m)" in x86_64) a=x86_64 ;; aarch64) a=arm64 ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
         curl -fsSL "https://github.com/goreleaser/goreleaser/releases/latest/download/goreleaser_Linux_$a.tar.gz" | tar -xz -C /usr/local/bin goreleaser
         git config --global --add safe.directory '*'   # the tree's owner is not the container's root
+        notes=
+        if [ -s notes/notes.md ]; then notes="--release-notes=$PWD/notes/notes.md"; else echo "no written notes: publishing goreleaser's changelog" >&2; fi
         cd repo
         tag=$(git describe --tags --exact-match)
-        GITHUB_TOKEN=$GH_TOKEN goreleaser release --clean --skip=before 1>&2
+        GITHUB_TOKEN=$GH_TOKEN goreleaser release --clean --skip=before $notes 1>&2
         printf '{"tag":"%s"}\n' "$tag"
 
   # Its own type because the built-in git put writes only refs/heads/; ls-remote because the branch get is shallow and tagless; the sha check so a resume never tags twice.
@@ -110,6 +112,27 @@ resources:
     source: {}
     secrets:
       GH_TOKEN: ((op:gh_token))
+
+# A @claude/ CLI agent, so daemon.rb pauses this pipeline while `claude` is logged out. network: none fences its shell; notes-context fetched everything it reads.
+agents:
+  - name: release-notes
+    source:
+      model: "@claude/opus"
+    image: golang:1.27
+    network: none
+    tools: [read_file, list_dir, search_files, run_shell, write_file]
+    timeout: 30m
+    system: |
+      You write the GitHub release notes for one tag of the steps CLI (a Go tool that runs Concourse-style pipelines).
+
+      - context/steps is the repo, checked out at the tag, with full history and every tag.
+      - context/tag is the tag being released; context/prev is the tag before it.
+      - context/example.json is GitHub's JSON for the v0.4.0 release: its `body` is the model to follow for shape, depth and register.
+      - context/steps/.claude/skills/release-notes/SKILL.md is the recipe. Follow it, except: there is no gh and no network, so its publishing steps are not yours, and the range is always prev..tag.
+
+      Write the notes to notes/notes.md and nothing else. Start with `## steps <tag>` and a one-sentence summary of what matters most; then the sections the recipe names, leaving out any that would be empty; end with
+      `**Full Changelog**: https://github.com/jtarchie/steps/compare/<prev>...<tag>`.
+      A small release gets short notes: never pad, and never describe a change the diff does not show.
 
 tasks:
   # Runs on a docker+ssh worker (tag docker-box, mapped by --worker): the laptop VM's daemon timed out under the parallel -race shards.
@@ -221,10 +244,39 @@ jobs:
         resource: tag
         trigger: true
         version: every
-      - task: gate
-        tags: [docker-box]
+      # Side by side, so the notes cost no wall clock: the gate is the longer.
+      - in_parallel:
+          - task: gate
+            tags: [docker-box]
+          - do:
+              # The tag get is shallow and holds one tag; the notes are written from history. notes is declared here so the put always has it, empty when the agent fails.
+              - task: notes-context
+                image: golang:1.27
+                secrets:
+                  GH_TOKEN: ((op:gh_token))
+                inputs: [repo]
+                outputs: [context, notes]
+                run: |
+                  set -e
+                  tag=$(git -c safe.directory='*' -C repo describe --tags --exact-match)
+                  git clone -q https://github.com/jtarchie/steps.git context/steps
+                  git -C context/steps checkout -q "$tag"
+                  # ponytail: a tag with no GitHub release is not skipped (the recipe folds it into the next); the agent sees the range anyway.
+                  prev=$(git -C context/steps tag -l 'v[0-9]*' | sort -V | awk -v t="$tag" '$0 == t { print p; exit } { p = $0 }')
+                  [ -n "$prev" ] || { echo "no tag before $tag" >&2; exit 1; }
+                  echo "$tag" > context/tag
+                  echo "$prev" > context/prev
+                  curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/jtarchie/steps/releases/tags/v0.4.0 > context/example.json
+                  echo "notes for $tag, from $prev"
+              # try: a failed agent publishes goreleaser's commit list, as before, rather than holding the release.
+              - try:
+                  agent: release-notes
+                  inputs: [context]
+                  outputs: [notes]
+                  messages:
+                    - Write the release notes for the tag in context/tag.
       - put: release
-        inputs: [repo]
+        inputs: [repo, notes]
       # Checks what GitHub serves, not the local dist. 4 archives + checksums.txt.
       - task: verify
         image: golang:1.27
