@@ -25,7 +25,7 @@
       {{/* Red rows carry weight; the rest step back. Order never changes, so emphasis, not position, is what finds the red one. */}}
       <tr{{if or .Paused .Red}} class="{{if .Paused}}paused{{end}}{{if and .Paused .Red}} {{end}}{{if .Red}}red{{end}}"{{end}} data-slug="{{.Slug}}">
         {{/* Only what is not normal gets a word: a healthy row is its mark, name, jobs and last run. The mark already draws a pause unless a failure outranks it, so the chip is only for then. */}}
-        <td class="pname">{{template "markglyph" .Mark}}<a href="/p/{{.Slug}}"{{if .Red}} aria-describedby="red-{{.Slug}}"{{end}}>{{.Slug}}</a>{{template "counts" .}}{{if and .Paused (ne .Mark.Word "paused")}} <span class="st st-paused">{{word "status" "paused"}}</span>{{end}}</td>
+        <td class="pname"><span class="pid">{{template "markglyph" .Mark}}<a href="/p/{{.Slug}}"{{if .Red}} aria-describedby="red-{{.Slug}}"{{end}}>{{.Slug}}</a></span>{{template "counts" .}}{{if and .Paused (ne .Mark.Word "paused")}} <span class="st st-paused">{{word "status" "paused"}}</span>{{end}}</td>
         {{/* One cell per job, named, colored by its latest finished run and barred while one is in flight; under it the job's last runs, oldest first, so a job that broke once reads apart from one that keeps breaking. An arrow joins a job to the one whose passed: it takes. */}}
         {{/* Past mapJobs the named cells wrapped a row to a screenful: every job is a tick in config order, only the jobs that want a person keep a name, and the tally says in words what the ticks draw. */}}
         <td class="jobchips">{{$slug := .Slug}}{{if not .Chips}}<span class="faint">{{t "overview.nojobs"}}</span>{{else if .Mapped}}{{with .Named}}<span class="cellrow">{{range .}}{{template "jobcell" .}}{{end}}</span>{{end}}<span class="maprow"><span class="jobmap">{{range .Chips}}<a class="mapjob {{.MapClass}}" href="/p/{{.Slug}}/jobs/{{.Name}}" title="{{if .Running}}{{t "overview.chip.title.running" .Name (word "status" .Word)}}{{else}}{{t "overview.chip.title" .Name (word "status" .Word)}}{{end}}" aria-label="{{if .Running}}{{t "overview.chip.label.running" .Name (word "status" .Word)}}{{else}}{{t "overview.chip.label" .Name (word "status" .Word)}}{{end}}" tabindex="-1"></a>{{end}}</span>{{with .NamedRest}}<a class="moremap" href="/p/{{$slug}}">+{{.}}</a>{{end}}<a class="tally" href="/p/{{.Slug}}">{{mapTally .}}</a></span>{{else}}<span class="cellrow">{{range $i, $c := .Chips}}{{if $i}}<span class="jobsep" aria-hidden="true">{{if .Fed}}→{{else}}·{{end}}</span>{{end}}<span class="lanejob">{{template "jobcell" .}}{{with .History}}<span class="hist" aria-hidden="true">{{range $c.Empty}}<i class="tick empty"></i>{{end}}{{range .}}<i class="tick st-{{statusWord .Status}}"></i>{{end}}</span>{{end}}</span>{{end}}</span>{{end}}</td>
@@ -52,7 +52,7 @@
 <h2 class="eyebrow">{{t "overview.recent"}}</h2>
 {{if .Runs}}
 <div class="tablewrap" id="recent-runs">
-  <table>
+  <table class="stack">
     <thead>
       <tr><th>{{t "th.pipeline"}}</th><th>{{t "th.job"}}</th><th>{{t "th.run"}}</th><th>{{t "th.started"}}</th><th class="num">{{t "th.duration"}}</th></tr>
     </thead>

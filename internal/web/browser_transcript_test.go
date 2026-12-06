@@ -220,3 +220,81 @@ func TestAFoldedPromptSaysWhoIsSpeaking(t *testing.T) {
 		}
 	}
 }
+
+// A row's worker, image and rollup never widen the page: on a release run the get's head read "on popos (docker+ssh://…) · buildpack-deps:bookworm-scm" beside "1 step · 1 failed", and the note refused to shrink, so the page scrolled sideways at every width and the rollup was squeezed to one word a line.
+func TestAContainerRowFitsThePageAtEveryWidth(t *testing.T) {
+	ctx := browser(t)
+	server, pipeline := testPipeline(t)
+
+	err := pipeline.Store.StartRun(t.Context(), store.NewRun{ID: "run-get", JobName: "build", Workspace: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	worker := "popos (docker+ssh://jtarchie@127.0.0.1:2222?identity=/Users/jtarchie/.ssh/id_ed25519)"
+	appendEvents(t, pipeline.Store, "run-get", []store.RunEventRow{
+		{Type: events.TypeJobStarted, StepIndex: -1},
+		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1},
+		{Type: events.TypeStepFinished, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1, Status: "succeeded", Hash: strings.Repeat("d", 64), DurationMS: 1_428_000, Worker: worker},
+		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "gate", StepKind: "task", StepID: 2, ParentStepID: 1},
+		{Type: events.TypeStepFinished, StepIndex: 0, StepName: "gate", StepKind: "task", StepID: 2, ParentStepID: 1, Status: "failed", Text: "exit status 1", Worker: worker},
+	})
+
+	mustRecordResult(t, pipeline, strings.Repeat("d", 64), map[string]any{})
+
+	err = pipeline.Store.RecordPlacement(t.Context(), store.Placement{
+		RunID: "run-get", StepIndex: 0, StepName: "repo", JobName: "build",
+		NodeHash: strings.Repeat("d", 64), Slot: "s", Address: "docker+ssh://jtarchie@127.0.0.1:2222", GOOS: "linux", GOARCH: "amd64", Image: "buildpack-deps:bookworm-scm",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = pipeline.Store.FinishRun(t.Context(), "run-get", "failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listener := httptest.NewServer(server.Handler())
+	t.Cleanup(listener.Close)
+
+	type fit struct {
+		Overflow   int     `json:"overflow"`
+		PastHead   float64 `json:"pastHead"`
+		RollupRows int     `json:"rollupRows"`
+		ImageCut   float64 `json:"imageCut"`
+	}
+
+	// The image is measured by its text's own width, not scrollWidth: both round to whole pixels, and a fraction of one is enough to draw "bookworm-s…".
+	for _, width := range []int64{375, 768, 1024, 1100, 1280} {
+		got := must(ctx, t, chromedp.Evaluate[fit](`(() => {
+  const head = document.querySelector('#transcript .stephead');
+  const rollup = [...head.querySelectorAll('.rollup > *')].filter(e => e.getClientRects().length);
+  const img = head.querySelector('.note.worker .img');
+  const text = document.createRange();
+  text.selectNodeContents(img);
+  return {
+    overflow: document.documentElement.scrollWidth - innerWidth,
+    pastHead: Math.max(...[...head.querySelectorAll('*')].map(e => e.getBoundingClientRect().right)) - head.getBoundingClientRect().right,
+    rollupRows: new Set(rollup.map(e => Math.round(e.getBoundingClientRect().top))).size,
+    imageCut: text.getBoundingClientRect().width - img.getBoundingClientRect().width,
+  };
+})()`), chromedp.EmulateViewport(width, 900), media("dark", false), chromedp.Navigate(listener.URL+"/p/demo/runs/run-get"))
+
+		if got.Overflow > 0 {
+			t.Errorf("at %dpx the run page scrolls %dpx sideways", width, got.Overflow)
+		}
+
+		if got.PastHead > 0.5 {
+			t.Errorf("at %dpx the row's metadata runs %.0fpx past its edge", width, got.PastHead)
+		}
+
+		if got.RollupRows > 1 {
+			t.Errorf("at %dpx the rollup was squeezed onto %d lines", width, got.RollupRows)
+		}
+
+		if got.ImageCut > 0.01 {
+			t.Errorf("at %dpx the image is cut by %.2fpx", width, got.ImageCut)
+		}
+	}
+}

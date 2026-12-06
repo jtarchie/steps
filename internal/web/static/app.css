@@ -422,7 +422,8 @@ main { width: 100%; max-width: 1000px; margin: 0 auto; padding: 26px 20px 48px; 
    line carries one. Without a break opportunity it sets the page's min-content
    width and drags the whole document sideways on a phone. */
 .metaline { color: var(--dim); font-size: 12px; margin-bottom: 22px; overflow-wrap: anywhere; }
-.metaline .sep { margin: 0 8px; color: var(--line); }
+/* inline-block: an atomic inline is a break opportunity, and a margin is not, so "3 jobs·/a/long/path.yml" was one word that a phone broke after the "3". */
+.metaline .sep { display: inline-block; margin: 0 8px; color: var(--line); }
 .metaline time[data-ago] { white-space: nowrap; }
 .actor { color: var(--fg); }
 .actor.quiet { color: var(--dim); }
@@ -575,10 +576,14 @@ td.faint, .faint { color: var(--faint); }
   .tally, .moremap { display: inline-flex; align-items: center; min-height: 44px; }
 }
 .jobsep { color: var(--faint); padding: 0 3px; align-self: start; line-height: 22px; }
-.pipelines .next { white-space: nowrap; color: var(--dim); }
+/* Breaks only between its parts, "in 56m" over "on wa-inbox": the main column is ~960px at any desktop width, and three lanes beside a time and a trigger on one line left the table 53px too wide. */
+.pipelines .next { white-space: normal; color: var(--dim); }
+.pipelines .next > * { white-space: nowrap; }
 /* The root's rows: a pipeline's badges follow its name, and only when
    something is not normal. */
-.pipelines .pname { white-space: nowrap; }
+/* The name keeps its mark; its badges drop under it before the table outgrows the ~960px main column. */
+.pipelines .pname { white-space: normal; }
+.pipelines .pname .pid { white-space: nowrap; }
 /* Four named jobs with their strips fit before the row wraps; the spare width goes to the pause column, so Latest sits near the jobs instead of across an empty middle. */
 .pipelines .cellrow { width: max-content; max-width: 30em; }
 .pipelines .rowextra { width: 100%; }
@@ -623,9 +628,9 @@ td.faint, .faint { color: var(--faint); }
    the table scrolled sideways and clipped the time. One fact per line needs
    no truncation. The header row says nothing a stacked row does not, so it
    is kept for assistive tech only. Up to a tablet, not just a phone: three
-   ten-slot lanes beside Latest, Next and Pause need ~880px of table, which
-   a window has from about 940px. */
-@media (max-width: 960px) {
+   ten-slot lanes beside Latest, Next and Pause need ~880px of table, and the
+   main column only reaches its full ~960px from a 1000px window. */
+@media (max-width: 999px) {
   .pipelines thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .pipelines tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 8px 14px; border-bottom: 1px solid var(--line-soft); }
   .pipelines tbody tr:last-child { border-bottom: 0; }
@@ -877,6 +882,8 @@ svg.dag.tracing .dagedge.lit { stroke: var(--fg); }
   gap: 7px;
   align-items: baseline;
   flex-wrap: wrap;
+  /* Never squeezed: the worker note beside it is what gives way, or "1 step · 1 failed" stacks a word a line. */
+  flex: none;
 }
 .rollup b { font-weight: 600; }
 .rollup .r-pass { color: var(--green); }
@@ -949,8 +956,8 @@ html[data-keys="off"] .keystoggle .when-off { display: inline; }
 .stephead .note.worker { display: inline-flex; min-width: 0; white-space: pre; }
 .stephead .note.worker > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stephead .note.worker > .on { flex-shrink: 1000; }
-/* The digest is never cut, at any width: the note gives way down to the digest and no further, and the spend beside it wraps instead. Only a phone's own rule once said so, and tablet widths cut it. */
-.stephead .note.worker { min-width: min-content; }
+/* The image never shrinks, and the note's minimum is the image alone. The note once held min-width: min-content instead, and a white-space: pre note's min-content is ALL of it: a long worker could not shrink and pushed the page sideways at every width. */
+.stephead .note.worker > .img { flex: none; }
 /* A spend or placement line breaks between its parts, never inside one: "11.5" over "KiB back" tore a number from its unit. The image reference has no spaces to break at and may break anywhere. */
 .stephead .note.usage .seg, .agentmeta .seg { white-space: nowrap; }
 .agentmeta .seg.img { white-space: normal; overflow-wrap: anywhere; }
@@ -1427,7 +1434,8 @@ pre.json.contentmap { border-color: var(--line); padding: 12px 16px; margin: 0; 
   .headmeta .dur { margin-left: auto; white-space: normal; text-align: right; }
   /* Beside an agent's spend, the digest moves to the next line whole: cut short it no longer tells two images apart, and squeezed beside it the spend broke one word per line. */
   .headmeta { flex-wrap: wrap; }
-  .headmeta .note.worker { flex: none; max-width: 100%; }
+  /* Not the .note rule above: the group is already indented, and a second 18px pushed the image past the row's edge. */
+  .headmeta .note.worker { flex: none; max-width: 100%; margin-left: 0; }
 
   .turn { flex-wrap: wrap; gap: 2px 10px; }
   .turn .who { width: auto; }
