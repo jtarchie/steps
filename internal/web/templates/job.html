@@ -39,7 +39,7 @@
   {{end}}
 </h2>
 <div class="tablewrap">
-  <table class="jobruns">
+  <table class="jobruns stack">
     <thead><tr><th>{{t "th.run"}}</th><th>{{t "th.status"}}</th><th>{{t "th.started"}}</th><th class="num">{{t "th.duration"}}</th><th>{{t "jobs.config"}}</th>{{if not $.Nav.ReadOnly}}<th class="rowextra"><span class="visually-hidden">{{t "th.action"}}</span></th>{{end}}</tr></thead>
     <tbody>
       {{range .Runs}}
