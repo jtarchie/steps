@@ -156,7 +156,7 @@ func TestOTelTracesASetAcrossTheWire(t *testing.T) {
 	}
 	findSpan(t, spans, tracepb.Span_SPAN_KIND_SERVER, "GET /p/:pipeline")
 	server := findSpan(t, spans, tracepb.Span_SPAN_KIND_SERVER, "PUT /api/pipelines/:pipeline")
-	client := findSpan(t, spans, tracepb.Span_SPAN_KIND_CLIENT, "HTTP PUT")
+	client := findSpan(t, spans, tracepb.Span_SPAN_KIND_CLIENT, "PUT")
 
 	if string(server.GetTraceId()) != string(client.GetTraceId()) || string(server.GetParentSpanId()) != string(client.GetSpanId()) {
 		t.Errorf("the daemon's span is not the set's child: the trace context did not cross the wire")
@@ -562,7 +562,7 @@ jobs:
 	for _, chat := range chats {
 		assertUnder(t, step, invoked, chat)
 
-		if !hasChild(spans, chat, tracepb.Span_SPAN_KIND_CLIENT, "HTTP POST") {
+		if !hasChild(spans, chat, tracepb.Span_SPAN_KIND_CLIENT, "POST") {
 			t.Errorf("chat span %x has no HTTP request under it", chat.GetSpanId())
 		}
 	}
@@ -688,7 +688,7 @@ jobs:
 	spans, _ := collector.snapshot()
 	tool := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "execute_tool hb__echo")
 
-	if !hasChild(spans, tool, tracepb.Span_SPAN_KIND_CLIENT, "HTTP POST") {
+	if !hasChild(spans, tool, tracepb.Span_SPAN_KIND_CLIENT, "POST") {
 		t.Error("the MCP tool call made no HTTP request under its execute_tool span")
 	}
 }
