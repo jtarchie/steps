@@ -168,6 +168,7 @@ func (s *Server) assembleRun(c *echo.Context, run store.RunRow) (runView, error)
 	// resolved against.
 	attachStepDeadlines(&view, pipeline.Config(), run.JobName, run.ConfigSHA)
 	attachMCP(&view, pipeline.Config(), run.JobName, run.ConfigSHA)
+	attachPlan(&view, pipeline.Config(), run.JobName, run.ConfigSHA)
 	s.attachStepConfig(ctx, &view, pipeline)
 
 	// Best-effort: a run page that cannot show spend is worth more than one

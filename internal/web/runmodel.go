@@ -18,6 +18,10 @@ type runView struct {
 	// that run did not have — drawn on each step's own row. Empty when there
 	// is no prior success to compare against.
 	Changed map[string]string
+	// Unreached is the job's top-level steps this run has not reached, PlanTotal its plan's length and PlanReached how many positions have a row; all empty when the run's configuration is no longer the one served (attachPlan).
+	Unreached   []planStep
+	PlanTotal   int
+	PlanReached int
 	// StepConfig is, by step id, where that step sits in the configuration the run executed: a config page URL with the step's anchor. A step attachStepConfig could not place has none.
 	StepConfig map[int64]string
 	// ComparedTo is the run Changed was computed against.

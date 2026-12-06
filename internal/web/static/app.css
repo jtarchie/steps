@@ -425,6 +425,7 @@ main { width: 100%; max-width: 1000px; margin: 0 auto; padding: 26px 20px 48px; 
 /* inline-block: an atomic inline is a break opportunity, and a margin is not, so "3 jobs·/a/long/path.yml" was one word that a phone broke after the "3". */
 .metaline .sep { display: inline-block; margin: 0 8px; color: var(--line); }
 .metaline time[data-ago] { white-space: nowrap; }
+#run-progress > :last-child { white-space: nowrap; }
 .actor { color: var(--fg); }
 .actor.quiet { color: var(--dim); }
 /* The run head's second line is scanned, not read: one size down, same ink. */
@@ -869,6 +870,22 @@ svg.dag.tracing .dagedge.lit { stroke: var(--fg); }
 .substeps { margin-left: 22px; border-left: 1px solid color-mix(in srgb, var(--faint-line) 42%, transparent); }
 .step.active > .substeps { border-left-color: color-mix(in srgb, var(--yellow) 55%, transparent); }
 .step.container:not(.open) > .substeps { display: none; }
+
+/* ---- the plan not yet reached ----
+ * The rows a run has not reached, in the step row's own columns so they read as the transcript continued; dashed and faint, since nothing here has happened. */
+.plan { margin-top: 18px; }
+.planlist { list-style: none; margin: 0; padding: 0; border: 1px dashed var(--line); }
+.planrow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 9px 14px 9px 38px; color: var(--dim); }
+.planrow + .planrow { border-top: 1px dashed var(--line-soft); }
+.planrow .stmark { color: var(--faint); }
+.planrow .kind { font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; width: 74px; flex: none; color: var(--faint); }
+.planrow .name { min-width: 16ch; overflow-wrap: anywhere; }
+.planrow .note { color: var(--faint); }
+@media (max-width: 640px) {
+  .planrow { padding: 8px 10px 8px 33px; gap: 4px 9px; }
+  .planrow .kind { width: auto; }
+  .planrow .name { min-width: 0; }
+}
 
 /* ---- rollup ----
  * A folded container still has to answer "where does this stand", because the

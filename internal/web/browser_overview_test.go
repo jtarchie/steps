@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/chromedp/chromedp"
+
+	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/store"
 )
 
 // threeLanes is spinel-watch's shape: three named jobs beside a cron time and a named trigger, the row that pushed the root's table sideways in a 1000px window.
@@ -138,5 +141,44 @@ func TestAMetalineBreaksAtItsSeparators(t *testing.T) {
 
 	if lines != 1 {
 		t.Errorf("the job count broke across %d lines", lines)
+	}
+}
+
+// "2 of 4 steps" is one phrase: at whatever width the outcome line wraps, it wraps around the count, never inside it.
+func TestTheRunsStepCountIsNeverBroken(t *testing.T) {
+	ctx := browser(t)
+	server, pipeline := testPipeline(t)
+
+	err := pipeline.Store.StartRun(t.Context(), store.NewRun{ID: "run-count", JobName: "build", Workspace: "/tmp/ws", ConfigSHA: recordServed(t, pipeline)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	appendEvents(t, pipeline.Store, "run-count", []store.RunEventRow{
+		{Type: events.TypeJobStarted, StepIndex: -1},
+		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1},
+		{Type: events.TypeStepFinished, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1, Status: "failed"},
+	})
+
+	err = pipeline.Store.FinishRun(t.Context(), "run-count", "failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listener := httptest.NewServer(server.Handler())
+	t.Cleanup(listener.Close)
+
+	for width := int64(300); width <= 480; width += 12 {
+		lines := must(ctx, t, chromedp.Evaluate[int](`(() => {
+  const count = document.querySelector('#run-progress > :last-child');
+  if (!count) return -1;
+  const range = document.createRange();
+  range.selectNodeContents(count);
+  return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
+})()`), chromedp.EmulateViewport(width, 800), media("dark", false), chromedp.Navigate(listener.URL+"/p/demo/runs/run-count"))
+
+		if lines != 1 {
+			t.Errorf("at %dpx the step count drew on %d lines", width, lines)
+		}
 	}
 }
