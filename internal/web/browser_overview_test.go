@@ -196,6 +196,9 @@ jobs:
         run: "true"
 `
 
+// classicScrollbar opens an expression that gives the page the 15px scrollbar Windows and Linux draw, which headless Chrome's overlay one does not: it takes the main column from 958px to 943px, and a table that fit with one overflowed with the other.
+const classicScrollbar = `(document.head.append(Object.assign(document.createElement('style'), {textContent: 'html { overflow-y: scroll } ::-webkit-scrollbar { width: 15px }'})), document.body.offsetWidth, `
+
 // The root's tables never scroll sideways, the recent runs on a phone included (they read as cards there, as every list does). The pipelines table stacks below 1000px each row is a card, and from there every column has to fit in the ~960px main column, which it did not at any width once a row named a time and a trigger.
 func TestTheRootsTableFitsAboveWhereItStacks(t *testing.T) {
 	ctx := browser(t)
@@ -205,7 +208,7 @@ func TestTheRootsTableFitsAboveWhereItStacks(t *testing.T) {
 	_, pipelines := lanePipelines(t, opts,
 		"prowalk-release", threeLanes, "spinel-watch", threeLanes, "bumps", handOff, "knowhere-ship", fiveLanes, "ship-everything-monorepo", thirtyJobs)
 	server := controlled(t, pipelines, opts)
-	startFinishedRun(t, pipelines[2], "RUNTHREE", "topbanana-deploy", "succeeded")
+	startFinishedRun(t, pipelines[2], "RUNTHREE", "topbanana-deploy", "failed")
 	startFinishedRun(t, pipelines[0], "RUNONE", "fix", "failed")
 	startFinishedRun(t, pipelines[1], "RUNTWO", "fix", "failed")
 
@@ -232,9 +235,9 @@ func TestTheRootsTableFitsAboveWhereItStacks(t *testing.T) {
 	}
 
 	for _, size := range sizes {
-		over := must(ctx, t, chromedp.Evaluate[[]float64](overflowOf), size.view, media("dark", false), chromedp.Navigate(listener.URL+"/"))
+		over := must(ctx, t, chromedp.Evaluate[[]float64](classicScrollbar+overflowOf+")"), size.view, media("dark", false), chromedp.Navigate(listener.URL+"/"))
 
-		torn := must(ctx, t, chromedp.Evaluate[[]string](`[...document.querySelectorAll('.pipelines td.next > *, .pipelines .pname .pid')].filter(e => new Set([...e.getClientRects()].map(r => Math.round(r.top))).size > 1).map(e => e.textContent)`))
+		torn := must(ctx, t, chromedp.Evaluate[[]string](`[...document.querySelectorAll('.pipelines td.next > *, .pipelines .pname .pid, .pipelines .lastrun .w')].filter(e => new Set([...e.getClientRects()].map(r => Math.round(r.top))).size > 1).map(e => e.textContent)`))
 		if len(torn) > 0 {
 			t.Errorf("at %s %q broke inside itself rather than between its parts", size.name, torn)
 		}

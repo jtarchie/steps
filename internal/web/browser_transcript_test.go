@@ -231,7 +231,7 @@ func TestAContainerRowFitsThePageAtEveryWidth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	worker := "popos (docker+ssh://jtarchie@127.0.0.1:2222?identity=/Users/jtarchie/.ssh/id_ed25519)"
+	worker := "builder-1 (docker+ssh://ci@build-1.internal:2222?identity=/home/ci/.ssh/id_ed25519)"
 	appendEvents(t, pipeline.Store, "run-get", []store.RunEventRow{
 		{Type: events.TypeJobStarted, StepIndex: -1},
 		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "repo", StepKind: "get", StepID: 1},
@@ -244,7 +244,7 @@ func TestAContainerRowFitsThePageAtEveryWidth(t *testing.T) {
 
 	err = pipeline.Store.RecordPlacement(t.Context(), store.Placement{
 		RunID: "run-get", StepIndex: 0, StepName: "repo", JobName: "build",
-		NodeHash: strings.Repeat("d", 64), Slot: "s", Address: "docker+ssh://jtarchie@127.0.0.1:2222", GOOS: "linux", GOARCH: "amd64", Image: "buildpack-deps:bookworm-scm",
+		NodeHash: strings.Repeat("d", 64), Slot: "s", Address: "docker+ssh://ci@build-1.internal:2222", GOOS: "linux", GOARCH: "amd64", Image: "buildpack-deps:bookworm-scm",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -580,6 +580,9 @@ td.faint, .faint { color: var(--faint); }
 /* Breaks only between its parts, "in 56m" over "on wa-inbox": the main column is ~960px at any desktop width, and three lanes beside a time and a trigger on one line left the table 53px too wide. */
 .pipelines .next { white-space: normal; color: var(--dim); }
 .pipelines .next > * { white-space: nowrap; }
+/* Latest breaks between its words, never inside a hyphenated job name: "failed publish-preview 17s" on one line put the table 51px past the column a classic scrollbar leaves. */
+.pipelines .lastrun { white-space: normal; }
+.pipelines .lastrun .w { white-space: nowrap; }
 /* The root's rows: a pipeline's badges follow its name, and only when
    something is not normal. */
 /* The name keeps its mark; its badges drop under it before the table outgrows the ~960px main column. */
