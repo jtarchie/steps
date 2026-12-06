@@ -346,11 +346,11 @@ func (s *Server) runExec(channel ssh.Channel, command string) {
 	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(status)}))
 }
 
-// sessionEnv is what sshd gives a session: the login basics, never the server process's own environment — inheriting the test process's would hand every command whatever the test set, and a venue that dropped a step's env: would pass here. TMPDIR stays so a worker's default root is still the harness's temp dir.
+// sessionEnv is what sshd gives a session: the login basics, never the server process's own environment — inheriting the test process's would hand every command whatever the test set, and a venue that dropped a step's env: would pass here. TMPDIR stays so a worker's default root is still the harness's temp dir; DOCKER_HOST stays because it is this fake machine's own daemon, as /var/run/docker.sock is a real one's.
 func sessionEnv() []string {
 	var env []string
 
-	for _, name := range []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR"} {
+	for _, name := range []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "DOCKER_HOST"} {
 		if value, ok := os.LookupEnv(name); ok {
 			env = append(env, name+"="+value)
 		}

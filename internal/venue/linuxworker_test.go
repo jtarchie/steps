@@ -278,6 +278,7 @@ func hostPort(t *testing.T, dir, id string) string {
 	// Published ports are not necessarily readable the instant `docker run`
 	// returns, and neither is sshd listening behind one.
 	deadline := time.Now().Add(30 * time.Second)
+	reached := ""
 
 	for {
 		// Soft: a published port is not readable the instant `docker run`
@@ -285,6 +286,11 @@ func hostPort(t *testing.T, dir, id string) string {
 		mapping := strings.TrimSpace(softRun(dir, "docker", "port", id, "22/tcp"))
 		if mapping != "" {
 			port := mapping[strings.LastIndex(mapping, ":")+1:]
+
+			if reached != port {
+				testdocker.Reach(t, net.JoinHostPort("127.0.0.1", port))
+				reached = port
+			}
 
 			if sshAnswers(dir, port) {
 				return port

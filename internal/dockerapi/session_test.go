@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -336,6 +338,22 @@ func TestPublishedPortIsReachableOnLoopback(t *testing.T) {
 	port, err := client.PublishedPort(t.Context(), id, "8080/tcp")
 	if err != nil {
 		t.Fatalf("PublishedPort: %v", err)
+	}
+
+	// The daemon publishes on its own host's loopback; with STEPS_TEST_DOCKER_SSH naming that host, ssh brings the port here. testdocker.Registry does the same, but importing it from this package's tests is a cycle.
+	if remote := os.Getenv("STEPS_TEST_DOCKER_SSH"); remote != "" {
+		hostPort := net.JoinHostPort("127.0.0.1", port)
+		forward := exec.CommandContext(context.WithoutCancel(t.Context()), "ssh", "-NT", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", hostPort+":"+hostPort, remote) //nolint:gosec // the operator's own ssh host and a port the daemon published
+
+		err = forward.Start()
+		if err != nil {
+			t.Fatalf("forwarding %s from %s: %v", hostPort, remote, err)
+		}
+
+		t.Cleanup(func() {
+			_ = forward.Process.Kill()
+			_ = forward.Wait()
+		})
 	}
 
 	deadline := time.Now().Add(30 * time.Second)

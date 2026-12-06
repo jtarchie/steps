@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -29,11 +28,14 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/testdocker"
 )
 
 // fakeRegistry is an in-process OCI registry on loopback, optionally behind basic auth; host is what a repository names it by.
 type fakeRegistry struct {
 	host string
+	// arch is the daemon's, set by seedBase: hasFile reads the build back in a cleanup, after the context the daemon is asked with has ended.
+	arch string
 }
 
 func newFakeRegistry(t *testing.T, username, password string) *fakeRegistry {
@@ -163,7 +165,8 @@ func (f *fakeRegistry) seedBase(t *testing.T, ref string, auth authn.Authenticat
 		t.Fatal(err)
 	}
 
-	platform := v1.Platform{OS: "linux", Architecture: runtime.GOARCH}
+	_, f.arch = testdocker.Platform(t.Context(), t)
+	platform := v1.Platform{OS: "linux", Architecture: f.arch}
 
 	// The config first: AppendLayers fills its rootfs diff_ids, which BuildKit checks against the manifest.
 	image, err := mutate.ConfigFile(empty.Image, &v1.ConfigFile{OS: platform.OS, Architecture: platform.Architecture, RootFS: v1.RootFS{Type: "layers"}})
@@ -198,7 +201,7 @@ func (f *fakeRegistry) hasFile(t *testing.T, ref, path string, auth authn.Authen
 		t.Fatal(err)
 	}
 
-	image, err := remote.Image(parsed, remote.WithAuth(auth), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: runtime.GOARCH}))
+	image, err := remote.Image(parsed, remote.WithAuth(auth), remote.WithPlatform(v1.Platform{OS: "linux", Architecture: f.arch}))
 	if err != nil {
 		t.Fatalf("%s: %v", ref, err)
 	}

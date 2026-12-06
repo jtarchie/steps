@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -20,7 +22,7 @@ const (
 	registryImage    = "registry:2.8.3"
 )
 
-// Registry runs a private OCI registry on this machine's daemon, behind RegistryUsername and RegistryPassword, and returns the host both this process and the daemon reach it by: 127.0.0.1 and a published port, which a daemon in a VM (colima, Docker Desktop) forwards to the same loopback. Removed when the test ends.
+// Registry runs a private OCI registry on this machine's daemon, behind RegistryUsername and RegistryPassword, and returns the host both this process and the daemon reach it by: 127.0.0.1 and a published port, which a daemon in a VM (colima, Docker Desktop) forwards to the same loopback, and which ssh forwards from a daemon on the host STEPS_TEST_DOCKER_SSH names. Removed when the test ends.
 //
 // A container rather than an in-process server because the point of a test using it is that the DAEMON pulls from it, and a daemon in a VM cannot see a port this process opened.
 func Registry(t testing.TB) string {
@@ -70,9 +72,48 @@ func Registry(t testing.TB) string {
 	}
 
 	host := net.JoinHostPort("127.0.0.1", port)
+
+	Reach(t, host)
 	waitForRegistry(t, host)
 
 	return host
+}
+
+// remoteDaemonEnv names the ssh host whose daemon DOCKER_HOST reaches through a forwarded socket: a port that daemon publishes is on that host's loopback, not this one's, and the daemon only pulls plain HTTP from loopback.
+const remoteDaemonEnv = "STEPS_TEST_DOCKER_SSH"
+
+// Reach makes a port the daemon published on its loopback reachable at the same hostPort on this one, for as long as the test runs: nothing to do for a local daemon or one in a VM, an ssh forward from the host STEPS_TEST_DOCKER_SSH names otherwise.
+func Reach(t testing.TB, hostPort string) {
+	t.Helper()
+
+	remote := os.Getenv(remoteDaemonEnv)
+	if remote == "" {
+		return
+	}
+
+	forward := exec.CommandContext(context.WithoutCancel(t.Context()), "ssh", "-NT", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", hostPort+":"+hostPort, remote) //nolint:gosec // the operator's own ssh host and a port the daemon published
+
+	err := forward.Start()
+	if err != nil {
+		t.Fatalf("forwarding %s from %s: %v", hostPort, remote, err)
+	}
+
+	t.Cleanup(func() {
+		_ = forward.Process.Kill()
+		_ = forward.Wait()
+	})
+}
+
+// Platform is the daemon's OS and architecture in Go's spelling, for a test that builds a binary or an image the daemon runs: on a remote daemon it is not this machine's runtime.GOARCH.
+func Platform(ctx context.Context, t testing.TB) (string, string) {
+	t.Helper()
+
+	goos, goarch, err := dial(t).Platform(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return goos, goarch
 }
 
 // waitForRegistry polls /v2/ until the registry answers at all; behind auth that is a 401, which is the answer meaning it is up.

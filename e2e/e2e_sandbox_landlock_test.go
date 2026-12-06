@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -125,7 +124,8 @@ func startLandlockBox(ctx context.Context, t *testing.T, runFlags ...string) lan
 	binary := filepath.Join(t.TempDir(), "steps")
 
 	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "github.com/jtarchie/steps") //nolint:gosec // a temp path this test made
-	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+	_, arch := testdocker.Platform(ctx, t)
+	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
 
 	out, err := build.CombinedOutput()
 	if err != nil {

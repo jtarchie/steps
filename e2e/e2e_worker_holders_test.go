@@ -145,9 +145,14 @@ func cachePrefix(root string) string {
 	return "steps-a-" + os.Getenv("STEPS_TEST_CACHE_NAMESPACE") + hex.EncodeToString(sum[:4]) + "-"
 }
 
-// sweepCache is a local step that empties that worker's cache, as an eviction pass or an operator could.
+// sweepCache is a local step that empties that worker's cache, as an eviction pass or an operator could. DOCKER_HOST is spelled into the command because a host step's environment is an allowlist that strips it, and the docker CLI would then empty another daemon.
 func sweepCache(root string) string {
-	return "docker volume ls -q --filter name=" + cachePrefix(root) + " | xargs docker volume rm -f"
+	var host string
+	if dockerHost := os.Getenv("DOCKER_HOST"); dockerHost != "" {
+		host = "export DOCKER_HOST='" + dockerHost + "'; "
+	}
+
+	return host + "docker volume ls -q --filter name=" + cachePrefix(root) + " | xargs docker volume rm -f"
 }
 
 // assertPublished checks the local step saw the producer's tree: the payload
