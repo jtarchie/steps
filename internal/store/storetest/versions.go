@@ -8,7 +8,9 @@ package storetest
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -959,6 +961,88 @@ func (s suite) TestGreenVersionsIsTheIntersection(t *testing.T) {
 
 		if got := fmt.Sprint(versionNames(t, green)); got != tc.want {
 			t.Errorf("GreenVersions(%q) = %s, want %s", tc.upstream, got, tc.want)
+		}
+	}
+}
+
+// TestRunInputsOfABuildAreFiledTogether: a build hands over every get at once, the same get twice included, and each is kept; none is kept for a run of another pipeline.
+func (s suite) TestRunInputsOfABuildAreFiledTogether(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "web")
+
+	const run = "TOGETHER01"
+
+	seedRuns(t, st, "build", run)
+
+	set := []store.RunInput{
+		{Input: "code", Resource: "repo", Version: `{"ref":"abc"}`},
+		{Input: "baseline", Resource: "repo", Version: `{"ref":"v1"}`},
+		{Input: "image", Resource: "base", Version: `{"digest":"sha256:1"}`},
+		{Input: "code", Resource: "repo", Version: `{"ref":"later"}`},
+	}
+
+	err := st.RecordRunInput(ctx, run, set...)
+	if err != nil {
+		t.Fatalf("RecordRunInput: %v", err)
+	}
+
+	err = st.RecordRunInput(ctx, run)
+	if err != nil {
+		t.Fatalf("RecordRunInput of nothing: %v", err)
+	}
+
+	inputs, err := st.RunInputs(ctx, run)
+	if err != nil {
+		t.Fatalf("RunInputs: %v", err)
+	}
+
+	slices.SortFunc(inputs, func(a, b store.RunInput) int { return strings.Compare(a.Input, b.Input) })
+
+	if !slices.Equal(inputs, []store.RunInput{set[1], set[0], set[2]}) {
+		t.Errorf("RunInputs = %+v, want the first three of %+v", inputs, set)
+	}
+
+	err = s.open(t, "infra").RecordRunInput(ctx, run, set...)
+	if !errors.Is(err, store.ErrNoSuchRun) {
+		t.Errorf("filing inputs on another pipeline's run = %v, want ErrNoSuchRun", err)
+	}
+}
+
+// TestJobBuiltVersionAsksOneJobOneResourceOneVersion: each of the three narrows the answer, and so does the pipeline.
+func (s suite) TestJobBuiltVersionAsksOneJobOneResourceOneVersion(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "web")
+
+	seedRuns(t, st, "build", "BUILT01")
+
+	err := st.RecordRunInput(ctx, "BUILT01", store.RunInput{Input: "code", Resource: "repo", Version: `{"ref":"abc"}`})
+	if err != nil {
+		t.Fatalf("RecordRunInput: %v", err)
+	}
+
+	for _, tc := range []struct {
+		why                    string
+		from                   store.Store
+		job, resource, version string
+		want                   bool
+	}{
+		{"the build itself", st, "build", "repo", `{"ref":"abc"}`, true},
+		{"another job", st, "deploy", "repo", `{"ref":"abc"}`, false},
+		{"another resource", st, "build", "config", `{"ref":"abc"}`, false},
+		{"another version", st, "build", "repo", `{"ref":"def"}`, false},
+		{"another pipeline", s.open(t, "infra"), "build", "repo", `{"ref":"abc"}`, false},
+	} {
+		got, err := tc.from.JobBuiltVersion(ctx, tc.job, tc.resource, store.VersionKey(tc.version))
+		if err != nil {
+			t.Fatalf("JobBuiltVersion (%s): %v", tc.why, err)
+		}
+
+		if got != tc.want {
+			t.Errorf("JobBuiltVersion for %s = %v, want %v", tc.why, got, tc.want)
 		}
 	}
 }

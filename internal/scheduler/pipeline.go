@@ -24,6 +24,8 @@ type Pipeline struct {
 	Bus *events.Bus
 	// Inputs is a one-off's uploads, set before its drain starts and never after.
 	Inputs map[string]pipeline.Upload
+	// Passed, when set, is told the job a build of this pipeline went green for, which is when a job gated on it by passed: can first run. Built by the caller (trigger.Requests), so the release stays the poller's.
+	Passed func(job string)
 	// claimMu lets one worker at a time ask the queue for a row. ClaimNextJob checks for pending rows on the read pool and only then goes to the file's one writer, so without this every worker passes that check while any row is pending and queues a claim that finds nothing — ahead of the winners' own writes.
 	claimMu sync.Mutex
 }
@@ -34,6 +36,13 @@ func NewPipeline(slug string, cfg *config.Config, st store.Store, bus *events.Bu
 	held.cfg.Store(cfg)
 
 	return held
+}
+
+// finished tells Passed about a build that went green.
+func (p *Pipeline) finished(job string, runErr error) {
+	if runErr == nil && p.Passed != nil {
+		p.Passed(job)
+	}
 }
 
 // Config is the configuration being served right now.

@@ -703,6 +703,8 @@ func (r *LocalRunner) runAndFinalize(
 		slog.ErrorContext(ctx, "web.complete", "pipeline", target.Slug, "job", job.Name, "error", err)
 	}
 
+	target.finished(job.Name, runErr)
+
 	// A refused resume ran nothing, so it is no outcome of the job's to count toward holding it.
 	if errors.Is(runErr, ErrNotResumable) {
 		return

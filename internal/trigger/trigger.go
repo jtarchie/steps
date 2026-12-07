@@ -93,15 +93,36 @@ func Poll(ctx context.Context, current ConfigSource, st PollStore, interval time
 // requestBacklog bounds the checks a pipeline holds asked for and not yet taken.
 const requestBacklog = 16
 
+// passedBacklog bounds the green builds a pipeline holds whose gated jobs are not yet judged: more than a wide fan-in finishes at once.
+const passedBacklog = 256
+
 // Requests carries a person's "check this now" to a pipeline's running poller, which takes it between ticks. Through the loop rather than beside it because the loop is the pipeline's one checker: a requested check run alongside a scheduled one would race it over the same resource's recorded version and history.
 type Requests struct {
-	names chan string
-	set   chan struct{}
+	names  chan string
+	set    chan struct{}
+	passed chan string
 }
 
 // NewRequests is a pipeline's empty backlog.
 func NewRequests() *Requests {
-	return &Requests{names: make(chan string, requestBacklog), set: make(chan struct{}, 1)}
+	return &Requests{names: make(chan string, requestBacklog), set: make(chan struct{}, 1), passed: make(chan string, passedBacklog)}
+}
+
+// channels is what the poller selects on. A nil channel is never ready, so a loop nobody can ask is the plain ticker.
+func (r *Requests) channels() (asked <-chan string, set <-chan struct{}, passed <-chan string) {
+	if r == nil {
+		return nil, nil, nil
+	}
+
+	return r.names, r.set, r.passed
+}
+
+// Passed tells the poller a build of job went green, so the jobs gated on it by passed: are released now rather than at the next tick: otherwise every hop of a chain waits out an interval. A full backlog drops the ask, which the next poll makes good by judging every gated job.
+func (r *Requests) Passed(job string) {
+	select {
+	case r.passed <- job:
+	default:
+	}
 }
 
 // Set tells the poller its configuration was replaced, so it adopts the new one now rather than at its next tick: a run started in between would otherwise refresh a moved resource from the old source's cursor (steps#280).
@@ -197,15 +218,7 @@ func runPoller(ctx context.Context, current ConfigSource, st PollStore, interval
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	// A nil channel is never ready, so a loop nobody can ask is the plain ticker.
-	var (
-		asked <-chan string
-		set   <-chan struct{}
-	)
-
-	if requests != nil {
-		asked, set = requests.names, requests.set
-	}
+	asked, set, passed := requests.channels()
 
 	for {
 		select {
@@ -224,6 +237,8 @@ func runPoller(ctx context.Context, current ConfigSource, st PollStore, interval
 			}
 		case <-set:
 			adopted.adopt(ctx, current(), st)
+		case job := <-passed:
+			admitted.release(ctx, current(), st, adopted, job)
 		}
 	}
 }
@@ -327,6 +342,29 @@ func (a *admission) poll(ctx context.Context, cfg *config.Config, st PollStore) 
 	}
 
 	pollAndLog(ctx, cfg, st, Resources(cfg))
+}
+
+// release is the passed: half of a poll with no check run, for the jobs gated on upstream alone: what a build of it going green asks for. A configuration no poll has admitted yet is left to its first poll.
+func (a *admission) release(ctx context.Context, cfg *config.Config, st PollStore, adopted *adoption, upstream string) {
+	if !adopted.adopt(ctx, cfg, st) || cfg != a.decided || !a.pollable {
+		return
+	}
+
+	ctx = events.WithLogAttrs(ctx, "revision", cfg.Revision.SHA)
+
+	stopped, err := st.Paused(ctx)
+	if err != nil || stopped {
+		return
+	}
+
+	released, err := releaseConstrainedJobs(ctx, cfg, st, nil, upstream)
+	if err != nil {
+		slog.ErrorContext(ctx, "trigger.release", "pipeline", cfg.Name, "error", err)
+	}
+
+	for _, name := range released {
+		slog.InfoContext(ctx, "trigger.enqueued", "job", name)
+	}
 }
 
 // decide reports whether this configuration can be polled, and says out loud
@@ -483,7 +521,7 @@ func pollResources(ctx context.Context, cfg *config.Config, st PollStore, names 
 	// the recorded version then advances past it. Waiting for the resource to
 	// go dirty again would mean waiting for a version nobody has tested yet —
 	// which is to say, forever.
-	released, err := releaseConstrainedJobs(ctx, cfg, st, enqueued)
+	released, err := releaseConstrainedJobs(ctx, cfg, st, enqueued, "")
 	if err != nil {
 		return nil, errors.Join(append(failures, err)...)
 	}
@@ -682,14 +720,20 @@ func affectedJobs(
 //
 // The guard against releasing the same work forever is the job's own builds of its trigger inputs, passed or failed (see jobAlreadyRanThese): a failing job waits for a new trigger version or a person, as in Concourse, rather than running every poll until a breaker holds it.
 func releaseConstrainedJobs(
-	ctx context.Context, cfg *config.Config, st PollStore, alreadyEnqueued []string,
+	ctx context.Context, cfg *config.Config, st PollStore, alreadyEnqueued []string, upstream string,
 ) ([]string, error) {
 	var released []string
 
 	for i := range cfg.Jobs {
 		job := &cfg.Jobs[i]
 
-		if len(job.PassedConstraints()) == 0 || slices.Contains(alreadyEnqueued, job.Name) {
+		constraints := job.PassedConstraints()
+		if len(constraints) == 0 || slices.Contains(alreadyEnqueued, job.Name) {
+			continue
+		}
+
+		// A build of upstream going green changes the answer only for the jobs that name it; judging every gated job per build was most of a daemon's CPU at a thousand jobs.
+		if upstream != "" && !gatedOn(constraints, upstream) {
 			continue
 		}
 
@@ -711,6 +755,16 @@ func releaseConstrainedJobs(
 	}
 
 	return released, nil
+}
+
+func gatedOn(constraints map[string][]string, upstream string) bool {
+	for _, jobs := range constraints {
+		if slices.Contains(jobs, upstream) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // jobDue reports whether a poll should start a job: its passed: gates hold, and a gated job has no queued or claimed build still to take its versions and some trigger input no build of it has used. A check's new version asks it as the release does, or a version upstream has not yet passed rebuilds the gated set the job already used.
@@ -752,12 +806,12 @@ func jobAlreadyRanThese(ctx context.Context, st PollStore, job *config.Job, set 
 			return true, nil
 		}
 
-		runs, err := st.VersionRuns(ctx, input.Resource, []store.VersionKey{version})
+		built, err := st.JobBuiltVersion(ctx, job.Name, input.Resource, version)
 		if err != nil {
 			return false, fmt.Errorf("trigger input %q of job %q: %w", input.Resource, job.Name, err)
 		}
 
-		if !slices.ContainsFunc(runs, func(run store.VersionRun) bool { return run.Run.JobName == job.Name }) {
+		if !built {
 			return false, nil
 		}
 	}

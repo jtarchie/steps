@@ -588,6 +588,7 @@ func (d *daemon) start(
 
 	checks := trigger.NewRequests()
 	target.CheckNow = checks.Check
+	target.Passed = checks.Passed
 
 	err := d.server.Add(target)
 	// Only reachable if two sets of one name interleaved, which the lock above prevents, so this is the assertion rather than a path.

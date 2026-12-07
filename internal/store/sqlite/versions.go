@@ -7,6 +7,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -353,19 +354,44 @@ func (s *Store) RecordConsumedMark(ctx context.Context, jobName, resourceName st
 // under this get — every get of the run, which is what a resume rebuilds it
 // against. See the run_inputs DDL for why the cursor cannot answer it. A run
 // is created once, so a second record of the same get is the same row.
-func (s *Store) RecordRunInput(ctx context.Context, runID string, input store.RunInput) error {
-	inputName, resourceName, versionJSON := input.Input, input.Resource, input.Version
+func (s *Store) RecordRunInput(ctx context.Context, runID string, inputs ...store.RunInput) error {
+	if len(inputs) == 0 {
+		return nil
+	}
+
+	rows, err := json.Marshal(inputs)
+	if err != nil {
+		return fmt.Errorf("could not record the inputs of run %q: %w", runID, err)
+	}
 
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO run_inputs (run_id, input_name, resource_name, version_json)
-		SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM runs WHERE id = ? AND pipeline_id = ?)
+		SELECT ?, value ->> 'input', value ->> 'resource', value ->> 'version' FROM json_each(?)
+		WHERE EXISTS (SELECT 1 FROM runs WHERE id = ? AND pipeline_id = ?)
 		ON CONFLICT (run_id, input_name) DO NOTHING
-	`, runID, inputName, resourceName, versionJSON, runID, s.pipelineID)
+	`, runID, string(rows), runID, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not record the inputs of run %q: %w", runID, err)
 	}
 
 	return s.requireRun(ctx, result, runID)
+}
+
+// JobBuiltVersion reports whether a run of the job took this version of the resource.
+func (s *Store) JobBuiltVersion(ctx context.Context, jobName, resourceName string, version store.VersionKey) (bool, error) {
+	var built bool
+
+	err := s.reads.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM run_inputs i JOIN runs r ON r.id = i.run_id
+			WHERE i.resource_name = ? AND i.version_json = ? AND r.pipeline_id = ? AND r.job_name = ?
+		)
+	`, resourceName, version, s.pipelineID, jobName).Scan(&built)
+	if err != nil {
+		return false, fmt.Errorf("could not read whether job %q built a version of %q: %w", jobName, resourceName, err)
+	}
+
+	return built, nil
 }
 
 // RunInputs reports the versions a run was created with.

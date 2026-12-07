@@ -9,7 +9,10 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"github.com/jtarchie/steps/internal/merkle"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -80,9 +83,7 @@ func takeBuild(
 
 	set := resolution.sets[0]
 
-	for input, version := range set {
-		recordRunInput(ctx, st, input, resolution.resources[input], version)
-	}
+	recordRunInputs(ctx, st, set, resolution.resources)
 
 	if pinnedRun || resolution.rerun {
 		return
@@ -154,13 +155,24 @@ func deferJobAssert(builds *jobBuilds, log *execLog) bool {
 // way must not fail over bookkeeping, and the cost of a lost row is a resume
 // that cannot re-open one version.
 func recordRunInput(ctx context.Context, st store.Versions, inputName, resourceName string, version map[string]any) {
-	key, ok := encodeVersion(version)
-	if !ok {
-		return
+	recordRunInputs(ctx, st, merkle.InputSet{inputName: version}, map[string]string{inputName: resourceName})
+}
+
+// recordRunInputs is recordRunInput for a build's whole set, filed at once: filed one get at a time, a trigger reading in between saw a build that had taken only some of its versions and started a second.
+func recordRunInputs(ctx context.Context, st store.Versions, set merkle.InputSet, resources map[string]string) {
+	inputs := make([]store.RunInput, 0, len(set))
+
+	for _, input := range slices.Sorted(maps.Keys(set)) {
+		key, ok := encodeVersion(set[input])
+		if !ok {
+			continue
+		}
+
+		inputs = append(inputs, store.RunInput{Input: input, Resource: resources[input], Version: key})
 	}
 
-	err := st.RecordRunInput(context.WithoutCancel(ctx), events.RunID(ctx), store.RunInput{Input: inputName, Resource: resourceName, Version: key})
+	err := st.RecordRunInput(context.WithoutCancel(ctx), events.RunID(ctx), inputs...)
 	if err != nil {
-		slog.WarnContext(ctx, "job.run_input_unrecorded", "get", inputName, "resource", resourceName, "error", err)
+		slog.WarnContext(ctx, "job.run_input_unrecorded", "gets", slices.Sorted(maps.Keys(set)), "error", err)
 	}
 }

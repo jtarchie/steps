@@ -48,8 +48,11 @@ type Versions interface {
 	NewestVersion(ctx context.Context, resourceName string) (VersionKey, bool, error)
 	ConsumedMark(ctx context.Context, jobName, resourceName string) (int64, error)
 	RecordConsumedMark(ctx context.Context, jobName, resourceName string, order int64) error
-	RecordRunInput(ctx context.Context, runID string, input RunInput) error
+	// RecordRunInput files the versions a run was created with, all of them in one statement: a trigger judging whether the job already built these versions reads between writes, and a build seen with some of its inputs was given a second build.
+	RecordRunInput(ctx context.Context, runID string, inputs ...RunInput) error
 	RunInputs(ctx context.Context, runID string) ([]RunInput, error)
+	// JobBuiltVersion reports whether any run of the job, however it ended, took this version of the resource as an input: VersionRuns asked of one job, without reading every run of every job that took it.
+	JobBuiltVersion(ctx context.Context, jobName, resourceName string, version VersionKey) (bool, error)
 	// RecordVersionMetadata keeps a version's metadata — what its resource
 	// said about it when it was fetched or published, events.EncodeFacts'
 	// JSON — filing the version first if nothing has. The newest answer
@@ -94,9 +97,9 @@ type VersionRun struct {
 // RunInput is a version a run was created with, keyed by the get it was
 // bound under: two gets of one resource in a run each keep their own.
 type RunInput struct {
-	Input    string
-	Resource string
-	Version  VersionKey
+	Input    string     `json:"input"`
+	Resource string     `json:"resource"`
+	Version  VersionKey `json:"version"`
 }
 
 // CheckedResource is a resource's last observed version.
