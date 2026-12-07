@@ -225,6 +225,7 @@ func (c *Config) validate() error {
 		c.validateAcross,
 		c.validatePassed,
 		c.validateVersionEvery,
+		c.validateGetPlacement,
 		c.validateGetsAfterPuts,
 		c.validateSerial,
 		c.validateVars,

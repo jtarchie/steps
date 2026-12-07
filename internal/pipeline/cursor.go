@@ -68,8 +68,8 @@ func loadVersionCursor(ctx context.Context, st store.Versions, job *config.Job, 
 
 	seen := map[string]bool{}
 
-	for _, step := range job.Plan {
-		if step.Get == "" || !fansOutOverEveryVersion(step) {
+	for _, step := range job.BuildGets() {
+		if !fansOutOverEveryVersion(step) {
 			continue
 		}
 

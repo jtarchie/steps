@@ -443,7 +443,7 @@ jobs:
 - **Artifacts flow through in order.** A child may consume an earlier child's output exactly as two consecutive plan steps do. What the block produces stays visible to steps after it.
 - **The block takes no operation fields.** `inputs:`, `run:`, `image:`, `messages:` and friends belong on the steps inside; a block fetches nothing and runs nothing of its own.
 - **`try:` works inside**, tolerating only its own step, exactly as it does in a plain plan.
-- **A `get:` is not valid inside**, for the reason it is not valid inside `try:` or a concurrent block: a get fans the remainder of the plan out per version, and inside a block that fan-out has nowhere to go.
+- **A `get:` is not valid inside**, as it is not inside `try:` or `race:`: a get is an input of the build, picked before the build starts, and the build reads its inputs from the plan's own steps and from [`in_parallel:`](#in_parallel--several-steps-at-once) blocks there. To fetch several things at once, that is the block to use.
 - **`to:` and `max_visits:` belong on the block, not on its children.** A child has no plan position to be routed to, so those would load cleanly and never fire. They are load errors on a child, naming the fix.
 - **Caching**: the block hashes its children's content in declaration order. Sequence *is* its meaning, so two blocks with the same children in a different order are correctly two different nodes, and moving a step into or out of a block changes its identity.
 
@@ -493,8 +493,42 @@ jobs:
 - **`assert.execution` stays deterministic.** Branch names are recorded in declaration order, not completion order. The block itself records nothing — it is a container.
 - **A branch cannot consume a sibling's output.** Concurrent branches have no order between them, so that would be a race; the plan-time answer is "that artifact is not available here" rather than "sometimes". Everything the branches produce IS available to the steps after the block. Two branches producing the same artifact is a load error, including across nested blocks. The name compared is the plan's, after `output_mapping:`, so branches running one task shape can map its output apart — Concourse reads it the same way (example below).
 - **The block itself takes no operation fields**, same as `do:`.
+- **A `get:` may be a branch**, which is how a plan fetches every input at once (example below). It is an input of the build exactly as a get at the top of the plan is, as in Concourse: its version is picked before the build starts and recorded with it, and `trigger:`, `passed:`, `version:` (`every` included) and `params:` mean what they mean there. This holds for an `in_parallel:` that is a plan step, and for one nested only inside other such blocks; a get under `do:`, `try:`, `race:`, `across:` or a hook is a load error.
 - **`limit:` and `fail_fast:` are hashed**, unlike `attempts:`/`timeout:`/`budget:`. They are not "how hard to try": they change which steps run at all, so a cached result from one setting must not satisfy the other.
 - **A block caches like the steps inside it.** Its hash folds in every branch, so when every branch could be cached on its own — tasks without `fix:`, nested blocks of the same — a build whose chain already succeeded skips the block like a task. One uncacheable branch (a `put:`, an agent, a `get:`, whose version is not in the block's hash) makes the whole chain re-run, and the run says which: `note: in_parallel makes this chain uncacheable (in_parallel block: put step)`. The same holds for `do:`, `race:` and `ensemble:`; `try:` and `across:` never cache.
+
+Fetching every input at once is the block most Concourse plans open with:
+
+```yaml
+resource_types:
+  - name: counter
+    config:
+      check: echo '[{"n":"1"}]'
+      in: echo {{ .version.n | shellquote }} > n.txt
+
+resources:
+  - name: source
+    type: counter
+    source: {}
+
+  - name: tools
+    type: counter
+    source: {}
+
+jobs:
+  - name: build
+    plan:
+      - in_parallel:
+          - get: source
+            trigger: true
+          - get: tools
+      - task: compile
+        inputs: [source, tools]
+        run: test "$(cat source/n.txt)$(cat tools/n.txt)" = 11
+    assert:
+      execution: [source, tools, compile]
+      outcome: succeeded
+```
 
 To regression-test a parallel block, use `assert.outcome` — `assert.execution` alone structurally cannot catch a swallowed branch failure (both builds run the same branches, so the assert matches either way and then *clears* the difference under test). This is that fixture, the exact shape of the original bug:
 

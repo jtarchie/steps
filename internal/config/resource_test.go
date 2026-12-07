@@ -96,7 +96,28 @@ jobs:
       version: every
 `)
 
-		wantLoadError(t, path, "only valid on a top-level get")
+		wantLoadError(t, path, "only valid on a get the build fetches")
+	})
+
+	t.Run("allowed in a branch of an in_parallel plan step", func(t *testing.T) {
+		t.Parallel()
+
+		path := writeConfig(t, resources+`
+jobs:
+- name: j
+  plan:
+  - in_parallel:
+    - get: a
+      version: every
+    - in_parallel:
+      - get: b
+        version: every
+`)
+
+		_, err := LoadConfig(path)
+		if err != nil {
+			t.Fatalf("LoadConfig: %v", err)
+		}
 	})
 
 	t.Run("rejected when two every gets alias one resource", func(t *testing.T) {

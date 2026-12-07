@@ -49,16 +49,15 @@ func (c *Config) validateDoBlock(label string, step *Step) error {
 		return err
 	}
 
-	// A get inside a do: would fan the REMAINDER OF THE PLAN out per version
-	// from a position that is not a plan position — the same reason try: and
-	// the concurrent blocks reject one. The fan-out has nowhere to go.
+	// A get is an input of the build, read from the plan's own steps and its
+	// in_parallel: blocks (Job.BuildGets); nothing picks a version for one in here.
 	//
 	// Every other kind is legal inside, including a nested do:, which is
 	// pointless but harmless and not worth a rule.
 	for i := range step.Do {
 		child := &step.Do[i]
 		if child.Get != "" {
-			return fmt.Errorf("%s: a get step is not valid inside do (a get fans the rest of the plan out per version, which has no meaning inside a block)", label)
+			return fmt.Errorf("%s: a get step is not valid inside do (a get is an input of the build, fetched as a plan step or in an in_parallel: block; move it out of the do)", label)
 		}
 
 		err = validateDoChildPosition(label, i, child)

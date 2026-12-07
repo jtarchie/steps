@@ -310,15 +310,11 @@ func validateResourceGet(label, get string, resourceType *ResourceType) error {
 // validateVersionEvery rejects `version: every` anywhere it cannot actually
 // fan out.
 //
-// Any TOP-LEVEL get in a plan may be `every`: each one advances its own
-// cursor one step per input set, in lockstep with its siblings, Concourse's
-// model (atc/scheduler/algorithm's individualResolver calls NextEveryVersion
-// per input). A get anywhere else — inside a hook or a branch step — executes
-// within a build whose input set is already bound, so `every` there would
-// fetch a single version (the oldest, forever, since nothing advances its
-// cursor). That is a step doing nothing while looking like it does something,
-// which is the failure this codebase rejects at load rather than at 3am: same
-// treatment as a put: against a type with no out:.
+// Any get the build fetches (Job.BuildGets) may be `every`: each one advances
+// its own cursor one step per input set, in lockstep with its siblings,
+// Concourse's model (atc/scheduler/algorithm's individualResolver calls
+// NextEveryVersion per input). A get anywhere else is refused outright, and
+// this names why `every` in particular could not work there.
 //
 // Two `every` gets resolving to the SAME resource (via resource: aliasing)
 // are also rejected: the cursor is per (job, resource), so they would share
@@ -330,10 +326,9 @@ func (c *Config) validateVersionEvery() error {
 		everySeen := map[string]string{} // resource name -> the get that fans on it
 		superseding := ""
 
-		topLevel := map[*Step]bool{}
-		for k := range job.Plan {
-			topLevel[&job.Plan[k]] = true
-		}
+		fetched := map[*Step]bool{}
+
+		eachBuildGet(job.Plan, func(step *Step) { fetched[step] = true })
 
 		err := job.visitSteps(func(label string, step *Step) error {
 			if step.Supersede != "" {
@@ -356,9 +351,9 @@ func (c *Config) validateVersionEvery() error {
 				return nil
 			}
 
-			if !topLevel[step] {
+			if !fetched[step] {
 				return fmt.Errorf(
-					"%s: version: every is only valid on a top-level get: in a job's plan, where each one fans the plan out per version; here the input set is already bound, so it would fetch a single version (the oldest, every time). Move it to a top-level get, or drop version: every",
+					"%s: version: every is only valid on a get the build fetches: a plan step, or a branch of an in_parallel: plan step, where each one gives every version a build of its own; here it would fetch a single version (the oldest, every time). Move it there, or drop version: every",
 					label)
 			}
 
@@ -563,8 +558,7 @@ func (j Job) Gets() map[string]string {
 
 // TriggersOn reports whether this job has a trigger:true get step resolving
 // to resourceName, walking the same nested tree PolledResourceNames does (a
-// trigger:true get is legal — just not version:every-eligible — inside an
-// in_parallel:/race: branch).
+// get inside an in_parallel: block is an input of the build like any other).
 //
 // Exported because internal/trigger.AffectedJobs needs it from outside this
 // package (visitSteps is unexported): AffectedJobs used to scan job.Plan

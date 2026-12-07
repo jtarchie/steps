@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync/atomic"
 
 	"github.com/jtarchie/steps/internal/actor"
@@ -175,29 +176,42 @@ func CheckResumable(ctx context.Context, st resumeFacets, runID string, job *con
 	return false, refuseMissingWorkspace(runID, run.Workspace, done, build)
 }
 
-// remainderSteps is the plan a triggered build records against: the remainder
-// after the plan's first get, indexed from zero again.
+// remainderSteps is the plan a triggered build records against, indexed from zero again.
 func remainderSteps(job *config.Job) []config.Step {
-	if first := triggerGet(job); first >= 0 {
-		return job.Plan[first+1:]
-	}
+	_, remainder := buildStart(job)
 
-	return nil
+	return remainder
 }
 
-// triggerGet is the plan position of the get that starts the build, -1 when
-// none does: the first get that a check resolves. A get after a put fetches
-// in place wherever it sits.
-func triggerGet(job *config.Job) int {
+// buildStart is the plan position where the build opens and the steps it then walks, -1 when nothing opens one. The first get a check resolves opens it and the build walks what follows; an in_parallel: holding such a get opens it too, and the build walks from the block itself. A get after a put fetches in place wherever it sits.
+func buildStart(job *config.Job) (int, []config.Step) {
 	bound := boundGetNames(job)
 
 	for i, step := range job.Plan {
 		if step.Get != "" && !bound[step.Get] {
-			return i
+			return i, job.Plan[i+1:]
+		}
+
+		if holdsCheckedGet(step, bound) {
+			return i, job.Plan[i:]
 		}
 	}
 
-	return -1
+	return -1, nil
+}
+
+// holdsCheckedGet reports whether step is an in_parallel: with a get in it that a check, not a put, picks the version of.
+func holdsCheckedGet(step config.Step, bound map[string]bool) bool {
+	return len(checkedGetsIn(step, bound)) > 0
+}
+
+// checkedGetsIn is the gets inside an in_parallel: step that a check picks the version of, in plan order; none for any other step.
+func checkedGetsIn(step config.Step, bound map[string]bool) []config.Step {
+	if step.Get != "" {
+		return []config.Step{}
+	}
+
+	return slices.DeleteFunc(config.Job{Plan: []config.Step{step}}.BuildGets(), func(get config.Step) bool { return bound[get.Get] })
 }
 
 // buildFinished reports whether the passes recorded for build walk off the end of steps when replayed the way the walk replays them: each pass routes on the outcome it recorded, so a to: jump that left a step unvisited does not read as unfinished work. A get records nothing and is stepped over.
@@ -345,8 +359,8 @@ type planSegment struct {
 }
 
 func planSegments(runID string, job *config.Job) []planSegment {
-	if first := triggerGet(job); first >= 0 {
-		return []planSegment{{runID, job.Plan[:first]}, {triggeredBuild(runID), job.Plan[first+1:]}}
+	if first, remainder := buildStart(job); first >= 0 {
+		return []planSegment{{runID, job.Plan[:first]}, {triggeredBuild(runID), remainder}}
 	}
 
 	return []planSegment{{runID, job.Plan}}

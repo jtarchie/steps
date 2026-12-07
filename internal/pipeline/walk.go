@@ -92,14 +92,11 @@ func runSteps(ctx context.Context, w planWalk, steps []config.Step) error {
 
 		step := steps[w.index]
 
-		switch kind, _ := step.Kind(); kind {
-		case config.StepKindGet:
-			// A get after a put fetches in place wherever it sits: no check
-			// chose its version, so it starts no build.
-			if _, follows := putBindingFor(ctx, step); w.allowGetTrigger && !follows {
-				return w.triggerBuild(ctx, step, steps[w.index+1:])
-			}
+		if starts, err := w.startsBuild(ctx, step, steps); starts {
+			return err
+		}
 
+		if step.Get != "" {
 			done, err := w.fetchInPlace(ctx, step, steps)
 			if done {
 				w.forgetUnfinishedChains(ctx, err)
@@ -108,10 +105,6 @@ func runSteps(ctx context.Context, w planWalk, steps []config.Step) error {
 			}
 
 			continue
-		case config.StepKindTask, config.StepKindPut, config.StepKindAgent, config.StepKindTry,
-			config.StepKindInParallel, config.StepKindRace, config.StepKindEnsemble,
-			config.StepKindLoadVar, config.StepKindApproval, config.StepKindAsk, config.StepKindDo:
-			// Run below, as is a step naming no kind, which runStep refuses.
 		}
 
 		done, err := w.runStep(ctx, step, steps)
@@ -132,6 +125,23 @@ func runSteps(ctx context.Context, w planWalk, steps []config.Step) error {
 	}
 
 	return recordChainSucceeded(ctx, w.stepRunner, w.parentHash, w.chainUnskippable)
+}
+
+// startsBuild opens the run's build at step when step is what starts one, and runs the rest of the plan inside it: the first get a check resolves, or an in_parallel: holding such a get when no get above it has. A get after a put fetches in place wherever it sits: no check chose its version, so it starts no build.
+func (w *planWalk) startsBuild(ctx context.Context, step config.Step, steps []config.Step) (bool, error) {
+	if !w.allowGetTrigger {
+		return false, nil
+	}
+
+	if _, follows := putBindingFor(ctx, step); step.Get != "" && !follows {
+		return true, w.triggerBuild(ctx, step, steps[w.index+1:])
+	}
+
+	if holdsCheckedGet(step, putRecordsFrom(ctx).bound()) {
+		return true, w.buildFromBlock(ctx, steps[w.index:])
+	}
+
+	return false, nil
 }
 
 // forgetUnfinishedChains drops, once the walk has failed, every chain it could
@@ -176,9 +186,11 @@ func (w *planWalk) runStep(ctx context.Context, step config.Step, steps []config
 
 	var err error
 
-	if !resumed {
+	if resumed {
+		err = w.keepBlockGets(ctx, step)
+	} else {
 		keyed := shell.WithCommandKey(w.cellReuseContext(ctx), fmt.Sprintf("%s.%d.%d", w.build, w.index, w.passes[w.index]))
-		res, err = runNonGetStep(keyed, w.stepRunner, w.index, step, w.skippable, w.parentHash)
+		res, err = runNonGetStep(withBranchGets(keyed, w), w.stepRunner, w.index, step, w.skippable, w.parentHash)
 	}
 
 	if spendsVisit(res) {
@@ -227,6 +239,23 @@ func (w *planWalk) runStep(ctx context.Context, step config.Step, steps []config
 	w.index = nextIndex
 
 	return false, nil
+}
+
+type branchGetsKey struct{}
+
+// withBranchGets hands the walk to the in_parallel: branches under ctx, which are run by index with no walk of their own and need its input set to fetch a get.
+func withBranchGets(ctx context.Context, w *planWalk) context.Context {
+	return context.WithValue(ctx, branchGetsKey{}, w)
+}
+
+// fetchBranchGet fetches a get branch through the walk that reached its block.
+func fetchBranchGet(ctx context.Context, index int, step config.Step, blockHash string) error {
+	w, ok := ctx.Value(branchGetsKey{}).(*planWalk)
+	if !ok {
+		return fmt.Errorf("get %q: an in_parallel: outside the plan cannot fetch", step.Get)
+	}
+
+	return w.fetchBranch(ctx, index, step, blockHash)
 }
 
 // cellReuseContext is ctx for the walk's next step: without cell reuse once the chain before it holds what its hash cannot see.

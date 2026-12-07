@@ -6,6 +6,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -54,6 +55,19 @@ func putRecordsFrom(ctx context.Context) *putRecords {
 	records, _ := ctx.Value(putRecordsKey{}).(*putRecords)
 
 	return records
+}
+
+// bound is the names of the gets that follow a put; nil records have none.
+func (r *putRecords) bound() map[string]bool {
+	names := map[string]bool{}
+
+	if r != nil {
+		for name := range r.bindings {
+			names[name] = true
+		}
+	}
+
+	return names
 }
 
 // withPutStep names the plan step whatever runs under ctx belongs to, so a put
@@ -252,17 +266,9 @@ func putSourceFrom(ctx context.Context) string {
 	return put
 }
 
-// checkedPlan is the plan without its gets after puts, which are no input of
-// the build: their put, not a check, chooses their version.
+// checkedPlan is the gets a check picks a version for, in plan order: every get the build fetches but those after puts, which are no input of the build.
 func checkedPlan(job *config.Job) []config.Step {
 	bound := boundGetNames(job)
-	plan := make([]config.Step, 0, len(job.Plan))
 
-	for _, step := range job.Plan {
-		if step.Get == "" || !bound[step.Get] {
-			plan = append(plan, step)
-		}
-	}
-
-	return plan
+	return slices.DeleteFunc(job.BuildGets(), func(get config.Step) bool { return bound[get.Get] })
 }

@@ -162,20 +162,66 @@ func (w *planWalk) runTriggeredBuild(
 ) error {
 	version := set[step.Get]
 
+	return w.runBuild(ctx, resource.Name, set, remainder, node.Hash, w.offset+w.index+1,
+		func(ctx context.Context, build stepRunner, bw workspace.BuildWorkspace) error {
+			recordExecution(ctx, resource.Name)
+
+			// Registered here as well as in fetchGetStepInPlace, because a job whose
+			// FIRST get is trigger-eligible only ever fetches through this path — and
+			// a fetch nobody registers is a green version nobody records, which means
+			// a passed: gate downstream of such a job could never open. Latent while
+			// the gate was checked only at trigger time against hand-me-down state;
+			// loud the moment resolution started reading job_versions for real.
+			recordBuildVersion(ctx, resource.Name, version)
+
+			if runID, kept := keptFetch(ctx, currentBuild(ctx), -1); kept {
+				// The get stays the container of its build, so it keeps its
+				// started/finished pair and says why it fetched nothing on its row.
+				return w.keepFetched(events.WithStepID(ctx, parentStepFrom(ctx)), runID, step, resource, version, bw)
+			}
+
+			return w.fetchTriggered(ctx, build, bw, step, resource, resourceType, version, node)
+		})
+}
+
+// buildFromBlock is triggerBuild for a plan whose first gets sit in an in_parallel: block: the same build, opened with nothing fetched yet, walking from the block so its branches fetch the set's versions side by side. It ends the calling walk as triggerBuild does.
+func (w *planWalk) buildFromBlock(ctx context.Context, steps []config.Step) error {
+	gets := checkedGetsIn(steps[0], putRecordsFrom(ctx).bound())
+	if len(gets) == 0 {
+		return fmt.Errorf("step %d: the block holds no get to start a build with", w.index)
+	}
+
+	first := gets[0]
+
+	sets := w.resolution.sets
+	if len(sets) == 0 {
+		w.reportNoVersions(withStepLogger(ctx, w.index, first), first, first.GetResourceName(), len(steps)-1)
+
+		return nil
+	}
+
+	return w.runBuild(ctx, first.GetResourceName(), sets[0], steps, w.parentHash, w.offset+w.index, nil)
+}
+
+// runBuild is the build one input set starts: a fresh workspace of its own, what fetch puts there first, then remainder walked inside it with every get bound to set. name labels the workspace.
+func (w *planWalk) runBuild(
+	ctx context.Context, name string, set merkle.InputSet, remainder []config.Step, parentHash string, offset int,
+	fetch func(ctx context.Context, build stepRunner, bw workspace.BuildWorkspace) error,
+) error {
 	// The versions THIS build fetches. passed: asks whether some one build
 	// was green against a combination, so they are recorded under the build.
 	// See recordPassedVersions.
 	runCtx := ctx
 	ctx, fetched := withBuildVersions(ctx)
 
-	bw, err := w.provider.NewBuild(ctx, resource.Name)
+	bw, err := w.provider.NewBuild(ctx, name)
 	if err != nil {
-		return fmt.Errorf("could not create workspace for %q: %w", resource.Name, err)
+		return fmt.Errorf("could not create workspace for %q: %w", name, err)
 	}
 
 	err = bw.RestoreHeld(pullHeld)
 	if err != nil {
-		return fmt.Errorf("could not create workspace for %q: %w", resource.Name, err)
+		return fmt.Errorf("could not create workspace for %q: %w", name, err)
 	}
 
 	// Torn down only when the build SUCCEEDS. A failed build's tree is what a
@@ -186,7 +232,7 @@ func (w *planWalk) runTriggeredBuild(
 
 	defer func() {
 		if buildOK {
-			workspace.CloseBuild(bw, resource.Name)
+			workspace.CloseBuild(bw, name)
 		} else {
 			noteFailedBuild(ctx, bw)
 		}
@@ -201,37 +247,20 @@ func (w *planWalk) runTriggeredBuild(
 	// mint: this is the same run with a better answer about where it lives.
 	w.pointRunAt(ctx, bw.Root())
 
-	recordExecution(ctx, resource.Name)
-
-	// Registered here as well as in fetchGetStepInPlace, because a job whose
-	// FIRST get is trigger-eligible only ever fetches through this path — and
-	// a fetch nobody registers is a green version nobody records, which means
-	// a passed: gate downstream of such a job could never open. Latent while
-	// the gate was checked only at trigger time against hand-me-down state;
-	// loud the moment resolution started reading job_versions for real.
-	recordBuildVersion(ctx, resource.Name, version)
-
-	buildID := currentBuild(ctx)
-
-	if runID, kept := keptFetch(ctx, buildID, -1); kept {
-		// The get stays the container of its build, so it keeps its
-		// started/finished pair and says why it fetched nothing on its row.
-		err = w.keepFetched(events.WithStepID(ctx, parentStepFrom(ctx)), runID, step, resource, version, bw)
-		if err != nil {
-			return err
-		}
-	} else {
-		err = w.fetchTriggered(ctx, build, bw, step, resource, resourceType, version, node)
+	if fetch != nil {
+		err = fetch(ctx, build, bw)
 		if err != nil {
 			return err
 		}
 	}
 
+	buildID := currentBuild(ctx)
+
 	remainderWalk := *w
 	remainderWalk.stepRunner = build
 	remainderWalk.build = buildID
-	remainderWalk.parentHash = node.Hash
-	remainderWalk.offset = w.offset + w.index + 1
+	remainderWalk.parentHash = parentHash
+	remainderWalk.offset = offset
 	remainderWalk.allowGetTrigger = false
 	// Every get in the remainder binds this build's set — see
 	// fetchGetStepInPlace, which reads it before anything else.
@@ -251,6 +280,51 @@ func (w *planWalk) runTriggeredBuild(
 	}
 
 	return err
+}
+
+// fetchBranch fetches a get that is a branch of an in_parallel: at plan step index, into the build the block runs in, chained under the block. The branch has no plan position of its own: it never skips a chain and leaves the walk where it was.
+func (w *planWalk) fetchBranch(ctx context.Context, index int, step config.Step, blockHash string) error {
+	branch := *w
+	branch.index = index
+	branch.parentHash = blockHash
+	branch.skippable = nil
+
+	_, err := branch.fetchPublished(withStepLogger(ctx, index, step), step)
+
+	return err
+}
+
+// keepBlockGets stands in for the gets of an in_parallel: a resume skipped whole: the build still fetched their versions, so they are counted among its inputs and readable by a later put, as a kept get at the top of the plan is.
+func (w *planWalk) keepBlockGets(ctx context.Context, step config.Step) error {
+	resume := resumeFrom(ctx)
+	if resume == nil || step.Get != "" {
+		return nil
+	}
+
+	for _, get := range (config.Job{Plan: []config.Step{step}}).BuildGets() {
+		resource, _, version, err := w.resolveInPlaceVersion(ctx, get)
+		if errors.Is(err, errPutSkipped) || (err == nil && version == nil) {
+			continue
+		}
+
+		if err != nil {
+			return err
+		}
+
+		recordBuildVersion(ctx, resource.Name, version)
+
+		// A build that finished left no tree to keep; nothing after the block runs to read one.
+		if resume.refetch {
+			continue
+		}
+
+		err = w.keepFetched(ctx, resume.id, get, *resource, version, w.bw)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // pointRunAt re-points the run's row at a build's tree; "" leaves it alone.
@@ -389,47 +463,51 @@ func currentBuild(ctx context.Context) string {
 // workspace. It advances the walk, and returns done=true when the chain was
 // skipped (nil error) or the fetch failed.
 func (w *planWalk) fetchInPlace(ctx context.Context, step config.Step, steps []config.Step) (bool, error) {
-	started := time.Now()
-
 	// Safe to stamp for the whole function, unlike triggerBuild's: this path
 	// runs no remainder. It advances the walk and returns, and the loop
 	// carries on with its own context.
 	ctx = withStepLogger(ctx, w.index, step)
 
-	mark := publishStepStarted(ctx, w.jobName, w.index, step)
-
-	res, err := w.fetchGetStepInPlace(withChildrenOf(events.WithStepID(ctx, mark.id), mark), step)
+	res, err := w.fetchPublished(ctx, step)
 	if err != nil {
-		publishStepFinished(ctx, w.jobName, w.index, step, mark, res.published(), started, err)
-
 		return true, err
 	}
 
-	if res.disposition == stepGuardSkipped {
-		binding, _ := putBindingFor(ctx, step)
-		publishStepSkipped(ctx, w.jobName, w.index, step, mark, "", fmt.Sprintf("put %s was skipped, so there is no version to fetch", binding.Put))
-
-		w.index++
-
-		return false, nil
-	}
-
 	if res.disposition == stepChainSkipped {
-		publishStepSkipped(ctx, w.jobName, w.index, step, mark, res.published(), skipReason(res.disposition))
 		w.reportChainSkipped(ctx, res.nodeHash, w.index+1, steps[w.index+1:])
 
 		return true, nil
 	}
 
-	publishStepFinished(ctx, w.jobName, w.index, step, mark, res.published(), started, nil)
-
-	if res.hash != "" {
+	if res.disposition != stepGuardSkipped && res.hash != "" {
 		w.parentHash = res.hash
 	}
 
 	w.index++
 
 	return false, nil
+}
+
+// fetchPublished is fetchGetStepInPlace with the get's own row: started, then finished or skipped as it ended.
+func (w *planWalk) fetchPublished(ctx context.Context, step config.Step) (stepResult, error) {
+	started := time.Now()
+	mark := publishStepStarted(ctx, w.jobName, w.index, step)
+
+	res, err := w.fetchGetStepInPlace(withChildrenOf(events.WithStepID(ctx, mark.id), mark), step)
+
+	switch {
+	case err != nil:
+		publishStepFinished(ctx, w.jobName, w.index, step, mark, res.published(), started, err)
+	case res.disposition == stepGuardSkipped:
+		binding, _ := putBindingFor(ctx, step)
+		publishStepSkipped(ctx, w.jobName, w.index, step, mark, "", fmt.Sprintf("put %s was skipped, so there is no version to fetch", binding.Put))
+	case res.disposition == stepChainSkipped:
+		publishStepSkipped(ctx, w.jobName, w.index, step, mark, res.published(), skipReason(res.disposition))
+	default:
+		publishStepFinished(ctx, w.jobName, w.index, step, mark, res.published(), started, nil)
+	}
+
+	return res, err
 }
 
 // resolveInPlaceVersion picks the single version an in-place get fetches: the

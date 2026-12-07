@@ -2824,7 +2824,7 @@ A check reports what *exists*, not what is new — the same twenty Slack message
 - **`--force` does not lift it**: it skips the step cache only (#145). `steps test` is the exception — it re-opens taken versions so a fixture reruns deterministically against the same state file.
 - **It suppresses; [history](#version-history) is what resurrects.** The versions a job may take are the ones steps has recorded, not only the ones `check` returns right now — so a version that scrolled out of the window while nothing was watching is still built. What history does not hold, nothing can recover: a version pruned by `version_history:`, or one from before steps first checked the resource.
 
-- **Any top-level `get:` in a plan may say `every`** — each keeps its own cursor. Anywhere else (inside a hook, or a branch of `in_parallel:`/`do:`/`try:`) the get runs within a build whose versions are already decided, so `every` there is a load error rather than a field that is accepted and ignored. Two `every` gets on the same resource are a load error too — one cursor cannot serve both.
+- **Any `get:` the build fetches may say `every`**: a plan step, or a branch of an `in_parallel:` plan step. Each keeps its own cursor. A get is not valid anywhere else (a hook, `do:`, `try:`, `race:`), so `every` there is a load error too. Two `every` gets on the same resource are a load error too — one cursor cannot serve both.
 - **A second get of the same resource keeps its own version.** `get: code, version: every` beside `get: baseline, resource: code, version: {ref: "v1"}` fans over `code` while `baseline` stays pinned, which is how a plan diffs what just arrived against a fixed point.
 
 `steps plan` reads the same record, so it lists only the versions a run would actually take.

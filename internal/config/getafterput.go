@@ -24,17 +24,17 @@ type PutBinding struct {
 	PutStep int
 }
 
-// PutBindings is every plan get that follows a put to its resource, by get
-// name. A get inside a block is left out: only a plan step fetches.
+// PutBindings is every get the build fetches (BuildGets) that follows a put to
+// its resource, by get name.
 func (j Job) PutBindings() map[string]PutBinding {
 	at, _ := j.putBindings()
 	bindings := map[string]PutBinding{}
 
-	for i := range j.Plan {
-		if binding, ok := at[&j.Plan[i]]; ok {
+	eachBuildGet(j.Plan, func(step *Step) {
+		if binding, ok := at[step]; ok {
 			bindings[binding.Get] = binding
 		}
-	}
+	})
 
 	return bindings
 }

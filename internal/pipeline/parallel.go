@@ -88,6 +88,15 @@ func runBranches(ctx context.Context, r stepRunner, i int, step config.Step, blo
 		func(runCtx context.Context, index int) {
 			branch := branches[index]
 
+			if branch.Get != "" {
+				results[index].err = fetchBranchGet(runCtx, i, branch, blockHash)
+				if results[index].err != nil && step.InParallel.FailsFast() {
+					cancel()
+				}
+
+				return
+			}
+
 			branchRes, err := runNonGetStep(shell.WithCommandKey(runCtx, "branch"+strconv.Itoa(index)), r, i, branch, nil, blockHash)
 
 			// A try: branch tolerates its own failure HERE, because the plan

@@ -135,10 +135,10 @@ func replayIndex(job *config.Job, fromStep string) (int, error) {
 // start inside that build.
 func refuseReplayAcrossGet(job *config.Job, from int, fromStep string) error {
 	// A get after a put starts no build, so a replay may start past one.
-	if first := triggerGet(job); first >= 0 && first < from {
+	if first, _ := buildStart(job); first >= 0 && first < from {
 		return fmt.Errorf(
-			"cannot replay from %q: it runs after step %d (get %q), inside the build that get triggered, and a replay can only start before the plan's first get",
-			fromStep, first, job.Plan[first].Get)
+			"cannot replay from %q: it runs after %s, inside the build that step started, and a replay can only start before the plan's first get",
+			fromStep, stepLabel(first, job.Plan[first]))
 	}
 
 	return nil

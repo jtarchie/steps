@@ -125,8 +125,8 @@ func gatherInputs(
 // refuseUntakenPin fails a pinned run none of whose gets took the pin. A get
 // whose versions do not carry the pinned fields is passed over rather than
 // failed, so a misspelled field would otherwise build the latest of
-// everything and call it the pinned version. A plan with no top-level get is
-// left to the nested gets that resolve at run time.
+// everything and call it the pinned version. A plan with no get has nothing to
+// take one.
 func refuseUntakenPin(fixed merkle.InputSet, pinned map[string]string) error {
 	if len(pinned) == 0 || len(fixed) == 0 {
 		return nil

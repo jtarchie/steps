@@ -215,7 +215,7 @@ func ParallelNodeContent(cfg *config.Config, step config.Step) (map[string]any, 
 	branches := make([]any, 0, len(step.InParallel.Steps))
 
 	for i := range step.InParallel.Steps {
-		branchContent, err := stepContentMap(cfg, step.InParallel.Steps[i])
+		branchContent, err := branchContentMap(cfg, step.InParallel.Steps[i])
 		if err != nil {
 			return nil, fmt.Errorf("in_parallel branch %d: %w", i, err)
 		}
@@ -230,6 +230,25 @@ func ParallelNodeContent(cfg *config.Config, step config.Step) (map[string]any, 
 	}
 
 	return withStepModifiers(cfg, step, content)
+}
+
+// branchContentMap is stepContentMap for a branch of in_parallel:, the one block a get may sit in. The get is hashed as it is declared, without the version its build binds: UncacheableReason keeps a block holding one out of the cache for exactly that.
+func branchContentMap(cfg *config.Config, branch config.Step) (map[string]any, error) {
+	if branch.Get == "" {
+		return stepContentMap(cfg, branch)
+	}
+
+	res, err := cfg.FindResource(branch.GetResourceName())
+	if err != nil {
+		return nil, fmt.Errorf("resolve get: %w", err)
+	}
+
+	resourceType, err := cfg.FindResourceType(res.Type)
+	if err != nil {
+		return nil, fmt.Errorf("resolve get: %w", err)
+	}
+
+	return GetNodeContent(cfg, branch, *resourceType, res.HashedEnv(), res.Source, nil)
 }
 
 // DoNodeContent hashes a do: block: its children's own content, in

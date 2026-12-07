@@ -1,0 +1,26 @@
+# A get is an input of the build, picked before it starts. A race: stops the
+# branches that lose, so a get there may never be fetched at all.
+# expect: where the build cannot fetch it
+
+resource_types:
+  - name: dummy
+    config:
+      check: 'echo ''[{"ref":"v1"}]'''
+      in: "true"
+
+resources:
+  - name: thing
+    type: dummy
+    source: {}
+
+  - name: other
+    type: dummy
+    source: {}
+
+jobs:
+  - name: build
+    plan:
+      - race:
+          steps:
+            - get: thing
+            - get: other
