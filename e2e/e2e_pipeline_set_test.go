@@ -553,6 +553,9 @@ func TestTheOverviewSaysWhatStateAPipelineIsInAndReleasesIt(t *testing.T) {
 
 	waitForDid(t, fixture, "1")
 
+	// The task writing its line is not the build being over: the row says running until the run is finalized.
+	waitForOverviewRow(t, served, name, "passed")
+
 	served.pipeline(t, "pause", "-p", name)
 
 	code, page := served.get(t, "/")
@@ -1096,4 +1099,15 @@ func waitForServedPage(t *testing.T, served *webProcess, path, want string) {
 	}
 
 	t.Fatalf("the served page %s never said %q", path, want)
+}
+
+// waitForOverviewRow polls / until one pipeline's row says want; the caller's own assertion reports a row that never does.
+func waitForOverviewRow(t *testing.T, served *webProcess, name, want string) {
+	t.Helper()
+
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, page := served.get(t, "/"); strings.Contains(overviewRow(t, page, name), want) {
+			return
+		}
+	}
 }
