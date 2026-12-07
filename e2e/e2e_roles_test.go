@@ -61,3 +61,21 @@ func TestRolesNeedAnAdmin(t *testing.T) {
 		t.Fatalf("steps web with no admin rule = %v, want refused", err)
 	}
 }
+
+// A rule is an expression, and expressions hold commas (a list to test membership of, a call's arguments): the flag split on them, so the daemon refused `UserID in ["alex", "sam"]` as an unfinished list.
+func TestARoleRuleMayHoldAComma(t *testing.T) {
+	t.Parallel()
+
+	served := startWeb(t, "--db", filepath.Join(t.TempDir(), "daemon.db"),
+		"--local-user", "alex:"+hashed(t, "a"), "--local-user", "sam:"+hashed(t, "s"), "--local-user", "eve:"+hashed(t, "e"),
+		"--role", `admin=UserID in ["alex", "sam"]`)
+	defer served.stopIfRunning(t)
+
+	if code, _ := authBody(t, served.addr, "sam", "s", "/activity"); code != http.StatusOK {
+		t.Errorf("sam, the second name in the admin rule's list, reading the activity log = %d, want 200", code)
+	}
+
+	if code, _ := authBody(t, served.addr, "eve", "e", "/activity"); code != http.StatusForbidden {
+		t.Errorf("eve, named by no rule, reading the activity log = %d, want refused", code)
+	}
+}
