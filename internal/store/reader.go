@@ -20,6 +20,10 @@ import (
 type Reader interface {
 	// Pipelines is what this database actually holds.
 	Pipelines(ctx context.Context) ([]PipelineRow, error)
+	// PendingPipelines names every pipeline with a queued row waiting to be claimed: one question for the whole daemon, so an idle pipeline's workers ask the database nothing. A superset of what can be claimed right now, since a row a serial group or a pause holds back is still pending.
+	PendingPipelines(ctx context.Context) ([]string, error)
+	// Facts is what a page listing pipelines reads about each named one, in a fixed handful of statements however many are named. Every field is exactly what the scoped read of the same name answers (storetest holds them equal); a name the database has never heard of is absent.
+	Facts(ctx context.Context, pipelines []string, queueLimit, historyLimit int) (map[string]PipelineFacts, error)
 	// RecentRuns interleaves the named pipelines' runs, newest first. A name
 	// the database has never heard of contributes nothing rather than failing:
 	// the caller asked about a set, not about each one.
@@ -30,6 +34,23 @@ type Reader interface {
 	// Close releases the connection, unless this Reader borrowed one from a
 	// Store — in which case closing is the Store's to do.
 	Close() error
+}
+
+// PipelineFacts is one pipeline's answers to the scoped reads a listing makes of every pipeline.
+type PipelineFacts struct {
+	// Paused is Control.Paused, its own pause or PauseAll's; OwnPaused is PipelinePaused.
+	Paused, OwnPaused bool
+	Held              []HeldJob
+	CheckErrors       []CheckError
+	// Approvals and Questions are the pending ones, oldest first.
+	Approvals []Approval
+	Questions []Question
+	// Latest is LatestRunByJob and Finished is LatestFinishedRunByJob.
+	Latest, Finished map[string]RunRow
+	// Queue is ListTriggerQueue(queueLimit).
+	Queue []QueueRow
+	// History is ListRuns(job, historyLimit) for every job with a run.
+	History map[string][]RunRow
 }
 
 // PipelineRow is one row of the pipelines table: what a state database

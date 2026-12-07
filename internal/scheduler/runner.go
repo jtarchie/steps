@@ -35,13 +35,8 @@ import (
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
-// drainIdleBackoff is how long a drainer waits after finding nothing to do.
-//
-// A quarter second rather than the one it was: this is a SELECT against a
-// local sqlite queue, so four a second per pipeline costs nothing measurable,
-// and the number is the latency a person watching the follow page pays
-// between pressing trigger and the run appearing. A second of that is visible;
-// a quarter is not.
+// drainIdleBackoff is how often an idle queue is asked for work: the latency a person watching the follow page pays between pressing trigger and the run appearing. A second of that is visible; a quarter is not.
+// A daemon asks once for every pipeline (WatchQueues); a process with no watch asks per worker, which costs nothing measurable for the one pipeline it has.
 const drainIdleBackoff = 250 * time.Millisecond
 
 // Bounded because a job with no timeout: of its own and a hung command would otherwise hold shutdown forever; one needing longer says so with its own timeout:, which still applies.
@@ -72,6 +67,12 @@ type LocalRunner struct {
 	active atomic.Int64
 	// Only the end of process (StopWith) is a shutdown, the one thing a build that is not interruptible: waits out.
 	process context.Context //nolint:containedctx // a lifetime to compare against, never one a call runs under
+	// pending, when set, is the daemon-wide "which pipelines have a queued row" a single watch asks, and idle workers then park instead of each polling its own queue; unset, every worker polls as a one-pipeline process always has.
+	pending func(context.Context) ([]string, error)
+	// idle is how often the queue is asked when nothing is running. A field rather than the constant so a test can shorten it.
+	idle time.Duration
+	// draining is every pipeline with workers right now, by slug, for the watch to wake.
+	draining map[string]*Pipeline
 	// A field rather than the constant so a test can shorten it.
 	grace time.Duration
 	// A field rather than finalizeBound so a test can see it applied.
@@ -132,6 +133,8 @@ func NewLocalRunner(
 		base:          base,
 		concurrent:    concurrent,
 		grace:         nonInterruptibleGrace,
+		idle:          drainIdleBackoff,
+		draining:      map[string]*Pipeline{},
 		finalizeBound: finalizeBound,
 		forced:        map[string]bool{},
 		running:       map[runKey]runningBuild{},
@@ -405,7 +408,59 @@ func (r *LocalRunner) DrainPipeline(ctx context.Context, target *Pipeline) {
 
 	wg.Go(func() { r.watchSuperseded(ctx, target) })
 
+	r.mu.Lock()
+	r.draining[target.Slug] = target
+	r.mu.Unlock()
+
 	wg.Wait()
+
+	r.mu.Lock()
+	delete(r.draining, target.Slug)
+	r.mu.Unlock()
+}
+
+// WatchQueues asks pending once per idle interval for the whole daemon and wakes the workers of the pipelines it names, until ctx ends. Call it before any drain starts: workers park only when a watch exists to wake them.
+func (r *LocalRunner) WatchQueues(ctx context.Context, pending func(context.Context) ([]string, error)) (watch func()) {
+	r.pending = pending
+
+	return func() {
+		ticker := time.NewTicker(r.idle)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				r.wakePending(ctx)
+			}
+		}
+	}
+}
+
+// wakePending fails open: a question that could not be asked wakes every pipeline, which then asks its own queue as it used to.
+func (r *LocalRunner) wakePending(ctx context.Context) {
+	names, err := r.pending(ctx)
+	if err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "web.queue.watch", "error", err)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if err != nil {
+		for _, target := range r.draining {
+			target.nudge()
+		}
+
+		return
+	}
+
+	for _, name := range names {
+		if target, held := r.draining[name]; held {
+			target.nudge()
+		}
+	}
 }
 
 func (r *LocalRunner) watchSuperseded(ctx context.Context, target *Pipeline) {
@@ -493,10 +548,17 @@ func (r *LocalRunner) drainWorker(ctx context.Context, target *Pipeline) {
 			continue
 		}
 
+		// A nil channel is never ready: with a watch the worker parks until woken, without one it polls.
+		var poll <-chan time.Time
+		if r.pending == nil {
+			poll = time.After(r.idle)
+		}
+
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(drainIdleBackoff):
+		case <-target.wake:
+		case <-poll:
 		}
 	}
 }
@@ -577,6 +639,9 @@ func (r *LocalRunner) DrainOne(ctx context.Context, target *Pipeline) bool {
 	if !claimed {
 		return false
 	}
+
+	// Where there was one row there may be another, and the watch woke only this worker.
+	target.nudge()
 
 	r.active.Add(1)
 	defer r.active.Add(-1)

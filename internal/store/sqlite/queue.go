@@ -374,14 +374,14 @@ func (s *Store) ListTriggerQueue(ctx context.Context, limit int) ([]store.QueueR
 		WHERE pipeline_id = ?
 		ORDER BY id DESC
 		LIMIT ?
-	`, []any{s.pipelineID, rowLimit(limit)}, scanQueueRow)
+	`, []any{s.pipelineID, rowLimit(limit)}, scanQueueRowFrom)
 }
 
 // FindQueueRow reads one row on the read pool: a follower asks it every poll.
 func (s *Store) FindQueueRow(ctx context.Context, id int64) (store.QueueRow, bool, error) {
 	rows, err := collect(ctx, s.reads, "trigger_queue", queueRowSelect+`
 		WHERE pipeline_id = ? AND id = ?
-	`, []any{s.pipelineID, id}, scanQueueRow)
+	`, []any{s.pipelineID, id}, scanQueueRowFrom)
 	if err != nil || len(rows) == 0 {
 		return store.QueueRow{}, false, err
 	}
@@ -389,11 +389,15 @@ func (s *Store) FindQueueRow(ctx context.Context, id int64) (store.QueueRow, boo
 	return rows[0], true, nil
 }
 
+const queueColumns = `id, job_name, reason, status, enqueued_at, started_at, finished_at, error, run_id`
+
 const queueRowSelect = `
-		SELECT id, job_name, reason, status, enqueued_at, started_at, finished_at, error, run_id
+		SELECT ` + queueColumns + `
 		FROM trigger_queue`
 
-func scanQueueRow(rows *sql.Rows) (store.QueueRow, error) {
+func scanQueueRowFrom(rows *sql.Rows) (store.QueueRow, error) { return scanQueueRow(rows) }
+
+func scanQueueRow(rows rowScanner) (store.QueueRow, error) {
 	var (
 		row                              store.QueueRow
 		started, finished, errCol, runID sql.NullString

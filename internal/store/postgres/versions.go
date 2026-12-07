@@ -142,17 +142,19 @@ func (s *Store) CheckErrors(ctx context.Context) ([]store.CheckError, error) {
 	return collect(ctx, s.db, "resource check errors",
 		`SELECT resource_name, message, failed_at FROM resource_check_errors
 		 WHERE pipeline_id = $1 ORDER BY resource_name`,
-		[]any{s.pipelineID}, func(rows *sql.Rows) (store.CheckError, error) {
-			var (
-				row      store.CheckError
-				failedAt time.Time
-			)
+		[]any{s.pipelineID}, func(rows *sql.Rows) (store.CheckError, error) { return scanCheckError(rows) })
+}
 
-			err := rows.Scan(&row.Name, &row.Message, &failedAt)
-			row.FailedAt = failedAt.UTC()
+func scanCheckError(row rowScanner) (store.CheckError, error) {
+	var (
+		checkErr store.CheckError
+		failedAt time.Time
+	)
 
-			return row, err //nolint:wrapcheck // collect wraps with the thing being read
-		})
+	err := row.Scan(&checkErr.Name, &checkErr.Message, &failedAt)
+	checkErr.FailedAt = failedAt.UTC()
+
+	return checkErr, err //nolint:wrapcheck // collect wraps with the thing being read
 }
 
 // RecordPassedVersion records that jobName completed successfully against

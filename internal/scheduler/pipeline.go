@@ -28,14 +28,24 @@ type Pipeline struct {
 	Passed func(job string)
 	// claimMu lets one worker at a time ask the queue for a row. ClaimNextJob checks for pending rows on the read pool and only then goes to the file's one writer, so without this every worker passes that check while any row is pending and queues a claim that finds nothing — ahead of the winners' own writes.
 	claimMu sync.Mutex
+	// wake is how the runner's queue watch tells a parked worker its pipeline has a pending row. One token: the worker that claims passes it on, so as many wake as there are rows to take.
+	wake chan struct{}
 }
 
 // NewPipeline is a constructor rather than a struct literal because a literal would leave cfg nil for whatever reads it before the caller filled it in.
 func NewPipeline(slug string, cfg *config.Config, st store.Store, bus *events.Bus) *Pipeline {
-	held := &Pipeline{Slug: slug, Store: st, Bus: bus}
+	held := &Pipeline{Slug: slug, Store: st, Bus: bus, wake: make(chan struct{}, 1)}
 	held.cfg.Store(cfg)
 
 	return held
+}
+
+// nudge wakes one parked worker, or leaves the token for the next to park.
+func (p *Pipeline) nudge() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
 }
 
 // finished tells Passed about a build that went green.

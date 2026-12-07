@@ -56,14 +56,11 @@ func (s *Server) nav(c *echo.Context) navData {
 	// clean pipeline has no other way to learn that one of the daemon's others
 	// has stopped, short of opening it.
 	//
-	// ponytail: recomputed per request, so a daemon holding many pipelines
-	// pays for all of them on every 2.5s self-poll of every open tab. The
-	// store reads are small and indexed, and the one that was NOT — what a
-	// saved oauth token is worth, which is a file — is cached against that
-	// file by whoever holds it (internal/cli's credentials). Give this a
-	// short TTL if it ever shows up in a profile.
+	// Recomputed per request, from one read for all of them (fillReads) however many there are. What a saved oauth token is worth, which is a file, is cached against that file by whoever holds it (internal/cli's credentials).
 	served := s.servedTo(c)
 	gathered := make(map[string][]attentionItem, len(served))
+
+	fillReads(c, served)
 
 	for _, pipeline := range served {
 		reads := readsOf(c, pipeline)

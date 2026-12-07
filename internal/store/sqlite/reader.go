@@ -227,6 +227,19 @@ func (r *Reader) Pipelines(ctx context.Context) ([]store.PipelineRow, error) {
 	})
 }
 
+// PendingPipelines names the pipelines with a pending queue row.
+func (r *Reader) PendingPipelines(ctx context.Context) ([]string, error) {
+	return collect(ctx, r.db, "pending pipelines", `
+		SELECT p.name FROM pipelines p
+		WHERE EXISTS (SELECT 1 FROM trigger_queue q WHERE q.pipeline_id = p.id AND q.status = 'pending')
+		ORDER BY p.name
+	`, nil, func(rows *sql.Rows) (string, error) {
+		var name string
+
+		return name, rows.Scan(&name)
+	})
+}
+
 // RecentRuns returns the newest runs across the NAMED pipelines, newest
 // first.
 //

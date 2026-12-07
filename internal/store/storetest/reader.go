@@ -3,6 +3,7 @@ package storetest
 // Reading across the pipelines one state file holds.
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/store"
@@ -151,5 +152,31 @@ func (s suite) TestReaderRunsFilterToTheNamedPipelines(t *testing.T) {
 
 	if len(empty) != 0 {
 		t.Errorf("RecentRuns(nil) returned %d rows, want none", len(empty))
+	}
+}
+
+// TestPendingPipelinesNamesOnlyQueuesWithWaitingRows: the daemon wakes a pipeline's workers from this one answer, so a claimed row or an empty queue must not name its pipeline and a waiting row must.
+func (s suite) TestPendingPipelinesNamesOnlyQueuesWithWaitingRows(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	busy, claimed, idle := s.open(t, "busy"), s.open(t, "claimed"), s.open(t, "idle")
+
+	mustEnqueueJob(t, busy, "build", "r")
+	mustEnqueueJob(t, busy, "deploy", "r")
+	mustEnqueueJob(t, claimed, "build", "r")
+
+	_, found, err := claimed.ClaimNextJob(ctx)
+	if err != nil || !found {
+		t.Fatalf("ClaimNextJob = %v, %v; want a claim", found, err)
+	}
+
+	got, err := idle.Reader().PendingPipelines(ctx)
+	if err != nil {
+		t.Fatalf("PendingPipelines: %v", err)
+	}
+
+	if !slices.Equal(got, []string{"busy"}) {
+		t.Fatalf("PendingPipelines = %v, want [busy]: a claimed row and an empty queue wait for nothing", got)
 	}
 }

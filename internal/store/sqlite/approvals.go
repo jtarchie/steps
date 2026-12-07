@@ -119,14 +119,16 @@ func (s *Store) Approvals(ctx context.Context, pendingOnly bool, limit int) ([]s
 	}
 
 	return collect(ctx, s.reads, what, `
-		SELECT id, COALESCE(run_id, ''), job_name, message, status, requested_at,
-		       COALESCE(decided_at, ''), COALESCE(decided_by, ''), COALESCE(reason, ''), COALESCE(notified_at, '')
+		SELECT `+pendingApprovalColumns+`
 		FROM approvals WHERE pipeline_id = ? `+where+`
 		ORDER BY `+order+` LIMIT ?
 	`, []any{s.pipelineID, rowLimit(limit)}, func(rows *sql.Rows) (store.Approval, error) {
 		return scanApproval(rows)
 	})
 }
+
+const pendingApprovalColumns = `id, COALESCE(run_id, ''), job_name, message, status, requested_at,
+		       COALESCE(decided_at, ''), COALESCE(decided_by, ''), COALESCE(reason, ''), COALESCE(notified_at, '')`
 
 func scanApproval(row rowScanner) (store.Approval, error) {
 	var (

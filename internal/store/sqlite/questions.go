@@ -158,7 +158,7 @@ func (s *Store) closeQuestion(ctx context.Context, id int64, status store.Questi
 
 // QuestionStatus reads one question's current state.
 func (s *Store) QuestionStatus(ctx context.Context, id int64) (store.Question, error) {
-	question, err := s.scanQuestion(s.reads.QueryRowContext(ctx, questionColumns+`
+	question, err := scanQuestion(s.reads.QueryRowContext(ctx, questionColumns+`
 		WHERE q.id = ? AND r.pipeline_id = ?
 	`, id, s.pipelineID))
 	if err != nil {
@@ -171,7 +171,7 @@ func (s *Store) QuestionStatus(ctx context.Context, id int64) (store.Question, e
 // questionByMemo reads back the row a memo key resolved to, which is the one
 // AskQuestion just inserted or the one that beat it there.
 func (s *Store) questionByMemo(ctx context.Context, runID, memoKey string) (store.Question, error) {
-	question, err := s.scanQuestion(s.reads.QueryRowContext(ctx, questionColumns+`
+	question, err := scanQuestion(s.reads.QueryRowContext(ctx, questionColumns+`
 		WHERE q.run_id = ? AND q.memo_key = ? AND q.step_key = '' AND r.pipeline_id = ?
 	`, runID, memoKey, s.pipelineID))
 	if err != nil {
@@ -183,7 +183,7 @@ func (s *Store) questionByMemo(ctx context.Context, runID, memoKey string) (stor
 
 // questionByStep reads back the newest row asked at a step, which the unique index makes the live one whenever there is one.
 func (s *Store) questionByStep(ctx context.Context, runID, stepKey string) (store.Question, error) {
-	question, err := s.scanQuestion(s.reads.QueryRowContext(ctx, questionColumns+`
+	question, err := scanQuestion(s.reads.QueryRowContext(ctx, questionColumns+`
 		WHERE q.run_id = ? AND q.step_key = ? AND r.pipeline_id = ?
 		ORDER BY q.id DESC LIMIT 1
 	`, runID, stepKey, s.pipelineID))
@@ -229,7 +229,7 @@ func (s *Store) Questions(ctx context.Context, pendingOnly bool, limit int) ([]s
 		WHERE `+where+` AND r.pipeline_id = ?
 		ORDER BY `+order+` LIMIT ?
 	`, []any{s.pipelineID, rowLimit(limit)}, func(rows *sql.Rows) (store.Question, error) {
-		return s.scanQuestion(rows)
+		return scanQuestion(rows)
 	})
 }
 
@@ -244,7 +244,7 @@ const questionColumns = `
 	FROM questions q JOIN runs r ON r.id = q.run_id
 `
 
-func (s *Store) scanQuestion(row rowScanner) (store.Question, error) {
+func scanQuestion(row rowScanner) (store.Question, error) {
 	var (
 		question                  store.Question
 		options                   string
@@ -302,6 +302,6 @@ func (s *Store) FindQuestions(ctx context.Context, query store.QuestionQuery) ([
 		WHERE r.pipeline_id = ?`+filter+`
 		ORDER BY q.id DESC LIMIT ?
 	`, append(args, rowLimit(query.Limit)), func(rows *sql.Rows) (store.Question, error) {
-		return s.scanQuestion(rows)
+		return scanQuestion(rows)
 	})
 }

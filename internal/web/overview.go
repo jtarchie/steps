@@ -334,7 +334,7 @@ func jobChips(ctx context.Context, reads *pipelineReads) []jobChip {
 		chip.Fed = i > 0 && fedBy(view, views[i-1].Name)
 
 		if view.HasRun && strips(len(views), chip) {
-			chip.History = jobHistory(ctx, pipeline, view.Name)
+			chip.History = jobHistory(ctx, reads, view.Name)
 		}
 
 		chips = append(chips, chip)
@@ -422,10 +422,16 @@ func fedBy(view jobView, upstream string) bool {
 	return false
 }
 
-// jobHistory is one read per job per poll, the job page's own ListRuns; a read that fails draws no strip rather than failing the row.
-// ponytail: per-job reads; a grouped "last N per job" store query if a daemon's poll ever shows up in a profile.
-func jobHistory(ctx context.Context, pipeline *Pipeline, job string) []store.RunRow {
-	runs, err := pipeline.Store.ListRuns(ctx, job, laneRuns)
+// jobHistory is a job's newest runs, oldest first: from the listing's one read when it made one, else the job page's own ListRuns. A read that fails draws no strip rather than failing the row.
+func jobHistory(ctx context.Context, reads *pipelineReads, job string) []store.RunRow {
+	if reads.history != nil {
+		runs := slices.Clone(reads.history[job])
+		slices.Reverse(runs)
+
+		return runs
+	}
+
+	runs, err := reads.target.Store.ListRuns(ctx, job, laneRuns)
 	if err != nil {
 		return nil
 	}
@@ -433,6 +439,32 @@ func jobHistory(ctx context.Context, pipeline *Pipeline, job string) []store.Run
 	slices.Reverse(runs)
 
 	return runs
+}
+
+// newestRun is the pipeline's most recent run of any job: the newest head of the listing's histories when it read them, else the store's own answer.
+func newestRun(ctx context.Context, reads *pipelineReads) (store.RunRow, bool) {
+	if reads.history == nil {
+		runs, err := reads.target.Store.ListRuns(ctx, "", 1)
+		if err != nil || len(runs) == 0 {
+			return store.RunRow{}, false
+		}
+
+		return runs[0], true
+	}
+
+	var (
+		newest store.RunRow
+		found  bool
+	)
+
+	// Two runs started in the same instant are told apart by id, so the row does not flicker between them.
+	for _, runs := range reads.history {
+		if head := runs[0]; !found || head.StartedAt.After(newest.StartedAt) || (head.StartedAt.Equal(newest.StartedAt) && head.ID > newest.ID) {
+			newest, found = head, true
+		}
+	}
+
+	return newest, found
 }
 
 // redRun is the run that made a red row red, so Latest cannot report a later green run of another job beside a red mark. With several red jobs it is the newest, not the first in config order: a days-old failure would otherwise stand as Latest beside a fresh one.
@@ -607,10 +639,7 @@ func (s *Server) overviewPipelines(c *echo.Context, nav navData) []overviewPipel
 
 		row.Latest, row.HasRun = redRun(row.Chips)
 		if !row.HasRun {
-			runs, err := pipeline.Store.ListRuns(ctx, "", 1)
-			if err == nil && len(runs) > 0 {
-				row.Latest, row.HasRun = runs[0], true
-			}
+			row.Latest, row.HasRun = newestRun(ctx, reads)
 		}
 
 		out = append(out, row)

@@ -84,15 +84,17 @@ func (s *Store) HeldJobs(ctx context.Context) ([]store.HeldJob, error) {
 	return collect(ctx, s.reads, "paused jobs",
 		`SELECT job_name, consecutive, paused_at FROM job_breaker
 		 WHERE pipeline_id = ? AND paused_at IS NOT NULL ORDER BY paused_at, rowid`,
-		[]any{s.pipelineID}, func(rows *sql.Rows) (store.HeldJob, error) {
-			var (
-				job    store.HeldJob
-				heldAt string
-			)
+		[]any{s.pipelineID}, func(rows *sql.Rows) (store.HeldJob, error) { return scanHeldJob(rows) })
+}
 
-			err := rows.Scan(&job.Name, &job.Consecutive, &heldAt)
-			job.HeldAt = parseTimestamp(heldAt)
+func scanHeldJob(row rowScanner) (store.HeldJob, error) {
+	var (
+		job    store.HeldJob
+		heldAt string
+	)
 
-			return job, err //nolint:wrapcheck // collect wraps with the thing being read
-		})
+	err := row.Scan(&job.Name, &job.Consecutive, &heldAt)
+	job.HeldAt = parseTimestamp(heldAt)
+
+	return job, err //nolint:wrapcheck // collect wraps with the thing being read
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -458,6 +459,9 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Before the daemon, which starts drains: a worker parks only when this watch exists to wake it. Deferred before the daemon's Close, so it stops after the drains it wakes are gone.
+	defer watchQueues(ctx, local, state)()
+
 	held := newDaemon(ctx, server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
 	held.secretCache = w.SecretCache
 	held.fence = fencePolicy{mode: w.Fence, allow: w.allowUnfenced}
@@ -528,4 +532,45 @@ func loopbackOnly(listen string) bool {
 	}
 
 	return addr.IsLoopback()
+}
+
+// watchQueues runs the runner's one question for every pipeline's queue until the returned stop, which waits for it.
+func watchQueues(ctx context.Context, local *scheduler.LocalRunner, state State) (stop func()) {
+	var queues store.Reader
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	watch := local.WatchQueues(ctx, func(ctx context.Context) ([]string, error) {
+		if queues == nil {
+			// A daemon nobody has set a pipeline on has no database yet, and so no queue to ask.
+			opened, err := openStateReader(state) //nolint:contextcheck // opening a store takes none
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, store.ErrNoState) {
+				return nil, nil
+			}
+
+			if err != nil {
+				return nil, err
+			}
+
+			queues = opened
+		}
+
+		return queues.PendingPipelines(ctx)
+	})
+
+	go func() {
+		defer close(done)
+
+		watch()
+	}()
+
+	return func() {
+		cancel()
+		<-done
+
+		if queues != nil {
+			_ = queues.Close()
+		}
+	}
 }

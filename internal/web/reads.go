@@ -25,12 +25,19 @@ type pipelineReads struct {
 	latest      lazy[map[string]store.RunRow]
 	finished    lazy[map[string]store.RunRow]
 	queue       lazy[[]store.QueueRow]
+	// history is every job's newest laneRuns runs when a listing filled it, nil when each job asks for its own.
+	history map[string][]store.RunRow
 }
 
 type lazy[T any] struct {
 	once  sync.Once
 	value T
 	err   error
+}
+
+// fill answers before anyone asks; a read already made keeps its own answer.
+func (l *lazy[T]) fill(value T) {
+	l.once.Do(func() { l.value = value })
 }
 
 func (l *lazy[T]) get(read func() (T, error)) (T, error) {
@@ -65,6 +72,62 @@ func readsOf(c *echo.Context, target *Pipeline) *pipelineReads {
 	}
 
 	return reads
+}
+
+// fillReads answers every listed pipeline's reads from one Facts call, so a page that lists N pipelines sends the store a fixed handful of statements instead of nine each (steps#341). A store that cannot answer leaves the reads to ask for themselves, as does a pipeline Facts did not name.
+func fillReads(c *echo.Context, pipelines []*Pipeline) {
+	// One pipeline's own reads are already that handful.
+	if len(pipelines) < 2 {
+		return
+	}
+
+	lender, names := sharingOneDatabase(pipelines)
+	if lender == nil {
+		return
+	}
+
+	facts, err := lender.Reader().Facts(c.Request().Context(), names, overviewLimit, laneRuns)
+	if err != nil {
+		return
+	}
+
+	for _, pipeline := range pipelines {
+		known, ok := facts[pipeline.Slug]
+		if !ok || pipeline.Store == nil || pipeline.Store.Description() != lender.Description() {
+			continue
+		}
+
+		reads := readsOf(c, pipeline)
+		reads.paused.fill(known.Paused)
+		reads.own.fill(known.OwnPaused)
+		reads.held.fill(known.Held)
+		reads.checkErrors.fill(known.CheckErrors)
+		reads.approvals.fill(known.Approvals)
+		reads.questions.fill(known.Questions)
+		reads.latest.fill(known.Latest)
+		reads.finished.fill(known.Finished)
+		reads.queue.fill(known.Queue)
+		reads.history = known.History
+	}
+}
+
+// sharingOneDatabase is the first pipeline's store and the names of every pipeline in the same database: one Reader answers for one database.
+func sharingOneDatabase(pipelines []*Pipeline) (lender store.Store, names []string) {
+	for _, pipeline := range pipelines {
+		if pipeline.Store == nil {
+			continue
+		}
+
+		if lender == nil {
+			lender = pipeline.Store
+		}
+
+		if pipeline.Store.Description() == lender.Description() {
+			names = append(names, pipeline.Slug)
+		}
+	}
+
+	return lender, names
 }
 
 // newReads is a pipeline's reads outside any request's sharing.
