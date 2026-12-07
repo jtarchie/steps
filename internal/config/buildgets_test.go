@@ -89,3 +89,54 @@ func TestAGetTheBuildCannotFetchIsRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestABlockHoldingAGetBoundsRoutesAndTakesNoGuard(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ plan, want string }{
+		"a route back across it": {`
+  - task: prep
+    run: "true"
+  - in_parallel:
+    - get: a
+  - task: check
+    run: "true"
+    to: {failure: prep}
+    max_visits: 2`, "not a step in the same segment"},
+		"a route forward across it": {`
+  - task: prep
+    run: "true"
+    to: {failure: check}
+  - in_parallel:
+    - get: a
+  - task: check
+    run: "true"`, "not a step in the same segment"},
+		"a when on it": {`
+  - in_parallel:
+    - get: a
+    when: "true"`, "when is not valid on an in_parallel holding a get"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			wantLoadError(t, writeConfig(t, buildGetResources+"\njobs:\n- name: j\n  plan:"+tc.plan+"\n"), tc.want)
+		})
+	}
+
+	_, err := LoadConfig(writeConfig(t, buildGetResources+`
+jobs:
+- name: j
+  plan:
+  - in_parallel:
+    - get: a
+  - task: prep
+    run: "true"
+  - task: check
+    run: "true"
+    to: {failure: prep}
+    max_visits: 2
+`))
+	if err != nil {
+		t.Fatalf("a route between steps after the block is refused: %v", err)
+	}
+}

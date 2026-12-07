@@ -229,3 +229,31 @@ jobs:
 		t.Errorf("processed %v, want the resumed build on version 1 and after gated to it", got)
 	}
 }
+
+// TestEndToEndAGetInsideInParallelAfterAPutFetchesWhatThePutRecorded: a get after a put binds that put's version wherever the build fetches it, a block included, with no check.
+func TestEndToEndAGetInsideInParallelAfterAPutFetchesWhatThePutRecorded(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+
+	path := writePipeline(t, dir, getAfterPutType(log)+`
+jobs:
+- name: publish
+  plan:
+  - put: releases
+  - in_parallel:
+    - get: releases
+  - task: read
+    inputs: [releases]
+    run: cat releases/ref
+    assert:
+      stdout: v2
+`)
+
+	mustRun(t, "run", path, "--job", "publish")
+
+	if got := readLog(t, log); got != "out\nin v2\n" {
+		t.Errorf("the resource ran %q, want the put's out and then one in of v2, and no check", got)
+	}
+}

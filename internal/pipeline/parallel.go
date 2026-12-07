@@ -89,7 +89,7 @@ func runBranches(ctx context.Context, r stepRunner, i int, step config.Step, blo
 			branch := branches[index]
 
 			if branch.Get != "" {
-				results[index].err = fetchBranchGet(runCtx, i, branch, blockHash)
+				results[index].err = fetchBranchGet(shell.WithCommandKey(runCtx, "branch"+strconv.Itoa(index)), branch, blockHash)
 				if results[index].err != nil && step.InParallel.FailsFast() {
 					cancel()
 				}

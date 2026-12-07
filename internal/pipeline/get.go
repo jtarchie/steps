@@ -162,7 +162,7 @@ func (w *planWalk) runTriggeredBuild(
 ) error {
 	version := set[step.Get]
 
-	return w.runBuild(ctx, resource.Name, set, remainder, node.Hash, w.offset+w.index+1,
+	return w.runBuild(ctx, resource.Name, set, remainder, node.Hash, w.offset+w.index+1, 0,
 		func(ctx context.Context, build stepRunner, bw workspace.BuildWorkspace) error {
 			recordExecution(ctx, resource.Name)
 
@@ -200,12 +200,12 @@ func (w *planWalk) buildFromBlock(ctx context.Context, steps []config.Step) erro
 		return nil
 	}
 
-	return w.runBuild(ctx, first.GetResourceName(), sets[0], steps, w.parentHash, w.offset+w.index, nil)
+	return w.runBuild(ctx, first.GetResourceName(), sets[0], steps, w.parentHash, w.offset+w.index, w.rows+w.index, nil)
 }
 
 // runBuild is the build one input set starts: a fresh workspace of its own, what fetch puts there first, then remainder walked inside it with every get bound to set. name labels the workspace.
 func (w *planWalk) runBuild(
-	ctx context.Context, name string, set merkle.InputSet, remainder []config.Step, parentHash string, offset int,
+	ctx context.Context, name string, set merkle.InputSet, remainder []config.Step, parentHash string, offset, rows int,
 	fetch func(ctx context.Context, build stepRunner, bw workspace.BuildWorkspace) error,
 ) error {
 	// The versions THIS build fetches. passed: asks whether some one build
@@ -261,6 +261,7 @@ func (w *planWalk) runBuild(
 	remainderWalk.build = buildID
 	remainderWalk.parentHash = parentHash
 	remainderWalk.offset = offset
+	remainderWalk.rows = rows
 	remainderWalk.allowGetTrigger = false
 	// Every get in the remainder binds this build's set — see
 	// fetchGetStepInPlace, which reads it before anything else.
@@ -282,14 +283,13 @@ func (w *planWalk) runBuild(
 	return err
 }
 
-// fetchBranch fetches a get that is a branch of an in_parallel: at plan step index, into the build the block runs in, chained under the block. The branch has no plan position of its own: it never skips a chain and leaves the walk where it was.
-func (w *planWalk) fetchBranch(ctx context.Context, index int, step config.Step, blockHash string) error {
+// fetchBranch fetches a get that is a branch of the in_parallel: the walk is on, into the build the block runs in, chained under the block. The branch has no plan position of its own: it never skips a chain and leaves the walk where it was.
+func (w *planWalk) fetchBranch(ctx context.Context, step config.Step, blockHash string) error {
 	branch := *w
-	branch.index = index
 	branch.parentHash = blockHash
 	branch.skippable = nil
 
-	_, err := branch.fetchPublished(withStepLogger(ctx, index, step), step)
+	_, err := branch.fetchPublished(withStepLogger(ctx, branch.rows+branch.index, step), step)
 
 	return err
 }
@@ -491,20 +491,20 @@ func (w *planWalk) fetchInPlace(ctx context.Context, step config.Step, steps []c
 // fetchPublished is fetchGetStepInPlace with the get's own row: started, then finished or skipped as it ended.
 func (w *planWalk) fetchPublished(ctx context.Context, step config.Step) (stepResult, error) {
 	started := time.Now()
-	mark := publishStepStarted(ctx, w.jobName, w.index, step)
+	mark := publishStepStarted(ctx, w.jobName, w.rows+w.index, step)
 
 	res, err := w.fetchGetStepInPlace(withChildrenOf(events.WithStepID(ctx, mark.id), mark), step)
 
 	switch {
 	case err != nil:
-		publishStepFinished(ctx, w.jobName, w.index, step, mark, res.published(), started, err)
+		publishStepFinished(ctx, w.jobName, w.rows+w.index, step, mark, res.published(), started, err)
 	case res.disposition == stepGuardSkipped:
 		binding, _ := putBindingFor(ctx, step)
-		publishStepSkipped(ctx, w.jobName, w.index, step, mark, "", fmt.Sprintf("put %s was skipped, so there is no version to fetch", binding.Put))
+		publishStepSkipped(ctx, w.jobName, w.rows+w.index, step, mark, "", fmt.Sprintf("put %s was skipped, so there is no version to fetch", binding.Put))
 	case res.disposition == stepChainSkipped:
-		publishStepSkipped(ctx, w.jobName, w.index, step, mark, res.published(), skipReason(res.disposition))
+		publishStepSkipped(ctx, w.jobName, w.rows+w.index, step, mark, res.published(), skipReason(res.disposition))
 	default:
-		publishStepFinished(ctx, w.jobName, w.index, step, mark, res.published(), started, nil)
+		publishStepFinished(ctx, w.jobName, w.rows+w.index, step, mark, res.published(), started, nil)
 	}
 
 	return res, err

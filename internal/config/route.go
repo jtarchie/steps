@@ -206,16 +206,17 @@ func (c *Config) validatePlanSegments(job Job) error {
 	}
 
 	for i := range job.Plan {
-		if job.Plan[i].Get != "" {
+		// A block holding a get may be where the build opens, with the walk starting again at the block: it ends the segment before it and begins the next.
+		if job.Plan[i].Get != "" || job.Plan[i].HoldsBuildGet() {
 			err := flush()
 			if err != nil {
 				return err
 			}
-
-			continue
 		}
 
-		segment = append(segment, i)
+		if job.Plan[i].Get == "" {
+			segment = append(segment, i)
+		}
 	}
 
 	return flush()

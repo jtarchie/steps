@@ -75,6 +75,10 @@ func (c *Config) validateStepGuards() error {
 				return fmt.Errorf("%s (get %q): when is not valid on get steps", label, step.Get)
 			}
 
+			if step.HoldsBuildGet() {
+				return fmt.Errorf("%s: when is not valid on an in_parallel holding a get: the build has already taken the versions its gets bind, so a skipped block would use them up without fetching them; move the gets out, or guard the steps that use them", label)
+			}
+
 			if strings.TrimSpace(step.When.Run) == "" {
 				return fmt.Errorf("%s: when requires a command", label)
 			}

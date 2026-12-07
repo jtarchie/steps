@@ -53,6 +53,8 @@ type planWalk struct {
 	build string
 
 	index int
+	// rows is what index is short of the position a step's row is published at: a build opened at an in_parallel: has no get to hang its rows under, so they sit beside the plan's earlier rows and count on from them.
+	rows int
 	// offset is the plan position of steps[0]: a triggered build's remainder
 	// counts from 0 again, and a get after a put names its put by plan step.
 	offset           int
@@ -190,7 +192,7 @@ func (w *planWalk) runStep(ctx context.Context, step config.Step, steps []config
 		err = w.keepBlockGets(ctx, step)
 	} else {
 		keyed := shell.WithCommandKey(w.cellReuseContext(ctx), fmt.Sprintf("%s.%d.%d", w.build, w.index, w.passes[w.index]))
-		res, err = runNonGetStep(withBranchGets(keyed, w), w.stepRunner, w.index, step, w.skippable, w.parentHash)
+		res, err = runNonGetStep(withBranchGets(keyed, w), w.stepRunner, w.rows+w.index, step, w.skippable, w.parentHash)
 	}
 
 	if spendsVisit(res) {
@@ -249,13 +251,13 @@ func withBranchGets(ctx context.Context, w *planWalk) context.Context {
 }
 
 // fetchBranchGet fetches a get branch through the walk that reached its block.
-func fetchBranchGet(ctx context.Context, index int, step config.Step, blockHash string) error {
+func fetchBranchGet(ctx context.Context, step config.Step, blockHash string) error {
 	w, ok := ctx.Value(branchGetsKey{}).(*planWalk)
 	if !ok {
 		return fmt.Errorf("get %q: an in_parallel: outside the plan cannot fetch", step.Get)
 	}
 
-	return w.fetchBranch(ctx, index, step, blockHash)
+	return w.fetchBranch(ctx, step, blockHash)
 }
 
 // cellReuseContext is ctx for the walk's next step: without cell reuse once the chain before it holds what its hash cannot see.
