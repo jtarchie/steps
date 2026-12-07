@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 )
 
 // Job is a named sequence of steps to run.
@@ -130,7 +131,7 @@ func walkJob[T any](j Job, carried T, pass func(string, *Step, T) (T, T), fn fun
 	jobLabel := j.label()
 
 	for i := range j.Plan {
-		err := walkStepTree(j.stepLabel(i), &j.Plan[i], carried, pass, fn)
+		err := walkStepTree(stepLabelIn(jobLabel, i, j.Plan[i].Line), &j.Plan[i], carried, pass, fn)
 		if err != nil {
 			return err
 		}
@@ -146,7 +147,12 @@ func (j Job) label() string {
 }
 
 func (j Job) stepLabel(i int) string {
-	return fmt.Sprintf("%s step %d%s", j.label(), i, j.Plan[i].at())
+	return stepLabelIn(j.label(), i, j.Plan[i].Line)
+}
+
+// stepLabelIn is stepLabel under a job label already built: a walk makes one for every plan step, whether or not anything reads it.
+func stepLabelIn(jobLabel string, i, line int) string {
+	return jobLabel + " step " + strconv.Itoa(i) + lineSuffix(line)
 }
 
 // FindJob returns the job with the given name, or an error if not found.

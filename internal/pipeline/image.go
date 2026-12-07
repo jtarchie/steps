@@ -31,6 +31,10 @@ func resolveStepImage(ctx context.Context, cfg *config.Config, jobName string, s
 	// Every non-get dispatch lands here — across: cells, block children,
 	// hooks — so the build's fetched map is only snapshotted for a step that
 	// names an artifact.
+	if step.Unwrap().Image == "" {
+		return ctx, step, nil
+	}
+
 	artifacts := cfg.ImageArtifacts(jobName)
 	if !artifacts[step.Unwrap().Image] {
 		return ctx, step, nil

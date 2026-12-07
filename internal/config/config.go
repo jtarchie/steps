@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"sync"
 )
 
 // Config is the top-level shape of a Concourse-style pipeline YAML file.
@@ -41,6 +42,9 @@ type Config struct {
 
 	// defaultTag is the daemon's default-tag (WithDefaultTag): the lowest rung of visitPlacements, below the job's tags:. Never hashed, as no tag is.
 	defaultTag string
+
+	// images keeps the answers every build asks of the whole pipeline (UsesImages, Images), each a walk of every job; nil on a Config no loader made, which walks per call. Sound because nothing edits a Config's steps or entries once the loader returns it.
+	images *imageAnswers
 }
 
 // ParseOption is something the machine loading a pipeline decides about it, which the file cannot say for itself.
@@ -151,6 +155,7 @@ func parseQuietly(source []byte, name string, label string, fsys Files, logged b
 	cfg.Name = name
 	// The revision covers the includes, not just the YAML: a run_file: decides what a step executes, so a hash over the file alone said "unchanged" for the edit that changed everything.
 	cfg.Revision = Revision{Source: string(source)}.withIncludes(includes)
+	cfg.images = &imageAnswers{images: sync.OnceValue(cfg.localImages), uses: sync.OnceValue(cfg.usesImages)}
 
 	return &cfg, nil
 }

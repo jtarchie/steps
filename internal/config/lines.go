@@ -4,7 +4,7 @@ package config
 // at a place in the file instead of making the reader count plan entries.
 
 import (
-	"fmt"
+	"strconv"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -83,5 +83,5 @@ func lineSuffix(line int) string {
 		return ""
 	}
 
-	return fmt.Sprintf(" (line %d)", line)
+	return " (line " + strconv.Itoa(line) + ")"
 }

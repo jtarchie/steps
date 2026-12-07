@@ -207,6 +207,20 @@ func (c *Config) validateFixAgentImages() error {
 // image: — used to fail fast (before any step runs) when docker isn't
 // available but the pipeline needs it.
 func (c *Config) UsesImages() bool {
+	if c.images != nil {
+		return c.images.uses()
+	}
+
+	return c.usesImages()
+}
+
+// imageAnswers is UsesImages and Images, each computed once for a loaded Config.
+type imageAnswers struct {
+	images func() []string
+	uses   func() bool
+}
+
+func (c *Config) usesImages() bool {
 	if len(c.Images()) > 0 {
 		return true
 	}
@@ -243,6 +257,14 @@ func (c *Config) UsesImages() bool {
 // whose every container lives on a worker, which is the arrangement the
 // feature exists for.
 func (c *Config) Images() []string {
+	if c.images != nil {
+		return slices.Clone(c.images.images())
+	}
+
+	return c.localImages()
+}
+
+func (c *Config) localImages() []string {
 	seen := map[string]bool{}
 
 	placedOnly := c.placedOnlyEntries()

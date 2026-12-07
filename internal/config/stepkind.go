@@ -175,20 +175,33 @@ func (spec stepKindSpec) childLabel(parent string, i int) string {
 // more than one, of the kinds is set — a malformed step every call site
 // should reject the same way, rather than each silently picking whichever
 // field its own historical check order happened to test first.
-func (s Step) Kind() (kind StepKind, ok bool) {
-	for _, spec := range stepKinds {
-		if !spec.isSet(&s) {
+//
+// It tests the fields itself rather than through stepKinds' isSet: a call through a func value makes the receiver escape, and every call then heap-copied a ~1KB Step. TestStepKindAgreesWithTheKindTable holds the two together.
+func (s Step) Kind() (StepKind, bool) {
+	set := [len(stepKinds)]bool{
+		s.Get != "", s.Task != "", s.Put != "", s.Agent != "", s.Try != nil, s.InParallel != nil,
+		s.Race != nil, s.Ensemble != nil, s.LoadVar != "", s.Approval != nil, s.Ask != "", s.Do != nil,
+	}
+
+	found := -1
+
+	for i, isSet := range set {
+		if !isSet {
 			continue
 		}
 
-		if ok {
+		if found >= 0 {
 			return "", false // a second kind field was set — reject, don't silently keep the first
 		}
 
-		kind, ok = spec.kind, true
+		found = i
 	}
 
-	return kind, ok
+	if found < 0 {
+		return "", false
+	}
+
+	return stepKinds[found].kind, true
 }
 
 // validateStepKinds rejects a step that names no kind, or more than one.

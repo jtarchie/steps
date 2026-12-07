@@ -83,6 +83,14 @@ type resourceRow struct {
 func resourceRows(cfg *config.Config, checked map[string]store.CheckedResource, failing map[string]store.CheckError) []resourceRow {
 	rows := make([]resourceRow, 0, len(cfg.Resources))
 
+	usedBy := map[string][]string{}
+
+	for _, job := range cfg.Jobs {
+		for _, name := range job.ResourceNames() {
+			usedBy[name] = append(usedBy[name], job.Name)
+		}
+	}
+
 	for _, res := range cfg.Resources {
 		row := resourceRow{Name: res.Name, Type: res.Type, Checked: checked[res.Name], Failing: failing[res.Name], State: "ok"}
 
@@ -93,11 +101,7 @@ func resourceRows(cfg *config.Config, checked map[string]store.CheckedResource, 
 			row.State = "unchecked"
 		}
 
-		for _, job := range cfg.Jobs {
-			if slices.Contains(job.ResourceNames(), res.Name) {
-				row.UsedBy = append(row.UsedBy, job.Name)
-			}
-		}
+		row.UsedBy = usedBy[res.Name]
 
 		rows = append(rows, row)
 	}

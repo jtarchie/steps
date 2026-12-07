@@ -296,8 +296,12 @@ func (c *Config) checkS3Step(label string, step *Step) error {
 		return c.checkS3Get(label, step)
 	}
 
+	if step.Put == "" {
+		return nil
+	}
+
 	source, ok := c.s3SourceOf(step.PutResourceName())
-	if step.Put == "" || !ok {
+	if !ok {
 		return nil
 	}
 

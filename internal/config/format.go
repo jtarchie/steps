@@ -717,9 +717,10 @@ func sameMeaning(before, after []byte, fsys Files) error {
 	return nil
 }
 
-// withoutPositions drops what a load records about WHERE things were in the file, which formatting moves by design.
+// withoutPositions drops what a load records about WHERE things were in the file, which formatting moves by design, and the answers it keeps, which are funcs and equal to nothing.
 func withoutPositions(cfg *Config) *Config {
 	cfg.Revision = Revision{}
+	cfg.images = nil
 
 	for i := range cfg.Jobs {
 		cfg.Jobs[i].Line = 0
