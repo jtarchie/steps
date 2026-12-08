@@ -5,6 +5,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/labstack/echo/v5"
 
@@ -56,6 +57,39 @@ func (s *Server) abortQueued(ctx context.Context, target *Pipeline, jobName stri
 	}
 
 	return nil
+}
+
+// handleAbortQueuedRow aborts one row of the trigger queue. from=board sends the reader back to the board they clicked on; anything else, to the job's page, so the form cannot name a redirect of its own.
+func (s *Server) handleAbortQueuedRow(c *echo.Context) error {
+	target := pipelineOf(c)
+	jobName := c.Param("job")
+
+	err := s.requireControls()
+	if err != nil {
+		return err
+	}
+
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusNotFound, "no such queued run")
+	}
+
+	dropped, err := s.runner.AbortQueuedRow(c.Request().Context(), target.Pipeline, jobName, id)
+	if err != nil {
+		return echoError(err)
+	}
+
+	if !dropped {
+		return echo.NewHTTPError(http.StatusConflict, "that queued run of "+jobName+" has already started or ended")
+	}
+
+	back := "/p/" + target.Slug + "/jobs/" + jobName + "/detail"
+	if c.FormValue("from") == "board" {
+		back = "/p/" + target.Slug
+	}
+
+	//nolint:wrapcheck // as above
+	return c.Redirect(http.StatusSeeOther, back)
 }
 
 func (s *Server) handleAbortRun(c *echo.Context) error {

@@ -234,6 +234,68 @@ func (s suite) TestAbortingAQueuedJobLeavesTheRunningBuildAlone(t *testing.T) {
 	}
 }
 
+// TestAbortingOneQueuedRowLeavesItsSiblings: a job's ordinary and pinned rows are pending together, and aborting one by id answers which kind it was and leaves the other claimable.
+func (s suite) TestAbortingOneQueuedRowLeavesItsSiblings(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+
+	mustEnqueueJob(t, st, "build", "manual")
+
+	pinned := mustQueued(t)(st.EnqueuePinnedJob(ctx, "build", "trigger (cli)", `{"n":"one"}`, ""))
+
+	aborted, dropped := mustAbortRow(t, st, "build", pinned)
+	if !dropped || aborted.ID != pinned || aborted.JobName != "build" || aborted.Pin != `{"n":"one"}` {
+		t.Fatalf("aborted = %+v, %v; want the pinned row it was asked for", aborted, dropped)
+	}
+
+	if _, dropped := mustAbortRow(t, st, "build", pinned); dropped {
+		t.Error("a second AbortQueuedRow found the same row pending")
+	}
+
+	claim, found, err := st.ClaimNextJob(ctx)
+	if err != nil || !found || claim.Pin != "" {
+		t.Fatalf("claim = %+v, %v, %v; want the ordinary sibling", claim, found, err)
+	}
+}
+
+// TestAbortingOneQueuedRowTouchesOnlyItsOwn: a row of another pipeline, one named under another job, or one already claimed is not AbortQueuedRow's to touch.
+func (s suite) TestAbortingOneQueuedRowTouchesOnlyItsOwn(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+
+	pinned := mustQueued(t)(st.EnqueuePinnedJob(ctxFor(t), "build", "trigger (cli)", `{"n":"one"}`, ""))
+
+	if _, dropped := mustAbortRow(t, s.open(t, "theirs"), "build", pinned); dropped {
+		t.Error("another pipeline aborted this one's row")
+	}
+
+	if _, dropped := mustAbortRow(t, st, "lint", pinned); dropped {
+		t.Error("a row was aborted under a job it does not belong to")
+	}
+
+	if !mustClaimNext(t, st) {
+		t.Fatal("the pinned row was not claimable")
+	}
+
+	if _, dropped := mustAbortRow(t, st, "build", pinned); dropped {
+		t.Error("AbortQueuedRow flipped a running row")
+	}
+}
+
+func mustAbortRow(t *testing.T, st store.Queue, jobName string, id int64) (store.ClaimedJob, bool) {
+	t.Helper()
+
+	row, dropped, err := st.AbortQueuedRow(ctxFor(t), jobName, id)
+	if err != nil {
+		t.Fatalf("AbortQueuedRow: %v", err)
+	}
+
+	return row, dropped
+}
+
 func mustAbortQueued(t *testing.T, st store.Queue) bool {
 	t.Helper()
 

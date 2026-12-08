@@ -462,6 +462,8 @@
  "questions.note": "um passo pediu um fato que não conseguia obter de outra forma — uma resposta aqui é o mesmo registro que `steps questions answer` grava",
  "questions.search.hint": "pergunta, resposta, agente, quem respondeu, id da execução",
  "questions.search.label": "buscar perguntas",
+ "queue.abort.label": "Abortar %[1]s na fila (%[2]s)",
+ "queue.abort.title": "descartar esta execução na fila antes que comece",
  "resource.check": "Verificar",
  "resource.check.title": "verificar este recurso agora, em vez de na próxima consulta",
  "resource.failingcheck": "este recurso está com a verificação falhando",

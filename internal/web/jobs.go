@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,6 +112,7 @@ func (s *Server) markQueued(ctx context.Context, loc *locale, reads *pipelineRea
 			}
 
 			view.WaitingOn = waiting
+			view.Abort = "/p/" + pipeline.Slug + "/jobs/" + row.JobName + "/queued/" + strconv.FormatInt(row.ID, 10) + "/abort"
 		}
 
 		rows = append(rows, view)
@@ -123,6 +125,8 @@ func (s *Server) markQueued(ctx context.Context, loc *locale, reads *pipelineRea
 type queueRowView struct {
 	store.QueueRow
 	WaitingOn string
+	// Abort is where the row's Abort posts; empty once a worker has claimed it, since a claimed row is a build, stopped from its run page.
+	Abort string
 }
 
 // pendingQueue filters the queue to what is still outstanding — a finished
@@ -222,6 +226,11 @@ func (s *Server) handleJobDetail(c *echo.Context) error {
 		}
 	}
 
+	queue, err := s.jobQueue(ctx, c, pipeline, view)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
 	//nolint:wrapcheck // render errors surface through the shared error handler
 	return c.Render(http.StatusOK, "job", map[string]any{
 		"Nav":      s.nav(c),
@@ -234,7 +243,28 @@ func (s *Server) handleJobDetail(c *echo.Context) error {
 		"Versions": versions,
 		"Spark":    sparkline(runs),
 		"Dials":    agentDials(cfg, *job),
+		"Queue":    queue,
 	})
+}
+
+// jobQueue is the board's queue table narrowed to one job, with the same reasons, so the job's page can show and abort what it is still owed.
+func (s *Server) jobQueue(ctx context.Context, c *echo.Context, pipeline *Pipeline, view jobView) ([]queueRowView, error) {
+	reads := readsOf(c, pipeline)
+
+	queue, err := reads.TriggerQueue(ctx, 25)
+	if err != nil {
+		return nil, err
+	}
+
+	var mine []store.QueueRow
+
+	for _, row := range queue {
+		if row.JobName == view.Name {
+			mine = append(mine, row)
+		}
+	}
+
+	return s.markQueued(ctx, s.renderer.localeOf(c), reads, mine, []jobView{view})
 }
 
 // handleRunHistory renders the pipeline-wide run list, newest first — the

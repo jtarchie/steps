@@ -31,6 +31,8 @@ type Queue interface {
 	CompleteJob(ctx context.Context, id int64, status QueueStatus, runErr error) error
 	// AbortQueuedJob finalizes the job's pending row as aborted so it is never claimed, reporting false when nothing was pending. A running row is not its to touch: that build is stopped through its context, and holds its serial slot until it actually ends.
 	AbortQueuedJob(ctx context.Context, jobName string) (bool, error)
+	// AbortQueuedRow is AbortQueuedJob for one row, by the id the queue lists, so a job's other pending rows (a pinned trigger, a retry) still run. It answers the row as it was, so the caller can tell whether it was the job's ordinary trigger, and false when the job has no pending row by that id.
+	AbortQueuedRow(ctx context.Context, jobName string, id int64) (ClaimedJob, bool, error)
 	// ResetStaleRunning reclaims every running row as an abandoned leftover.
 	// It is only true when nothing else is alive, which is why steps runs one
 	// daemon per database.

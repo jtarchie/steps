@@ -462,6 +462,8 @@
  "questions.note": "un paso pidió un dato que no podía obtener de otra manera: una respuesta aquí es el mismo registro que escribe `steps questions answer`",
  "questions.search.hint": "pregunta, respuesta, agente, quién respondió, id de ejecución",
  "questions.search.label": "buscar preguntas",
+ "queue.abort.label": "Abortar %[1]s en cola (%[2]s)",
+ "queue.abort.title": "descartar esta ejecución en cola antes de que empiece",
  "resource.check": "Comprobar",
  "resource.check.title": "comprobar este recurso ahora, no en el próximo sondeo",
  "resource.failingcheck": "este recurso está fallando su comprobación",

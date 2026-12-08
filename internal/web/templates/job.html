@@ -31,6 +31,25 @@
      without a reload. htmx re-reads this page every 2.5s and morphs in what
      changed; the metaline and the nav badges ride along out of band. */}}
 <div id="job-runs" hx-get="{{.Nav.URL}}" hx-trigger="every[!document.hidden] 2500ms" hx-select="#job-runs" hx-swap="outerMorph" hx-select-oob="#attention:outerMorph,#job-meta:outerMorph,#statusline:outerMorph">
+{{if .Queue}}
+<h2 class="eyebrow">{{t "jobs.queue"}}</h2>
+<div class="tablewrap">
+  <table class="jobruns">
+    <thead><tr><th>{{t "th.status"}}</th><th>{{t "th.waitingon"}}</th><th>{{t "th.reason"}}</th><th>{{t "th.enqueued"}}</th>{{if not $.Nav.ReadOnly}}<th class="rowextra"><span class="visually-hidden">{{t "th.action"}}</span></th>{{end}}</tr></thead>
+    <tbody>
+      {{range $row := .Queue}}
+      <tr>
+        <td><span class="st st-{{statusWord .Status}}">{{statusText .Status}}</span></td>
+        <td>{{if .WaitingOn}}<span class="waiton"><span aria-hidden="true">⟳ </span>{{.WaitingOn}}</span>{{else}}<span class="faint">—</span>{{end}}</td>
+        <td class="dim" lang="en">{{.Reason}}</td>
+        <td class="dim">{{agoTag .EnqueuedAt}}</td>
+        {{if not $.Nav.ReadOnly}}<td class="rowextra">{{with .Abort}}<form class="inline" method="post" action="{{.}}"><button class="btn danger" type="submit" title="{{t "queue.abort.title"}}" aria-label="{{t "queue.abort.label" $.Job.Name $row.Reason}}"><span aria-hidden="true">■ </span>{{t "bar.abort"}}</button></form>{{end}}</td>{{end}}
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
 <h2 class="eyebrow">{{t "job.history"}}
   {{if .Spark}}
   <svg class="spark" width="{{mul2 (len .Spark)}}" height="16" viewBox="0 0 {{mul2 (len .Spark)}} 16" aria-label="{{t "job.spark"}}">

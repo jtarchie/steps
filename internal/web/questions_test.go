@@ -42,6 +42,12 @@ func (stubRunner) AbortQueued(ctx context.Context, pipeline *scheduler.Pipeline,
 	return pipeline.Store.AbortQueuedJob(ctx, jobName) //nolint:wrapcheck // a double answering what the store answers
 }
 
+func (stubRunner) AbortQueuedRow(ctx context.Context, pipeline *scheduler.Pipeline, jobName string, id int64) (bool, error) {
+	_, dropped, err := pipeline.Store.AbortQueuedRow(ctx, jobName, id)
+
+	return dropped, err //nolint:wrapcheck // a double answering what the store answers
+}
+
 // askOne records a pending question against a live run, the way an agent step
 // would.
 func askOne(t *testing.T, pipeline *Pipeline) store.Question {

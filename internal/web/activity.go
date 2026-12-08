@@ -100,6 +100,7 @@ var activityRoutes = map[string]activityRoute{
 	"POST /p/:pipeline/unpause":                            {role: RoleOperator, action: verb("unpause"), target: nothing},
 	"POST /p/:pipeline/runs/:run/abort":                    {role: RoleOperator, action: verb("abort"), target: param("run")},
 	"POST /p/:pipeline/jobs/:job/queued/abort":             {role: RoleOperator, action: verb("abort queued"), target: param("job")},
+	"POST /p/:pipeline/jobs/:job/queued/:id/abort":         {role: RoleOperator, action: verb("abort queued"), target: param("job")},
 	"POST /p/:pipeline/mcp/:server/connect":                {role: RoleAdmin, action: verb("mcp connect"), target: param("server")},
 	"POST /p/:pipeline/mcp/:server/test":                   {role: RoleAdmin, action: verb("mcp test"), target: param("server")},
 	"PUT /api/pipelines/:pipeline":                         {role: RoleAdmin, action: verb("set"), target: currentSHA},

@@ -336,6 +336,8 @@ type Runner interface {
 	Abort(pipeline *scheduler.Pipeline, runID string) bool
 	// AbortQueued drops a job's queued run before it starts, and reports false when nothing was queued.
 	AbortQueued(ctx context.Context, pipeline *scheduler.Pipeline, jobName string) (bool, error)
+	// AbortQueuedRow drops one of the job's queued rows by id, and reports false when that row is not pending.
+	AbortQueuedRow(ctx context.Context, pipeline *scheduler.Pipeline, jobName string, id int64) (bool, error)
 }
 
 // New builds a server over whatever pipelines it is handed, which may be none: a daemon is configured by `steps pipeline set` and by nothing else, so empty is the ordinary starting state rather than an error.
@@ -523,6 +525,7 @@ func (s *Server) routes() error {
 	group.POST("/unpause", s.handleUnpause)
 	group.POST("/runs/:run/abort", s.handleAbortRun)
 	group.POST("/jobs/:job/queued/abort", s.handleAbortQueued)
+	group.POST("/jobs/:job/queued/:id/abort", s.handleAbortQueuedRow)
 	// Browser-reachable on purpose, and the one place this UI starts something outside itself. /api refuses anything browser-shaped, so until now a browser could not begin a login at all; what bounds it is that the pipeline already declares the server (adding one takes `steps pipeline set`, which is remote-shell-grade) and that sameOriginMutations refuses a cross-site POST. See docs/authentication.md.
 	group.POST("/mcp/:server/connect", s.handleMCPConnect)
 	group.POST("/mcp/:server/test", s.handleMCPTest)

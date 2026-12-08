@@ -444,6 +444,8 @@
  "questions.note": "某个步骤请求了一个无法通过其他方式获得的事实——在此作答与 `steps questions answer` 写入的记录相同",
  "questions.search.hint": "问题、回答、智能体、回答人、运行 ID",
  "questions.search.label": "搜索问题",
+ "queue.abort.label": "中止排队的 %[1]s（%[2]s）",
+ "queue.abort.title": "在开始前丢弃这次排队的运行",
  "resource.check": "检查",
  "resource.check.title": "立即检查此资源，而不是等到下次轮询",
  "resource.failingcheck": "此资源的检查失败",

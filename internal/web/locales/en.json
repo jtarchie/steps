@@ -462,6 +462,8 @@
  "questions.note": "a step asked for a fact it could not get any other way — an answer here is the same record `steps questions answer` writes",
  "questions.search.hint": "question, answer, agent, who answered, run id",
  "questions.search.label": "search questions",
+ "queue.abort.label": "Abort queued %[1]s (%[2]s)",
+ "queue.abort.title": "drop this queued run before it starts",
  "resource.check": "Check",
  "resource.check.title": "check this resource now, rather than at the next poll",
  "resource.failingcheck": "this resource is failing its check",

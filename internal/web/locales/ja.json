@@ -444,6 +444,8 @@
  "questions.note": "あるステップが、他の方法では得られない事実を尋ねました。ここでの回答は `steps questions answer` が書き込む記録と同じです",
  "questions.search.hint": "質問、回答、エージェント、回答者、実行 ID",
  "questions.search.label": "質問を検索",
+ "queue.abort.label": "待機中の %[1]s を中止 (%[2]s)",
+ "queue.abort.title": "開始前にこの待機中の実行を中止します",
  "resource.check": "チェック",
  "resource.check.title": "次のポーリングを待たずに今すぐこのリソースをチェック",
  "resource.failingcheck": "このリソースのチェックが失敗しています",

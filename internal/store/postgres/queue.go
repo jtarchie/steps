@@ -236,6 +236,35 @@ func (s *Store) QueuedWithoutInputs(ctx context.Context, jobName string) (bool, 
 	return claimed, nil
 }
 
+// AbortQueuedRow keeps the row, as AbortQueuedJob does.
+func (s *Store) AbortQueuedRow(ctx context.Context, jobName string, id int64) (store.ClaimedJob, bool, error) {
+	var (
+		row    store.ClaimedJob
+		rerun  sql.NullString
+		resume sql.NullString
+		pin    sql.NullString
+	)
+
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE trigger_queue SET status = 'aborted', finished_at = $1
+		WHERE pipeline_id = $2 AND job_name = $3 AND id = $4 AND status = 'pending'
+		RETURNING id, job_name, manual, rerun_of, run_id, pin
+	`, now(), s.pipelineID, jobName, id).Scan(&row.ID, &row.JobName, &row.Manual, &rerun, &resume, &pin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ClaimedJob{}, false, nil
+	}
+
+	if err != nil {
+		return store.ClaimedJob{}, false, fmt.Errorf("could not abort queued row %d of %q: %w", id, jobName, err)
+	}
+
+	row.RerunOf = rerun.String
+	row.Resume = resume.String
+	row.Pin = pin.String
+
+	return row, true, nil
+}
+
 // AbortQueuedJob keeps the row, so the queue still says somebody stopped it.
 func (s *Store) AbortQueuedJob(ctx context.Context, jobName string) (bool, error) {
 	result, err := s.db.ExecContext(ctx, `

@@ -363,6 +363,20 @@ func (r *LocalRunner) AbortQueued(ctx context.Context, target *Pipeline, jobName
 	return dropped, nil
 }
 
+// AbortQueuedRow drops one queued row, and the job's force only when that row was its ordinary trigger, the one row a force belongs to.
+func (r *LocalRunner) AbortQueuedRow(ctx context.Context, target *Pipeline, jobName string, id int64) (bool, error) {
+	row, dropped, err := target.Store.AbortQueuedRow(ctx, jobName, id)
+	if err != nil {
+		return false, fmt.Errorf("scheduler: %w", err)
+	}
+
+	if dropped && ordinaryRow(row) {
+		r.takeForce(target.Slug, jobName)
+	}
+
+	return dropped, nil
+}
+
 // Drain runs each pipeline's queue until ctx is canceled. One goroutine per
 // pipeline: they share one state database but every query is scoped by pipeline_id, and a slow
 // job in one pipeline must not stall another's queue.
