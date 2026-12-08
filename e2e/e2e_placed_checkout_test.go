@@ -13,7 +13,9 @@ import (
 )
 
 // gitImage has git and no ENTRYPOINT, which alpine/git has: steps execs into its container, as into a task's.
-const gitImage = "concourse/git-resource"
+//
+// ponytail: pinned below 1.24, whose Wolfi coreutils die of SIGILL (exit 132) on an arm64 VM that advertises SME; dev (2026-12-05) runs, so unpin once a release past 1.24.1 ships.
+const gitImage = "concourse/git-resource:1.23.0"
 
 // imageCheckoutPipeline is gitPRPipeline in gitImage, the clone reaching the fake through a loopback forwarder, with tags on the resource and checks the task runs.
 func imageCheckoutPipeline(t *testing.T, fake *fakeGitHub, tags, task string) string {
