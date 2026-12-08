@@ -58,7 +58,7 @@ func InitLogging(level string) {
 }
 
 func logHandler(out io.Writer, level string, noColor bool) slog.Handler {
-	return telemetry.LogHandler(events.LogHandler(tint.NewTextHandler(out, &tint.Options{
+	return events.LogHandler(telemetry.LogHandler(tint.NewTextHandler(out, &tint.Options{
 		Level:     parseLogLevel(level),
 		AddSource: true,
 		NoColor:   noColor,

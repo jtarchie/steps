@@ -1,6 +1,6 @@
 # Observability
 
-steps exports traces and metrics with [OpenTelemetry](https://opentelemetry.io), configured the standard way: the `OTEL_*` environment variables every collector and hosted backend documents. Nothing in a pipeline file and no flag turns it on, because where telemetry goes is the operator's decision, not the pipeline author's.
+steps exports traces, metrics and logs with [OpenTelemetry](https://opentelemetry.io), configured the standard way: the `OTEL_*` environment variables every collector and hosted backend documents. Nothing in a pipeline file and no flag turns it on, because where telemetry goes is the operator's decision, not the pipeline author's.
 
 It is **off unless the environment names an exporter or an endpoint**, per signal. With neither set, nothing is installed and nothing is dialled.
 
@@ -19,10 +19,10 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 steps run pipeline.yml
 
 | Variable | Effect |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Turns traces and metrics on, exporting OTLP there |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `…_METRICS_ENDPOINT` | Turns on just that signal |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Turns traces, metrics and logs on, exporting OTLP there |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `…_METRICS_ENDPOINT` / `…_LOGS_ENDPOINT` | Turns on just that signal |
 | `OTEL_EXPORTER_OTLP_HEADERS` / `…_METRICS_HEADERS` | Headers sent with every export, such as Honeycomb's `x-honeycomb-team`; Honeycomb also needs `x-honeycomb-dataset` on metrics |
-| `OTEL_TRACES_EXPORTER` / `OTEL_METRICS_EXPORTER` | `otlp` turns the signal on (to `localhost:4318` with no endpoint); `none` keeps it off whatever else is set; anything else is refused |
+| `OTEL_TRACES_EXPORTER` / `OTEL_METRICS_EXPORTER` / `OTEL_LOGS_EXPORTER` | `otlp` turns the signal on (to `localhost:4318` with no endpoint); `none` keeps it off whatever else is set; anything else is refused |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf`, the default and the only one; `grpc` is refused rather than silently ignored |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between metric exports (default 60000) |
 | `OTEL_SDK_DISABLED=true` | Off, whatever else is set |
@@ -32,7 +32,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 steps run pipeline.yml
 
 Everything else the OpenTelemetry SDK reads (headers, sampling, resource attributes, batching) applies as documented there.
 
-A collector that cannot be reached never fails a run. It is logged as a `telemetry.error` warning naming the error, once per signal (`signal=traces` or `signal=metrics`, which can point at different collectors). While that signal keeps failing it is not logged again for 10 minutes, and the next warning counts the failures it held back (`suppressed`). A command shorter than that, which is most of them, warns once per signal; `steps web` is told again for as long as the collector stays down. An OpenTelemetry SDK error that is not a failed export is the same warning with `signal=otel`, so it is not mistaken for an unreachable collector.
+A collector that cannot be reached never fails a run. It is logged as a `telemetry.error` warning naming the error, once per signal (`signal=traces`, `signal=metrics` or `signal=logs`, which can point at different collectors). While that signal keeps failing it is not logged again for 10 minutes, and the next warning counts the failures it held back (`suppressed`). A command shorter than that, which is most of them, warns once per signal; `steps web` is told again for as long as the collector stays down. An OpenTelemetry SDK error that is not a failed export is the same warning with `signal=otel`, so it is not mistaken for an unreachable collector.
 
 ## What is traced
 
@@ -46,6 +46,16 @@ A collector that cannot be reached never fails a run. It is logged as a `telemet
 - **Every resource check a poll makes is a trace of its own**, `CHECK <resource>`, carrying `steps.resource` and the pipeline it was polled for, with the check's container and engine calls beneath it. A failed check's span is an error carrying the check's message. A check a run makes for itself sits under that run instead. With `steps web` this is one trace per polled resource per `--interval`, which is most of what an idle daemon sends.
 
 Log lines written under a traced request carry `trace_id` and `span_id`, so a line can be found from its trace and back.
+
+## What is logged
+
+With logs on, every line steps writes to its terminal is also exported as a log record: the message as the body, its attributes (`pipeline`, `run`, `job`, `step` and the rest) as attributes rather than text, and the trace and span it was written under, so a backend can join a record to its trace. `OTEL_LOGS_EXPORTER=none` keeps logs off while traces and metrics stay on.
+
+Three things hold whatever the settings:
+
+- **A record is what the terminal showed, scrubbed.** A secret the run resolved is redacted before the line is exported, exactly as it is before it is printed.
+- **Nothing below `info` is exported**, even at `--log-level debug`. Debug prints rendered commands and their output, which is where a credential in a resource's `source:` ends up; it stays on the terminal that asked for it. A higher `--log-level` raises what is exported with what is shown.
+- **The `telemetry.error` warning is never exported**, so a collector that is down is not queued a record about each record it missed.
 
 ## What is measured
 

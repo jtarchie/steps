@@ -229,6 +229,8 @@ linters:
             - "$gostd"
             - "go.opentelemetry.io/otel"
             - "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+            # The slog bridge: what steps logs is exported as OTLP log records through it.
+            - "go.opentelemetry.io/contrib/bridges/otelslog"
             # echo's own OpenTelemetry middleware, which is how the daemon's routes are traced: the span is named by the matched route.
             - "github.com/labstack/echo-otel/v5"
             - "github.com/labstack/echo/v5"

@@ -14,20 +14,23 @@ import (
 
 	"github.com/jtarchie/steps/internal/cli"
 
+	collectorlogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	metricpb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
 
-// otlpCollector is a fake OTLP/HTTP endpoint: it keeps every span it is sent and the service.name each came under, and every metric export.
+// otlpCollector is a fake OTLP/HTTP endpoint: it keeps every span it is sent and the service.name each came under, every metric export, and every log record.
 type otlpCollector struct {
 	mu      sync.Mutex
 	spans   []*tracepb.Span
 	service map[*tracepb.Span]string
 	metrics []*metricpb.Metric
+	logs    []*logspb.LogRecord
 }
 
 func newOTLPCollector(t *testing.T) *otlpCollector {
@@ -57,6 +60,13 @@ func newOTLPCollector(t *testing.T) *otlpCollector {
 			err = proto.Unmarshal(body, &req)
 			if err == nil {
 				collector.addMetrics(&req)
+			}
+		case "/v1/logs":
+			var req collectorlogs.ExportLogsServiceRequest
+
+			err = proto.Unmarshal(body, &req)
+			if err == nil {
+				collector.addLogs(&req)
 			}
 		default:
 			err = fmt.Errorf("no such signal %s", r.URL.Path)
@@ -109,6 +119,24 @@ func (c *otlpCollector) addMetrics(req *collectormetrics.ExportMetricsServiceReq
 			c.metrics = append(c.metrics, sm.GetMetrics()...)
 		}
 	}
+}
+
+func (c *otlpCollector) addLogs(req *collectorlogs.ExportLogsServiceRequest) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for _, rl := range req.GetResourceLogs() {
+		for _, sl := range rl.GetScopeLogs() {
+			c.logs = append(c.logs, sl.GetLogRecords()...)
+		}
+	}
+}
+
+func (c *otlpCollector) logRecords() []*logspb.LogRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return append([]*logspb.LogRecord(nil), c.logs...)
 }
 
 // latest is the newest export of the named metric; exports are cumulative, so it holds the totals.
@@ -774,4 +802,57 @@ func TestOTelPutsAStepsNotesOnItsSpan(t *testing.T) {
 	}
 
 	t.Errorf("the retried step's span carries no note of the retry: %v", flaky.GetEvents())
+}
+
+// TestOTelSendsARunsLogLinesUnderItsTrace: with an OTLP endpoint in the environment, what a run logs reaches the collector as log records, each naming the span it was logged under and carrying its attributes as attributes rather than as text.
+func TestOTelSendsARunsLogLinesUnderItsTrace(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	dir := t.TempDir()
+	path := pipelinePath(t, dir)
+
+	writePipelineFile(t, path, `jobs:
+- name: build
+  plan:
+  - task: hello
+    run: echo hi
+`)
+
+	err := stepsRun(t, []string{"--log-level", "debug", "run", path, "--job", "build"})
+	if err != nil {
+		t.Fatalf("steps run: %v", err)
+	}
+
+	spans, _ := collector.snapshot()
+	job := findSpan(t, spans, tracepb.Span_SPAN_KIND_SERVER, "RUN build")
+
+	var started *logspb.LogRecord
+
+	for _, record := range collector.logRecords() {
+		if record.GetBody().GetStringValue() == "job.run" {
+			started = record
+		}
+
+		// Debug prints rendered commands and their output, which is where a credential in a resource's source would be.
+		if record.GetSeverityNumber() < logspb.SeverityNumber_SEVERITY_NUMBER_INFO {
+			t.Errorf("a %s record was exported at --log-level debug: %q", record.GetSeverityText(), record.GetBody().GetStringValue())
+		}
+	}
+
+	if started == nil {
+		t.Fatalf("the collector was sent no job.run record among %d", len(collector.logRecords()))
+	}
+
+	if string(started.GetTraceId()) != string(job.GetTraceId()) || string(started.GetSpanId()) != string(job.GetSpanId()) {
+		t.Errorf("job.run was logged under trace %x span %x, want the job's %x %x", started.GetTraceId(), started.GetSpanId(), job.GetTraceId(), job.GetSpanId())
+	}
+
+	attrs := map[string]string{}
+	for _, attr := range started.GetAttributes() {
+		attrs[attr.GetKey()] = attr.GetValue().GetStringValue()
+	}
+
+	if attrs["job"] != "build" {
+		t.Errorf("job.run carries job=%q among %v, want build", attrs["job"], attrs)
+	}
 }
