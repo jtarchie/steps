@@ -166,6 +166,7 @@ Exit codes: `0` success, `1` a step failed, `2` the pipeline could not be run (c
 - [`docs/`](docs/README.md) — the reference, one page per feature. Start with [resources](docs/resources.md), then [control flow](docs/control-flow.md) or [agents](docs/agents.md).
 - [`steps.schema.json`](steps.schema.json) — JSON Schema for the pipeline format. Put `# yaml-language-server: $schema=./steps.schema.json` on the first line of a pipeline for completion and inline errors in your editor.
 - [`CLAUDE.md`](CLAUDE.md) — architecture, build constraints, and contribution notes for anyone (human or agent) changing this codebase.
+- [`GOVERNANCE.md`](GOVERNANCE.md) — who decides: JT Archie is the project's benevolent dictator for life.
 
 ## Build from source
 
