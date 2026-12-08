@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -365,5 +366,29 @@ func TestAJobsRetryIsOnThePhonesScreen(t *testing.T) {
 
 	if off := must(ctx, t, chromedp.Evaluate[[]string](past), onPhone(), media("dark", false), chromedp.Navigate(listener.URL+"/p/demo/jobs/build/detail")); len(off) > 0 {
 		t.Errorf("on a phone, the job's history runs off the screen: %q", off)
+	}
+}
+
+// The trigger queue's Abort and the history's Retry are a phone's to press: a queued row ran past the screen like the history once did, so Abort was reached only by swiping the table, and a row's button was 29px tall, under a fingertip's 44.
+func TestAQueuedRunsAbortIsOnThePhonesScreen(t *testing.T) {
+	ctx := browser(t)
+
+	f := newAbortFixture(t)
+	f.enqueue(t, "build")
+	f.pin(t)
+	startFinishedRun(t, f.target, "RUNRETRY", "build", "failed")
+
+	listener := httptest.NewServer(f.server.Handler())
+	t.Cleanup(listener.Close)
+
+	const unreachable = `[...document.querySelectorAll('.jobruns td')].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth || r.left < 0); }).map(e => e.textContent.trim())
+		.concat([...document.querySelectorAll('.jobruns td.rowextra button')].filter(b => b.getBoundingClientRect().height < 44).map(b => b.textContent.trim() + ' under 44px'))
+		.concat(document.querySelectorAll('.jobruns td.rowextra button').length >= WANT ? [] : ['missing buttons'])`
+
+	for _, page := range []struct{ path, want string }{{"/p/demo", "2"}, {"/p/demo/jobs/build/detail", "3"}} {
+		read := chromedp.Evaluate[[]string](strings.ReplaceAll(unreachable, "WANT", page.want))
+		if off := must(ctx, t, read, onPhone(), media("dark", false), chromedp.Navigate(listener.URL+page.path)); len(off) > 0 {
+			t.Errorf("on a phone, %s's rows are out of reach: %q", page.path, off)
+		}
 	}
 }

@@ -35,14 +35,14 @@
 {{if .Queue}}
 <h2 class="eyebrow">{{t "jobs.queue"}}</h2>
 <div class="tablewrap">
-  <table class="jobruns">
+  <table class="jobruns stack">
     <thead><tr><th>{{t "th.job"}}</th><th>{{t "th.status"}}</th><th>{{t "th.waitingon"}}</th><th>{{t "th.reason"}}</th><th>{{t "th.enqueued"}}</th>{{if not $.Nav.ReadOnly}}<th class="rowextra"><span class="visually-hidden">{{t "th.action"}}</span></th>{{end}}</tr></thead>
     <tbody>
       {{range $row := .Queue}}
       <tr>
         <td><a href="/p/{{$.Nav.Current}}/jobs/{{.JobName}}">{{.JobName}}</a></td>
         <td><span class="st st-{{statusWord .Status}}">{{statusText .Status}}</span></td>
-        <td>{{if .WaitingOn}}<span class="waiton"><span aria-hidden="true">⟳ </span>{{.WaitingOn}}</span>{{else}}<span class="faint">—</span>{{end}}</td>
+        <td class="wide">{{if .WaitingOn}}<span class="waiton"><span aria-hidden="true">⟳ </span>{{.WaitingOn}}</span>{{else}}<span class="faint">—</span>{{end}}</td>
         <td class="dim" lang="en">{{.Reason}}</td>
         <td class="dim">{{agoTag .EnqueuedAt}}</td>
         {{if not $.Nav.ReadOnly}}<td class="rowextra">{{with .Abort}}<form class="inline" method="post" action="{{.}}"><input type="hidden" name="from" value="board"><button class="btn danger" type="submit" title="{{t "queue.abort.title"}}" aria-label="{{t "queue.abort.label" $row.JobName $row.Reason}}"><span aria-hidden="true">■ </span>{{t "bar.abort"}}</button></form>{{end}}</td>{{end}}

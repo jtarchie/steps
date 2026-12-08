@@ -626,6 +626,8 @@ td.faint, .faint { color: var(--faint); }
 @media (hover: none) {
   .jobruns .rowextra { opacity: 1; }
 }
+/* A row's button is pressed with a fingertip on a touch screen, not a 29px pointer target. */
+@media (pointer: coarse) { td.rowextra .btn { min-height: 44px; } }
 /* Narrow, a row stacks rather than scrolls: the name, the cells under
    it, the last run under those, then pause — shown, since a hidden line
    here would only be a gap. The last run used to share the name's line, and
