@@ -11,18 +11,22 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/labstack/echo-otel/v5"
 	"github.com/labstack/echo/v5"
+	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -36,7 +40,7 @@ import (
 // shutdownBound caps the final flush: an unreachable collector must not hold a finished command's exit hostage.
 const shutdownBound = 5 * time.Second
 
-// Enabled answers whether the environment asks for a signal, TRACES or METRICS. The exporter would default to localhost:4318 with nothing set, which is a dial on every run nobody asked for, so an exporter or an endpoint has to be named.
+// Enabled answers whether the environment asks for a signal, TRACES, METRICS or LOGS. The exporter would default to localhost:4318 with nothing set, which is a dial on every run nobody asked for, so an exporter or an endpoint has to be named.
 func Enabled(getenv func(string) string, signal string) bool {
 	if strings.EqualFold(getenv("OTEL_SDK_DISABLED"), "true") {
 		return false
@@ -77,12 +81,12 @@ func unsupportedIf(on bool, signal string) error {
 
 // Start returns the flush a command must run before it exits, a no-op when telemetry is off.
 func Start(ctx context.Context, version string) (func(context.Context), error) {
-	traces, metrics := Enabled(os.Getenv, "TRACES"), Enabled(os.Getenv, "METRICS")
-	if !traces && !metrics {
+	traces, metrics, logs := Enabled(os.Getenv, "TRACES"), Enabled(os.Getenv, "METRICS"), Enabled(os.Getenv, "LOGS")
+	if !traces && !metrics && !logs {
 		return func(context.Context) {}, nil
 	}
 
-	err := errors.Join(unsupportedIf(traces, "TRACES"), unsupportedIf(metrics, "METRICS"))
+	err := errors.Join(unsupportedIf(traces, "TRACES"), unsupportedIf(metrics, "METRICS"), unsupportedIf(logs, "LOGS"))
 	if err != nil {
 		return nil, err
 	}
@@ -112,9 +116,16 @@ func Start(ctx context.Context, version string) (func(context.Context), error) {
 		return nil, err
 	}
 
-	recorder, err := newRunTracer(tracer, meter)
+	stopLogs, err := startLogs(ctx, res, logs)
 	if err != nil {
 		unwind(ctx, stopTraces, stopMetrics)
+
+		return nil, err
+	}
+
+	recorder, err := newRunTracer(tracer, meter)
+	if err != nil {
+		unwind(ctx, stopTraces, stopMetrics, stopLogs)
 
 		return nil, err
 	}
@@ -126,24 +137,40 @@ func Start(ctx context.Context, version string) (func(context.Context), error) {
 	previous := events.SetTracer(recorder)
 
 	return func(ctx context.Context) {
-		// The likeliest reason this runs is a cancelled command, so the flush gets a context of its own.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownBound)
-		defer cancel()
-
 		events.SetTracer(previous)
-
-		// Tagged here too: a collector that hangs makes Shutdown return a bare context error no exporter saw.
-		err := tag("traces", stopTraces(ctx))
-		if err != nil {
-			warnings.handle(err)
-		}
-
-		err = tag("metrics", stopMetrics(ctx))
-		if err != nil {
-			warnings.handle(err)
-		}
+		flush(ctx, stopTraces, stopMetrics, stopLogs)
 	}, nil
 }
+
+// flush stops each signal's provider, which sends what it still holds, and warns for one that could not.
+func flush(ctx context.Context, stopTraces, stopMetrics, stopLogs func(context.Context) error) {
+	// The likeliest reason this runs is a cancelled command, so the flush gets a context of its own.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownBound)
+	defer cancel()
+
+	// Beside the other two rather than after them: sdk/log's provider refuses to stop its batcher under a context that has already expired, so a collector that hangs the trace flush for the whole bound would leave the log batcher running.
+	logsStopped := make(chan error, 1)
+	go func() { logsStopped <- stopLogs(ctx) }()
+
+	// Tagged here too: a collector that hangs makes Shutdown return a bare context error no exporter saw.
+	err := tag("traces", stopTraces(ctx))
+	if err != nil {
+		warnings.handle(err)
+	}
+
+	err = tag("metrics", stopMetrics(ctx))
+	if err != nil {
+		warnings.handle(err)
+	}
+
+	err = tag("logs", <-logsStopped)
+	if err != nil {
+		warnings.handle(err)
+	}
+}
+
+// errorMessage is the one record never exported as a log: it reports a failed export, so sending it would have a collector that is down queue another failure for every failure.
+const errorMessage = "telemetry.error"
 
 // repeatAfter is how long a signal that keeps failing stays quiet: a command shorter than it warns once, a daemon is told again while the failure lasts.
 const repeatAfter = 10 * time.Minute
@@ -175,6 +202,12 @@ type metricsExporter struct{ sdkmetric.Exporter }
 
 func (e metricsExporter) Export(ctx context.Context, rm *metricdata.ResourceMetrics) error {
 	return tag("metrics", e.Exporter.Export(ctx, rm))
+}
+
+type logsExporter struct{ sdklog.Exporter }
+
+func (e logsExporter) Export(ctx context.Context, records []sdklog.Record) error {
+	return tag("logs", e.Exporter.Export(ctx, records))
 }
 
 // warner is otel's error handler (#236): the SDK reports every batch it could not send and the final flush fails the same way, so each signal warns once, then again only after repeatAfter while it keeps failing.
@@ -229,7 +262,7 @@ func (w *warner) handle(err error) {
 	w.suppressed[signal] = 0
 	w.mu.Unlock()
 
-	slog.Warn("telemetry.error", "signal", signal, "error", err, "note", note, "suppressed", suppressed, "repeats_after", repeatAfter)
+	slog.Warn(errorMessage, "signal", signal, "error", err, "note", note, "suppressed", suppressed, "repeats_after", repeatAfter)
 }
 
 // unwind shuts down what Start already installed when a later step fails, under a context of its own because the caller's may be the reason Start failed.
@@ -289,6 +322,33 @@ func startMetrics(ctx context.Context, res *resource.Resource, on bool) (metric.
 	}, nil
 }
 
+// bridge is where LogHandler copies records to while a Start with logs on is live. It is swapped in rather than built into the handler because logging is installed before Start and outlives its flush.
+var bridge atomic.Pointer[slog.Handler]
+
+func startLogs(ctx context.Context, res *resource.Resource, on bool) (func(context.Context) error, error) {
+	if !on {
+		return noShutdown, nil
+	}
+
+	// No retry, for startTraces' reason.
+	exporter, err := otlploghttp.New(ctx, otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %w", err)
+	}
+
+	provider := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(logsExporter{exporter})), sdklog.WithResource(res))
+
+	var handler slog.Handler = otelslog.NewHandler(scope, otelslog.WithLoggerProvider(provider))
+
+	previous := bridge.Swap(&handler)
+
+	return func(ctx context.Context) error {
+		bridge.Store(previous)
+
+		return provider.Shutdown(ctx)
+	}, nil
+}
+
 // scope names this program as the instrumentation behind every span and metric it records itself.
 const scope = "github.com/jtarchie/steps"
 
@@ -332,13 +392,31 @@ func Transport(base http.RoundTripper) http.RoundTripper {
 	return otelhttp.NewTransport(base)
 }
 
-// LogHandler adds trace_id and span_id to a record logged under a recording span, so a log line can be found from its trace and back.
+// LogHandler adds trace_id and span_id to a record logged under a recording span, so a log line can be found from its trace and back, and copies the record to the collector while logs are being exported.
 func LogHandler(inner slog.Handler) slog.Handler {
 	return traceHandler{inner: inner}
 }
 
 type traceHandler struct {
 	inner slog.Handler
+	// derive replays each WithAttrs and WithGroup on the bridge, which is not there to derive from when they are called.
+	derive []func(slog.Handler) slog.Handler
+}
+
+// export never sends a record below info, whatever --log-level shows: debug prints rendered commands and their output, which is where a credential in a resource's source ends up.
+func (h traceHandler) export(ctx context.Context, r slog.Record) {
+	base := bridge.Load()
+	if base == nil || r.Level < slog.LevelInfo || r.Message == errorMessage {
+		return
+	}
+
+	handler := *base
+	for _, derive := range h.derive {
+		handler = derive(handler)
+	}
+
+	// The terminal's handler is the answer Handle returns; an export that fails is otel's error handler's to report.
+	_ = handler.Handle(ctx, r)
 }
 
 func (h traceHandler) Enabled(ctx context.Context, level slog.Level) bool {
@@ -347,6 +425,8 @@ func (h traceHandler) Enabled(ctx context.Context, level slog.Level) bool {
 
 func (h traceHandler) Handle(ctx context.Context, r slog.Record) error {
 	if ctx != nil {
+		h.export(ctx, r)
+
 		if span := trace.SpanContextFromContext(ctx); span.IsValid() {
 			r = r.Clone()
 			r.AddAttrs(slog.String("trace_id", span.TraceID().String()), slog.String("span_id", span.SpanID().String()))
@@ -357,9 +437,9 @@ func (h traceHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h traceHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return traceHandler{inner: h.inner.WithAttrs(attrs)}
+	return traceHandler{inner: h.inner.WithAttrs(attrs), derive: append(slices.Clone(h.derive), func(b slog.Handler) slog.Handler { return b.WithAttrs(attrs) })}
 }
 
 func (h traceHandler) WithGroup(name string) slog.Handler {
-	return traceHandler{inner: h.inner.WithGroup(name)}
+	return traceHandler{inner: h.inner.WithGroup(name), derive: append(slices.Clone(h.derive), func(b slog.Handler) slog.Handler { return b.WithGroup(name) })}
 }
