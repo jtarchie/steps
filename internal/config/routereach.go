@@ -2,9 +2,7 @@ package config
 
 import "fmt"
 
-// routeEdges returns the positions the walk can move to after the step at segPos, where len(segment) means "past the end": the plan carried on out of this segment.
-//
-// It mirrors internal/pipeline's applyRouting rather than the field docs, because an edge missing here is a load error on a pipeline that works. So it errs toward MORE edges: a failure nothing catches ends the job and is no edge, but every way the runtime can fall through is one.
+// routeEdges returns the positions the walk can move to after the step at segPos, where len(segment) means "past the end": the plan carried on out of this segment. It mirrors internal/pipeline's applyRouting rather than the field docs, because an edge missing here is a load error on a pipeline that works. So it errs toward MORE edges: a failure nothing catches ends the job and is no edge, but every way the runtime can fall through is one.
 func routeEdges(step Step, segPos int, pos map[string]int) []int {
 	next := segPos + 1
 	edges := make([]int, 0, len(step.To)+1)
@@ -47,9 +45,7 @@ func routeEdges(step Step, segPos int, pos map[string]int) []int {
 	return edges
 }
 
-// validateSegmentReachability refuses the two routing shapes the YAML alone proves are mistakes: a step no walk can arrive at, and a step from which no walk leaves the segment — a loop max_visits: can only end by failing the job (steps#346).
-//
-// Graph only: it never guesses whether a command exits 0, so a step whose only way out is a success it will never produce is not this check's business.
+// validateSegmentReachability refuses the two routing shapes the YAML alone proves are mistakes: a step no walk can arrive at, and a step from which no walk leaves the segment — a loop max_visits: can only end by failing the job (steps#346). Graph only: it never guesses whether a command exits 0, so a step whose only way out is a success it will never produce is not this check's business.
 func validateSegmentReachability(job Job, segment []int, pos map[string]int) error {
 	end := len(segment)
 	forward := make([][]int, end)
@@ -71,13 +67,15 @@ func validateSegmentReachability(job Job, segment []int, pos map[string]int) err
 	})
 	leaves := reachableFrom(end, end+1, func(at int) []int { return backward[at] })
 
-	// The loop first: a closed loop strands whatever follows it, and naming the stranded step would send the author to the symptom. Only the first of each — a step reachable solely through a dead one is the same mistake, and every member of a closed loop is the same loop.
-	for segPos, idx := range segment {
+	// The loop first: a closed loop strands whatever follows it, and naming the stranded step would send the author to the symptom. Its LAST member is the one named, because that step cannot fall through (the step after it would be in the loop too), so its routes are what close the loop; an earlier member may route nothing at all.
+	for segPos := end - 1; segPos >= 0; segPos-- {
+		idx := segment[segPos]
 		if arrives[segPos] && !leaves[segPos] {
 			return fmt.Errorf("job %q step %d (%s): every outcome from here routes back into a loop no outcome leaves, so the job can only end in failure once max_visits runs out; give one outcome a target outside the loop, or %s", job.Name, idx, describeStep(job.Plan[idx]), RouteTargetNext)
 		}
 	}
 
+	// Only the first: a step reachable solely through a dead one is the same mistake.
 	for segPos, idx := range segment {
 		if !arrives[segPos] {
 			return fmt.Errorf("job %q step %d (%s): nothing routes here and the step before it never carries on into it (a failure no route catches ends the job), so it can never run; route an outcome here, or remove it", job.Name, idx, describeStep(job.Plan[idx]))

@@ -87,7 +87,15 @@ func TestSegmentReachability(t *testing.T) {
 				{Agent: "critic", MaxVisits: 3, Verdicts: []VerdictRoute{{Name: "revise", Target: "draft"}, {Name: "reject", Target: "draft"}}},
 				task("publish", nil),
 			},
-			want: `step 0 (task "draft"): every outcome from here routes back into a loop`,
+			want: `step 1 (agent "critic"): every outcome from here routes back into a loop`,
+		},
+		"the loop is named by the step whose routes close it": {
+			plan: []Step{
+				task("a", nil),
+				task("b", nil),
+				task("c", map[string]string{"success": "b", "failure": "a"}),
+			},
+			want: `step 2 (task "c"): every outcome from here routes back into a loop`,
 		},
 		"a step that only routes to itself": {
 			plan: []Step{task("spin", map[string]string{"success": "spin", "failure": "spin"})},

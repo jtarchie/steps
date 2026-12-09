@@ -3,7 +3,7 @@
 # `test`, so the check its author believes in is dead config — usually a
 # mistyped target or a leftover from an edit. Refused at load rather than
 # discovered when the test that never ran lets a bug through.
-# expect: can never run
+# expect: (task "test"): nothing routes here
 
 jobs:
   - name: build

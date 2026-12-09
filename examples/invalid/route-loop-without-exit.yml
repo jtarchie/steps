@@ -3,7 +3,7 @@
 # nothing ever reaches `publish` — and each lap spends tokens on the way to a
 # failure that was certain before the first call. Refused at load, since the
 # YAML alone proves it.
-# expect: can only end in failure
+# expect: (agent "reviewer"): every outcome from here routes back into a loop
 
 agents:
   - name: writer
