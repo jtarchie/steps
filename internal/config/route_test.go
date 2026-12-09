@@ -414,7 +414,7 @@ jobs:
   - task: a
     inputs: []
     run: "true"
-    to: { success: c }
+    to: { success: c, failure: b }
   - task: b
     inputs: []
     run: "true"

@@ -255,7 +255,7 @@ func validateSegment(job Job, segment []int) error {
 		}
 	}
 
-	return nil
+	return validateSegmentReachability(job, segment, pos)
 }
 
 // segmentPositions maps each named step in the segment to its

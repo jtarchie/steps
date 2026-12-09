@@ -1,0 +1,19 @@
+# A step no route leads to and the plan cannot fall into is in the file but
+# never runs. `lint` sends both of its outcomes elsewhere and nothing targets
+# `test`, so the check its author believes in is dead config — usually a
+# mistyped target or a leftover from an edit. Refused at load rather than
+# discovered when the test that never ran lets a bug through.
+# expect: can never run
+
+jobs:
+  - name: build
+    plan:
+      - task: lint
+        to: {success: ship, failure: report}
+        run: echo linting
+      - task: test
+        run: echo testing
+      - task: report
+        run: echo reporting
+      - task: ship
+        run: echo shipping

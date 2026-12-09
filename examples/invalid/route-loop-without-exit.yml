@@ -1,0 +1,29 @@
+# A loop every outcome stays inside has one possible ending: max_visits runs
+# out and the job fails. `review` sends both verdicts back to `draft`, so
+# nothing ever reaches `publish` — and each lap spends tokens on the way to a
+# failure that was certain before the first call. Refused at load, since the
+# YAML alone proves it.
+# expect: can only end in failure
+
+agents:
+  - name: writer
+    source:
+      model: openai/gpt-4o
+
+  - name: reviewer
+    source:
+      model: openai/gpt-4o
+
+jobs:
+  - name: write
+    plan:
+      - agent: writer
+        messages: ["Draft it."]
+      - agent: reviewer
+        verdicts:
+          - revise: writer
+          - reject: writer
+        max_visits: 3
+        messages: ["Review it."]
+      - task: publish
+        run: echo publishing

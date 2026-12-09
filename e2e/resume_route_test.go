@@ -12,10 +12,11 @@ func TestResumeFollowsTheRouteTheFirstAttemptTook(t *testing.T) {
 	t.Parallel()
 
 	for name, route := range map[string]struct {
-		cmd, key string
+		cmd, key, to string
 	}{
-		"success": {"true", "success"},
-		"failure": {"false", "failure"},
+		// middle stays reachable on the outcome the run does not take: a step nothing can reach is refused at load (steps#346).
+		"success": {"true", "success", "success: target, failure: middle"},
+		"failure": {"false", "failure", "failure: target"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -28,14 +29,14 @@ jobs:
   plan:
   - task: first
     run: echo ran >> %[1]s; %[2]s
-    to: { %[3]s: target }
+    to: { %[3]s }
   - task: middle
     run: echo ran >> %[4]s
   - task: target
     run: echo ran >> %[5]s
   - task: fragile
     run: echo ran >> %[6]s; test -f %[7]s
-`, log("first"), route.cmd, route.key, log("middle"), log("target"), log("fragile"), flag))
+`, log("first"), route.cmd, route.to, log("middle"), log("target"), log("fragile"), flag))
 
 			runID, _ := failThenCapture(t, path)
 			assertLineCount(t, log("first"), 1)
