@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -269,7 +270,20 @@ func (l *locale) count(key string, n int, args ...any) string {
 		form = "other"
 	}
 
-	return l.text(key+"."+form, append([]any{n}, args...)...)
+	return l.text(key+"."+form, append([]any{countArg(n)}, args...)...)
+}
+
+// countArg is a plural's count: %d prints its digits as it always has, and %s groups them by three, as the page writes a test suite's size.
+type countArg int
+
+func (c countArg) Format(f fmt.State, verb rune) {
+	if verb == 's' {
+		_, _ = io.WriteString(f, thousands(int(c)))
+
+		return
+	}
+
+	_, _ = fmt.Fprintf(f, fmt.FormatString(f, verb), int(c))
 }
 
 var english = sync.OnceValue(func() *locale {

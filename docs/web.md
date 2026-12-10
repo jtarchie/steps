@@ -439,6 +439,41 @@ what it spent and where it ran on its own row.
   the `#` beside its name is a URL you can paste at someone, and it opens the
   step it names.
 
+### Test results (`test_reports:`)
+
+A task step can name the JUnit XML files its command writes. **JUnit XML** is the file format most test tools can write their results in (Go through gotestsum, pytest, RSpec, Vitest, Jest, Maven and most others). When the command ends, **pass or fail**, steps reads every file the globs match and merges them, and the step's row says how many tests failed — `2 of 1,298 tests failed` — before anything is opened. Its body starts with one line of counts (failed, passed, skipped, how many reports, the time the tests took) and then each failing test, folded, with its suite and duration: open one to read what it said. The terminal prints the same count as one line, `tests: 2 of 1,298 failed (3 reports)`.
+
+```yaml
+jobs:
+  - name: unit
+    plan:
+      - task: test
+        test_reports: [reports/*.xml]
+        run: |
+          mkdir -p reports
+          cat > reports/checkout.xml <<'EOF'
+          <testsuite name="checkout">
+            <testcase classname="checkout" name="adds an item" time="0.01"/>
+            <testcase classname="checkout" name="applies a coupon" time="0.03">
+              <failure message="total = 4200, want 3780"/>
+            </testcase>
+          </testsuite>
+          EOF
+          exit 1
+    assert:
+      execution: [test]
+      outcome: failed
+```
+
+- **The exit code decides the step, never the report.** A step whose report lists no failures but whose command exits 1 is red, and one whose report lists failures but exits 0 is green. The report says *which* tests, not *whether*.
+- **Globs are relative to the step's working directory**, and `*` and `?` match within one directory (`reports/*.xml`, `target/surefire-reports/TEST-*.xml`). An absolute path, one that climbs out with `..`, and a `[` class are load errors. A matched file that is a symlink, or sits under a symlinked directory leading out of the working directory, is not read.
+- **A failing step with no report says so.** If the step fails and no file matches — the test runner crashed before writing one — the step gets one warning line, so a missing block is never read as "no failures". A file that is not JUnit XML gets a warning too, and is not counted; neither ever fails the step.
+- **What is kept is bounded, whatever the suite.** Passed tests are counted and never listed. At most 20 failing tests are kept per step, in report-name order, each message cut at 2 KB with terminal colour codes removed; the line under them says how many were left out (`20 of 312 failures shown`) and the counts above stay true. A report is read in pieces, never whole: at most 256 files, 16 MB each and 32 MB together, and anything over is said in a warning.
+- **Each attempt reports for itself.** Before every attempt of a step with `attempts:`, steps deletes the files the globs match, so an attempt that crashes before writing its report is not credited with the last one's. The page shows the last attempt's results.
+- **A step that timed out or was aborted reads no report**, the same as it brings back nothing else (see [infra.md](infra.md#what-travels-and-what-stays)).
+- **It works wherever the step ran.** In an `image:` or on a worker, a failed step's files stay where it ran; steps reads the matched reports there, before the step's container or session closes, so only the reports travel — not the tree.
+- **It is never part of the cache key.** Changing `test_reports:` does not re-run a cached step, and a step reused from the cache ran no command, so it shows no test results.
+
 ## Activity
 
 `/activity` — an admin's page, reached from the menu under your name on a

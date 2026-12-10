@@ -171,7 +171,12 @@ func executeTask(
 			events.AttemptNote(ctx, fmt.Sprintf("task: %s (attempt %d/%d)", executedStepName(step), attempt, total), attempt, total)
 			slog.InfoContext(ctx, "job.task.attempt", "task", executedStepName(step), "attempt", attempt, "total_attempts", total)
 		}, func(attemptCtx context.Context) error {
+			clearTestReports(attemptCtx, runner, step.TestReports)
+
 			err := runTaskCommand(attemptCtx, cfg, runner, rt, space.Dir(), st)
+
+			// Before the runner closes: a placed step's reports never come home with its outputs, so only its open session can still reach them.
+			readTestReports(attemptCtx, runner, step.TestReports, err)
 
 			// An eviction ends the attempts loop rather than spending it. The
 			// machine is gone: every remaining attempt would redial a dead

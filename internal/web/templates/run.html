@@ -228,6 +228,7 @@ document.addEventListener('htmx:after:swap', function () {
 <div id="{{$anchor}}"{{if .OOB}} hx-swap-oob="outerMorph"{{end}}{{template "stepattrs" .}}>
   {{template "stephead" (stepctx $page $step)}}
   {{if $run.StepHasBody $step}}<div class="stepbody" id="{{$anchor}}_body">
+    {{with $step.Tests}}{{template "tests" .}}{{end}}
     {{/* Said once: a retried step's error is its last attempt's, and a tolerated try's is the wrapped step's, on that step's row. */}}
     {{if not (or $attempts $step.Tolerated)}}{{with $step.Error}}<div class="log"><span class="{{if $step.Superseded}}stopped{{else}}err{{end}}">{{.}}</span></div>{{end}}{{end}}
     {{if eq $step.Kind "agent"}}{{template "placement" (stepctx $page $step)}}{{end}}
@@ -305,6 +306,7 @@ document.addEventListener('htmx:after:swap', function () {
     {{with tabsOf $step}}<span class="steptabs" role="tablist" aria-label="{{.Label}}">{{range .Tabs}}<button type="button" role="tab" id="{{.ID}}" class="steptab {{.Class}}" aria-controls="{{.Controls}}" aria-selected="{{.Selected}}" tabindex="{{if .Selected}}0{{else}}-1{{end}}" aria-label="{{.Label}}">{{.Glyph}}{{.N}}</button>{{end}}</span>{{end}}
     {{if ne $step.Kind "loop"}}{{with $step.RoutedTo}}<span class="note route" title="{{t "step.routedto.title" .}}">{{if not $step.Routed}}↪ {{end}}{{t "step.routedto" .}}</span>{{end}}{{end}}
     {{if $step.Tolerated}}<span class="note tolerated" title="{{t "step.tolerated.title"}}">{{t "step.tolerated"}}</span>{{end}}
+    {{with $step.Tests}}<span class="note tests{{if .Failed}} bad{{end}}">{{if .Failed}}{{tn "step.tests.failed" .Tests (thousands .Failed)}}{{else if .Tests}}{{tn "step.tests.passed" .Passed}}{{else}}{{t "step.tests.none"}}{{end}}</span>{{end}}
     <a class="anchor" href="#{{$step.Anchor}}" title="{{t "step.link"}}" aria-label="{{t "step.link"}}">#</a>
     {{with index $run.StepConfig $step.ID}}<a class="anchor" href="{{.}}" title="{{t "step.config"}}" aria-label="{{t "step.config"}}">{}</a>{{end}}
     {{if $step.Reason}}<span class="note">{{$step.Reason}}</span>{{end}}
@@ -389,4 +391,9 @@ document.addEventListener('htmx:after:swap', function () {
 
 {{/* One note a step's machinery left. A warning says so in words, not only in colour. */}}
 {{define "chunk"}}<span>{{outputChunk .}}</span>{{end}}
+{{/* What a step's test_reports: said: the counts, then each failing case folded shut, so a reader scans the names before opening any. Passed tests are counted and never listed. */}}
+{{define "tests"}}<div class="tests"><div class="sum"><span class="lbl">{{t "step.tests.label"}}</span>{{if .Failed}}<span class="bad">{{th "step.tests.nfailed" (strong (thousands .Failed))}}</span>{{end}}{{if .Passed}}<span class="ok">{{th "step.tests.npassed" (strong (thousands .Passed))}}</span>{{end}}{{if .Skipped}}<span>{{th "step.tests.nskipped" (strong (thousands .Skipped))}}</span>{{end}}<span>{{tn "step.tests.reports" .Reports}}</span>{{if .Seconds}}<span>{{secs .Seconds}}</span>{{end}}</div>
+{{range .Failures}}<details><summary><span class="x" role="img" aria-label="{{t "status.failed"}}">✗</span><span class="case">{{.Name}}</span>{{with .Suite}}<span class="suite">{{.}}</span>{{end}}{{if .Seconds}}<span class="dur">{{secs .Seconds}}</span>{{end}}</summary>{{with .Message}}<pre class="log">{{outputPre .}}</pre>{{end}}</details>{{end}}
+{{if gt .Failed (len .Failures)}}<div class="more">{{t "step.tests.more" (thousands (len .Failures)) (thousands .Failed)}}</div>{{end}}</div>{{end}}
+
 {{define "notice"}}<div class="log notice{{if .Warn}} warn{{end}}">{{if .Warn}}{{t "step.warning"}} {{end}}{{note .Text}}</div>{{end}}

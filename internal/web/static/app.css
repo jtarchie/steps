@@ -1013,6 +1013,26 @@ html[data-keys="off"] .keystoggle .when-off { display: inline; }
 .log .err { color: var(--red); }
 .log.notice.warn { color: var(--yellow); }
 .runnotes { margin: 8px 0; }
+/* A step's test reports: counts on one line, each failing case a fold that opens to its message. Red only where something failed, and always beside the word that says so. */
+.stephead .note.tests.bad { color: var(--red); }
+.tests { margin: 8px 0 0; }
+.tests .sum { font-size: 12px; color: var(--dim); display: flex; flex-wrap: wrap; gap: 0 14px; }
+.tests .sum .lbl { font-family: var(--sans); }
+.tests .sum .bad { color: var(--red); }
+.tests .sum .ok { color: var(--green); }
+.tests .sum b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tests details { border-bottom: 1px dashed var(--line-soft); }
+.tests summary { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; cursor: pointer; list-style: none; font-size: 12px; }
+.tests summary::-webkit-details-marker { display: none; }
+.tests summary::before { content: "▸"; color: var(--faint); }
+.tests details[open] > summary::before { content: "▾"; }
+.tests summary .x { color: var(--red); }
+.tests summary .case { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tests summary .suite { color: var(--dim); overflow-wrap: anywhere; min-width: 0; }
+.tests summary .dur { margin-left: auto; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tests details .log { margin: 0 0 8px 18px; color: var(--fg); }
+.tests .more { font-family: var(--sans); font-size: 12px; color: var(--dim); padding: 6px 0 0; }
+@media (max-width: 640px) { .tests summary { flex-wrap: wrap; } .tests summary .suite { flex-basis: 100%; padding-left: 26px; order: 3; } }
 /* A get's or put's facts: name beside value, the value wrapping anywhere because a URL has no spaces to break at. */
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 12px; margin: 8px 0 0; font-size: 12px; line-height: 1.6; }
 .facts div { display: contents; }

@@ -274,6 +274,8 @@ func templateFuncs(loc *locale) template.FuncMap {
 		"tn":           loc.count,
 		"statusText":   func(raw reflect.Value) string { return loc.word("status", statusWord(raw.String())) },
 		"code":         func(s string) template.HTML { return template.HTML("<code>" + html.EscapeString(s) + "</code>") }, //nolint:gosec // escaped
+		"strong":       func(s string) template.HTML { return template.HTML("<b>" + html.EscapeString(s) + "</b>") },       //nolint:gosec // escaped
+		"secs":         func(s float64) string { return formatDuration(time.Duration(s * float64(time.Second))) },
 		"actorTag":     loc.actorTag,
 		"actorLabel":   func(stored string) string { return loc.actorLabel(actor.Parse(stored)) },
 		"th":           loc.html,

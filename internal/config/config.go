@@ -216,6 +216,7 @@ func (c *Config) validate() error {
 		c.validateMemory,
 		c.validateVolatileSteps,
 		c.validateCaches,
+		c.validateTestReports,
 		c.validateStepTransitions,
 		c.validateAsserts,
 		c.validateDelegateBudgets,

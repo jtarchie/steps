@@ -2502,6 +2502,12 @@
         "caches": {
           "$ref": "#/$defs/caches"
         },
+        "test_reports": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1, "pattern": "^[^/\\[\\]\\\\]"},
+          "description": "Task steps only. Globs, relative to the step's working directory, naming the JUnit XML files its command writes; * and ? match within one directory. Read when the command ends, pass or fail: the run page shows what failed. They never change the step's verdict."
+        },
         "when": {
           "$ref": "#/$defs/whenSpec"
         },

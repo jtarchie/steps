@@ -1,0 +1,13 @@
+# expect: test_reports is only valid on task steps
+
+agents:
+  - name: reviewer
+    source:
+      model: openai/gpt-4o-mini
+
+jobs:
+  - name: review
+    plan:
+      - agent: reviewer
+        test_reports: [reports/*.xml]
+        messages: [review]

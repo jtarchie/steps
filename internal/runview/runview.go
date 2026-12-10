@@ -151,6 +151,8 @@ type Step struct {
 	synthetic string
 	// Facts is what a get's or put's resource said about the version it fetched or published, in order.
 	Facts []Fact
+	// Tests is what the step's test_reports: said, from its last attempt; nil when it said nothing.
+	Tests *events.TestSummary
 	// ImageSource is the artifact the step's image: named, when it named one, and ImageNote the note that said so. Held apart from Notes because the page says it on the step's placement line, which already carries the reference the note would repeat; a step that failed before it was placed has no such line, and shows the note.
 	ImageSource string
 	ImageNote   Note
@@ -644,12 +646,17 @@ func (s Step) HasBody() bool {
 		len(s.Trajectory()) > 0 ||
 		len(s.Outputs) > 0 ||
 		len(s.Streaming) > 0 ||
-		len(s.Notes)+len(s.Facts) > 0 ||
+		s.said() ||
 		s.ImageNote.Text != "" ||
 		s.Error != "" ||
 		s.Response() != "" ||
 		s.Note() != "" ||
 		s.Reason != ""
+}
+
+// said reports whether the step's machinery said anything about it: a note, a fact, its test results.
+func (s Step) said() bool {
+	return len(s.Notes)+len(s.Facts) > 0 || s.Tests != nil
 }
 
 // HasDetail reports whether the step has anything to show when expanded.
@@ -1127,6 +1134,13 @@ func attachStepNote(step *Step, row store.RunEventRow, note Note) Change {
 		return Change{Closed: true}
 	case row.Name == events.NoteAttempt:
 		markAttempt(step, row.Detail)
+
+		// A retry's reports are its own: an earlier attempt's summary left standing would be read as this one's.
+		step.Tests = nil
+	case row.Name == events.NoteTests:
+		if summary, ok := events.DecodeTests(row.Detail); ok {
+			step.Tests = &summary
+		}
 	case events.IsFactName(row.Name):
 		step.Facts = append(step.Facts, Fact{Name: row.Detail, Value: row.Text, Published: row.Name == events.NotePublished})
 	default:

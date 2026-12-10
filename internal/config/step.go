@@ -338,6 +338,8 @@ type Step struct {
 	Volatile bool `yaml:"volatile,omitempty"`
 	// Caches, on a task or agent step, overrides the referenced task's/agent's caches: for this step only (declared-wins, like Env). See TaskCache.
 	Caches []TaskCache `yaml:"caches,omitempty"`
+	// TestReports, on a task step, are globs relative to its working directory naming the JUnit XML files its command writes; steps reads them when the command ends, pass or fail, and the run page shows what failed. Never hashed: the reports are read after the work, never change its verdict, and a cached result runs no command to read them from.
+	TestReports []string `yaml:"test_reports,omitempty"`
 	// When, on a task/put/agent step, gates whether the step runs at all: an
 	// explicit command whose exit code decides (0 runs, nonzero skips). See
 	// WhenSpec. Invalid on get steps — a get fans the remainder of the plan
