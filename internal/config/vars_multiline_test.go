@@ -110,7 +110,7 @@ func TestMultiLineVarInUnparsableSourceFallsBackToText(t *testing.T) {
 	}
 }
 
-// TestASingleLineVarThatWouldChangeTheYAMLIsRefused: textual substitution is a deliberate divergence, so a value that would parse as more than the text it is (a comment, a mapping, an anchor, a flow item) in a plain landing is refused by name and line; a quoted string, a block, or a comment carries any text.
+// TestASingleLineVarThatWouldChangeTheYAMLIsRefused: textual substitution is a deliberate divergence, so a value that would parse as more than the text it is (a comment, a mapping, an anchor, a flow item) in a plain landing, or that ends or escapes the quoted string it lands in, is refused by name and line; a block or a comment carries any text.
 func TestASingleLineVarThatWouldChangeTheYAMLIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -132,11 +132,20 @@ func TestASingleLineVarThatWouldChangeTheYAMLIsRefused(t *testing.T) {
 		"colons and hashes in a word": {
 			source: "a: https://((v))/p#x\n", value: "host:8080#y", want: "a: https://host:8080#y/p#x\n",
 		},
-		"text in a quoted string": {source: "a: \"((v))\"\n", value: "x # y: [z]", want: "a: \"x # y: [z]\"\n"},
-		"text in a literal block": {source: "a: |\n  echo ((v))\n", value: "x # y: &z", want: "a: |\n  echo x # y: &z\n"},
-		"text in a comment":       {source: "a: 1 # ((v))\n", value: "k: [x", want: "a: 1 # k: [x\n"},
-		"an empty value":          {source: "a: x ((v))\n", value: "", want: "a: x \n"},
-		"twice in one value":      {source: "a: cp ((v))/a ((v))/b\n", value: "x", want: "a: cp x/a x/b\n"},
+		"text in a quoted string":        {source: "a: \"((v))\"\n", value: "x # y: [z]", want: "a: \"x # y: [z]\"\n"},
+		"text in a single-quoted string": {source: "a: '((v))'\n", value: `x # y: "z" \d`, want: "a: 'x # y: \"z\" \\d'\n"},
+		"blanks kept in a quoted string": {source: "a: \" ((v)) \"\n", value: " x ", want: "a: \"  x  \"\n"},
+		"a closing double quote":         {source: "a: 1\nb: \"echo ((v)) end\"\n", value: `x" # `, err: `p.yml:2: var "v" has a value YAML would read as more than text, used in a quoted string`},
+		"a closing single quote":         {source: "a: 'echo ((v))'\n", value: `x' # `, err: `p.yml:1: var "v" has a value YAML would read as more than text, used in a quoted string`},
+		"a key out of a flow mapping":    {source: "a: {b: \"((v))\"}\n", value: `x", c: "y`, err: `p.yml:1: var "v"`},
+		"a lone single quote":            {source: "a: '((v))'\n", value: "it's", err: `p.yml:1: var "v"`},
+		"a pre-escaped single quote":     {source: "a: '((v))'\n", value: "it''s", err: `p.yml:1: var "v"`},
+		"a backslash escape in double":   {source: "a: \"((v))\"\n", value: `C:\temp`, err: `p.yml:1: var "v"`},
+		"a quoted key":                   {source: "\"((v))\": b\n", value: `x": c`, err: `p.yml:1: var "v" has a value YAML would read as more than text, used in a mapping key`},
+		"text in a literal block":        {source: "a: |\n  echo ((v))\n", value: "x # y: &z", want: "a: |\n  echo x # y: &z\n"},
+		"text in a comment":              {source: "a: 1 # ((v))\n", value: "k: [x", want: "a: 1 # k: [x\n"},
+		"an empty value":                 {source: "a: x ((v))\n", value: "", want: "a: x \n"},
+		"twice in one value":             {source: "a: cp ((v))/a ((v))/b\n", value: "x", want: "a: cp x/a x/b\n"},
 		"in the value and its comment": {
 			source: "a: ((v)) # ((v))\n", value: "x", want: "a: x # x\n",
 		}} {

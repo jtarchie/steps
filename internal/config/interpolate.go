@@ -47,7 +47,7 @@ func InterpolateVars(source []byte, vars map[string]string) []byte {
 	})
 }
 
-// interpolateSource is InterpolateVars for a whole pipeline file: Concourse substitutes into the parsed document, and text reproduces that for a multi-line value only inside a literal | block (continuation lines indented to its content), so anywhere else it is refused by name and line rather than failing the parse later, as is a single-line value that a plain landing would read as more than text (landAsText); one trailing newline is dropped first, since a vars file's > or | adds it by default and kept it would end the line the ((name)) sits on.
+// interpolateSource is InterpolateVars for a whole pipeline file: Concourse substitutes into the parsed document, and text reproduces that for a multi-line value only inside a literal | block (continuation lines indented to its content), so anywhere else it is refused by name and line rather than failing the parse later, as is a single-line value that a plain or quoted landing would read as more than text (landAsText); one trailing newline is dropped first, since a vars file's > or | adds it by default and kept it would end the line the ((name)) sits on.
 func interpolateSource(source []byte, label string, vars map[string]string) ([]byte, error) {
 	values := make(map[string]string, len(vars))
 
@@ -128,15 +128,17 @@ func (r rawSource) land(name, value string, start, end int) (string, error) {
 	return value, r.landAsText(name, value, start, end)
 }
 
-// landAsText refuses a single-line value that, put in place of the ((name)) at start:end of a plain scalar, would parse as anything but that scalar with the text in it: Concourse's structural substitution keeps any value one scalar, and text only does when YAML reads it as text there. A quoted string, a block or a comment carries any single line, so only a plain landing is judged.
+// landAsText refuses a single-line value that, put in place of the ((name)) at start:end of a plain or quoted scalar, would parse as anything but that scalar with the text in it: Concourse's structural substitution keeps any value one scalar, and text only does when YAML reads it as text there. A quoted string reads its own quote (and, double-quoted, a backslash) as syntax, so it is judged too; a block or a comment carries any single line.
 func (r rawSource) landAsText(name, value string, start, end int) error {
 	line, held := r.at(start)
 
 	ref := "((" + name + "))"
 	if held.node == nil || held.node.Kind != yaml.ScalarNode || !strings.Contains(held.node.Value, ref) ||
-		held.node.Style&(yaml.LiteralStyle|yaml.FoldedStyle|yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0 {
+		held.node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 		return nil
 	}
+
+	quoted := held.node.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0
 
 	// The source splices this occurrence, so the value must too; one past the value's last is in a comment after it.
 	nth := strings.Count(string(r.text[held.offset:start]), ref)
@@ -146,14 +148,21 @@ func (r rawSource) landAsText(name, value string, start, end int) error {
 		return nil
 	}
 
-	// A plain scalar never keeps surrounding blanks, so an empty value or one ending in a space is still the same text.
-	want := strings.Trim(strings.Join(parts[:nth+1], ref)+value+strings.Join(parts[nth+1:], ref), " \t")
+	want := strings.Join(parts[:nth+1], ref) + value + strings.Join(parts[nth+1:], ref)
+	if !quoted {
+		// A plain scalar never keeps surrounding blanks, so an empty value or one ending in a space is still the same text.
+		want = strings.Trim(want, " \t")
+	}
 
 	var after yaml.Node
 
 	err := yaml.Unmarshal(slices.Concat(r.text[:start], []byte(value), r.text[end:]), &after)
 	if err == nil && sameTree(r.doc, &after, held.node, want) {
 		return nil
+	}
+
+	if quoted {
+		return fmt.Errorf("%s:%d: var %q has a value YAML would read as more than text, used %s: substitution is textual, so the value's own quote or backslash is read as YAML; put the ((%s)) in a | block, or change the value", r.label, line, name, held.describe(name), name)
 	}
 
 	return fmt.Errorf("%s:%d: var %q has a value YAML would read as more than text, used %s: substitution is textual, so put the ((%s)) in quotes or a | block, or change the value", r.label, line, name, held.describe(name), name)

@@ -170,6 +170,46 @@ jobs:
 	}
 }
 
+// TestAVarThatEndsItsQuotedStringIsRefused: a value carrying the closing quote would end the string early and turn the rest of the line into YAML (here a comment that silently drops the tail of the command), so the load names the var and line in both quote styles; a value with spaces, colons and hashes stays text inside the quotes and reaches the step whole.
+func TestAVarThatEndsItsQuotedStringIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for style, c := range map[string]struct{ run, value string }{
+		"double": {run: `"printf %%s '((note))' > %s"`, value: `ok" # `},
+		"single": {run: `'printf %%s "((note))" > %s'`, value: `ok' # `},
+	} {
+		dir := t.TempDir()
+		log := filepath.Join(dir, "note.log")
+
+		path := writePipeline(t, dir, fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - task: announce
+    inputs: []
+    run: `+c.run+`
+`, log))
+
+		err := stepsRun(t, []string{"validate", path, "--var", "note=" + c.value})
+		if err == nil {
+			t.Fatalf("%s-quoted: a var holding the closing quote validated", style)
+		}
+
+		if msg := err.Error(); !strings.Contains(msg, `"note"`) || !strings.Contains(msg, path+":7") || !strings.Contains(msg, "in a quoted string") {
+			t.Errorf("%s-quoted: error does not name the var, the line and the quoted string: %v", style, err)
+		}
+
+		err = stepsRun(t, []string{"run", path, "--job", "build", "--var", "note=ship it: now # really"})
+		if err != nil {
+			t.Fatalf("%s-quoted: run: %v", style, err)
+		}
+
+		if got := readFileString(t, log); got != "ship it: now # really" {
+			t.Errorf("%s-quoted: the step saw %q, want the whole value", style, got)
+		}
+	}
+}
+
 // TestUnresolvedVarIsALoadError covers the failure that would otherwise reach
 // a shell as the literal text ((repo_uri)) and fail somewhere far from the
 // mistake.
