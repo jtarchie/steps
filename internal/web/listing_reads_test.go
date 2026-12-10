@@ -150,6 +150,10 @@ func TestAListingReadsEveryPipelineAtOnceAndDrawsTheSamePage(t *testing.T) {
 	clock := regexp.MustCompile(`>\d+(\.\d+)?(ms|s)( ago)?<`)
 	listed, each = clock.ReplaceAllString(listed, "><"), clock.ReplaceAllString(each, "><")
 
+	// So is a finished one's: "now" on one render is "1 second ago" on the next when the machine is loaded.
+	ago := regexp.MustCompile(`(<time datetime="[^"]*">).*?(</time>)`)
+	listed, each = ago.ReplaceAllString(listed, "$1$2"), ago.ReplaceAllString(each, "$1$2")
+
 	if listed != each {
 		t.Errorf("the page drawn from one read differs from the page drawn from per-pipeline reads:\n--- one read\n%s\n--- per pipeline\n%s", listed, each)
 	}
