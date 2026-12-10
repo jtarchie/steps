@@ -88,6 +88,21 @@ type WebCmd struct {
 	published string
 }
 
+// needsSignIn refuses what a daemon nobody signs in to cannot keep: it answers every request as admin, and every step is handed STEPS_URL.
+func (w *WebCmd) needsSignIn() error {
+	// Any step could set a pipeline named after another and print its secrets.
+	if w.secrets != nil {
+		return errors.New("web: a secret source is configured and nobody can sign in, so any step could set a pipeline that reads another's secrets: add --local-user, --basic-auth-username or a sign-in provider")
+	}
+
+	// A sandbox: true step keeps loopback, so code the fence calls contained could set a pipeline of its own, and an allow-unfenced: entry is a name it could take.
+	if w.Fence == fenceEnforce {
+		return errors.New("web: fence: enforce is set and nobody can sign in, so any step could set a pipeline the fence never judged it under: add --local-user, --basic-auth-username or a sign-in provider")
+	}
+
+	return nil
+}
+
 // checkDefaultTag refuses a default no --worker maps here rather than as every set's refusal.
 func checkDefaultTag(tag string, workers map[string]string) error {
 	if tag == "" {
@@ -205,9 +220,11 @@ func (w *WebCmd) accessOptions(opts []web.Option, published string) ([]web.Optio
 		}
 	}
 
-	// A daemon nobody signs in to answers every request as admin, and every step is handed STEPS_URL: any step could set a pipeline named after another and print its secrets.
-	if w.secrets != nil && len(opts) == 0 {
-		return nil, errors.New("web: a secret source is configured and nobody can sign in, so any step could set a pipeline that reads another's secrets: add --local-user, --basic-auth-username or a sign-in provider")
+	if len(opts) == 0 {
+		err = w.needsSignIn()
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	opts, err = w.mcpAccessOption(opts)

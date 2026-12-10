@@ -34,7 +34,7 @@ func TestFenceWarnListsUnfencedCommandsOnSetAndPage(t *testing.T) {
 	writeConfigFile(t, config, "web:\n  fence: warn\n")
 	writePipelineFile(t, path, fencePipeline)
 
-	served := startWeb(t, "--db", state, "--config", config)
+	served := startFenced(t, "--db", state, "--config", config)
 
 	out := captureStdout(t, func() { served.set(t, "app", path) })
 	if !strings.Contains(out, `task "loose"`) {
@@ -72,7 +72,7 @@ func TestFenceWarnListsUnfencedCommandsOnSetAndPage(t *testing.T) {
 	served.set(t, "app", path)
 	served.stop(t)
 
-	restarted := startWeb(t, "--db", state, "--config", config)
+	restarted := startFenced(t, "--db", state, "--config", config)
 	defer restarted.stop(t)
 
 	assertPageLists("after restart", restarted)
@@ -86,7 +86,7 @@ func TestFenceOffListsNothing(t *testing.T) {
 	path := filepath.Join(dir, "app.yml")
 	writePipelineFile(t, path, "jobs:\n- name: build\n  plan:\n  - task: loose\n    run: \"true\"\n")
 
-	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"))
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"))
 	defer served.stop(t)
 
 	out := captureStdout(t, func() { served.set(t, "app", path) })
@@ -117,6 +117,38 @@ func TestFenceRefusesAnUnknownPolicy(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "allow-unfenced") {
 		t.Fatalf("web with allow-unfenced: {app: <a word>} = %v, want a refusal naming allow-unfenced", err)
 	}
+}
+
+// enforce on a daemon nobody signs in to would fence nothing: every step is handed STEPS_URL, a request with no sign-in is an admin's, and a sandbox: true step keeps loopback, so code the fence calls contained could set a pipeline of its own. Refused at startup, as a secret source is for the same reason.
+func TestFenceEnforceNeedsSomebodyToSignIn(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	config := filepath.Join(dir, "steps.yml")
+	writeConfigFile(t, config, "web:\n  fence: enforce\n")
+
+	for _, args := range [][]string{{"--fence", "enforce"}, {"--config", config}} {
+		err := stepsRun(t, append([]string{"web", "--listen", "127.0.0.1:1", "--db", filepath.Join(dir, "daemon.db")}, args...))
+		if err == nil || !strings.Contains(err.Error(), "fence: enforce") || !strings.Contains(err.Error(), "--local-user") {
+			t.Errorf("web %v with nobody to sign in = %v, want a refusal naming enforce and --local-user", args, err)
+		}
+	}
+
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--fence", "warn")
+	served.stop(t)
+
+	served = startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--fence", "warn")
+	served.stop(t)
+}
+
+// startFenced is startWeb with an account, which fence: enforce requires, and the daemon's helpers signed in as it.
+func startFenced(t *testing.T, args ...string) *webProcess {
+	t.Helper()
+
+	served := startWeb(t, append(args, "--basic-auth-username", "ops", "--basic-auth-password", "pw")...)
+	served.login = "ops:pw@"
+
+	return served
 }
 
 // validate reads the daemon's file, and holds its fence: to the same words the daemon does.
@@ -183,7 +215,7 @@ func TestFenceEnforceRefusesUnlessBothKeysOptOut(t *testing.T) {
 
 	writeConfigFile(t, config, enforceConfig)
 
-	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
 	defer served.stop(t)
 
 	for _, tc := range []struct{ why, name, body string }{
@@ -223,7 +255,7 @@ func TestFenceEnforceRefusesAHostJudgeBehindAContainerAgent(t *testing.T) {
 
 	writeConfigFile(t, config, "web:\n  fence: enforce\n")
 
-	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
 	defer served.stop(t)
 
 	pipeline := func(judgeFence string) string {
@@ -274,7 +306,7 @@ func TestFenceEnforceNamesTheMissingKey(t *testing.T) {
 
 	writeConfigFile(t, config, enforceConfig)
 
-	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
 	defer served.stop(t)
 
 	for _, tc := range []struct{ name, body, want string }{
@@ -303,14 +335,14 @@ func TestFenceEnforceJudgesTheRestore(t *testing.T) {
 	writeConfigFile(t, config, enforceConfig)
 	writePipelineFile(t, path, optedOut)
 
-	served := startWeb(t, "--db", state, "--config", config)
+	served := startFenced(t, "--db", state, "--config", config)
 	served.set(t, "app", path)
 	served.stop(t)
 
 	// The operator withdraws the allowlist: the stored pipeline no longer complies, so it is shown broken rather than dropped or served.
 	writeConfigFile(t, config, "web:\n  fence: enforce\n")
 
-	restarted := startWeb(t, "--db", state, "--config", config)
+	restarted := startFenced(t, "--db", state, "--config", config)
 
 	// The daemon's policy, not the file, is what changed, so the hint says so rather than asking for a set.
 	if reason := restarted.brokenReason(t, "app"); !strings.Contains(reason, `task "loose"`) || !strings.Contains(reason, "allow-unfenced") || !strings.Contains(reason, "restart the daemon") {
@@ -321,7 +353,7 @@ func TestFenceEnforceJudgesTheRestore(t *testing.T) {
 
 	writeConfigFile(t, config, enforceConfig)
 
-	again := startWeb(t, "--db", state, "--config", config)
+	again := startFenced(t, "--db", state, "--config", config)
 	defer again.stop(t)
 
 	if reason := again.brokenReason(t, "app"); reason != "" {
@@ -341,7 +373,7 @@ func TestFenceEnforceAcceptsWhatIsFenced(t *testing.T) {
 	writeConfigFile(t, config, "web:\n  fence: enforce\n")
 	writePipelineFile(t, path, "jobs:\n- name: build\n  plan:\n  - task: fenced\n    sandbox: true\n    run: \"true\"\n")
 
-	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
 	defer served.stop(t)
 
 	out := captureStdout(t, func() { served.set(t, "app", path) })
@@ -361,7 +393,7 @@ func TestFenceWarnShowsTheReason(t *testing.T) {
 	writeConfigFile(t, config, "web:\n  fence: warn\n")
 	writePipelineFile(t, path, optedOut)
 
-	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
 	defer served.stop(t)
 
 	out := captureStdout(t, func() { served.set(t, "app", path) })

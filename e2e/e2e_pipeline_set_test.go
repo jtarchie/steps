@@ -1006,14 +1006,14 @@ func (w *webProcess) trigger(t *testing.T, name, job string) {
 	}
 }
 
-func (w *webProcess) target() string { return "http://" + w.addr }
+func (w *webProcess) target() string { return "http://" + w.login + w.addr }
 
 func (w *webProcess) get(t *testing.T, path string) (int, string) {
 	t.Helper()
 
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+w.addr+path, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, w.target()+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1036,7 +1036,7 @@ func (w *webProcess) put(t *testing.T, path string, body []byte) (int, string) {
 
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://"+w.addr+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, w.target()+path, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

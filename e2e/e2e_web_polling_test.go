@@ -40,6 +40,8 @@ type webProcess struct {
 	done  chan error
 	// cancel is the daemon's own ^C: it ends this invocation's context and no other's, so daemons under test can run side by side.
 	cancel context.CancelFunc
+	// login is "user:pass@" for a daemon started with an account, and empty otherwise: target and the request helpers put it in the URL.
+	login string
 	// stopped guards the second stop, which a deferred cleanup after an explicit stop would be.
 	stopped bool
 }

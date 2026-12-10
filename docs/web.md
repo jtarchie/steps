@@ -1233,6 +1233,12 @@ web:
   something unfenced is broken on the next restart. A `steps run --target`
   one-off is judged too, under the name the daemon mints for it, which no
   allowlist can name, so under `enforce` it runs only what is fenced.
+  **`enforce` refuses to start unless somebody has to sign in**
+  (`--local-user`, `--basic-auth-username` or a sign-in provider), loopback
+  included, as a secret source does: a daemon nobody signs in to treats every
+  request as admin and hands every step `STEPS_URL`, and a `sandbox: true`
+  step keeps the loopback network, so code the fence calls contained could
+  set a pipeline of its own.
 
 A command is **fenced** when it runs in an `image:` without `privileged: true`
 and on a network of its own (not `network: host` or `network: container:<name>`,
