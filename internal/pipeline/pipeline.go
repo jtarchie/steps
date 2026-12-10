@@ -203,7 +203,7 @@ func recordStepFailure(ctx context.Context, r stepRunner, node merkle.Node, err 
 func recordStepFailureWith(ctx context.Context, r stepRunner, node merkle.Node, result map[string]any, err error) {
 	status := store.NodeStatus(outcome.Classify(ctx, err))
 	recCtx := context.WithoutCancel(ctx)
-	bestEffort(ctx, "RecordNode", r.st.RecordNode(recCtx, nodeRecord(ctx, node), r.jobName, status, result, redact.SecretsFrom(ctx).Error(err)))
+	bestEffort(ctx, "RecordNode", r.st.RecordNode(recCtx, nodeRecord(ctx, node), r.jobName, status, maskedContent(redact.SecretsFrom(ctx), result), redact.SecretsFrom(ctx).Error(err)))
 	bestEffort(ctx, "ForgetChain", r.st.ForgetChain(recCtx, r.jobName, node.Hash))
 }
 
@@ -222,7 +222,7 @@ func recordBlockAs(ctx context.Context, r stepRunner, node merkle.Node, class ou
 		return
 	}
 
-	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), nodeRecord(ctx, node), r.jobName, store.NodeStatus(class), result, redact.SecretsFrom(ctx).Error(err)))
+	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), nodeRecord(ctx, node), r.jobName, store.NodeStatus(class), maskedContent(redact.SecretsFrom(ctx), result), redact.SecretsFrom(ctx).Error(err)))
 }
 
 type ownNodeKey struct{}
@@ -242,7 +242,8 @@ func withOwnNode(ctx context.Context) (context.Context, *ownNode) {
 
 // recordSucceeded records node succeeded and keeps it as the step's own, for a hook that fails the step afterwards.
 func recordSucceeded(ctx context.Context, r stepRunner, node merkle.Node, result map[string]any) error {
-	record := nodeRecord(ctx, node)
+	// An agent's response is in its result verbatim, and a model can echo a secret its prompt was rendered with.
+	record, result := nodeRecord(ctx, node), maskedContent(redact.SecretsFrom(ctx), result)
 
 	if own, _ := ctx.Value(ownNodeKey{}).(*ownNode); own != nil {
 		own.record, own.result = record, result

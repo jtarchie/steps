@@ -56,6 +56,9 @@ func fanOutLogged(
 		runCtx, itemLog := forkExecLog(ctx)
 		logs[index] = itemLog
 
+		// A get branch records its success without a runNonGetStep of its own to shadow the block's scope; sharing it, the siblings would race on the block's own node.
+		runCtx, _ = withOwnNode(runCtx)
+
 		go func() {
 			defer wg.Done()
 			defer slot.release()

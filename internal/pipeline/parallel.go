@@ -67,8 +67,15 @@ func runBranches(ctx context.Context, r stepRunner, i int, step config.Step, blo
 
 	// fail_fast cancels the siblings of a failing branch. Derived from ctx so
 	// an outer cancellation (a job abort) still reaches every branch.
-	branchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	branchCtx, cancelCause := context.WithCancelCause(ctx)
+	defer cancelCause(nil)
+
+	cancel := func() { cancelCause(errFailFast) }
+
+	// Asked before the branch's own cancel(), so the branch that failed never reads as one its block cancelled.
+	settle := func(index int, err error) {
+		results[index].err = cancelledByFailFast(ctx, branchCtx, err)
+	}
 
 	// Identity is stamped here, in the parent, rather than inside the
 	// goroutine: under fail_fast a branch may never start, and a zero-value
@@ -83,13 +90,23 @@ func runBranches(ctx context.Context, r stepRunner, i int, step config.Step, blo
 			// Under fail_fast a branch that has not started yet never should.
 			//
 			// Nor should one the job no longer has time for: the plan walk checks the deadline between STEPS, and this whole block is one of them, so without asking here a job timeout: cannot bound a parallel fan-out at all — the same hole across: had, closed the same way and with the same helper.
-			return branchCtx.Err() == nil && !deadlineStopsFanOut(ctx, r.jobName, "in_parallel", "branches", index, len(branches))
+			if branchCtx.Err() != nil {
+				return false
+			}
+
+			if deadlineStopsFanOut(ctx, r.jobName, "in_parallel", "branches", index, len(branches)) {
+				stampNotAdmitted(ctx, r.jobName, results[index:])
+
+				return false
+			}
+
+			return true
 		},
 		func(runCtx context.Context, index int) {
 			branch := branches[index]
 
 			if branch.Get != "" {
-				results[index].err = fetchBranchGet(shell.WithCommandKey(runCtx, "branch"+strconv.Itoa(index)), branch, blockHash)
+				settle(index, fetchBranchGet(shell.WithCommandKey(runCtx, "branch"+strconv.Itoa(index)), branch, blockHash))
 				if results[index].err != nil && step.InParallel.FailsFast() {
 					cancel()
 				}
@@ -111,14 +128,14 @@ func runBranches(ctx context.Context, r stepRunner, i int, step config.Step, blo
 			// cancel its siblings either. It is not a failure any more.
 			err = tolerateTryFailure(runCtx, r.jobName, branch, branchRes.stepID, err)
 
-			results[index].err = err
+			settle(index, err)
 
 			if err != nil && step.InParallel.FailsFast() {
 				cancel()
 			}
 		},
 		func(index int, err error) {
-			results[index].err = err
+			settle(index, err)
 
 			if step.InParallel.FailsFast() {
 				cancel()
@@ -149,12 +166,29 @@ func combineBranchErrors(ctx context.Context, results []branchResult) error {
 
 		failures = append(failures, fmt.Errorf("branch %d (%s): %w", result.index, result.name, result.err))
 
-		if outcome.Classify(ctx, result.err) != outcome.Failed {
+		if outcome.Classify(ctx, result.err) != outcome.Failed && !errors.As(result.err, new(siblingCancelled)) {
 			errored = true
 		}
 	}
 
 	return joinWorst(failures, errored)
+}
+
+// errFailFast is the cause an in_parallel: block cancels its branches with when one of them fails under fail_fast.
+var errFailFast = errors.New("a sibling branch failed under fail_fast")
+
+// siblingCancelled is a branch its own block cancelled under fail_fast. It does not unwrap: the cancellation is the block's doing, and a context.Canceled left in the chain would make the run read as aborted (outcome.ExitCode) though nobody aborted it.
+type siblingCancelled struct{}
+
+func (siblingCancelled) Error() string { return "cancelled: " + errFailFast.Error() }
+
+// cancelledByFailFast is err, or siblingCancelled when err is the cancellation this block's fail_fast caused while the job itself is still live, which Concourse drops from the block's outcome for the same reason.
+func cancelledByFailFast(ctx, branchCtx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil || !errors.Is(context.Cause(branchCtx), errFailFast) || !errors.Is(err, context.Canceled) {
+		return err
+	}
+
+	return siblingCancelled{}
 }
 
 // joinWorst is a block's error from its children's: errored when any child errored, which outranks the ones that only said no, and failed otherwise, so on_failure is the right hook.

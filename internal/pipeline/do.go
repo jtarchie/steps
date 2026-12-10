@@ -50,6 +50,14 @@ func runDoChildren(ctx context.Context, r stepRunner, i int, step config.Step, c
 	for childIndex := range step.Do {
 		child := step.Do[childIndex]
 
+		// The whole block is one step of the plan walk, which checks the job's deadline only between its own steps.
+		if childIndex > 0 {
+			deadlineErr := jobDeadlinePassed(ctx, r.jobName)
+			if deadlineErr != nil {
+				return deadlineErr
+			}
+		}
+
 		// runNonGetStep rather than dispatchNonGetStep: a child is a real step,
 		// so it gets its own when: guard, hooks, recorded execution and
 		// published events, exactly as it would in the plan. The block adds

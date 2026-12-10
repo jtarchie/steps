@@ -99,10 +99,11 @@ func jobDeadlinePassed(ctx context.Context, jobName string) error {
 // point (after a slot is acquired, before the work starts), which turns
 // "overrun by at most one step" into "overrun by at most one cell/branch".
 //
-// It never fails the block itself. It stops admitting; the plan walk then
-// fails the job on its next iteration exactly as it already did, so a job
-// timeout still reports as a job timeout — and the money simply is not spent
-// in the meantime.
+// It stops admitting; the caller stamps every unit it never started with the
+// deadline's own failure (stampNotAdmitted), so the block fails rather than
+// reading green and firing its on_success over work that never ran, and the
+// plan walk then fails the job on its next iteration exactly as it already
+// did — a job timeout still reports as a job timeout.
 func deadlineStopsFanOut(ctx context.Context, jobName, kind, unit string, ran, total int) bool {
 	if jobDeadlinePassed(ctx, jobName) == nil {
 		return false
@@ -113,4 +114,13 @@ func deadlineStopsFanOut(ctx context.Context, jobName, kind, unit string, ran, t
 		"job", jobName, "kind", kind, "ran", ran, "total", total)
 
 	return true
+}
+
+// stampNotAdmitted fails every unit a fan-out never started because the job's deadline passed, with the deadline's own error, so the block it belongs to is failed (on_failure, not on_error) rather than succeeded.
+func stampNotAdmitted(ctx context.Context, jobName string, results []branchResult) {
+	err := jobDeadlinePassed(ctx, jobName)
+
+	for index := range results {
+		results[index].err = err
+	}
 }

@@ -177,6 +177,14 @@ func runAcrossCells(
 
 	for index, cell := range cells {
 		if stopAdmitting(ctx, r.jobName, spend, index, len(cells)) {
+			// A budget: stop is the plan carrying on by design; a deadline stop leaves cells that never ran, which the block must not report as a success.
+			deadlineErr := jobDeadlinePassed(ctx, r.jobName)
+			if deadlineErr != nil {
+				for _, unrun := range cells[index:] {
+					failures = append(failures, fmt.Errorf("cell %q: %w", executedStepName(unrun), deadlineErr))
+				}
+			}
+
 			break
 		}
 
@@ -233,7 +241,15 @@ func runAcrossCellsConcurrently(
 			// Checked in the PARENT, before the cell starts, so the block stops admitting new cells while the ones already in flight run to completion and keep what they recorded.
 			//
 			// fanOut acquires the slot BEFORE this ceiling check, not after. Acquiring blocks until a cell finishes and rolls its usage up, so the check reads spend that includes it. Checked first instead, every admission until the limit saturates sees a total of ~0 — the cells it is deciding against are still running — so a matrix could launch max_in_flight cells before the ceiling meant anything at all.
-			return !stopAdmitting(ctx, r.jobName, spend, index, len(cells))
+			if !stopAdmitting(ctx, r.jobName, spend, index, len(cells)) {
+				return true
+			}
+
+			if jobDeadlinePassed(ctx, r.jobName) != nil {
+				stampNotAdmitted(ctx, r.jobName, results[index:])
+			}
+
+			return false
 		},
 		func(runCtx context.Context, index int) {
 			// Runs before the slot is released (defers are LIFO), so the next cell admitted in the parent reads a settled reservation and this cell's real spend rather than both at once.

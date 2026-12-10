@@ -10,11 +10,6 @@ import (
 // leasesKey types the context value carrying one job's venue leases.
 type leasesKey struct{}
 
-// jobLeases is per job, never per step, because acquisition costs 20-90 seconds and real money; with no registry installed, the scope's own end gives everything back.
-func jobLeases(ctx context.Context) (context.Context, func(context.Context)) {
-	return withLeases(ctx, (*venue.Registry).Leases)
-}
-
 // CheckScope scopes one round of a poll's checks the way RunJob scopes a job, so a placed check resolves its worker through the same registry a job's steps do — which is what lets a poll end without stopping a machine a job is on — except that on an exclusive pool it rides along on a machine a job holds rather than waiting for one of its own.
 func CheckScope(ctx context.Context) (context.Context, func()) {
 	ctx, release := placedScope(ctx, (*venue.Registry).CheckLeases)

@@ -263,7 +263,7 @@ func TestAPollRidesAlongOnTheMachineAJobHolds(t *testing.T) {
 
 	ctx, _, _, _, fake := borrowedRunWith(t, "jobs: []\n", map[string]string{"box": cappedPool})
 
-	jobCtx, releaseJob := jobLeases(ctx)
+	jobCtx, releaseJob := withJobLeases(ctx)
 	t.Cleanup(func() { releaseJob(context.Background()) })
 
 	_, err := leasesFrom(jobCtx).Resolve(jobCtx, "box")
