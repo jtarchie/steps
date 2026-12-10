@@ -117,7 +117,7 @@ func spillToFile(ctx context.Context, content string, spillDir string) (string, 
 		return "", false
 	}
 
-	f, err := os.CreateTemp(spillDir, "output-*.txt")
+	f, path, err := shell.CreateSpill(spillDir)
 	if err != nil {
 		slog.WarnContext(ctx, "agent.spill_output", "error", err)
 
@@ -128,13 +128,13 @@ func spillToFile(ctx context.Context, content string, spillDir string) (string, 
 	closeErr := f.Close()
 
 	if writeErr != nil || closeErr != nil {
-		_ = os.Remove(f.Name())
+		_ = os.Remove(path)
 		slog.WarnContext(ctx, "agent.spill_output", "write_error", writeErr, "close_error", closeErr)
 
 		return "", false
 	}
 
-	return f.Name(), true
+	return path, true
 }
 
 // spillPreview returns the head of content that accompanies a spill pointer

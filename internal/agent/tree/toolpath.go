@@ -122,14 +122,34 @@ func ResolveWritePath(dir, rel string) (string, error) {
 		return "", err
 	}
 
-	parent := filepath.Dir(resolved)
-
-	err = os.MkdirAll(parent, 0o750)
+	// Made through an os.Root, not by path: a command in the same step can swap a directory for a link after the check above, and by path the parents would then be made wherever it points.
+	err = mkdirAllIn(dir, filepath.Dir(resolved))
 	if err != nil {
 		return "", fmt.Errorf("write_file: creating parent directory %q: %w", filepath.Dir(rel), err)
 	}
 
 	return resolved, nil
+}
+
+// mkdirAllIn makes parent, a path under dir, and every missing directory above it, refusing to step through a link that leaves dir.
+func mkdirAllIn(dir, parent string) error {
+	within, err := filepath.Rel(filepath.Clean(dir), parent)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	err = root.MkdirAll(within, 0o750)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	return nil
 }
 
 // closestExisting walks up from path's parent to the first directory that

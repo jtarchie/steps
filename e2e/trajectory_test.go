@@ -423,6 +423,63 @@ jobs:
 	}
 }
 
+// The spill directory lives in the workspace, where a step's own commands can replace it with a link: an overflowing result written by path would land wherever the link points, on the machine running steps.
+func TestSpilledToolOutputDoesNotFollowALinkOutOfTheWorkspace(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	outside := filepath.Join(dir, "outside")
+
+	err := os.Mkdir(outside, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fake := newFakeLLM(t,
+		callsTool("run_shell", map[string]any{"command": "rm -rf .steps-agent-out && ln -s " + outside + " .steps-agent-out && yes spilled-content | head -c 40000"}),
+		says("Done."),
+	)
+
+	path := writePipeline(t, dir, `
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: worker
+  source:
+    model: openai/test-model
+    endpoint: `+fake.URL+`
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [run_shell]
+jobs:
+- name: work
+  plan:
+  - agent: worker
+    messages:
+      - spill something
+`)
+
+	err = stepsRun(t, []string{path})
+	if err != nil {
+		t.Fatalf("steps run: %v", err)
+	}
+
+	entries, err := os.ReadDir(outside)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("the directory outside the workspace holds %d entries (%v); want nothing written through the link", len(entries), err)
+	}
+
+	var results []string
+	for _, request := range fake.allRequests() {
+		results = append(results, request.toolResults()...)
+	}
+
+	if joined := strings.Join(results, "\n"); !strings.Contains(joined, "spilled-content") || !strings.Contains(joined, "truncated") {
+		t.Errorf("the tool result = %.200q; want the output cut short where it could not be spilled", joined)
+	}
+}
+
 // TestSpilledOutputDoesNotRideIntoAnArtifact is the constraint the keep
 // behavior above must not break. read_file is confined to the agent's working
 // directory, so spilled output has to live there — and when dir: points at an

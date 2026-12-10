@@ -538,7 +538,13 @@ func resolveDeferredMessages(spaceDir string, step config.Step) ([]string, error
 func newToolOutputSpillDir(ctx context.Context, dir, stepLabel string) string {
 	spillDir := filepath.Join(dir, tree.SpillDirName)
 
-	err := os.MkdirAll(spillDir, 0o750)
+	// Through the workspace, not by path: a link planted at the name, by a fetched repo or an earlier step, is adopted only if it stays inside.
+	root, err := os.OpenRoot(dir)
+	if err == nil {
+		err = root.MkdirAll(tree.SpillDirName, 0o750)
+		_ = root.Close()
+	}
+
 	if err != nil {
 		slog.WarnContext(ctx, "agent.spill_dir", "agent", stepLabel, "error", err)
 

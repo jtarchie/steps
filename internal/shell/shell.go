@@ -5,6 +5,7 @@ package shell
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -404,6 +405,24 @@ func (w *spillWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// CreateSpill opens a new output-*.txt in dir and returns it with its path. It opens through an os.Root on dir's PARENT, never by path: dir sits in a workspace the step's own commands can write, and one swapped for a link out of that workspace is refused at the open instead of followed, so nothing is written where the link points.
+func CreateSpill(dir string) (*os.File, string, error) {
+	root, err := os.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	name := "output-" + rand.Text() + ".txt"
+
+	f, err := root.OpenFile(filepath.Join(filepath.Base(dir), name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w", err)
+	}
+
+	return f, filepath.Join(dir, name), nil
+}
+
 // bufferHead appends as much of p as still fits within max bytes of head
 // (a no-op once head is already full or spilling has begun/failed) and
 // returns whatever of p didn't fit, for the caller to spill instead.
@@ -435,7 +454,7 @@ func (w *spillWriter) bufferHead(p []byte) []byte {
 // never turn an io.Writer failure into a broken command capture — it just
 // degrades to boundedWriter's drop-the-overflow behavior instead.
 func (w *spillWriter) beginSpill() {
-	f, err := os.CreateTemp(w.dir, "output-*.txt")
+	f, path, err := CreateSpill(w.dir)
 	if err != nil {
 		w.spillErr = fmt.Errorf("create spill file: %w", err)
 
@@ -445,7 +464,7 @@ func (w *spillWriter) beginSpill() {
 	_, err = f.Write(w.head.Bytes())
 	if err != nil {
 		_ = f.Close()
-		_ = os.Remove(f.Name()) // don't leave a half-created spill file behind on the degrade path
+		_ = os.Remove(path) // don't leave a half-created spill file behind on the degrade path
 
 		w.spillErr = fmt.Errorf("write spill file: %w", err)
 
@@ -453,7 +472,7 @@ func (w *spillWriter) beginSpill() {
 	}
 
 	w.file = f
-	w.filePath = f.Name()
+	w.filePath = path
 	w.fileBytes = w.head.Len()
 }
 
