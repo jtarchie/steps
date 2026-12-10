@@ -387,15 +387,9 @@ func (c *oneOffChain) upstream(ctx context.Context, st store.Store, job string) 
 		return false, false
 	}
 
-	rows, err := st.ListTriggerQueue(ctx, 1000)
-	if err != nil {
+	active, err := st.QueueActive(ctx, job)
+	if err != nil || active {
 		return false, false
-	}
-
-	for _, row := range rows {
-		if row.JobName == job && (row.Status == store.QueuePending || row.Status == store.QueueRunning) {
-			return false, false
-		}
 	}
 
 	runs, err := st.ListRuns(ctx, job, 1)

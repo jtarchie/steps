@@ -4,6 +4,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,6 +131,98 @@ func TestASlowDaemonIsNotCalledUnreachable(t *testing.T) {
 	err = mustDaemonClient(t, "http://127.0.0.1:1").rename("app", "renamed")
 	if err == nil || !strings.Contains(err.Error(), "start one") {
 		t.Errorf("a daemon nothing answers for = %v, want the advice to start one", err)
+	}
+
+	// A read changes nothing, so it has no change to be still applying.
+	_, err = client.get("app")
+	if err == nil || strings.Contains(err.Error(), "start one") || strings.Contains(err.Error(), "may still be applying") || !strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("a read the daemon did not answer in time = %v, want it reported slow, with no change in flight", err)
+	}
+}
+
+func TestATargetMustBeAnHTTPAddressWithAHost(t *testing.T) {
+	t.Parallel()
+
+	for target, ok := range map[string]bool{
+		"http://127.0.0.1:8088":         true,
+		"https://ci.example.com/":       true,
+		"http://user:pw@ci.example.com": true,
+		"127.0.0.1:8088":                false,
+		"ci.example.com":                false,
+		"ftp://ci.example.com":          false,
+		"http://":                       false,
+		"http:///api":                   false,
+		"http://ci.example.com:bad\x7f": false,
+		"file:///var/run/steps.sock":    false,
+		"javascript:alert(1)":           false,
+		"":                              false,
+	} {
+		err := checkTarget(target)
+		if (err == nil) != ok {
+			t.Errorf("checkTarget(%q) = %v, want accepted %v", target, err, ok)
+		}
+	}
+}
+
+// Not parallel: it captures the process's default logger.
+func TestCredentialsOverPlainHTTPToAnotherMachineWarn(t *testing.T) {
+	for target, warns := range map[string]bool{
+		"http://user:pw@ci.example.com:8088": true,
+		"http://user:pw@10.0.0.5":            true,
+		"https://user:pw@ci.example.com":     false,
+		"http://user:pw@127.0.0.1:8088":      false,
+		"http://user:pw@localhost:8088":      false,
+		"http://user:pw@[::1]:8088":          false,
+		"http://ci.example.com:8088":         false,
+	} {
+		logged := captureLog(t)
+
+		mustDaemonClient(t, target)
+
+		if got := strings.Contains(logged(), "cleartext"); got != warns {
+			t.Errorf("a client for %s warned %v, want %v:\n%s", target, got, warns, logged())
+		}
+
+		if strings.Contains(logged(), "pw") {
+			t.Errorf("the warning for %s printed the password:\n%s", target, logged())
+		}
+	}
+}
+
+func TestADaemonAnswerIsBounded(t *testing.T) {
+	t.Parallel()
+
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// net/http notices a client hanging up only once the request body is consumed.
+		_, _ = io.Copy(io.Discard, r.Body)
+
+		chunk := bytes.Repeat([]byte("x"), 1<<20)
+		for range daemonAnswerMax>>20 + 1 {
+			_, err := w.Write(chunk)
+			if err != nil {
+				return
+			}
+		}
+
+		// Held open past the bound, so a reader without one waits out its timeout rather than seeing the end of the answer.
+		<-r.Context().Done()
+	}))
+	t.Cleanup(daemon.Close)
+
+	client := mustDaemonClient(t, daemon.URL)
+	client.http.Timeout = 20 * time.Second
+
+	_, _, err := client.do(http.MethodGet, "/api/pipelines", nil)
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("an answer past the bound = %v, want it refused", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	_, _, err = client.oneOffUpload(ctx, strings.NewReader("{}"), "application/json")
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("an upload's answer past the bound = %v, want it refused", err)
 	}
 }
 
@@ -347,5 +442,53 @@ func TestTheConfirmationNamesWhatASetForgets(t *testing.T) {
 
 	if got := forgottenBySet("app", current, both, nil); got != "" {
 		t.Errorf("a set that declares everything it did before warned %q", got)
+	}
+}
+
+// Two first sets of one name each read it as absent, so the second must be refused rather than silently replace the first.
+func TestTwoFirstSetsOfOneNameRefuseTheSecond(t *testing.T) {
+	isolateLogins(t)
+
+	held := servingDaemon(t)
+	held.server.SetManager(held)
+
+	handler := held.server.Handler()
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			_, err := held.Set(r.Context(), "app", web.SetRequest{Source: onRoot("echo theirs")})
+			if err != nil {
+				t.Errorf("the other first set: %v", err)
+			}
+		}
+
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(daemon.Close)
+
+	set := &PipelineSetCmd{TargetFlags: TargetFlags{Target: daemon.URL}, NonInteractive: true}
+
+	err := set.upload(strings.NewReader(""), io.Discard, "app", onRoot("echo mine"), nil)
+	if err == nil || !strings.Contains(err.Error(), web.ErrRevisionMoved.Error()) {
+		t.Errorf("a first set racing another first set = %v, want refused as moved", err)
+	}
+
+	if source := served(t, held, "app").Config().Revision.Source; !strings.Contains(source, "echo theirs") {
+		t.Errorf("the losing set replaced the winner's configuration:\n%s", source)
+	}
+}
+
+func TestASetExpectingAbsenceIsRefusedOverAPipelineThatExists(t *testing.T) {
+	isolateLogins(t)
+
+	held := servingDaemon(t)
+
+	_, err := held.Set(t.Context(), "app", web.SetRequest{Source: onRoot("echo first"), ExpectAbsent: true})
+	if err != nil {
+		t.Fatalf("the first set expecting absence: %v", err)
+	}
+
+	_, err = held.Set(t.Context(), "app", web.SetRequest{Source: onRoot("echo second"), ExpectAbsent: true})
+	if !errors.Is(err, web.ErrRevisionMoved) {
+		t.Errorf("a second set expecting absence = %v, want ErrRevisionMoved", err)
 	}
 }

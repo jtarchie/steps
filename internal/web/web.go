@@ -182,6 +182,8 @@ type Server struct {
 	tracing echo.MiddlewareFunc
 	// pseudo lets the test-only pseudo-locale be asked for; production never sets it.
 	pseudo bool
+	// writeTimeout bounds one live-stream frame's write; see send. A field so a test can lower it on its own server.
+	writeTimeout time.Duration
 }
 
 // WithVersion is the build version the footer prints; "dev" when unset, the
@@ -321,6 +323,8 @@ type SetRequest struct {
 	Includes map[string][]byte `json:"includes,omitempty"`
 	// ExpectSHA is the compare-and-set. Empty means the sender did not look, which a script may legitimately do.
 	ExpectSHA string `json:"expect_sha,omitempty"`
+	// ExpectAbsent is the compare-and-set for a sender that found no pipeline by this name: an empty ExpectSHA cannot say it, since empty already means "did not look".
+	ExpectAbsent bool `json:"expect_absent,omitempty"`
 	// From is the SENDER's path, recorded for a reader wondering where a served configuration came from, and never opened here.
 	From string `json:"from,omitempty"`
 	// Pause is written with the revision, before the pipeline is started: a pause sent after the set is a second request, and the first poll — and whatever it triggers — can land between the two.
@@ -370,7 +374,7 @@ type Runner interface {
 
 // New builds a server over whatever pipelines it is handed, which may be none: a daemon is configured by `steps pipeline set` and by nothing else, so empty is the ordinary starting state rather than an error.
 func New(pipelines []*Pipeline, runner Runner, opts ...Option) (*Server, error) {
-	srv := &Server{bySlug: map[string]*Pipeline{}, broken: map[string]BrokenPipeline{}, runner: runner}
+	srv := &Server{bySlug: map[string]*Pipeline{}, broken: map[string]BrokenPipeline{}, runner: runner, writeTimeout: liveWriteTimeout}
 
 	// Before routes(), which is where the middleware table is fixed.
 	for _, opt := range opts {

@@ -281,18 +281,9 @@ func newestFinish(ctx context.Context, st store.Runs) time.Time {
 
 // queueSettled is a queue holding nothing waiting or running: a restart's interrupted run reads pending again, so it is resumed before it is counted. An empty one is settled too: the revision is durable before the job is queued, and a crash or a failed queue in between leaves a one-off with nothing to run that every restart would serve again.
 func queueSettled(ctx context.Context, st store.Queue) bool {
-	rows, err := st.ListTriggerQueue(ctx, 20)
-	if err != nil {
-		return false
-	}
+	active, err := st.QueueActive(ctx, "")
 
-	for _, row := range rows {
-		if row.Status == store.QueuePending || row.Status == store.QueueRunning {
-			return false
-		}
-	}
-
-	return true
+	return err == nil && !active
 }
 
 // markOneOff comes before the record, whose last write makes the revision current: a restart serves exactly the rows with one, and must never serve a one-off polled.

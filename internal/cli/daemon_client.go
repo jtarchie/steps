@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -41,6 +43,8 @@ func newDaemonClient(target string) (*daemonClient, error) {
 		username, password = exportedCredentials(base)
 	}
 
+	warnCleartext(base, username, password)
+
 	return &daemonClient{
 		target:   base,
 		username: username,
@@ -57,12 +61,31 @@ func newDaemonClient(target string) (*daemonClient, error) {
 
 // checkTarget is the one refusal every --target goes through. A target that does not parse cannot have its credentials taken off, and every message after this one would quote it — url.Parse's own error included.
 func checkTarget(target string) error {
-	_, err := url.Parse(strings.TrimSuffix(target, "/"))
+	parsed, err := url.Parse(strings.TrimSuffix(target, "/"))
 	if err != nil {
 		return errors.New("--target does not parse as a URL; check its syntax, percent-encoding any / : @ # in the password (not repeated here, as it may carry one)")
 	}
 
+	// A bare host:port parses with the host as its scheme, and the request built from it fails far from the flag that caused it.
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return errors.New("--target must be an http:// or https:// URL naming a host, as http://127.0.0.1:8088")
+	}
+
 	return nil
+}
+
+// warnCleartext is decision 21: Basic credentials over plain http are readable by anything on the path, which loopback has none of. A warning, not a refusal, because a trusted LAN or tunnel is a legitimate place to run one.
+func warnCleartext(base, username, password string) {
+	if username == "" && password == "" {
+		return
+	}
+
+	parsed, err := url.Parse(base)
+	if err != nil || parsed.Scheme != "http" || loopbackOnly(net.JoinHostPort(parsed.Hostname(), "0")) {
+		return
+	}
+
+	slog.Warn("target.cleartext_credentials", "target", base, "fix", "use https:// for a daemon on another machine, or reach it through a tunnel")
 }
 
 // splitTargetCredentials takes the userinfo off a target URL, returning the address to talk to and the credentials to send. A target that does not parse comes back untouched and credential-free; checkTarget refuses one before it gets here.
@@ -121,6 +144,11 @@ type Held struct {
 	Config  web.PipelineConfig
 	Present bool
 	Broken  string
+}
+
+// absent is a name the daemon holds nothing under, served or broken, which a set then expects to stay true until it lands.
+func (h Held) absent() bool {
+	return !h.Present && h.Broken == ""
 }
 
 func (c *daemonClient) get(name pipelineName) (Held, error) {
@@ -304,43 +332,62 @@ func (c *daemonClient) doContext(ctx context.Context, method, path string, paylo
 	ctx, cancel := context.WithTimeout(ctx, daemonTimeout)
 	defer cancel()
 
-	var body io.Reader
-	if payload != nil {
-		body = bytes.NewReader(payload)
+	if payload == nil {
+		return c.roundTrip(ctx, c.http, method, path, nil, "")
 	}
 
+	return c.roundTrip(ctx, c.http, method, path, bytes.NewReader(payload), "application/json")
+}
+
+// daemonAnswerMax bounds what a terminal buffers of one answer: well past the largest the daemon sends (a served configuration, capped at 8 MiB on the way in, as JSON), short of a misbehaving server exhausting memory.
+const daemonAnswerMax = 64 << 20
+
+// hc is a parameter because an upload drops the verbs' 30-second bound and must keep everything else.
+func (c *daemonClient) roundTrip(ctx context.Context, hc *http.Client, method, path string, body io.Reader, contentType string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.target+path, body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("could not build the request: %w", err)
 	}
 
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 
 	if c.username != "" || c.password != "" {
 		req.SetBasicAuth(c.username, c.password)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
-		// Sent and not answered is not unreachable: the change may be mid-way, and "start one" sends somebody to start a second daemon on the same state file.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) && urlErr.Timeout() {
-			return 0, nil, fmt.Errorf("the steps daemon at %s did not answer within %s, so the change may still be applying — check with: steps pipeline list: %w", c.target, c.http.Timeout, err)
-		}
-
-		return 0, nil, fmt.Errorf("could not reach the steps daemon at %s: %w (start one with: steps web)", c.target, err)
+		return 0, nil, c.unanswered(method, err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
-	answer, err := io.ReadAll(resp.Body)
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, daemonAnswerMax+1))
 	if err != nil {
 		return resp.StatusCode, nil, fmt.Errorf("could not read the daemon's answer: %w", err)
 	}
 
+	if len(answer) > daemonAnswerMax {
+		return resp.StatusCode, nil, fmt.Errorf("the steps daemon at %s answered with more than %d bytes, larger than any answer it sends", c.target, daemonAnswerMax)
+	}
+
 	return resp.StatusCode, answer, nil
+}
+
+// unanswered keeps sent-and-not-answered apart from unreachable: "start one" sends somebody to start a second daemon on the same state file, and only a write has a change that may still be applying.
+func (c *daemonClient) unanswered(method string, err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) || !urlErr.Timeout() {
+		return fmt.Errorf("could not reach the steps daemon at %s: %w (start one with: steps web)", c.target, err)
+	}
+
+	if method == http.MethodGet {
+		return fmt.Errorf("the steps daemon at %s did not answer in time: %w", c.target, err)
+	}
+
+	return fmt.Errorf("the steps daemon at %s did not answer in time, so the change may still be applying — check with: steps pipeline list: %w", c.target, err)
 }
 
 // The refusal becomes the sentence the terminal that asked prints, which is the whole reason this transport is HTTP rather than a row write.

@@ -276,33 +276,10 @@ const uploadPart = "input:"
 
 // oneOffUpload is oneOff with folders, sent without the verbs' 30-second bound: a gigabyte takes as long as the link takes, and Ctrl-C still ends it.
 func (c *daemonClient) oneOffUpload(ctx context.Context, body io.Reader, contentType string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.target+"/api/one-offs", body)
-	if err != nil {
-		return 0, nil, fmt.Errorf("could not build the request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", contentType)
-
-	if c.username != "" || c.password != "" {
-		req.SetBasicAuth(c.username, c.password)
-	}
-
 	unbounded := *c.http
 	unbounded.Timeout = 0
 
-	resp, err := unbounded.Do(req)
-	if err != nil {
-		return 0, nil, fmt.Errorf("could not reach the steps daemon at %s: %w (start one with: steps web)", c.target, err)
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	answer, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("could not read the daemon's answer: %w", err)
-	}
-
-	return resp.StatusCode, answer, nil
+	return c.roundTrip(ctx, &unbounded, http.MethodPost, "/api/one-offs", body, contentType)
 }
 
 // uploadsRoot holds each one-off's folders as <one-off>/<get>/<digest>, beside its build trees, so a restart serves an interrupted one-off with what it was sent.

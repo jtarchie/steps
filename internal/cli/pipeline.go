@@ -127,11 +127,12 @@ func (p *PipelineSetCmd) upload(in io.Reader, out io.Writer, name pipelineName, 
 	}
 
 	result, err := client.set(name, web.SetRequest{
-		Source:    source,
-		Includes:  convertIncludes[[]byte](includes),
-		ExpectSHA: current.Config.SHA,
-		From:      from,
-		Pause:     p.Pause,
+		Source:       source,
+		Includes:     convertIncludes[[]byte](includes),
+		ExpectSHA:    current.Config.SHA,
+		ExpectAbsent: current.absent(),
+		From:         from,
+		Pause:        p.Pause,
 	})
 	if err != nil {
 		return err

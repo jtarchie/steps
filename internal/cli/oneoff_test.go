@@ -15,6 +15,7 @@ import (
 	"github.com/jtarchie/steps/internal/pipeline"
 	"github.com/jtarchie/steps/internal/scheduler"
 	"github.com/jtarchie/steps/internal/store"
+	"github.com/jtarchie/steps/internal/store/sqlite"
 	"github.com/jtarchie/steps/internal/web"
 )
 
@@ -256,5 +257,76 @@ func waitUnserved(t *testing.T, held *daemon, name string) {
 		}
 
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// newestFinished pads the queue's listing with finished rows newer than any real one, as a busy pipeline's history would: a reader bounded by the listing's limit never sees the older live row.
+type newestFinished struct{ store.Store }
+
+func (s newestFinished) ListTriggerQueue(_ context.Context, limit int) ([]store.QueueRow, error) {
+	rows := make([]store.QueueRow, limit)
+	for i := range rows {
+		rows[i] = store.QueueRow{ID: int64(1_000_000 - i), JobName: "noise", Status: store.QueueSucceeded}
+	}
+
+	return rows, nil
+}
+
+func TestAOneOffRunningUnderManyNewerRowsIsNeverReaped(t *testing.T) {
+	isolateLogins(t)
+
+	held := servingDaemon(t)
+	held.oneOffHistory = 1
+	held.wrapStore = func(st store.Store) store.Store { return newestFinished{Store: st} }
+	gate := filepath.Join(t.TempDir(), "gate")
+
+	t.Cleanup(func() { _ = os.WriteFile(gate, nil, 0o600) })
+
+	running := oneOff(t, held, gated(gate))
+	waitRunning(t, held, running.Pipeline)
+
+	first := oneOff(t, held, onRoot("true"))
+	if status := finishedRun(t, held, first.Pipeline); status != "succeeded" {
+		t.Fatalf("the first one-off's run %s, want succeeded", status)
+	}
+
+	second := oneOff(t, held, onRoot("true"))
+	if status := finishedRun(t, held, second.Pipeline); status != "succeeded" {
+		t.Fatalf("the second one-off's run %s, want succeeded", status)
+	}
+
+	waitUnserved(t, held, first.Pipeline)
+	held.reaping.Wait()
+
+	if held.server.Lookup(running.Pipeline) == nil {
+		t.Error("a one-off still running was reaped: its live row was older than the rows the reaper read")
+	}
+}
+
+func TestAnUpstreamRunningUnderManyNewerRowsIsNotSettled(t *testing.T) {
+	t.Parallel()
+
+	onDisk, err := sqlite.OpenStore(filepath.Join(t.TempDir(), "steps.db"), "one-off.copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = onDisk.Close() })
+
+	err = onDisk.EnqueueJob(t.Context(), "build", "one-off", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, ok, err := onDisk.ClaimNextJob(t.Context())
+	if err != nil || !ok {
+		t.Fatalf("claim: %v, %v", ok, err)
+	}
+
+	chain := &oneOffChain{queued: map[string]bool{"build": true}, dead: map[string]string{}}
+
+	green, settled := chain.upstream(t.Context(), newestFinished{Store: onDisk}, "build")
+	if green || settled {
+		t.Errorf("an upstream with its row running = green %v, settled %v; want neither", green, settled)
 	}
 }

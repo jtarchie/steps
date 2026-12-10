@@ -100,15 +100,15 @@ func (s *Server) connectionRowFor(ctx context.Context, conn store.Connection) co
 		return row
 	}
 
-	calls, err := reader.Activity(ctx, filter)
-	if err != nil || len(calls) == 0 {
+	count, newest, ok, err := reader.ActivityTally(ctx, filter)
+	if err != nil || !ok {
 		return row
 	}
 
-	row.LastCall = calls[0]
-	row.Calls = strconv.Itoa(min(len(calls), callCountCap))
+	row.LastCall = newest
+	row.Calls = strconv.Itoa(min(count, callCountCap))
 
-	if len(calls) > callCountCap {
+	if count > callCountCap {
 		row.Calls += "+"
 	}
 

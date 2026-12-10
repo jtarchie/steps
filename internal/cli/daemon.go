@@ -513,6 +513,10 @@ func (d *daemon) check(ctx context.Context, st store.Store, cfg *config.Config, 
 		return web.SetResult{}, fmt.Errorf("%w: it is now %s", web.ErrRevisionMoved, shortConfig(current.SHA))
 	}
 
+	if req.ExpectAbsent && found {
+		return web.SetResult{}, fmt.Errorf("%w: it was created meanwhile, as %s", web.ErrRevisionMoved, shortConfig(current.SHA))
+	}
+
 	return web.SetResult{
 		SHA:       cfg.Revision.SHA,
 		Created:   !found,

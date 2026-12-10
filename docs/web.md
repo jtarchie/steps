@@ -54,7 +54,9 @@ steps pipeline set -p app -c app.yml -v repo_uri=https://github.com/acme/app
   build it starts, can slip in.
 - **It is compare-and-set.** The sha you diffed against is sent with the
   upload; if the configuration moved in between, the daemon refuses and says
-  so, rather than applying yours over whatever arrived.
+  so, rather than applying yours over whatever arrived. A first set is no
+  exception: if you found no pipeline by that name and somebody else created
+  one before your upload landed, yours is refused the same way.
 
 **The refusal lands where you asked.** That is the whole reason this is HTTP
 rather than a row written into a database: `set` needs a synchronous answer
@@ -495,8 +497,13 @@ is a link.
 - **Destroying a pipeline does not erase its history.** Its lines stay, under
   the name it had, marked `gone`, and the destroy is one of them. A rename
   keeps its history too, and answers to the new name.
-- **Only what happened is recorded.** A refused action — a read-only server,
-  a pipeline that would not load — leaves no line, and neither does a
+- **Only what happened is recorded, with one exception.** A refused action — a
+  read-only server, a pipeline that would not load — leaves no line, except a
+  destroy: it is recorded as it is asked, because once it succeeds there is no
+  pipeline left to record it through, so a destroy of an existing pipeline that
+  is then refused (a build still running, a read-only server) leaves its line
+  too, an audit of who tried. One from a person without the admin role is
+  turned away before it is recorded. Nor does a
   decision that changed nothing: a second operator approving what the first
   already rejected, a double-clicked answer, or a form naming an approval or
   question that no longer waits is settled on with the usual redirect, and
@@ -692,7 +699,7 @@ steps runs resume  -p app 46UMHVPYRA6YHB7M           # continue a failed run fro
 ```
 
 - A plain trigger merges into a run of that job already waiting, exactly as a second click of the button does.
-- **`--pin`** takes the same `field=value` pairs `steps run --pin` takes, and is repeatable. A pinned trigger is a queue row of its own, because it builds something the job's ordinary trigger does not; asking for the same pin twice while it waits is still one run. The pin is stored with the row, so a daemon restarted before the run starts still builds what you asked for. A pin is matched against the versions already recorded first (on a `passed:` get, the ones upstream passed), and the check runs only when none matches — so a [webhook](webhooks.md) delivery, which no check can report, is rebuilt by pinning its `id`. In a job with several gets, the pin applies to the gets whose versions carry the pinned fields: `--pin number=87` picks the pull request, and an image beside it whose versions are `{digest}` takes its own `version:` pin or its latest. A pin no get takes fails the run rather than building the latest of everything.
+- **`--pin`** takes the same `field=value` pairs `steps run --pin` takes, and is repeatable. A pinned trigger is a queue row of its own, because it builds something the job's ordinary trigger does not; asking for the same pin twice while it waits is still one run. The pin is stored with the row, so a daemon restarted before the run starts still builds what you asked for. A pin is matched against the versions already recorded first (on a `passed:` get, the ones upstream passed), and the check runs only when none matches — so a [webhook](webhooks.md) delivery, which no check can report, is rebuilt by pinning its `id`. In a job with several gets, the pin applies to the gets whose versions carry the pinned fields: `--pin number=87` picks the pull request, and an image beside it whose versions are `{digest}` takes its own `version:` pin or its latest. A pin no get takes fails the run rather than building the latest of everything, and a pin that matches several versions builds the newest of them ([resources](resources.md#version-on-a-get-step)).
 - **A pin skips `passed:`**: the pinned run builds the version it names, whether or not the upstream jobs passed it. So on a job with a `passed:` get, an operator may only pin a version every job in that `passed:` has passed; pinning anything else needs the **admin** role and is refused 403 otherwise. Without `--role` rules everyone is an admin. Each constrained resource is judged on its own: a fan-in whose pinned versions passed upstream in different builds is not caught.
 - **`--force`** skips the step cache for that run. It cannot be combined with `--pin`.
 - **`resume`** continues a failed run in place, keeping what it finished; refused, naming Retry, when the button would not be offered.
