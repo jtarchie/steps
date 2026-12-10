@@ -60,6 +60,8 @@ type daemon struct {
 	oneOffHistory int
 	// oneOffInputMax bounds the bytes a one-off's uploaded folders unpack to, --one-off-input-max-bytes; zero is no bound.
 	oneOffInputMax int64
+	// chains is each copied one-off's chain by name, read by its loop: not under mu, which a destroy holds while it waits for that loop to end.
+	chains sync.Map
 	// reaping is every one-off trim in flight, which runs outside the loops it tears down; Close waits for them.
 	reaping sync.WaitGroup
 	// Embedded so the daemon IS a web.Authorizer, which is how the server finds one; see daemon_login.go and daemon_mcp.go.
@@ -577,6 +579,12 @@ func (d *daemon) start(
 	target := web.NewPipeline(name, from, cfg, st, bus)
 	if oneOff {
 		target.Inputs = d.uploadsFor(loopCtx, name)
+
+		if held, ok := d.chains.Load(name); ok {
+			if chain, ok := held.(*oneOffChain); ok {
+				target.Chain = chain.status
+			}
+		}
 	}
 	target.SetUnfenced(d.unfenced(name, cfg))
 
@@ -622,7 +630,7 @@ func (d *daemon) start(
 		go func() {
 			defer loops.Done()
 
-			d.trimWhenSettled(loopCtx, st)
+			d.trimWhenSettled(loopCtx, target.Pipeline)
 		}()
 	} else {
 		go func() {
@@ -750,6 +758,7 @@ func (d *daemon) forgetPipeline(ctx context.Context, name, loginsOf string) erro
 
 	if isOneOff(name) {
 		d.forgetUploads(ctx, name)
+		d.chains.Delete(name)
 	}
 
 	err := stepsmcp.ForgetLogins(loginsOf)

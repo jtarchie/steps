@@ -34,13 +34,13 @@ import (
 // command that distinction was a runtime table of which combinations to
 // refuse; as subcommands it is the grammar, and kong enforces it.
 type RunsCmd struct {
-	List    RunsListCmd    `cmd:"" default:"withargs"                                                                                     help:"runs, newest first"`
+	List    RunsListCmd    `cmd:"" default:"withargs"                                                                                                                    help:"runs, newest first"`
 	Steps   RunsStepsCmd   `cmd:"" help:"individual steps, with what each one recorded"`
 	Queue   RunsQueueCmd   `cmd:"" help:"what the trigger loop has queued"`
 	Cost    RunsCostCmd    `cmd:"" help:"what a pipeline's agent steps spent"`
 	Where   RunsWhereCmd   `cmd:"" help:"the machines a run's placed steps ran on"`
 	Output  RunsOutputCmd  `cmd:"" help:"what a step printed, whole; with no step, the steps that printed"`
-	Trigger RunsTriggerCmd `cmd:"" help:"queue a run of a job on a steps web daemon, optionally pinned to a version"`
+	Trigger RunsTriggerCmd `cmd:"" help:"queue a run of a job on a steps web daemon, optionally pinned to a version, or of several jobs in a one-off copy with --source"`
 	Retry   RunsRetryCmd   `cmd:"" help:"queue a retry of a recorded run on a steps web daemon, against the versions it was built with"`
 	Resume  RunsResumeCmd  `cmd:"" help:"continue a failed run on a steps web daemon from the step that failed, keeping what it finished"`
 	Abort   RunsAbortCmd   `cmd:"" help:"stop a run on a steps web daemon, or drop a queued one"`
@@ -204,22 +204,38 @@ func (a *RunsAbortCmd) Run(streams Streams) error {
 type RunsTriggerCmd struct {
 	TargetFlags      `embed:""`
 	PipelineNameFlag `embed:""`
-	Job              string            `arg:""                                                    help:"the job to run"`
+	Jobs             []string          `arg:""                                                    help:"the job to run; with --source, the jobs to run in a one-off copy, each once the named jobs its passed: reaches have passed there" name:"job"`
 	Pin              map[string]string `help:"pin a version field, e.g. number=87 (repeatable)"   name:"pin"`
 	Force            bool              `help:"ignore the step cache for this run; not with --pin"`
 	// -w is fly trigger-job's --watch, for hands that know it.
-	Follow        bool `aliases:"watch" help:"follow the run this trigger queued, or the waiting one it merged into, and exit as it did" short:"w"`
+	Follow bool `aliases:"watch" help:"follow the run this trigger queued, or the waiting one it merged into, and exit as it did" short:"w"`
+	//nolint:lll // kong's help tag is one string
+	Source        map[string]string `help:"run in a one-off copy of the pipeline with this resource's source: field replaced, e.g. repo.branch=cool-branch; a ((var)) in it is replaced too, not merged (repeatable)" mapsep:"none" name:"source" placeholder:"RESOURCE.FIELD=VALUE"`
+	InputFlags    `embed:""`
 	ProgressFlags `embed:""`
 }
 
 // Run queues the job on the daemon.
 func (r *RunsTriggerCmd) Run(streams Streams) error {
-	out := streams.Out
-
 	name, err := namedPipeline(r.Pipeline, "runs trigger")
 	if err != nil {
 		return err
 	}
+
+	if len(r.Source) > 0 {
+		return r.runCopy(streams, name)
+	}
+
+	job, err := r.onlyJob()
+	if err != nil {
+		return err
+	}
+
+	return r.trigger(streams, name, job)
+}
+
+func (r *RunsTriggerCmd) trigger(streams Streams, name pipelineName, job string) error {
+	out := streams.Out
 
 	payload, err := json.Marshal(web.TriggerRequest{Pin: r.Pin, Force: r.Force})
 	if err != nil {
@@ -231,7 +247,7 @@ func (r *RunsTriggerCmd) Run(streams Streams) error {
 		return err
 	}
 
-	status, body, err := client.do(http.MethodPost, pipelinePath(name, "jobs", r.Job, "trigger"), payload)
+	status, body, err := client.do(http.MethodPost, pipelinePath(name, "jobs", job, "trigger"), payload)
 	if err != nil {
 		return err
 	}
@@ -241,7 +257,7 @@ func (r *RunsTriggerCmd) Run(streams Streams) error {
 	}
 
 	if !r.Follow {
-		sayf(out, "queued: %s on %s; watch it with steps runs follow --target %s -p %s --job %s\n", r.Job, name, client.target, name, r.Job)
+		sayf(out, "queued: %s on %s; watch it with steps runs follow --target %s -p %s --job %s\n", job, name, client.target, name, job)
 
 		return nil
 	}
@@ -250,10 +266,10 @@ func (r *RunsTriggerCmd) Run(streams Streams) error {
 
 	// An older daemon answers no body, and following the newest run of the job instead could follow somebody else's.
 	if json.Unmarshal(body, &queued) != nil || queued.Queued == 0 {
-		return fmt.Errorf("queued %s on %s, but %s does not say which run it became, so --follow cannot follow it; upgrade the daemon, or steps runs follow --target %s -p %s --job %s", r.Job, name, client.target, client.target, name, r.Job)
+		return fmt.Errorf("queued %s on %s, but %s does not say which run it became, so --follow cannot follow it; upgrade the daemon, or steps runs follow --target %s -p %s --job %s", job, name, client.target, client.target, name, job)
 	}
 
-	sayf(out, "queued: %s on %s\n", r.Job, name)
+	sayf(out, "queued: %s on %s\n", job, name)
 
 	remote := remoteRuns{client: client, pipeline: name}
 
@@ -270,6 +286,19 @@ func (r *RunsTriggerCmd) Run(streams Streams) error {
 	return watch(ctx, out, r.ProgressFlags, nil, remote, run, func(last store.RunRow) {
 		sayf(out, "detached: %s is still running — steps runs follow --target %s -p %s %s\n", last.ID, client.target, name, last.ID)
 	})
+}
+
+// onlyJob is the one job a trigger without --source queues. A chain needs somewhere its versions cannot leak into the pipeline's passed: graph, which only a copy is.
+func (r *RunsTriggerCmd) onlyJob() (string, error) {
+	if len(r.Jobs) > 1 {
+		return "", errors.New("several jobs run as one chain only in a one-off copy; add --source")
+	}
+
+	if r.asked() {
+		return "", errors.New("--input, --include-ignored and --exclude apply with --source, which runs a one-off copy")
+	}
+
+	return r.Jobs[0], nil
 }
 
 // RunsRetryCmd is the web page's retry button from a terminal.

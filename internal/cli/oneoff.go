@@ -37,7 +37,7 @@ func errOneOffName(name string) error {
 func (d *daemon) OneOff(ctx context.Context, req web.OneOffRequest) (web.OneOffResult, error) {
 	name := oneOffPrefix + strings.ToLower(rand.Text()[:12])
 
-	cfg, err := d.acceptOneOff(name, req)
+	cfg, copied, from, err := d.acceptEither(ctx, name, req)
 	if err != nil {
 		return web.OneOffResult{}, err
 	}
@@ -66,11 +66,7 @@ func (d *daemon) OneOff(ctx context.Context, req web.OneOffRequest) (web.OneOffR
 		return web.OneOffResult{}, err
 	}
 
-	err = d.markOneOff(ctx, st)
-	if err == nil {
-		err = d.record(ctx, st, cfg, web.SetRequest{From: req.From})
-	}
-
+	err = d.recordOneOff(ctx, st, cfg, from, copied)
 	if err != nil {
 		closeProvider(provider)
 		release(st)
@@ -79,7 +75,11 @@ func (d *daemon) OneOff(ctx context.Context, req web.OneOffRequest) (web.OneOffR
 		return web.OneOffResult{}, err
 	}
 
-	d.start(name, cfg, st, provider, req.From, true)
+	if copied != nil {
+		d.chains.Store(name, copied.chain)
+	}
+
+	d.start(name, cfg, st, provider, from, true)
 
 	served, ok := d.served[name]
 	if !ok {
@@ -90,6 +90,10 @@ func (d *daemon) OneOff(ctx context.Context, req web.OneOffRequest) (web.OneOffR
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), daemonWriteBound)
 	defer cancel()
 
+	if copied != nil {
+		return d.startChain(ctx, writeCtx, name, served, cfg, copied)
+	}
+
 	queued, err := d.enqueueOneOff(writeCtx, served.target.Pipeline, req)
 	if err != nil {
 		return web.OneOffResult{}, errors.Join(fmt.Errorf("could not queue %s: %w", req.Job, err), d.destroyLocked(writeCtx, name))
@@ -98,6 +102,47 @@ func (d *daemon) OneOff(ctx context.Context, req web.OneOffRequest) (web.OneOffR
 	slog.InfoContext(ctx, "web.one_off", "pipeline", name, "job", req.Job, "config", shortConfig(cfg.Revision.SHA))
 
 	return web.OneOffResult{Pipeline: name, Job: req.Job, Queued: queued}, nil
+}
+
+// acceptEither is the configuration a one-off serves, and where it came from: the sender's file, or the pipeline a copy is of.
+//
+//nolint:contextcheck // as OneOff
+func (d *daemon) acceptEither(ctx context.Context, name string, req web.OneOffRequest) (*config.Config, *oneOffCopy, string, error) {
+	if req.Pipeline != "" {
+		cfg, copied, err := d.acceptCopy(ctx, name, req)
+
+		return cfg, copied, req.Pipeline, err
+	}
+
+	cfg, err := d.acceptOneOff(name, req)
+
+	return cfg, nil, req.From, err
+}
+
+// recordOneOff marks before it records: see markOneOff. A copy's seeds go in after, so they are filed under a pipeline already marked.
+func (d *daemon) recordOneOff(ctx context.Context, st store.Store, cfg *config.Config, from string, copied *oneOffCopy) error {
+	err := d.markOneOff(ctx, st)
+	if err != nil {
+		return err
+	}
+
+	err = d.record(ctx, st, cfg, web.SetRequest{From: from})
+	if err != nil || copied == nil {
+		return err
+	}
+
+	return seedCopy(ctx, st, copied.seeds)
+}
+
+func (d *daemon) startChain(ctx, writeCtx context.Context, name string, served *servedPipeline, cfg *config.Config, copied *oneOffCopy) (web.OneOffResult, error) {
+	jobs, err := copied.chain.start(writeCtx, d.runner, served.target.Pipeline)
+	if err != nil {
+		return web.OneOffResult{}, errors.Join(err, d.destroyLocked(writeCtx, name))
+	}
+
+	slog.InfoContext(ctx, "web.one_off", "pipeline", name, "from", served.target.Path(), "jobs", len(jobs), "config", shortConfig(cfg.Revision.SHA))
+
+	return web.OneOffResult{Pipeline: name, Job: jobs[0].Name, Queued: jobs[0].Queued, Jobs: jobs}, nil
 }
 
 // acceptOneOff is accept plus what only a one-off asks: the job it names, and no pin with a force, which the daemon cannot honor together (web's queuePinnedTrigger).
@@ -135,9 +180,14 @@ func (d *daemon) enqueueOneOff(ctx context.Context, target *scheduler.Pipeline, 
 }
 
 // trimWhenSettled asks for a trim each time the one-off's queue settles: the first is its own run finishing, a later one a retry from its page. The trim runs outside this loop because a destroy waits for the loops to end.
-func (d *daemon) trimWhenSettled(ctx context.Context, st store.Queue) {
+func (d *daemon) trimWhenSettled(ctx context.Context, target *scheduler.Pipeline) {
 	ticker := time.NewTicker(oneOffPoll)
 	defer ticker.Stop()
+
+	var chain *oneOffChain
+	if held, ok := d.chains.Load(target.Slug); ok {
+		chain, _ = held.(*oneOffChain)
+	}
 
 	settled := false
 
@@ -148,7 +198,8 @@ func (d *daemon) trimWhenSettled(ctx context.Context, st store.Queue) {
 		case <-ticker.C:
 		}
 
-		now := queueSettled(ctx, st)
+		// A chain still able to queue a job is not settled, whatever its queue holds between two of them.
+		now := (chain == nil || chain.advance(ctx, d.runner, target)) && queueSettled(ctx, target.Store)
 		if now && !settled {
 			d.reaping.Add(1)
 
@@ -161,6 +212,18 @@ func (d *daemon) trimWhenSettled(ctx context.Context, st store.Queue) {
 
 		settled = now
 	}
+}
+
+// chainDone is whether a copied one-off can queue no more of its chain; one with no chain has none to queue.
+func (d *daemon) chainDone(name string) bool {
+	held, ok := d.chains.Load(name)
+	if !ok {
+		return true
+	}
+
+	chain, ok := held.(*oneOffChain)
+
+	return !ok || chain.done()
 }
 
 // finishedOneOff is a served one-off with nothing waiting or running, and when its newest run ended.
@@ -181,7 +244,7 @@ func (d *daemon) trimOneOffs(ctx context.Context) {
 	var finished []finishedOneOff
 
 	for name, served := range d.served {
-		if !served.oneOff || !queueSettled(ctx, served.target.Store) {
+		if !served.oneOff || !d.chainDone(name) || !queueSettled(ctx, served.target.Store) {
 			continue
 		}
 

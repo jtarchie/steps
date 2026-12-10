@@ -31,9 +31,9 @@ import (
 
 // InputFlags are the folders a one-off carries in place of gets, as fly execute's -i, --include-ignored and --exclude.
 type InputFlags struct {
-	Input          map[string]string `help:"with --target, upload this folder in place of the named get, e.g. src=. (repeatable)" name:"input"           placeholder:"GET=PATH"`
-	IncludeIgnored bool              `help:"with --input, also upload the files git ignores"                                      name:"include-ignored"`
-	Exclude        []string          `help:"with --input, leave out the files a glob matches, by path or by name (repeatable)"    name:"exclude"         placeholder:"GLOB"`
+	Input          map[string]string `help:"upload this folder in place of the named get in the daemon's one-off (run --target, runs trigger --source), e.g. src=. (repeatable)" name:"input"           placeholder:"GET=PATH"`
+	IncludeIgnored bool              `help:"with --input, also upload the files git ignores"                                                                                     name:"include-ignored"`
+	Exclude        []string          `help:"with --input, leave out the files a glob matches, by path or by name (repeatable)"                                                   name:"exclude"         placeholder:"GLOB"`
 }
 
 func (f InputFlags) asked() bool {
@@ -51,6 +51,19 @@ func (f InputFlags) refuseWithoutTarget() error {
 
 // checkInputs refuses, before anything is sent, a get the job does not have or a path that is not a folder.
 func (f InputFlags) checkInputs(job *config.Job) error {
+	gets := job.Gets()
+
+	for _, get := range slices.Sorted(maps.Keys(f.Input)) {
+		if _, ok := gets[get]; !ok {
+			return fmt.Errorf("--input %q: job %q has no get named %q (it has: %s)", get, job.Name, get, strings.Join(slices.Sorted(maps.Keys(gets)), ", "))
+		}
+	}
+
+	return f.checkFolders()
+}
+
+// checkFolders is checkInputs where the job is the daemon's to know: every path a folder, every glob one.
+func (f InputFlags) checkFolders() error {
 	if !f.asked() {
 		return nil
 	}
@@ -59,13 +72,7 @@ func (f InputFlags) checkInputs(job *config.Job) error {
 		return errors.New("--include-ignored and --exclude apply only with --input")
 	}
 
-	gets := job.Gets()
-
 	for _, get := range slices.Sorted(maps.Keys(f.Input)) {
-		if _, ok := gets[get]; !ok {
-			return fmt.Errorf("--input %q: job %q has no get named %q (it has: %s)", get, job.Name, get, strings.Join(slices.Sorted(maps.Keys(gets)), ", "))
-		}
-
 		info, err := os.Stat(f.Input[get])
 		if err != nil {
 			return fmt.Errorf("--input %s: %w", get, err)

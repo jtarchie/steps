@@ -702,6 +702,28 @@ steps run ci.yml --job build --target http://127.0.0.1:8088 --input src=. --inpu
 
 **`steps runs follow --target <daemon> -p <name> [run]`** follows a run through the daemon's API rather than the state file, which is how a daemon on another host is followed. It reads one page of events at a time, and each page asks the daemon's access rules again — a pipeline's `access:` hides those reads exactly as it hides its pages.
 
+### Another branch, without changing the pipeline (`--source`)
+
+`steps runs trigger` with **`--source RESOURCE.FIELD=VALUE`** runs jobs of a pipeline the daemon already holds against something other than what its resources watch — typically another branch — without editing or setting the pipeline again:
+
+```bash
+steps runs trigger -p app build test --source repo.branch=cool-branch -w
+steps runs trigger -p app build --source repo.branch=cool-branch --pin ref=4b2c9e1 --input config=../ci-config
+```
+
+- The run happens in a **one-off copy of the set pipeline** (`one-off.<random>`), with each named `source:` field replaced. The daemon checks and fetches the replaced source itself, so no local checkout or pipeline file is needed. The copy is the same kind of one-off as [`steps run --target`](#a-one-off-from-a-file)'s: unpolled, admin role, kept under `--one-off-history`.
+- **`--source` is repeatable** and may replace any field of any resource's `source:`; the pipeline needs no opt-in. The value is a plain string. A replaced field is **replaced, not merged**: a `((var))` or `((secret))` inside it is gone for this run, so a `uri:` that carried a credential needs the credential written into the new value. A field the source does not set yet (a `branch:` left to the default) is added. Before anything is queued the terminal lists each field it replaces (`source: repo.branch replaced`), and marks one the source did not set `ADDED`, since that is as likely a typo as a default; it never prints a value, because a `uri:` may carry a token. A resource the pipeline does not declare is refused.
+- **Name the jobs to run**, one or several. A job you do not name never runs — it is not even in the copy — so a branch run cannot wander into a deploy you did not ask for. Each named job runs exactly as written, puts included: if you do not want a deploy, do not name the deploy job.
+- A named job starts once **the named jobs its `passed:` reaches** have passed in the copy, on the copy's versions. A job whose upstream fails, or is aborted, never runs, and the terminal says `not run: test, as build did not pass`.
+- A named job whose `passed:` names a job you did **not** name takes, for that get, the version that job passed **in the real pipeline** — as `fly execute --inputs-from` takes a job's inputs. When nothing has passed there yet, the trigger is refused. When the gated resource is the one `--source` replaces, it is refused too, naming the job and the resource: nothing of the new source can have passed a job that never runs, so name that job as well.
+- **`--pin`** applies to every job of the chain (a version of the replaced source, say); **`--input GET=PATH`** uploads a folder in place of a get, as with `steps run --target`, folders only. `--force` with `--pin` is still refused. A pin is matched against what a check of the new source reports, so a `type: git` resource, whose check reports only the branch's head, can be pinned to that head and nothing older.
+- **The real pipeline is untouched.** The copy's versions never count as having passed a job in the real pipeline, never become its newest version, and its runs are the copy's: the `passed:` graph of the branch the pipeline watches stays clean.
+- **`-w`** follows each named job in turn and exits as the first that did not pass. Whether a job will still run is the daemon's answer (`GET /api/pipelines/<copy>/chain`), not the terminal's guess, so a job the daemon gave up on — say its upstream was retried from the page and failed — ends the follow with `not run`. Without `-w`, the trigger names the copy and returns.
+- One job without `--source` is the ordinary trigger above. Several jobs, or `--input`, without `--source` are refused: a chain needs a copy whose versions cannot leak into the real pipeline.
+- A restart serves the copy again and resumes what was queued, but queues no more of its chain; a terminal still following says so and ends.
+
+Concourse has no direct equivalent. Pinning cannot change `source:`; `fly execute --inputs-from` runs a single task with uploaded inputs; instanced pipelines (`fly set-pipeline --instance-var branch=x`) change the branch but need the pipeline written as a template and persist. This is closest to an ephemeral, one-off instanced pipeline.
+
 ## Aborting a run
 
 Stopping one run leaves the daemon and every other run alone:

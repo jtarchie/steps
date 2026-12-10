@@ -39,8 +39,12 @@ func (s *Server) handleAPIOneOff(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "could not read the uploaded configuration: "+err.Error())
 	}
 
-	if req.Source == "" {
+	if req.Source == "" && req.Pipeline == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "the uploaded configuration is empty")
+	}
+
+	if req.Source != "" && req.Pipeline != "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "a one-off is an uploaded configuration or a copy of a served pipeline, not both")
 	}
 
 	result, err := manager.OneOff(c.Request().Context(), req)
@@ -181,6 +185,21 @@ func (s *Server) handleAPIQueued(c *echo.Context) error {
 
 	//nolint:wrapcheck // as above
 	return c.JSON(http.StatusOK, QueuedJSON{Job: row.JobName, Status: string(row.Status), Run: row.RunID, Error: row.Error})
+}
+
+// handleAPIChain is 404 for a pipeline with no chain, which a follower reads as nothing more being queued.
+func (s *Server) handleAPIChain(c *echo.Context) error {
+	target := s.Lookup(c.Param("pipeline"))
+	if target == nil {
+		return s.notServed(c, c.Param("pipeline"))
+	}
+
+	if target.Chain == nil {
+		return echo.NewHTTPError(http.StatusNotFound, "this pipeline queues no chain")
+	}
+
+	//nolint:wrapcheck // as above
+	return c.JSON(http.StatusOK, target.Chain())
 }
 
 // handleAPIRunEvents is one page of a run's events after ?after=, as recorded. Paged requests rather than a stream: each page passes the door again, so a revoked reader stops at the next poll with nothing to re-check mid-stream, and the follower's own end-of-run logic is the one `steps runs follow` already runs against a local file.

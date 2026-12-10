@@ -79,6 +79,8 @@ type Pipeline struct {
 	Hooks func(w http.ResponseWriter, r *http.Request, resource string)
 	// CheckNow asks the pipeline's poller to check a resource between ticks, reporting false when it holds as many requests as it will. Built by the caller (trigger.Requests), for the reason Hooks is; nil where nothing polls, which offers no check.
 	CheckNow func(resource string) bool
+	// Chain is a copied one-off's chain as its daemon decided it (#345); nil for every other pipeline, and for a copy a restart served again, whose chain queues no more.
+	Chain func() []OneOffJob
 }
 
 // NewPipeline builds a served pipeline around the configuration it starts
@@ -232,8 +234,14 @@ type OneOffRequest struct {
 	Includes map[string][]byte `json:"includes,omitempty"`
 	From     string            `json:"from,omitempty"`
 	Job      string            `json:"job"`
-	Pin      map[string]string `json:"pin,omitempty"`
-	Force    bool              `json:"force,omitempty"`
+	// Pipeline, in place of Source, copies the configuration a pipeline this daemon serves holds (#345): `steps runs trigger --source`.
+	Pipeline string `json:"pipeline,omitempty"`
+	// Jobs is the chain a copy runs, each once the named jobs its passed: reaches have passed in it; a job not named never runs.
+	Jobs []string `json:"jobs,omitempty"`
+	// Sources replaces source: fields of the copy's resources, resource to field to value.
+	Sources map[string]map[string]string `json:"sources,omitempty"`
+	Pin     map[string]string            `json:"pin,omitempty"`
+	Force   bool                         `json:"force,omitempty"`
 	// Inputs names the gets the request carries a folder for, so a refusal of one comes before any upload is read.
 	Inputs []string `json:"inputs,omitempty"`
 	// Uploads streams those folders. Never JSON: no request may name a path on the daemon's machine.
@@ -251,7 +259,27 @@ type OneOffResult struct {
 	Pipeline string `json:"pipeline"`
 	Job      string `json:"job"`
 	Queued   int64  `json:"queued,omitempty"`
+	// Jobs is a copy's chain in the order it can run.
+	Jobs []OneOffJob `json:"jobs,omitempty"`
 }
+
+// OneOffJob is one job of a copy's chain: the queue row of one queued at once, and the jobs it waits on for the rest.
+type OneOffJob struct {
+	Name   string   `json:"name"`
+	Queued int64    `json:"queued,omitempty"`
+	After  []string `json:"after,omitempty"`
+	// Status is the daemon's decision about the job, as GET /api/pipelines/<copy>/chain answers it: ChainWaiting, ChainQueued or ChainNotRun.
+	Status string `json:"status,omitempty"`
+	// Blocked names the upstream that settled without passing, for a job that will not run.
+	Blocked string `json:"blocked,omitempty"`
+}
+
+// A copied one-off's job is waiting on its upstreams, queued, or given up on.
+const (
+	ChainWaiting = "waiting"
+	ChainQueued  = "queued"
+	ChainNotRun  = "not run"
+)
 
 // RunJSON is a run as the API answers it. Keys keep the Go field spellings the untagged store row went out under, so a CLI and a daemon of different versions still read each other.
 type RunJSON struct {
@@ -546,6 +574,7 @@ func (s *Server) routes() error {
 	api.GET("/pipelines/:pipeline/runs/:run", s.handleAPIRun)
 	api.GET("/pipelines/:pipeline/runs/:run/events", s.handleAPIRunEvents)
 	api.GET("/pipelines/:pipeline/queued/:id", s.handleAPIQueued)
+	api.GET("/pipelines/:pipeline/chain", s.handleAPIChain)
 	api.PUT("/pipelines/:pipeline", s.handleAPISet)
 	api.DELETE("/pipelines/:pipeline", s.handleAPIDestroy)
 	api.POST("/pipelines/:pipeline/pause", s.handleAPIPause)
