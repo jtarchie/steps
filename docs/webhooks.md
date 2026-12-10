@@ -90,7 +90,7 @@ Rules that hold for every provider:
 
 - **An empty secret refuses every delivery.** While `secret_env` is unset or empty, nothing gets in; "no secret, no check" would turn a deployment mistake into an open endpoint.
 - **The secret can come from a secret source** instead of the daemon's environment: see [A secret from a secret source](#a-secret-from-a-secret-source).
-- **Timestamped schemes have a five-minute tolerance**, both ways (Slack, Stripe, Standard Webhooks, and `custom` with a `timestamp:`). Without it a captured delivery replays forever.
+- **Timestamped schemes have a five-minute tolerance**, both ways (Slack, Stripe, Standard Webhooks, Linear, and `custom` with a `timestamp:`). Without it a captured delivery replays forever. Linear's is the `webhookTimestamp` in the body it signs, and a delivery without one is refused.
 - **Comparison is constant-time**, and the body is read under a cap: 1 MiB unless `source.max_body` raises it. A bigger body is answered 413 — GitHub allows up to 25 MB, so a pipeline receiving large pushes raises the cap.
 
 ### A secret from a secret source

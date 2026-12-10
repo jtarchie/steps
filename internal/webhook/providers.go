@@ -65,7 +65,7 @@ var Providers = map[string]Provider{
 		Signed: []string{"Sentry-Hook-Signature"},
 	},
 	"linear": {
-		Verify: hmacBody("Linear-Signature", ""),
+		Verify: linearVerify,
 		ID:     header("Linear-Delivery"),
 		Event:  header("Linear-Event"),
 		Signed: []string{"Linear-Signature"},
@@ -153,9 +153,26 @@ func fresh(stamp string, now time.Time) bool {
 		return false
 	}
 
-	skew := now.Sub(time.Unix(seconds, 0))
+	return within(time.Unix(seconds, 0), now)
+}
+
+// within reports whether sent is inside Tolerance of now, either way.
+func within(sent, now time.Time) bool {
+	skew := now.Sub(sent)
 
 	return skew <= Tolerance && skew >= -Tolerance
+}
+
+// linearVerify is a hex HMAC of the body, which carries when it was sent: webhookTimestamp, a JSON number of milliseconds. A body without one is nothing Linear sends, and is refused rather than left undated.
+func linearVerify(r Request, secret []byte, now time.Time) bool {
+	if !hmacBody("Linear-Signature", "")(r, secret, now) {
+		return false
+	}
+
+	object, _ := r.payload().(map[string]any)
+	sent, dated := object["webhookTimestamp"].(float64)
+
+	return dated && within(time.UnixMilli(int64(sent)), now)
 }
 
 // slackVerify is v0=hex(HMAC("v0:" + timestamp + ":" + body)).

@@ -1,11 +1,12 @@
 {
-  "provenance": "constructed from https://linear.app/developers/webhooks (hex HMAC-SHA256 of the body in Linear-Signature)",
+  "provenance": "constructed from https://linear.app/developers/webhooks (hex HMAC-SHA256 of the body in Linear-Signature; webhookTimestamp is the docs' own example value, milliseconds)",
   "secret": "lin_wh_secret",
-  "body": "{\"action\":\"create\",\"type\":\"Issue\",\"data\":{\"id\":\"2174add1-f7c8-44e3-bbf3-2d60b5ea8bc9\"}}",
+  "now": 1676056940,
+  "body": "{\"action\":\"create\",\"type\":\"Issue\",\"data\":{\"id\":\"2174add1-f7c8-44e3-bbf3-2d60b5ea8bc9\"},\"webhookTimestamp\":1676056940508}",
   "headers": {
     "Linear-Event": "Issue",
     "Linear-Delivery": "234d1a4e-b617-4388-90fe-adc3633d6b72",
-    "Linear-Signature": "b3036cdd692ff5d0b433cb747876ec3d491c7549ddc13377adbcb1af5d49105b"
+    "Linear-Signature": "330be43514f45dfd9ce460e4f62616f8a52a06baa57aa087393a148ac3ff4451"
   },
   "id": "234d1a4e-b617-4388-90fe-adc3633d6b72",
   "event": "Issue"

@@ -133,6 +133,36 @@ func TestWebhookDeliveryIsTheVersionTheJobBuilds(t *testing.T) {
 }
 
 // TestWebhookDeliveryWorksUnderReadOnly: --read-only withholds the browser's controls, not a sender's signed delivery — a read-only box that could not be notified is most of what a read-only build box is for.
+// Linear signs when it sent a delivery inside the body it signs, and nothing else about one is fresh: a captured delivery read without that check is good forever, under any delivery id.
+func TestALinearDeliveryIsRefusedOnceItsSignedTimeIsStale(t *testing.T) {
+	t.Setenv("STEPS_TEST_GITHUB_SECRET", githubSecret)
+
+	dir := t.TempDir()
+	path := writePipeline(t, dir, strings.Replace(deliveryPipeline(filepath.Join(dir, "out")), "provider: github", "provider: linear", 1))
+
+	served := startWebFor(t, path, "--interval", "1h")
+	defer served.stop(t)
+
+	url := fmt.Sprintf("http://%s/p/%s/hooks/push", served.addr, cli.PipelineName(path))
+
+	deliver := func(sent time.Time, id string) int {
+		body := fmt.Appendf(nil, `{"action":"create","type":"Issue","webhookTimestamp":%d}`, sent.UnixMilli())
+
+		mac := hmac.New(sha256.New, []byte(githubSecret))
+		mac.Write(body)
+
+		return postDelivery(t, url, http.Header{"Linear-Event": {"Issue"}, "Linear-Delivery": {id}, "Linear-Signature": {hex.EncodeToString(mac.Sum(nil))}}, body)
+	}
+
+	if status := deliver(time.Now(), "fresh"); status != http.StatusOK {
+		t.Fatalf("a delivery sent now answered %d, want 200", status)
+	}
+
+	if status := deliver(time.Now().Add(-time.Hour), "replayed"); status != http.StatusUnauthorized {
+		t.Errorf("a correctly signed delivery sent an hour ago answered %d, want 401", status)
+	}
+}
+
 func TestWebhookDeliveryWorksUnderReadOnly(t *testing.T) {
 	t.Setenv("STEPS_TEST_GITHUB_SECRET", githubSecret)
 

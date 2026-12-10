@@ -104,7 +104,7 @@ func TestEveryProviderHasAFixture(t *testing.T) {
 
 // TestTimestampedProvidersRefuseAStaleDelivery: a signed timestamp nobody reads lets a captured delivery replay forever.
 func TestTimestampedProvidersRefuseAStaleDelivery(t *testing.T) {
-	for _, name := range []string{"slack", "stripe", "standard-webhooks"} {
+	for _, name := range []string{"slack", "stripe", "standard-webhooks", "linear"} {
 		t.Run(name, func(t *testing.T) {
 			f, req, now := loadFixture(t, name)
 
@@ -160,5 +160,27 @@ func TestSlackAnswersItsURLVerification(t *testing.T) {
 
 	if string(result.Handshake) != "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P" {
 		t.Errorf("handshake = %q, want the challenge echoed", result.Handshake)
+	}
+}
+
+// Linear's timestamp is a JSON number of milliseconds inside the signed body. One that is missing, or written any other way, is a delivery nothing dates, and is refused rather than waved through.
+func TestLinearRefusesADeliveryItCannotDate(t *testing.T) {
+	const secret = "lin_wh_secret"
+
+	now := time.Unix(1676056940, 0)
+
+	for body, want := range map[string]bool{
+		`{"webhookTimestamp":1676056940508}`:   true,
+		`{"webhookTimestamp":"1676056940508"}`: false,
+		`{"webhookTimestamp":1676056940}`:      false,
+		`{"action":"create"}`:                  false,
+		`not json`:                             false,
+	} {
+		header := http.Header{}
+		header.Set("Linear-Signature", fuzzHexMAC([]byte(secret), body))
+
+		if got := verifies("linear", Request{Header: header, Body: []byte(body)}, secret, now); got != want {
+			t.Errorf("%s: verified = %v, want %v", body, got, want)
+		}
 	}
 }

@@ -25,9 +25,16 @@ type fuzzSigner struct {
 	// wrap places a fuzzed candidate where the signature goes; ok false skips a candidate whose separators would make it several candidates.
 	wrap func(candidate, stamp string) (string, bool)
 	// secret turns the key into what the operator configures.
-	secret     func(key []byte) string
+	secret func(key []byte) string
+	// frame, when set, is the body a sender of this scheme would send for the fuzzed one: a scheme that dates a delivery inside its body has no arbitrary body that verifies.
+	frame      func(body []byte, stamp string) []byte
 	stamped    bool
 	bodySigned bool
+}
+
+// fuzzLinearBody carries the fuzzed bytes beside Linear's webhookTimestamp, which is milliseconds.
+func fuzzLinearBody(body []byte, stamp string) []byte {
+	return []byte(`{"webhookTimestamp":` + stamp + `000,"data":` + strconv.Quote(hex.EncodeToString(body)) + `}`)
 }
 
 func fuzzHexMAC(key []byte, parts ...string) string {
@@ -59,12 +66,20 @@ func fuzzToken(header, prefix string) fuzzSigner {
 }
 
 var fuzzSigners = map[string]fuzzSigner{
-	"github":      fuzzPrefixed("X-Hub-Signature-256", "sha256="),
-	"gitea":       fuzzPrefixed("X-Gitea-Signature", ""),
-	"forgejo":     fuzzPrefixed("X-Forgejo-Signature", ""),
-	"bitbucket":   fuzzPrefixed("X-Hub-Signature", "sha256="),
-	"sentry":      fuzzPrefixed("Sentry-Hook-Signature", ""),
-	"linear":      fuzzPrefixed("Linear-Signature", ""),
+	"github":    fuzzPrefixed("X-Hub-Signature-256", "sha256="),
+	"gitea":     fuzzPrefixed("X-Gitea-Signature", ""),
+	"forgejo":   fuzzPrefixed("X-Forgejo-Signature", ""),
+	"bitbucket": fuzzPrefixed("X-Hub-Signature", "sha256="),
+	"sentry":    fuzzPrefixed("Sentry-Hook-Signature", ""),
+	"linear": {
+		header:     "Linear-Signature",
+		value:      func(key, body []byte, _, _ string) string { return fuzzHexMAC(key, string(body)) },
+		wrap:       func(candidate, _ string) (string, bool) { return candidate, true },
+		secret:     func(key []byte) string { return string(key) },
+		frame:      fuzzLinearBody,
+		stamped:    true,
+		bodySigned: true,
+	},
 	"gitlab":      fuzzToken("X-Gitlab-Token", ""),
 	"honeybadger": fuzzToken("Honeybadger-Token", ""),
 	"token":       fuzzToken("Authorization", "Bearer "),
@@ -175,6 +190,11 @@ func FuzzVerify(f *testing.F) {
 		}
 
 		stamp := strconv.FormatInt(now.Unix()+skew, 10)
+
+		if signer.frame != nil {
+			body, otherBody = signer.frame(body, stamp), signer.frame(otherBody, stamp)
+		}
+
 		id := "msg_1"
 		secret := signer.secret(key)
 		inside := skew >= -int64(Tolerance/time.Second) && skew <= int64(Tolerance/time.Second)
