@@ -37,6 +37,14 @@ go install github.com/jtarchie/steps@latest   # steps --version prints the modul
 
 Runtime needs: `git` for the built-in `git` resource, Docker only for steps that name an `image:`, and an API key (or a local model server) only for `agent` steps. Everything else runs on the host shell.
 
+Or paste this into your coding agent (Claude Code, Codex, Cursor). The docs are inside the binary, so the agent reads the version it installed:
+
+```text
+Install steps from https://github.com/jtarchie/steps/releases (one binary; on macOS, `brew tap jtarchie/steps https://github.com/jtarchie/steps` then `brew install --cask steps`).
+Run `steps docs authoring` and read it first, then only the other pages it points you to; every YAML example in them is tested.
+Write the pipeline I describe next. Run `steps validate` on it, then `steps test`, and fix what they report until both pass.
+```
+
 ## Sixty seconds
 
 Three files. Each is the previous one plus one idea, and each runs as written.

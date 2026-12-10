@@ -3,6 +3,7 @@ package e2e
 import (
 	"fmt"
 	"hash/fnv"
+	"html"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1147,6 +1148,39 @@ func TestDocsPagesListed(t *testing.T) {
 		if !strings.Contains(string(index), fmt.Sprintf("(%s)", page)) {
 			t.Errorf("docs/README.md has no link to %s", page)
 		}
+	}
+}
+
+// The prompt a person pastes into a coding agent is printed twice, in README.md and on the site, and points at a page that has to exist.
+func TestDocsAgentPromptCopiesAgree(t *testing.T) {
+	t.Parallel()
+
+	read := func(name string) string {
+		b, err := os.ReadFile(repoFile(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return string(b)
+	}
+
+	match := regexp.MustCompile(`(?s)<pre aria-label="Prompt to paste into a coding agent">(.*?)</pre>`).FindStringSubmatch(read("site/index.html"))
+	if match == nil {
+		t.Fatal("site/index.html has no prompt block")
+	}
+
+	prompt := html.UnescapeString(match[1])
+	if !strings.Contains(read("README.md"), "```text\n"+prompt+"\n```") {
+		t.Errorf("README.md has no ```text block identical to the site's prompt:\n%s", prompt)
+	}
+
+	if !strings.Contains(prompt, "`steps docs authoring`") {
+		t.Errorf("the prompt does not send the agent to `steps docs authoring`:\n%s", prompt)
+	}
+
+	_, err := docs.Page("authoring.md")
+	if err != nil {
+		t.Errorf("the prompt names a page steps docs cannot show: %v", err)
 	}
 }
 
