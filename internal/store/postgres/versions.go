@@ -381,7 +381,7 @@ func (s *Store) ResourceConfiguredAt(ctx context.Context, resourceName string) (
 	err := s.db.QueryRowContext(ctx,
 		`SELECT filed_at FROM resource_configs WHERE pipeline_id = $1 AND resource_name = $2`,
 		s.pipelineID, resourceName).Scan(&filedAt)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !filedAt.Valid) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, nil
 	}
 
