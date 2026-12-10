@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/smithy-go"
@@ -54,14 +53,9 @@ type ec2API interface {
 //
 //nolint:gochecknoglobals // a test seam for a control plane, documented above
 var ec2For = func(ctx context.Context, worker Worker) (ec2API, error) {
-	loaders := []func(*awsconfig.LoadOptions) error{}
-	if worker.Region != "" {
-		loaders = append(loaders, awsconfig.WithRegion(worker.Region))
-	}
-
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, loaders...)
+	cfg, err := awsConfigFor(ctx, worker)
 	if err != nil {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+		return nil, err
 	}
 
 	return newEC2Funcs(ec2.NewFromConfig(cfg)), nil
@@ -597,7 +591,7 @@ func waitForRunning(ctx context.Context, api ec2API, worker Worker, instance str
 			return false, waitOutInvisible(worker, instance, err)
 		}
 
-		state := instanceState(out)
+		state := pollState(out)
 
 		if !left {
 			// Still reading the state it was asked to leave: a replica lagging
@@ -630,7 +624,7 @@ func awaitParkComplete(ctx context.Context, api ec2API, worker Worker) (ec2types
 			return false, fmt.Errorf("waiting for %s for %q: %w", worker.Instance, worker.URL, err)
 		}
 
-		state = instanceState(out)
+		state = pollState(out)
 
 		switch state {
 		case ec2types.InstanceStateNameStopping, ec2types.InstanceStateNameShuttingDown:
@@ -697,14 +691,27 @@ func notYetVisible(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.ErrorCode() == "InvalidInstanceID.NotFound"
 }
 
-// instanceState reads the one instance's state out of a describe response.
-func instanceState(out *ec2.DescribeInstancesOutput) ec2types.InstanceStateName {
+// instanceState reads the one instance's state out of a describe response, ok false when it answered none: each caller decides what silence means.
+func instanceState(out *ec2.DescribeInstancesOutput) (ec2types.InstanceStateName, bool) {
+	if out == nil {
+		return "", false
+	}
+
 	for _, reservation := range out.Reservations {
 		for _, instance := range reservation.Instances {
 			if instance.State != nil {
-				return instance.State.Name
+				return instance.State.Name, true
 			}
 		}
+	}
+
+	return "", false
+}
+
+// pollState is instanceState for a wait on an id EC2 handed out: silence is replica lag, so it reads as pending.
+func pollState(out *ec2.DescribeInstancesOutput) ec2types.InstanceStateName {
+	if state, ok := instanceState(out); ok {
+		return state
 	}
 
 	return ec2types.InstanceStateNamePending

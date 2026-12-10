@@ -15,8 +15,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 
 	"github.com/jtarchie/steps/internal/venue/ssmdial"
@@ -30,14 +32,46 @@ import (
 //
 //nolint:gochecknoglobals // a test seam for a control plane, documented above
 var ssmAPIFor = func(ctx context.Context, worker Worker) (ssmdial.API, error) {
-	loaders := []func(*awsconfig.LoadOptions) error{}
-	if worker.Region != "" {
-		loaders = append(loaders, awsconfig.WithRegion(worker.Region))
+	cfg, err := awsConfigFor(ctx, worker)
+	if err != nil {
+		return nil, err
 	}
 
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, loaders...)
+	return ssmdial.NewAPI(cfg), nil
+}
+
+// awsConfigs is the process's AWS configuration per ?region=, cached only on success: ec2For and ssmAPIFor run on every dial, acquire and gone-away poll, and a fresh load re-resolves credentials (IMDS, SSO, assume-role round trips) and builds a new transport each time, which is why gceFor caches its client too.
+//
+//nolint:gochecknoglobals // one credential resolution per region per process, documented above
+var (
+	awsConfigsMu sync.Mutex
+	awsConfigs   = map[string]aws.Config{}
+)
+
+// loadAWSConfig is the SDK's default chain, seamed so a test can count loads without credentials.
+//
+//nolint:gochecknoglobals // a test seam, documented above
+var loadAWSConfig = func(ctx context.Context, region string) (aws.Config, error) {
+	loaders := []func(*awsconfig.LoadOptions) error{}
+	if region != "" {
+		loaders = append(loaders, awsconfig.WithRegion(region))
+	}
+
+	return awsconfig.LoadDefaultConfig(ctx, loaders...)
+}
+
+// awsConfigFor is the AWS configuration a worker's clients are built from.
+func awsConfigFor(ctx context.Context, worker Worker) (aws.Config, error) {
+	awsConfigsMu.Lock()
+	defer awsConfigsMu.Unlock()
+
+	if cfg, ok := awsConfigs[worker.Region]; ok {
+		return cfg, nil
+	}
+
+	cfg, err := loadAWSConfig(ctx, worker.Region)
 	if err != nil {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+		return aws.Config{}, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
 	}
 
 	// Said here rather than left to the SDK, which answers a missing region
@@ -46,11 +80,13 @@ var ssmAPIFor = func(ctx context.Context, worker Worker) (ssmdial.API, error) {
 	// mapping. An instance lives in exactly one region, and the mapping is
 	// where a caller says which.
 	if cfg.Region == "" {
-		return nil, fmt.Errorf("%w %q: no AWS region — name the instance's region with ?region=, or set one in the environment or your AWS profile",
+		return aws.Config{}, fmt.Errorf("%w %q: no AWS region — name the instance's region with ?region=, or set one in the environment or your AWS profile",
 			ErrWorker, worker.URL)
 	}
 
-	return ssmdial.NewAPI(cfg), nil
+	awsConfigs[worker.Region] = cfg
+
+	return cfg, nil
 }
 
 // ssmForward opens the forwarded session, seamed for the same reason

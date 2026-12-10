@@ -111,3 +111,67 @@ func waitFor(t *testing.T, what string, done func() bool) {
 
 	t.Fatalf("timed out waiting for %s", what)
 }
+
+type countsEmptyClaims struct {
+	store.Store
+
+	empty *atomic.Int64
+}
+
+func (c countsEmptyClaims) ClaimNextJob(ctx context.Context) (store.ClaimedJob, bool, error) {
+	claim, claimed, err := c.Store.ClaimNextJob(ctx)
+	if err == nil && !claimed {
+		c.empty.Add(1)
+	}
+
+	return claim, claimed, err //nolint:wrapcheck // a counting pass-through
+}
+
+// A trigger pressed in this process wakes its pipeline itself; waiting on the watch's tick put a quarter second between the press and the run.
+func TestAnInProcessEnqueueIsClaimedWithoutTheWatchTicking(t *testing.T) {
+	t.Parallel()
+
+	runner, target, st := drainable(t, t.TempDir(), "jobs:\n  - name: build\n    plan:\n      - task: say\n        run: echo hi\n")
+	runner.idle = time.Hour
+
+	dropped, err := runner.AbortQueued(t.Context(), target, "build")
+	if err != nil || !dropped {
+		t.Fatalf("AbortQueued = %v, %v; want drainable's row dropped so the worker parks on an empty queue", dropped, err)
+	}
+
+	var empty, asked atomic.Int64
+
+	target.Store = countsEmptyClaims{Store: st, empty: &empty}
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	watch := runner.WatchQueues(ctx, func(context.Context) ([]string, error) {
+		asked.Add(1)
+
+		return nil, nil
+	})
+
+	var loops sync.WaitGroup
+
+	loops.Go(watch)
+	loops.Go(func() { runner.DrainPipeline(ctx, target) })
+
+	defer func() {
+		cancel()
+		loops.Wait()
+	}()
+
+	// Past an empty claim the worker touches the store no more: it is parked, or about to, on the wake alone.
+	waitFor(t, "the worker to find the queue empty", func() bool { return empty.Load() >= 1 })
+
+	_, err = runner.Enqueue(t.Context(), target, "build", "test", false)
+	if err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+
+	waitFor(t, "the enqueued row to run", func() bool { return succeeded(t, st) == 1 })
+
+	if n := asked.Load(); n != 0 {
+		t.Fatalf("the watch asked %d times, want 0: the claim must not have waited on it", n)
+	}
+}

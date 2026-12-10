@@ -187,6 +187,8 @@ func (r *LocalRunner) EnqueueRerun(ctx context.Context, target *Pipeline, jobNam
 		return fmt.Errorf("scheduler: %w", err)
 	}
 
+	target.nudge()
+
 	return nil
 }
 
@@ -238,6 +240,8 @@ func (r *LocalRunner) EnqueueResume(ctx context.Context, target *Pipeline, jobNa
 		return fmt.Errorf("scheduler: %w", err)
 	}
 
+	target.nudge()
+
 	return nil
 }
 
@@ -252,6 +256,8 @@ func (r *LocalRunner) EnqueuePinned(ctx context.Context, target *Pipeline, jobNa
 	if err != nil {
 		return 0, fmt.Errorf("scheduler: %w", err)
 	}
+
+	target.nudge()
 
 	return id, nil
 }
@@ -279,6 +285,9 @@ func (r *LocalRunner) Enqueue(ctx context.Context, target *Pipeline, jobName, re
 
 		return 0, fmt.Errorf("scheduler: %w", err)
 	}
+
+	// The watch stays for rows a poller or webhook writes straight to the store; one enqueued in this process need not wait out its tick.
+	target.nudge()
 
 	return id, nil
 }
@@ -956,7 +965,11 @@ func (r *LocalRunner) runJob(
 		err := target.Store.EnqueueJob(ctx, job.Name, fmt.Sprintf("%d more version(s) to build", sets), actor.Backlog().String())
 		if err != nil {
 			slog.WarnContext(ctx, "web.job.backlog_unqueued", "pipeline", target.Slug, "job", job.Name, "waiting", sets, "error", err)
+
+			return
 		}
+
+		target.nudge()
 	}
 
 	runErr := pipeline.RunJob(

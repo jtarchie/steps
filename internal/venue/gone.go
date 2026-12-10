@@ -9,7 +9,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
-	"github.com/aws/smithy-go"
 
 	"github.com/jtarchie/steps/internal/shell"
 )
@@ -147,8 +146,7 @@ func ec2GoneAway(ctx context.Context, worker Worker) (string, bool) {
 
 	out, err := api.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{worker.Instance}})
 
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) && apiErr.ErrorCode() == "InvalidInstanceID.NotFound" {
+	if notYetVisible(err) {
 		return "EC2 no longer has the instance", true
 	}
 
@@ -156,7 +154,7 @@ func ec2GoneAway(ctx context.Context, worker Worker) (string, bool) {
 		return "", false
 	}
 
-	state := describedState(out)
+	state, _ := instanceState(out)
 
 	switch state {
 	case ec2types.InstanceStateNameShuttingDown, ec2types.InstanceStateNameTerminated,
@@ -166,13 +164,4 @@ func ec2GoneAway(ctx context.Context, worker Worker) (string, bool) {
 	}
 
 	return "", false
-}
-
-// describedState is the one instance's state a describe by id answered, empty when it answered nothing.
-func describedState(out *ec2.DescribeInstancesOutput) ec2types.InstanceStateName {
-	if out == nil || len(out.Reservations) == 0 || len(out.Reservations[0].Instances) == 0 || out.Reservations[0].Instances[0].State == nil {
-		return ""
-	}
-
-	return out.Reservations[0].Instances[0].State.Name
 }
