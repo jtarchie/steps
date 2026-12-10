@@ -206,15 +206,7 @@ func (b *isolatingBuild) remoteNames() []string {
 	return names
 }
 
-// ensureLocal brings an artifact home if a worker holds it, so that what
-// follows can read it from the artifact store as it always has. A holder
-// that no longer has the tree fails by name — the artifact and the machine —
-// because running the reader against nothing is the worse outcome.
-//
-// Concurrent readers (in_parallel: branches sharing an input) pull once: the
-// rest wait, because a second pull starts by removing the directory the first
-// is filling. A waiter whose pull failed tries again rather than inheriting
-// the error, which may have been the first reader's own cancellation.
+// ensureLocal brings an artifact home if a worker holds it; a holder that lost the tree fails by name, since running the reader against nothing is worse. Concurrent readers (in_parallel: branches sharing an input) pull once and the rest wait, since a second pull fetches the same tree again; a waiter whose pull failed tries again rather than inherit what may be the first reader's own cancellation.
 func (b *isolatingBuild) ensureLocal(ctx context.Context, name string) error {
 	for {
 		remote, pending, ok := b.claimPull(name)
@@ -269,20 +261,16 @@ func (b *isolatingBuild) pull(ctx context.Context, name string, remote RemoteArt
 
 	dst := filepath.Join(b.artifacts, name)
 
-	err := b.backend.remove(dst)
-	if err != nil {
-		return fmt.Errorf("artifact %q: %w", name, err)
-	}
+	// Staged: staleHold takes an artifact on disk as landed, so one filled in place and cut short would be a truncated input a resume accepts.
+	err := replaceTree(dst, b.backend.remove, func(staged string) error {
+		createErr := b.backend.createEmpty(ctx, staged)
+		if createErr != nil {
+			return createErr
+		}
 
-	err = b.backend.createEmpty(ctx, dst)
+		return remote.Pull(ctx, staged)
+	})
 	if err != nil {
-		return fmt.Errorf("artifact %q: %w", name, err)
-	}
-
-	err = remote.Pull(ctx, dst)
-	if err != nil {
-		_ = b.backend.remove(dst)
-
 		if remote.Holder == "" {
 			return fmt.Errorf("artifact %q was filed in the store and could not be restored: %w", name, err)
 		}

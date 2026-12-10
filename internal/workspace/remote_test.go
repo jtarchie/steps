@@ -698,6 +698,68 @@ func TestAHoldOutlivesTheProcessThatMadeIt(t *testing.T) {
 	}
 }
 
+// TestAPullCutShortLeavesTheHoldStanding: a process killed mid-pull leaves whatever it had written; a resume must still see the artifact as held, not take the partial tree as landed.
+func TestAPullCutShortLeavesTheHoldStanding(t *testing.T) {
+	t.Parallel()
+
+	bw := newBuild(t)
+
+	var asked []string
+
+	err := bw.HoldRemote("src", RemoteArtifact{
+		Digest: strings.Repeat("ab", 32),
+		Holder: "local:/somewhere",
+		Pull: func(ctx context.Context, dst string) error {
+			writeFile(t, filepath.Join(dst, "half.txt"), "partial\n")
+
+			// The process dies here: whatever a resume finds on disk now is all it gets.
+			asked = restoredHolds(ctx, t, bw.Root())
+
+			return errors.New("killed")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	space, err := bw.TaskSpace(t.Context(), "reader", []string{"src"}, nil, nil, nil)
+	if err == nil {
+		_ = space.Close()
+
+		t.Fatal("the reader ran against a pull that failed")
+	}
+
+	if want := "local:/somewhere " + strings.Repeat("ab", 32); len(asked) != 1 || asked[0] != want {
+		t.Errorf("a resume mid-pull restored holds %q, want %q: a partial tree was taken as landed", asked, want)
+	}
+}
+
+// restoredHolds opens a build continuing in root, as a resume does, and lists the holds it restored as "holder digest".
+func restoredHolds(ctx context.Context, t *testing.T, root string) []string {
+	t.Helper()
+
+	provider := newTestCopyProvider(t)
+	provider.Reuse(root)
+
+	resumed, err := provider.NewBuild(ctx, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var asked []string
+
+	err = resumed.RestoreHeld(func(holder, digest string) func(context.Context, string) error {
+		asked = append(asked, holder+" "+digest)
+
+		return func(context.Context, string) error { return nil }
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return asked
+}
+
 // supersededHold records name as held and then captures it here, which is what a later step producing it locally does.
 func supersededHold(t *testing.T, bw BuildWorkspace, name string) {
 	t.Helper()
