@@ -81,3 +81,35 @@ func TestSayOverridesNamesFieldsAndMarksTheAddedOnes(t *testing.T) {
 		t.Errorf("the overrides printed a value, or called a field the anchored source sets added:\n%s", got)
 	}
 }
+
+// copiedPipeline is config's EditOneOffSource fixture: repo's source is an anchor, which an override must see through.
+const copiedPipeline = `
+resources:
+- name: other
+  type: git
+  source: &shared
+    uri: /origin
+    branch: main
+- name: repo
+  type: git
+  source: *shared
+- name: tools
+  type: git
+  source: {uri: /tools}
+
+jobs:
+- name: prep
+  plan:
+  - get: tools
+  - get: repo
+- name: build
+  plan:
+  - in_parallel:
+    - get: tools
+      passed: [prep]
+    - get: repo
+- name: deploy
+  plan:
+  - get: repo
+    passed: [build]
+`

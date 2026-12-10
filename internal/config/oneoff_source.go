@@ -1,4 +1,4 @@
-package cli
+package config
 
 // steps#345: the one-off copy of a set pipeline, as source text, because the revision's source is what a restart parses again; an edit made to the parsed Config would be gone after one.
 
@@ -11,14 +11,15 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// oneOffEdit is what a copy changes: the jobs it keeps, the source: fields it replaces, and per kept job the version a get of a resource takes in place of a passed: on a job the copy dropped.
-type oneOffEdit struct {
-	jobs     []string
-	sources  map[string]map[string]string
-	versions map[string]map[string]map[string]any
+// OneOffEdit is what a copy changes: the jobs it keeps, the source: fields it replaces, and per kept job the version a get of a resource takes in place of a passed: on a job the copy dropped.
+type OneOffEdit struct {
+	Jobs     []string
+	Sources  map[string]map[string]string
+	Versions map[string]map[string]map[string]any
 }
 
-func editOneOffSource(source string, edit oneOffEdit) (string, error) {
+// EditOneOffSource applies edit to a pipeline's source text, which is what a copied one-off's revision holds.
+func EditOneOffSource(source string, edit OneOffEdit) (string, error) {
 	var doc yaml.Node
 
 	err := yaml.Unmarshal([]byte(source), &doc)
@@ -32,7 +33,7 @@ func editOneOffSource(source string, edit oneOffEdit) (string, error) {
 
 	root := doc.Content[0]
 
-	err = overrideSources(root, edit.sources)
+	err = overrideSources(root, edit.Sources)
 	if err != nil {
 		return "", err
 	}
@@ -85,7 +86,7 @@ func overrideSources(root *yaml.Node, sources map[string]map[string]string) erro
 	return nil
 }
 
-func keepJobs(root *yaml.Node, edit oneOffEdit) {
+func keepJobs(root *yaml.Node, edit OneOffEdit) {
 	jobs := mapValue(root, "jobs")
 	if jobs == nil || jobs.Kind != yaml.SequenceNode {
 		return
@@ -95,11 +96,11 @@ func keepJobs(root *yaml.Node, edit oneOffEdit) {
 
 	for _, job := range jobs.Content {
 		name := scalar(mapValue(job, "name"))
-		if !slices.Contains(edit.jobs, name) {
+		if !slices.Contains(edit.Jobs, name) {
 			continue
 		}
 
-		repointGets(job, edit.jobs, edit.versions[name])
+		repointGets(job, edit.Jobs, edit.Versions[name])
 
 		kept = append(kept, job)
 	}
@@ -250,4 +251,31 @@ func deleteMapKey(node *yaml.Node, key string) {
 			return
 		}
 	}
+}
+
+// SourceFields is each resource's source: keys as the pipeline's text sets them, anchors followed; a source that does not parse sets none.
+func SourceFields(source string) map[string]map[string]bool {
+	var doc yaml.Node
+
+	_ = yaml.Unmarshal([]byte(source), &doc)
+
+	set := map[string]map[string]bool{}
+
+	if len(doc.Content) == 0 {
+		return set
+	}
+
+	for _, resource := range entries(mapValue(doc.Content[0], "resources")) {
+		fields := map[string]bool{}
+
+		if src := mapValue(resource, "source"); src != nil && src.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(src.Content); i += 2 {
+				fields[src.Content[i].Value] = true
+			}
+		}
+
+		set[scalar(mapValue(resource, "name"))] = fields
+	}
+
+	return set
 }

@@ -791,7 +791,7 @@ jobs:
 	}
 }
 
-// fileProblems is the half of validate that needs no machine; a set skipping it serves an expression that can never compile, or a step reading an input nothing makes.
+// pipeline.FileProblems is the half of validate that needs no machine; a set skipping it serves an expression that can never compile, or a step reading an input nothing makes.
 func TestASetIsRefusedForWhatValidateWouldRefuse(t *testing.T) {
 	t.Parallel()
 

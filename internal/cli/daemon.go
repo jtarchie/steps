@@ -453,7 +453,7 @@ func (d *daemon) accept(name, source string, includes map[string]string) (*confi
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
 	}
 
-	err = fileProblems(cfg)
+	err = pipeline.FileProblems(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
 	}
@@ -585,8 +585,8 @@ func (d *daemon) start(
 		target.Inputs = d.uploadsFor(loopCtx, name)
 
 		if held, ok := d.chains.Load(name); ok {
-			if chain, ok := held.(*oneOffChain); ok {
-				target.Chain = chain.status
+			if chain, ok := held.(*scheduler.OneOffChain); ok {
+				target.Chain = func() []web.OneOffJob { return chainJobs(chain.Status()) }
 			}
 		}
 	}

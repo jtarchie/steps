@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/runview"
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/web"
-	"go.yaml.in/yaml/v4"
 )
 
 func (r *RunsTriggerCmd) runCopy(streams Streams, name pipelineName) error {
@@ -99,21 +99,11 @@ func (r *RunsTriggerCmd) announce(out io.Writer, name pipelineName, sources map[
 
 // sayOverrides names each field --source replaces, and says ADDED for one the resource's source: did not set, which is as likely a typo as a default. Never the values: a replaced uri: may carry a token.
 func sayOverrides(out io.Writer, pipeline string, sources map[string]map[string]string) {
-	var doc yaml.Node
-
-	_ = yaml.Unmarshal([]byte(pipeline), &doc)
-
-	set := map[string]*yaml.Node{}
-
-	if len(doc.Content) > 0 {
-		for _, resource := range entries(mapValue(doc.Content[0], "resources")) {
-			set[scalar(mapValue(resource, "name"))] = mapValue(resource, "source")
-		}
-	}
+	set := config.SourceFields(pipeline)
 
 	for _, resource := range slices.Sorted(maps.Keys(sources)) {
 		for _, field := range slices.Sorted(maps.Keys(sources[resource])) {
-			if mapValue(set[resource], field) != nil {
+			if set[resource][field] {
 				sayf(out, "source: %s.%s replaced\n", resource, field)
 
 				continue

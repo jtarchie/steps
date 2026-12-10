@@ -281,9 +281,9 @@ type OneOffJob struct {
 
 // A copied one-off's job is waiting on its upstreams, queued, or given up on.
 const (
-	ChainWaiting = "waiting"
-	ChainQueued  = "queued"
-	ChainNotRun  = "not run"
+	ChainWaiting = scheduler.ChainWaiting
+	ChainQueued  = scheduler.ChainQueued
+	ChainNotRun  = scheduler.ChainNotRun
 )
 
 // RunJSON is a run as the API answers it. Keys keep the Go field spellings the untagged store row went out under, so a CLI and a daemon of different versions still read each other.

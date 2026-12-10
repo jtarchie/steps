@@ -68,3 +68,27 @@ func validateRuleExpressions(cfg *config.Config) error {
 
 	return errors.Join(errs...)
 }
+
+// FileProblems is the shallowest depth: what is wrong with the file itself, knowable without this machine or any service; an unparsable expr: is one, so it is checked before --syntax-only can skip anything.
+func FileProblems(cfg *config.Config) error {
+	var errs []error
+
+	exprErr := ValidateExpressions(cfg)
+	if exprErr != nil {
+		errs = append(errs, exprErr)
+	}
+
+	exportErr := ValidateExports(cfg)
+	if exportErr != nil {
+		errs = append(errs, exportErr)
+	}
+
+	for i := range cfg.Jobs {
+		flowErr := config.ValidateArtifactFlow(cfg, &cfg.Jobs[i])
+		if flowErr != nil {
+			errs = append(errs, flowErr)
+		}
+	}
+
+	return errors.Join(errs...)
+}

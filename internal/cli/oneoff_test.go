@@ -15,7 +15,6 @@ import (
 	"github.com/jtarchie/steps/internal/pipeline"
 	"github.com/jtarchie/steps/internal/scheduler"
 	"github.com/jtarchie/steps/internal/store"
-	"github.com/jtarchie/steps/internal/store/sqlite"
 	"github.com/jtarchie/steps/internal/web"
 )
 
@@ -300,33 +299,5 @@ func TestAOneOffRunningUnderManyNewerRowsIsNeverReaped(t *testing.T) {
 
 	if held.server.Lookup(running.Pipeline) == nil {
 		t.Error("a one-off still running was reaped: its live row was older than the rows the reaper read")
-	}
-}
-
-func TestAnUpstreamRunningUnderManyNewerRowsIsNotSettled(t *testing.T) {
-	t.Parallel()
-
-	onDisk, err := sqlite.OpenStore(filepath.Join(t.TempDir(), "steps.db"), "one-off.copy")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() { _ = onDisk.Close() })
-
-	err = onDisk.EnqueueJob(t.Context(), "build", "one-off", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, ok, err := onDisk.ClaimNextJob(t.Context())
-	if err != nil || !ok {
-		t.Fatalf("claim: %v, %v", ok, err)
-	}
-
-	chain := &oneOffChain{queued: map[string]bool{"build": true}, dead: map[string]string{}}
-
-	green, settled := chain.upstream(t.Context(), newestFinished{Store: onDisk}, "build")
-	if green || settled {
-		t.Errorf("an upstream with its row running = green %v, settled %v; want neither", green, settled)
 	}
 }

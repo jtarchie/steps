@@ -135,14 +135,14 @@ func (d *daemon) recordOneOff(ctx context.Context, st store.Store, cfg *config.C
 }
 
 func (d *daemon) startChain(ctx, writeCtx context.Context, name string, served *servedPipeline, cfg *config.Config, copied *oneOffCopy) (web.OneOffResult, error) {
-	jobs, err := copied.chain.start(writeCtx, d.runner, served.target.Pipeline)
+	jobs, err := copied.chain.Start(writeCtx, d.runner, served.target.Pipeline)
 	if err != nil {
 		return web.OneOffResult{}, errors.Join(err, d.destroyLocked(writeCtx, name))
 	}
 
 	slog.InfoContext(ctx, "web.one_off", "pipeline", name, "from", served.target.Path(), "jobs", len(jobs), "config", shortConfig(cfg.Revision.SHA))
 
-	return web.OneOffResult{Pipeline: name, Job: jobs[0].Name, Queued: jobs[0].Queued, Jobs: jobs}, nil
+	return web.OneOffResult{Pipeline: name, Job: jobs[0].Name, Queued: jobs[0].Queued, Jobs: chainJobs(jobs)}, nil
 }
 
 // acceptOneOff is accept plus what only a one-off asks: the job it names, and no pin with a force, which the daemon cannot honor together (web's queuePinnedTrigger).
@@ -184,9 +184,9 @@ func (d *daemon) trimWhenSettled(ctx context.Context, target *scheduler.Pipeline
 	ticker := time.NewTicker(oneOffPoll)
 	defer ticker.Stop()
 
-	var chain *oneOffChain
+	var chain *scheduler.OneOffChain
 	if held, ok := d.chains.Load(target.Slug); ok {
-		chain, _ = held.(*oneOffChain)
+		chain, _ = held.(*scheduler.OneOffChain)
 	}
 
 	settled := false
@@ -199,7 +199,7 @@ func (d *daemon) trimWhenSettled(ctx context.Context, target *scheduler.Pipeline
 		}
 
 		// A chain still able to queue a job is not settled, whatever its queue holds between two of them.
-		now := (chain == nil || chain.advance(ctx, d.runner, target)) && queueSettled(ctx, target.Store)
+		now := (chain == nil || chain.Advance(ctx, d.runner, target)) && queueSettled(ctx, target.Store)
 		if now && !settled {
 			d.reaping.Add(1)
 
@@ -221,9 +221,9 @@ func (d *daemon) chainDone(name string) bool {
 		return true
 	}
 
-	chain, ok := held.(*oneOffChain)
+	chain, ok := held.(*scheduler.OneOffChain)
 
-	return !ok || chain.done()
+	return !ok || chain.Done()
 }
 
 // finishedOneOff is a served one-off with nothing waiting or running, and when its newest run ended.
@@ -292,4 +292,14 @@ func (d *daemon) markOneOff(ctx context.Context, st store.Control) error {
 	defer cancel()
 
 	return st.MarkOneOff(writeCtx) //nolint:wrapcheck // the driver names the pipeline
+}
+
+// chainJobs is a chain in its wire form.
+func chainJobs(jobs []scheduler.ChainJob) []web.OneOffJob {
+	out := make([]web.OneOffJob, len(jobs))
+	for i, job := range jobs {
+		out[i] = web.OneOffJob(job)
+	}
+
+	return out
 }

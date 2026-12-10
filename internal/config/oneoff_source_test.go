@@ -1,10 +1,8 @@
-package cli
+package config
 
 import (
 	"strings"
 	"testing"
-
-	"github.com/jtarchie/steps/internal/config"
 )
 
 const copiedPipeline = `
@@ -41,16 +39,16 @@ jobs:
 func TestEditOneOffSourceReplacesFieldsDropsJobsAndPinsWhatTheyPassed(t *testing.T) {
 	t.Parallel()
 
-	edited, err := editOneOffSource(copiedPipeline, oneOffEdit{
-		jobs:     []string{"build"},
-		sources:  map[string]map[string]string{"repo": {"branch": "cool", "uri": "/mine"}},
-		versions: map[string]map[string]map[string]any{"build": {"tools": {"ref": "abc", "n": 2}}},
+	edited, err := EditOneOffSource(copiedPipeline, OneOffEdit{
+		Jobs:     []string{"build"},
+		Sources:  map[string]map[string]string{"repo": {"branch": "cool", "uri": "/mine"}},
+		Versions: map[string]map[string]map[string]any{"build": {"tools": {"ref": "abc", "n": 2}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cfg, err := config.Parse([]byte(edited), "copy", config.Bundle(nil))
+	cfg, err := Parse([]byte(edited), "copy", Bundle(nil))
 	if err != nil {
 		t.Fatalf("the copy does not load: %v\n%s", err, edited)
 	}
@@ -75,7 +73,7 @@ func TestEditOneOffSourceReplacesFieldsDropsJobsAndPinsWhatTheyPassed(t *testing
 func TestEditOneOffSourceKeepsANamedUpstream(t *testing.T) {
 	t.Parallel()
 
-	edited, err := editOneOffSource(copiedPipeline, oneOffEdit{jobs: []string{"build", "deploy"}, versions: map[string]map[string]map[string]any{"build": {"tools": {"ref": "abc"}}}})
+	edited, err := EditOneOffSource(copiedPipeline, OneOffEdit{Jobs: []string{"build", "deploy"}, Versions: map[string]map[string]map[string]any{"build": {"tools": {"ref": "abc"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,13 +86,13 @@ func TestEditOneOffSourceKeepsANamedUpstream(t *testing.T) {
 func TestEditOneOffSourceRefusesAnUnknownResource(t *testing.T) {
 	t.Parallel()
 
-	_, err := editOneOffSource(copiedPipeline, oneOffEdit{jobs: []string{"build"}, sources: map[string]map[string]string{"nope": {"branch": "x"}}})
+	_, err := EditOneOffSource(copiedPipeline, OneOffEdit{Jobs: []string{"build"}, Sources: map[string]map[string]string{"nope": {"branch": "x"}}})
 	if err == nil || !strings.Contains(err.Error(), `no resource named "nope"`) {
 		t.Errorf("an override of a resource the pipeline lacks = %v, want refused naming it", err)
 	}
 }
 
-func assertSources(t *testing.T, cfg *config.Config) {
+func assertSources(t *testing.T, cfg *Config) {
 	t.Helper()
 
 	repo, _ := cfg.FindResource("repo")

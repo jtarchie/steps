@@ -73,7 +73,7 @@ func (v *ValidateCmd) Run(streams Streams) error {
 		say(streams.Err, "warning: "+warning)
 	}
 
-	err = errors.Join(fileProblems(cfg), v.hostProblems(cfg), v.fenceReport(streams.Err, resolvePipelineName(v.Pipeline, v.Name), cfg))
+	err = errors.Join(pipeline.FileProblems(cfg), v.hostProblems(cfg), v.fenceReport(streams.Err, resolvePipelineName(v.Pipeline, v.Name), cfg))
 	if err != nil {
 		return err
 	}
@@ -100,34 +100,6 @@ func (v *ValidateCmd) Run(streams Streams) error {
 		v.Pipeline, len(cfg.Jobs), len(cfg.Resources), declared, liveNote(v.Live, secrets))
 
 	return nil
-}
-
-// fileProblems is the shallowest depth: what is wrong with the file itself,
-// knowable without this machine and without any service.
-//
-// An unparsable expr: expression is one of these, so it is checked before
-// --syntax-only can skip anything — nothing about it depends on where it runs.
-func fileProblems(cfg *config.Config) error {
-	var errs []error
-
-	exprErr := pipeline.ValidateExpressions(cfg)
-	if exprErr != nil {
-		errs = append(errs, exprErr)
-	}
-
-	exportErr := pipeline.ValidateExports(cfg)
-	if exportErr != nil {
-		errs = append(errs, exportErr)
-	}
-
-	for i := range cfg.Jobs {
-		flowErr := config.ValidateArtifactFlow(cfg, &cfg.Jobs[i])
-		if flowErr != nil {
-			errs = append(errs, flowErr)
-		}
-	}
-
-	return errors.Join(errs...)
 }
 
 // hostProblems is --require-image: every place the pipeline would run a command on a host, less the ones --allow-host names. A name in --allow-host that names nothing on the list is refused, since a typo there would otherwise read as an exception granted.
