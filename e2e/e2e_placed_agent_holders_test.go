@@ -249,3 +249,196 @@ jobs:
 		t.Errorf("the hook received %d bytes home, want at most %d: its output stays on the worker until the host step reads it", hook.BytesReceived, movedNothing)
 	}
 }
+
+// placedProducer writes a random payload and its sum into src, from a task placed on box.
+func placedProducer() string {
+	return fmt.Sprintf(`  - task: make
+    tags: [box]
+    image: %s
+    outputs: [src, notes, brief]
+    run: |
+      head -c %d /dev/urandom > src/blob.bin
+      sha256sum src/blob.bin | cut -d' ' -f1 > src/sum
+      echo the sum is in src/sum > notes/readme
+      echo Hash the payload. > brief/prompt.md
+`, dockerE2EImage, untaggedPayload)
+}
+
+// TestAPlacedAgentReadsAHeldInputWhereItIs: the input the worker holds is never brought here to be sent back, yet the agent reads its bytes.
+func TestAPlacedAgentReadsAHeldInputWhereItIs(t *testing.T) {
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, callsTool("run_shell", map[string]any{"command": "sha256sum src/blob.bin | cut -d' ' -f1 > out/got && cp src/sum out/want"}), says("hashed"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+`
+jobs:
+- name: build
+  plan:
+`+placedProducer()+fmt.Sprintf(`  - agent: hand
+    tags: [box]
+    inputs: [src]
+    outputs: [out]
+    messages:
+      - Hash the payload.
+  - task: publish
+    inputs: [out]
+    run: cp out/got %[1]s/got && cp out/want %[1]s/want
+`, dir))
+
+	out, kept, err := runKept(t, path, []string{"--worker", "box=local:"})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+
+	assertNeverLanded(t, kept)
+
+	got, want := readFileString(t, filepath.Join(dir, "got")), readFileString(t, filepath.Join(dir, "want"))
+	if got != want || strings.TrimSpace(got) == "" {
+		t.Errorf("the agent hashed %q, the producer wrote %q: the agent must read the producer's bytes", got, want)
+	}
+
+	if hand := placementNamed(t, runPlacements(t, path), "hand"); hand.BytesSent > movedNothing {
+		t.Errorf("hand sent %d bytes, want at most %d: the input it reads is already on the worker", hand.BytesSent, movedNothing)
+	}
+}
+
+// TestAPlacedAgentPullsOnlyTheInputsItReadsHere: context_paths: and message_files: are read in this process, so the inputs they name come home; the one nothing here reads stays on the worker.
+func TestAPlacedAgentPullsOnlyTheInputsItReadsHere(t *testing.T) {
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, says("read"))
+
+	path := writePipeline(t, dir, strings.Replace(placedAgent(fake.URL), "tools: [run_shell]", "tools: [run_shell, read_file]", 1)+`
+jobs:
+- name: build
+  plan:
+`+placedProducer()+`  - agent: hand
+    tags: [box]
+    inputs: [src, notes, brief]
+    context_paths: [notes/readme]
+    message_files: [{artifact: brief, path: prompt.md}]
+`)
+
+	out, kept, err := runKept(t, path, []string{"--worker", "box=local:"})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+
+	assertNeverLanded(t, kept)
+
+	request := fake.request(1).Raw
+	for _, want := range []string{"the sum is in src/sum", "Hash the payload."} {
+		if !strings.Contains(request, want) {
+			t.Errorf("the model was not shown %q, which a file this process read holds", want)
+		}
+	}
+}
+
+// TestAPlacedAgentWorksInAHeldInput: dir: is resolved and the spill directory made in this copy of the tree, so the input it names comes home.
+func TestAPlacedAgentWorksInAHeldInput(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, callsTool("run_shell", map[string]any{"command": "test -s blob.bin"}), says("found it"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+`
+jobs:
+- name: build
+  plan:
+`+placedProducer()+`  - agent: hand
+    tags: [box]
+    inputs: [src]
+    dir: src
+    messages:
+      - Check the payload.
+`)
+
+	mustRun(t, path, "--worker", "box=local:")
+
+	if got := fake.request(2).Raw; !strings.Contains(got, `{\"exit_code\":0,`) {
+		t.Errorf("the agent did not find the payload in the directory dir: names: %s", got)
+	}
+}
+
+// TestAPlacedCLIAgentsProcessReadsEveryInputHere: the CLI runs in this machine's copy of the tree and reads whatever it finds there, so a held input still comes home for it.
+func TestAPlacedCLIAgentsProcessReadsEveryInputHere(t *testing.T) {
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	captured := filepath.Join(t.TempDir(), "sum")
+
+	writeFakeClaude(t, strings.Join([]string{
+		"echo '" + cliInitEvent("mcp__steps__run_shell") + "'",
+		"cat src/sum > " + captured,
+		captureBridgeScript(filepath.Join(t.TempDir(), "shell.json"), "run_shell", fmt.Sprintf(`{"command":"head -c %d /dev/urandom > made/blob.bin"}`, untaggedPayload)),
+		"echo '" + cliResultEvent("read it", 1) + "'",
+	}, "\n"))
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: builder
+  image: %s
+  source:
+    model: "@claude/sonnet"
+  tools: [run_shell]
+
+jobs:
+- name: build
+  plan:
+`, dockerE2EImage)+placedProducer()+`  - agent: builder
+    tags: [box]
+    inputs: [src]
+    outputs: [made]
+    messages:
+      - Read the sum.
+`)
+
+	mustRun(t, path, "--worker", "box=local:")
+
+	if got := strings.TrimSpace(readFileString(t, captured)); len(got) != 64 {
+		t.Errorf("the CLI read %q from its working directory, want the producer's sha256", got)
+	}
+
+	if builder := placementNamed(t, runPlacements(t, path), "builder"); builder.BytesReceived > movedNothing {
+		t.Errorf("builder received %d bytes home, want at most %d: a CLI agent's outputs stay on the worker", builder.BytesReceived, movedNothing)
+	}
+}
+
+// TestAPlacedAgentEditsAHeldInputItAlsoOutputs: an input the worker holds and the agent declares as an output reaches the next step whole, with the agent's edit.
+func TestAPlacedAgentEditsAHeldInputItAlsoOutputs(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, callsTool("run_shell", map[string]any{"command": "echo edited > src/edit"}), says("edited"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+`
+jobs:
+- name: build
+  plan:
+`+placedProducer()+fmt.Sprintf(`  - agent: hand
+    tags: [box]
+    inputs: [src]
+    outputs: [src]
+    messages:
+      - Edit the tree.
+  - task: read
+    inputs: [src]
+    run: test "$(cat src/edit)" = edited && cp src/blob.bin src/sum %s/
+`, dir))
+
+	mustRun(t, path, "--worker", "box=local:")
+
+	requireSumMatches(t, dir)
+}

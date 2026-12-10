@@ -14,8 +14,11 @@ import (
 	"context"
 )
 
-func (b *isolatingBuild) PlacedTaskSpace(ctx context.Context, label string, inputs, outputs []string, inputMapping, outputMapping map[string]string, lazy bool) (StepSpace, map[string]RemoteArtifact, error) {
+func (b *isolatingBuild) PlacedTaskSpace(ctx context.Context, label string, inputs, outputs []string, inputMapping, outputMapping map[string]string, lazy bool, here []string) (StepSpace, map[string]RemoteArtifact, error) {
 	remote := b.leaveRemote(inputs, inputMapping)
+	for _, name := range here {
+		delete(remote, name)
+	}
 
 	space, err := b.newSpaceLeaving(ctx, label, inputs, outputs, inputMapping, outputMapping, remote, lazy)
 	if err != nil {

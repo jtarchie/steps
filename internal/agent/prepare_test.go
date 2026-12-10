@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/agent/tree"
@@ -69,5 +70,24 @@ func TestPrepareStepTreeHandsBackTheTreeAndItsContext(t *testing.T) {
 	_, _, _, err = prepareStepTree(t.Context(), nil, ri, dir, withoutReadFile, &tree.Lost{})
 	if err == nil {
 		t.Error("context_paths without read_file was accepted; the model could never read those files back")
+	}
+}
+
+// TestInputsReadHereNamesWhatThisProcessReads: each reader names the input its path starts in, under dir: where the path is the agent's.
+func TestInputsReadHereNamesWhatThisProcessReads(t *testing.T) {
+	t.Parallel()
+
+	step := config.Step{
+		Agent:        "hand",
+		Dir:          "repo/sub",
+		MessageFiles: []*config.FileRef{{Artifact: "brief", Path: "prompt.md"}, {Path: "load-time.md"}},
+	}
+	ri := config.ResolvedInvocation{ContextPaths: []string{"notes.md", "../../plans/plan.md", "../../../outside"}}
+
+	got := inputsReadHere(step, ri)
+
+	want := []string{"repo", "repo", "plans", "brief"}
+	if !slices.Equal(got, want) {
+		t.Errorf("inputsReadHere = %q, want %q", got, want)
 	}
 }

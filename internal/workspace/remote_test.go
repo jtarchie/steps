@@ -213,7 +213,7 @@ func TestAPlacedSpaceLeavesAHeldInputOnItsHolder(t *testing.T) {
 	bw := newBuild(t)
 	pulls := heldTree(t, bw)
 
-	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"src"}, []string{"out"}, nil, nil, false)
+	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"src"}, []string{"out"}, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("PlacedTaskSpace: %v", err)
 	}
@@ -234,6 +234,30 @@ func TestAPlacedSpaceLeavesAHeldInputOnItsHolder(t *testing.T) {
 	}
 }
 
+// TestAPlacedSpacePullsAnInputReadHere: something on this machine reads it, so it comes home like a host step's.
+func TestAPlacedSpacePullsAnInputReadHere(t *testing.T) {
+	t.Parallel()
+
+	bw := newBuild(t)
+	pulls := heldTree(t, bw)
+
+	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"src"}, nil, nil, nil, false, []string{"src"})
+	if err != nil {
+		t.Fatalf("PlacedTaskSpace: %v", err)
+	}
+
+	defer func() { _ = space.Close() }()
+
+	if len(remote) != 0 || *pulls != 1 {
+		t.Errorf("remote = %v after %d pulls, want src pulled once rather than left", remote, *pulls)
+	}
+
+	content, err := os.ReadFile(filepath.Join(space.Dir(), "src", "f.txt"))
+	if err != nil || string(content) != "held\n" {
+		t.Errorf("the input reads %q, %v", content, err)
+	}
+}
+
 // TestAPlacedSpacePullsAMappedInput: a renamed input hashes under the wrong
 // name for the holder's entry, so it comes here and is materialized under
 // its declared name as always.
@@ -243,7 +267,7 @@ func TestAPlacedSpacePullsAMappedInput(t *testing.T) {
 	bw := newBuild(t)
 	pulls := heldTree(t, bw)
 
-	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"code"}, nil, map[string]string{"code": "src"}, nil, false)
+	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"code"}, nil, map[string]string{"code": "src"}, nil, false, nil)
 	if err != nil {
 		t.Fatalf("PlacedTaskSpace: %v", err)
 	}
@@ -273,7 +297,7 @@ func TestAPlacedSpaceDoesNotClobberAHeldInputItAlsoOutputs(t *testing.T) {
 	bw := newBuild(t)
 	_ = heldTree(t, bw)
 
-	space, _, err := bw.PlacedTaskSpace(context.Background(), "editor", []string{"src"}, []string{"src"}, nil, nil, false)
+	space, _, err := bw.PlacedTaskSpace(context.Background(), "editor", []string{"src"}, []string{"src"}, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("PlacedTaskSpace: %v", err)
 	}
@@ -373,7 +397,7 @@ func TestAPlacedSpaceCapturesAnOutputItsWorkerKept(t *testing.T) {
 	bw := newBuild(t)
 	_ = heldTree(t, bw)
 
-	space, _, err := bw.PlacedTaskSpace(context.Background(), "editor", []string{"src"}, []string{"src"}, nil, nil, false)
+	space, _, err := bw.PlacedTaskSpace(context.Background(), "editor", []string{"src"}, []string{"src"}, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("PlacedTaskSpace: %v", err)
 	}
@@ -424,7 +448,7 @@ func TestAPlacedSpacePullsAnInputTheHolderFiledUnderAnotherName(t *testing.T) {
 		t.Fatalf("HoldRemote: %v", err)
 	}
 
-	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"x"}, nil, nil, nil, false)
+	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"x"}, nil, nil, nil, false, nil)
 	if err != nil {
 		t.Fatalf("PlacedTaskSpace: %v", err)
 	}

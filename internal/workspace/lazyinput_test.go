@@ -20,7 +20,7 @@ func TestALazyInputIsCopiedOnlyWhenAVenueAsks(t *testing.T) {
 	bw := memoBuild(t)
 	writeAndCapture(t, bw, "seed", nil, "aaaa")
 
-	space, _, err := bw.PlacedTaskSpace(context.Background(), "reader", []string{"tree"}, nil, nil, nil, true)
+	space, _, err := bw.PlacedTaskSpace(context.Background(), "reader", []string{"tree"}, nil, nil, nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestAnInputThatIsAlsoAnOutputIsNeverLazy(t *testing.T) {
 	bw := memoBuild(t)
 	writeAndCapture(t, bw, "seed", nil, "aaaa")
 
-	space, _, err := bw.PlacedTaskSpace(context.Background(), "editor", []string{"tree"}, []string{"tree"}, nil, nil, true)
+	space, _, err := bw.PlacedTaskSpace(context.Background(), "editor", []string{"tree"}, []string{"tree"}, nil, nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -203,7 +203,7 @@ func prepareAgentStep(ctx context.Context, cfg *config.Config, step config.Step,
 
 	meta := shell.MetadataFrom(ctx)
 
-	space, err := agentSpace(ctx, bw, step, ri.Image, meta)
+	space, remote, err := agentSpace(ctx, bw, step, ri, meta)
 	if err != nil {
 		return preparedAgentStep{}, fmt.Errorf("workspace: %w", err)
 	}
@@ -262,6 +262,7 @@ func prepareAgentStep(ctx context.Context, cfg *config.Config, step config.Step,
 	spec.Subdir, spec.Caches, spec.Fetch, spec.Keep = step.Dir, caches, step.Outputs, workspace.Kept(space)
 	spec.Workdir = shell.BuildDir(step.Agent)
 	spec.InputDigests, _ = space.(shell.InputDigests)
+	spec.RemoteInputs = remote
 
 	runner, err := newRunner.build(ctx, spec)
 	if err != nil {
@@ -335,17 +336,75 @@ func prepareAgentStep(ctx context.Context, cfg *config.Config, step config.Step,
 	}, nil
 }
 
-// agentSpace is the step's directory, at a stable path when its tools run on this machine, as a host task's is. The mapping is nil except for a cell of a collecting matrix, where each output is captured under the cell's own coordinates — see config.CollectedOutputMapping.
-func agentSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, image string, meta shell.BuildMetadata) (workspace.StepSpace, error) {
+// agentSpace is the step's directory, at a stable path when its tools run on this machine, as a host task's is; a step whose tools run in a container leaves each input a worker holds on its holder unless this process reads it (inputsReadHere), and reports those. The mapping is nil except for a cell of a collecting matrix, where each output is captured under the cell's own coordinates — see config.CollectedOutputMapping.
+func agentSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, ri config.ResolvedInvocation, meta shell.BuildMetadata) (workspace.StepSpace, map[string]shell.RemoteInput, error) {
 	outputMapping := config.CollectedOutputMapping(step.Outputs, nil, step.OutputSubdir)
 
-	if len(step.Tags) > 0 || image != "" {
-		return bw.TaskSpace(ctx, step.Agent, step.InputNames(), step.Outputs, nil, outputMapping) //nolint:wrapcheck // the caller names the workspace
+	if len(step.Tags) == 0 && ri.Image == "" {
+		key := workspace.StableWorkKey(meta.PipelineName, meta.JobName, step.Agent)
+		space, err := bw.HostTaskSpace(ctx, key, step.Agent, step.InputNames(), step.Outputs, nil, outputMapping)
+
+		return space, nil, err //nolint:wrapcheck // the caller names the workspace
 	}
 
-	key := workspace.StableWorkKey(meta.PipelineName, meta.JobName, step.Agent)
+	// A CLI process always runs here, in this copy of the tree, and loads whatever it finds there; which files that is the CLI decides, so every input comes home.
+	if ri.CLI != "" {
+		space, err := bw.TaskSpace(ctx, step.Agent, step.InputNames(), step.Outputs, nil, outputMapping)
 
-	return bw.HostTaskSpace(ctx, key, step.Agent, step.InputNames(), step.Outputs, nil, outputMapping) //nolint:wrapcheck // the caller names the workspace
+		return space, nil, err //nolint:wrapcheck // the caller names the workspace
+	}
+
+	space, held, err := bw.PlacedTaskSpace(ctx, step.Agent, step.InputNames(), step.Outputs, nil, outputMapping, false, inputsReadHere(step, ri))
+	if err != nil {
+		return nil, nil, err //nolint:wrapcheck // the caller names the workspace
+	}
+
+	var remote map[string]shell.RemoteInput
+
+	for name, artifact := range held {
+		if remote == nil {
+			remote = map[string]shell.RemoteInput{}
+		}
+
+		remote[name] = shell.RemoteInput{Digest: artifact.Digest, Holder: artifact.Holder}
+	}
+
+	return space, remote, nil
+}
+
+// inputsReadHere are the inputs this process reads as the step prepares: the one dir: works in (its directory is resolved, and the spill directory made, here), each context_paths: file's and each run-time message_files: artifact.
+func inputsReadHere(step config.Step, ri config.ResolvedInvocation) []string {
+	var here []string
+
+	if name := topInput(step.Dir); name != "" {
+		here = append(here, name)
+	}
+
+	for _, p := range ri.ContextPaths {
+		if name := topInput(path.Join(step.Dir, p)); name != "" {
+			here = append(here, name)
+		}
+	}
+
+	for _, ref := range step.MessageFiles {
+		if ref.Deferred() {
+			here = append(here, ref.Artifact)
+		}
+	}
+
+	return here
+}
+
+// topInput is the first element of rel, the step directory entry it lies under, or "" for a path naming no entry.
+func topInput(rel string) string {
+	clean := path.Clean(rel)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
+		return ""
+	}
+
+	first, _, _ := strings.Cut(clean, "/")
+
+	return first
 }
 
 // attachAgentCaches puts the step's caches: in its directory, unless the step is placed or has an image: its worker (the implicit local: one for an untagged image) holds them, and one attached here would be packed into the tree sent over. resolveTags stamped the effective placement onto step.Tags at load.
