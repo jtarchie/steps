@@ -13,7 +13,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/shell"
@@ -88,13 +87,13 @@ func (c *linearClient) do(ctx context.Context, method, document string, variable
 	}
 }
 
-func (c *linearClient) once(ctx context.Context, payload []byte) (githubReply, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(ctx, githubCallTimeout)
+func (c *linearClient) once(ctx context.Context, payload []byte) (apiReply, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, apiCallTimeout)
 	defer cancel()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return githubReply{}, 0, fmt.Errorf("linear: %w", err)
+		return apiReply{}, 0, fmt.Errorf("linear: %w", err)
 	}
 
 	request.Header.Set("Authorization", c.authorization())
@@ -103,25 +102,25 @@ func (c *linearClient) once(ctx context.Context, payload []byte) (githubReply, t
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return githubReply{}, 0, fmt.Errorf("linear: POST %s: %w", c.endpoint, err)
+		return apiReply{}, 0, fmt.Errorf("linear: POST %s: %w", c.endpoint, err)
 	}
 
 	defer func() { _ = response.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(response.Body, githubMaxBody+1))
+	body, err := io.ReadAll(io.LimitReader(response.Body, apiMaxBody+1))
 	if err != nil {
-		return githubReply{}, 0, fmt.Errorf("linear: reading the answer: %w", err)
+		return apiReply{}, 0, fmt.Errorf("linear: reading the answer: %w", err)
 	}
 
-	if len(body) > githubMaxBody {
-		return githubReply{}, 0, fmt.Errorf("linear: the answer is larger than %d bytes", githubMaxBody)
+	if len(body) > apiMaxBody {
+		return apiReply{}, 0, fmt.Errorf("linear: the answer is larger than %d bytes", apiMaxBody)
 	}
 
-	return githubReply{status: response.StatusCode, body: body}, retryDelay(response.Header, attemptBackoff), nil
+	return apiReply{status: response.StatusCode, body: body}, retryDelay(response.Header, attemptBackoff), nil
 }
 
 // decodeLinear turns an answer into out, or into Linear's own words when it was not the one asked for: a 200 may carry errors and no data.
-func decodeLinear(reply githubReply, out any) error {
+func decodeLinear(reply apiReply, out any) error {
 	var shaped struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
@@ -154,19 +153,4 @@ func decodeLinear(reply githubReply, out any) error {
 	}
 
 	return nil
-}
-
-func truncate(message string) string {
-	const limit = 500
-
-	if len(message) <= limit {
-		return message
-	}
-
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(message[cut]) {
-		cut--
-	}
-
-	return message[:cut] + "…"
 }

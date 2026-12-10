@@ -367,7 +367,7 @@ func TestGitHubClientGivesUpAfterItsRetries(t *testing.T) {
 
 	connection := githubServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		// Answers eventually, so a client that never stops retrying fails on the count instead of hanging.
-		if gets.Add(1) > githubRetries+2 {
+		if gets.Add(1) > apiRetries+2 {
 			_, _ = w.Write([]byte(`{}`))
 
 			return
@@ -382,8 +382,8 @@ func TestGitHubClientGivesUpAfterItsRetries(t *testing.T) {
 	}
 
 	reply, err := client.get(context.Background(), "/user", "")
-	if err != nil || reply.status != http.StatusServiceUnavailable || gets.Load() != githubRetries+1 {
-		t.Errorf("get = %d, %v after %d sends; want the 503 after the first send and %d retries", reply.status, err, gets.Load(), githubRetries)
+	if err != nil || reply.status != http.StatusServiceUnavailable || gets.Load() != apiRetries+1 {
+		t.Errorf("get = %d, %v after %d sends; want the 503 after the first send and %d retries", reply.status, err, gets.Load(), apiRetries)
 	}
 }
 
@@ -428,11 +428,11 @@ func TestRetryDelayHonorsUpToTheLongestWait(t *testing.T) {
 	t.Parallel()
 
 	for after, want := range map[string]time.Duration{
-		"":     time.Second,
-		"soon": time.Second,
-		"5":    5 * time.Second,
-		strconv.Itoa(int(githubMaxWait.Seconds())):     githubMaxWait,
-		strconv.Itoa(int(githubMaxWait.Seconds()) + 1): -1,
+		"":                                      time.Second,
+		"soon":                                  time.Second,
+		"5":                                     5 * time.Second,
+		strconv.Itoa(int(apiMaxWait.Seconds())): apiMaxWait,
+		strconv.Itoa(int(apiMaxWait.Seconds()) + 1): -1,
 	} {
 		header := http.Header{}
 		if after != "" {
@@ -457,12 +457,12 @@ func TestGitHubClientRefusesAnOversizedAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reply, err := client.get(context.Background(), "/x?size="+strconv.Itoa(githubMaxBody), githubDiff)
-	if err != nil || len(reply.body) != githubMaxBody {
-		t.Errorf("an answer of exactly %d bytes: %d bytes, %v; want all of it", githubMaxBody, len(reply.body), err)
+	reply, err := client.get(context.Background(), "/x?size="+strconv.Itoa(apiMaxBody), githubDiff)
+	if err != nil || len(reply.body) != apiMaxBody {
+		t.Errorf("an answer of exactly %d bytes: %d bytes, %v; want all of it", apiMaxBody, len(reply.body), err)
 	}
 
-	_, err = client.get(context.Background(), "/x?size="+strconv.Itoa(githubMaxBody+1), githubDiff)
+	_, err = client.get(context.Background(), "/x?size="+strconv.Itoa(apiMaxBody+1), githubDiff)
 	if err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("an answer one byte over: %v, want it refused", err)
 	}
@@ -481,12 +481,12 @@ func TestGitHubFailureTrimsOnlyALongMessage(t *testing.T) {
 
 	exact := strings.Repeat("x", 500)
 
-	err := githubFailure(http.MethodGet, "/x", githubReply{status: http.StatusForbidden, body: []byte(exact)})
+	err := githubFailure(http.MethodGet, "/x", apiReply{status: http.StatusForbidden, body: []byte(exact)})
 	if !strings.HasSuffix(err.Error(), ": "+exact) {
 		t.Errorf("err = %v, want a 500-byte message whole", err)
 	}
 
-	err = githubFailure(http.MethodGet, "/x", githubReply{status: http.StatusForbidden, body: []byte(exact + "y")})
+	err = githubFailure(http.MethodGet, "/x", apiReply{status: http.StatusForbidden, body: []byte(exact + "y")})
 	if !strings.HasSuffix(err.Error(), ": "+exact+"…") {
 		t.Errorf("err = %v, want a 501-byte message cut at 500", err)
 	}
@@ -497,7 +497,7 @@ func TestGitHubFailureCutsOnARuneBoundary(t *testing.T) {
 	t.Parallel()
 
 	body := "x" + strings.Repeat("€", 300)
-	err := githubFailure(http.MethodGet, "/x", githubReply{status: http.StatusForbidden, body: []byte(body)})
+	err := githubFailure(http.MethodGet, "/x", apiReply{status: http.StatusForbidden, body: []byte(body)})
 
 	if !utf8.ValidString(err.Error()) || !strings.HasSuffix(err.Error(), "…") {
 		t.Fatalf("error = %q, want valid UTF-8 ending in an ellipsis", err.Error())
