@@ -167,7 +167,7 @@ func TestAgentEntryAttemptsIsInheritedByItsSteps(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	fake := newFakeLLM(t, failsWith(503), says("recovered"))
+	fake := newFakeLLM(t, failsWith(503), says("recovered")).mayStopEarly() // the unreached recovery is what a retry past attempts: 1 would reach
 
 	path := writePipeline(t, dir, `
 defaults:

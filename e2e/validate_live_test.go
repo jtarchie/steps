@@ -47,12 +47,7 @@ func TestPreflightStopsBeforeAnyStepRuns(t *testing.T) {
 
 	dir := t.TempDir()
 
-	outage := make([]turn, 5)
-	for i := range outage {
-		outage[i] = failsWith(http.StatusInternalServerError)
-	}
-
-	fake := newFakeLLM(t, outage...)
+	fake := newRepeatingFakeLLM(t, failsWith(http.StatusInternalServerError))
 	path := preflightPipeline(t, dir, fake.URL, "")
 
 	err := stepsRun(t, []string{"run", path, "--job", "publish"})
@@ -235,12 +230,7 @@ func TestValidateLiveReportsAnUnreachableModel(t *testing.T) {
 
 	dir := t.TempDir()
 
-	outage := make([]turn, 5)
-	for i := range outage {
-		outage[i] = failsWith(http.StatusInternalServerError)
-	}
-
-	fake := newFakeLLM(t, outage...)
+	fake := newRepeatingFakeLLM(t, failsWith(http.StatusInternalServerError))
 	path := preflightPipeline(t, dir, fake.URL, "")
 
 	// Plain validate passes: nothing about a dead endpoint is knowable from

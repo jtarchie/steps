@@ -406,16 +406,8 @@ func testSadPathModelRejects(t *testing.T) {
 func testSadPathProviderUnreachable(t *testing.T) {
 	dir := t.TempDir()
 
-	// Every turn 500s. The script is sized well past the retry budget so
-	// the harness never reports exhaustion for what is a deliberate
-	// outage; the assertion below pins how many requests were actually
-	// made.
-	outage := make([]turn, 10)
-	for i := range outage {
-		outage[i] = failsWith(http.StatusInternalServerError)
-	}
-
-	fake := newFakeLLM(t, outage...)
+	// Every request 500s, however many the run makes; the assertion below pins how many it actually made.
+	fake := newRepeatingFakeLLM(t, failsWith(http.StatusInternalServerError))
 	path := e2ePipeline(t, dir, fake.URL)
 
 	logs := captureStderr(t)
@@ -722,12 +714,7 @@ jobs:
 func testSadPathAttemptsRetryTheRequest(t *testing.T) {
 	dir := t.TempDir()
 
-	outage := make([]turn, 10)
-	for i := range outage {
-		outage[i] = failsWith(http.StatusInternalServerError)
-	}
-
-	fake := newFakeLLM(t, outage...)
+	fake := newRepeatingFakeLLM(t, failsWith(http.StatusInternalServerError))
 
 	path := writePipeline(t, dir, fmt.Sprintf(`
 defaults:
@@ -999,7 +986,7 @@ func testMidRunFailoverSkipsNonTransient(t *testing.T) {
 		callsTool("read_file", map[string]any{"path": "prep/NOTES.txt"}),
 		failsWith(http.StatusBadRequest),
 	)
-	fallback := newFakeLLM(t, says("Summarized via fallback."))
+	fallback := newFakeLLM(t)
 
 	path := midRunFailoverPipeline(t, dir, "rejector", primary.URL, fallback.URL)
 

@@ -31,10 +31,15 @@ func TestEndToEndARaceLoserCannotCaptureOverTheWinner(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			model := newFakeLLM(t,
+			script := []turn{
 				callsTool("write_file", map[string]any{"path": "summary/text", "content": "from-fast\n"}),
 				says("Done."),
-			)
+			}
+			if !strings.Contains(fast, "agent:") {
+				script = nil
+			}
+
+			model := newFakeLLM(t, script...)
 
 			raceLoserCannotCapture(t, model.URL, fast)
 		})

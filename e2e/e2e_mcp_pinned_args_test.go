@@ -165,7 +165,7 @@ func TestMCPPinnedArgsRefusedBeforeTheModel(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := startPinFixture(t)
-			fake := newFakeLLM(t, says("should never be asked"))
+			fake := newFakeLLM(t)
 
 			path := writePipeline(t, t.TempDir(), pinnedArgsPipeline(fake.URL, srv.URL, tc.pins))
 

@@ -150,7 +150,7 @@ func TestEndToEndAssertFilesWithoutNudgeFailsAtOnce(t *testing.T) {
 			"content": "The catalog is seeded from widgets.json.",
 		}),
 		says("Written."),
-	)
+	).mayStopEarly() // the unreached turns are the nudge a step that never opted into one must not send
 	path := assertFilesPipeline(t, dir, fake.URL, false)
 
 	err := stepsRun(t, []string{path})
@@ -256,7 +256,7 @@ func TestEndToEndAssertToolCallsWithoutNudgeFailsAtOnce(t *testing.T) {
 		says("Looks good to me."),
 		callsTool("run_tests", map[string]any{}),
 		says("Tests pass; looks good to me."),
-	)
+	).mayStopEarly() // the unreached turns are the nudge a step that never opted into one must not send
 	path := assertToolCallsPipeline(t, dir, fake.URL, false)
 
 	err := stepsRun(t, []string{path})

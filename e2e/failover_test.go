@@ -133,13 +133,8 @@ func TestFailoverAppliesToEveryAgentSharingAModel(t *testing.T) {
 
 	dir := t.TempDir()
 
-	outage := make([]turn, 4)
-	for i := range outage {
-		outage[i] = failsWith(http.StatusInternalServerError)
-	}
-
-	dead := newFakeLLM(t, outage...)
-	live := newFakeLLM(t, says("probe ok"), says("probe ok"), says("done"), says("done"))
+	dead := newRepeatingFakeLLM(t, failsWith(http.StatusInternalServerError))
+	live := newFakeLLM(t, says("probe ok"))
 
 	// Both agents run the same model on the same dead endpoint. Only
 	// `has-fallback` declares an alternate.

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -421,7 +423,20 @@ type fakeLLM struct {
 	// answering 500. Set only by the mutation harness (dsl_mutation_test.go),
 	// where a mutant is EXPECTED to make a step fail and retry: an extra
 	// request there is the mutation working, not the fixture being wrong.
+	// It suppresses the "script left unconsumed" failure too, for the same reason.
 	overrun bool
+	// stopsEarly suppresses the "script left unconsumed" failure. Set by mayStopEarly.
+	stopsEarly bool
+}
+
+// mayStopEarly lets the run end before consuming every scripted turn. For a test whose subject is the run stopping short (a budget, a cancel, a failed step); every caller names why on the line.
+func (f *fakeLLM) mayStopEarly() *fakeLLM {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.stopsEarly = true
+
+	return f
 }
 
 // tolerateOverrun returns a scenario whose provider does not fail the test
@@ -445,6 +460,22 @@ func (s docScenario) tolerateOverrun() docScenario {
 		return fake
 	}
 
+	if s.fallbackFake != nil {
+		innerFallback := s.fallbackFake
+
+		s.fallbackFake = func(t *testing.T) *fakeLLM {
+			t.Helper()
+
+			fake := innerFallback(t)
+
+			fake.mu.Lock()
+			fake.overrun = true
+			fake.mu.Unlock()
+
+			return fake
+		}
+	}
+
 	return s
 }
 
@@ -452,6 +483,7 @@ func (s docScenario) tolerateOverrun() docScenario {
 // script, in order. A request past the end of the script fails the test
 // rather than hanging or silently looping — an agent that asks for more
 // turns than the fixture anticipated is itself a regression worth catching.
+// So does a script the run never reached the end of (an agent stopping after turn 1 of 3), unless the test opts out with mayStopEarly.
 func newFakeLLM(t *testing.T, script ...turn) *fakeLLM {
 	t.Helper()
 
@@ -496,10 +528,27 @@ func startFakeLLM(t *testing.T, repeat bool, script []turn) *fakeLLM {
 
 	server := httptest.NewServer(http.HandlerFunc(fake.handle))
 	t.Cleanup(server.Close)
+	t.Cleanup(fake.checkConsumed)
 
 	fake.URL = server.URL
 
 	return fake
+}
+
+// checkConsumed fails the test when the run stopped short of its script. It still reports on a test that failed for another reason: guarding on t.Failed() let one fake's report hide the next fake's.
+func (f *fakeLLM) checkConsumed() {
+	if f.t.Skipped() {
+		return
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.repeat || f.route != nil || f.overrun || f.stopsEarly || f.next >= len(f.script) {
+		return
+	}
+
+	f.t.Errorf("fake provider: the run made %d request(s) but the script has %d turns: it stopped short of turn %d (call mayStopEarly if that is the point)", f.next, len(f.script), f.next+1)
 }
 
 func (f *fakeLLM) handle(w http.ResponseWriter, r *http.Request) {
@@ -862,4 +911,75 @@ func captureProcessStderr(t *testing.T) func() string {
 
 		return string(body)
 	}
+}
+
+// TestFakeLLMFailsARunThatStopsShort re-executes this binary into shortStopHelper, because the failure under test is the helper test's own: in-process, it would fail this one.
+func TestFakeLLMFailsARunThatStopsShort(t *testing.T) {
+	t.Parallel()
+
+	for name, earlyOK := range map[string]bool{"strict": false, "mayStopEarly": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestFakeLLMShortStopHelper$", "-test.count=1") //nolint:gosec // this test binary, re-executed
+			cmd.Env = append(os.Environ(), "STEPS_TEST_SHORT_STOP_HELPER="+strconv.FormatBool(earlyOK))
+
+			out, err := cmd.CombinedOutput()
+
+			if earlyOK {
+				if err != nil {
+					t.Fatalf("a mayStopEarly fake failed its test: %v\n%s", err, out)
+				}
+
+				return
+			}
+
+			if err == nil || !strings.Contains(string(out), "stopped short of turn 2") {
+				t.Fatalf("an agent that ended on turn 1 of a 2-turn script passed: err=%v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// TestFakeLLMShortStopHelper is a real pipeline whose agent ends on turn 1 of a 2-turn script. It runs only under TestFakeLLMFailsARunThatStopsShort.
+func TestFakeLLMShortStopHelper(t *testing.T) {
+	mode := os.Getenv("STEPS_TEST_SHORT_STOP_HELPER")
+	if mode == "" {
+		t.Skip("run by TestFakeLLMFailsARunThatStopsShort")
+	}
+
+	fake := newFakeLLM(t, says("done"), says("never asked for"))
+	if mode == "true" {
+		fake.mayStopEarly()
+	}
+
+	path := pipelinePath(t, t.TempDir())
+
+	pipeline := fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: reviewer
+  source:
+    endpoint: %s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+
+jobs:
+- name: build
+  plan:
+  - agent: reviewer
+    inputs: []
+    messages:
+      - hello
+`, fake.URL)
+
+	err := os.WriteFile(path, []byte(pipeline), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mustRun(t, path)
 }

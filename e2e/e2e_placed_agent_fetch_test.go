@@ -79,7 +79,6 @@ func TestPlacedAgentNudgeSeesWhatItWrote(t *testing.T) {
 	fake := newFakeLLM(t,
 		callsTool("write_file", map[string]any{"path": "data/report.md", "content": "done\n"}),
 		says("wrote the report"),
-		says("wrote the report, again"),
 	)
 
 	path := writePipeline(t, dir, fmt.Sprintf(`

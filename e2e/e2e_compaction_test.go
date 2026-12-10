@@ -101,7 +101,7 @@ func TestCompactionSummaryCrossingTheBudgetStopsTheStep(t *testing.T) {
 		callsTool("read_file", map[string]any{"path": "prep/NOTES.txt"}).spending(10),
 		says("SUMMARY-MARKER").spending(1000),
 		says("Done.").spending(100),
-	)
+	).mayStopEarly() // the unreached last turn is what a step that ignored the breach would run into
 
 	path := compactedReviewPipeline(t, dir, fake.URL, "  budget:\n    tokens: 500")
 

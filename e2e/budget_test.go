@@ -64,7 +64,7 @@ func TestAgentBudgetStopsTheStep(t *testing.T) {
 		callsTool("run_shell", map[string]any{"command": "true"}).spending(60),
 		callsTool("run_shell", map[string]any{"command": "true"}).spending(60),
 		says("done").spending(60),
-	)
+	).mayStopEarly() // the unreached third turn is what an unenforced cap would run into
 
 	path := budgetPipeline(t, dir, fake.URL, "  budget:\n    tokens: 100")
 

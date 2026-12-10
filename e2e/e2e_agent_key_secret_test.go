@@ -113,7 +113,7 @@ func TestAFallbackSourceUsesItsOwnSecretBackedKey(t *testing.T) {
 		primary        []turn
 		backup         []turn
 	}{
-		{"chosen by preflight", "", []turn{failsWith(http.StatusInternalServerError), failsWith(http.StatusInternalServerError), failsWith(http.StatusInternalServerError)}, []turn{says("probe ok"), says("done")}},
+		{"chosen by preflight", "", []turn{failsWith(http.StatusInternalServerError)}, []turn{says("probe ok"), says("done")}},
 		{"reached mid-run", "defaults:\n  preflight:\n    disabled: true\n", []turn{failsWith(http.StatusInternalServerError)}, []turn{says("done")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
