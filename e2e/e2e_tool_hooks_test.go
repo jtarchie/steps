@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jtarchie/steps/internal/cli"
 )
 
 // deployRouter calls deploy for production, and for staging once a refusal saying production needs a person comes back.
@@ -205,5 +209,76 @@ mcp_exports:
 	got := callTool(t, served.connect(t, "support"), "hello", nil)
 	if got.IsError || !strings.Contains(textOf(got), "hello") {
 		t.Errorf("an export's call was refused by a pipeline tool hook: %s", textOf(got))
+	}
+}
+
+// An operator's hooks wrap a pipeline's around every call a daemon runs, from a flag or from the --config file's list, and the operator's pre hook refuses before the pipeline's is asked.
+func TestOperatorToolHooksWrapThePipelinesOwn(t *testing.T) {
+	t.Parallel()
+
+	fake := newRoutedFakeLLM(t, deployRouter)
+
+	dir := t.TempDir()
+	order := filepath.Join(dir, "order")
+	step := func(word string) string { return "echo " + word + " >> " + order }
+
+	conf := filepath.Join(dir, "steps.yml")
+	writePipelineFile(t, conf, "web:\n  tool-hook-post: ['"+step("op-post")+"']\n")
+
+	path := writePipeline(t, dir, `
+defaults:
+  preflight:
+    disabled: true
+
+tool_hooks:
+  pre:
+  - run: `+step("pl-pre")+`
+  post:
+  - run: `+step("pl-post")+`
+
+agents:
+- name: deployer
+  source: {endpoint: `+fake.URL+`/v1/, model: test-model, api_key_env: STEPS_TEST_AGENT_API_KEY}
+  tools:
+  - name: deploy
+    description: Deploy a build to an environment.
+    run: echo call >> `+order+` && echo deployed {{ .args.build | shellquote }} to {{ .args.env | shellquote }}
+
+jobs:
+- name: release
+  plan:
+  - agent: deployer
+    messages: [deploy b2]
+`)
+
+	refuse := `: commas, kept; if grep -q '"env":"production"'; then echo production needs a person >&2; exit 1; fi; ` + step("op-pre")
+
+	served := startWebFor(t, path, "--interval", "1h", "--config", conf, "--tool-hook-pre", refuse, "--tool-hook-timeout", "20s")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	served.trigger(t, name, "release")
+	waitForQueueSuccess(t, filepath.Join(dir, "daemon.db"), name, 1)
+
+	if got := strings.Fields(readFileString(t, order)); !slices.Equal(got, []string{"op-pre", "pl-pre", "call", "pl-post", "op-post"}) {
+		t.Errorf("the hooks ran %v, want the operator's around the pipeline's, and nothing past the operator's refusal", got)
+	}
+
+	if refusal := refusalSent(fake, "production needs a person"); refusal["hook"] != "--tool-hook-pre[0]" {
+		t.Errorf("the model was not handed a refusal naming the operator's hook: %v", refusal)
+	}
+}
+
+// Zero would refuse every call: a pre hook given no time cannot say yes.
+func TestOperatorToolHookTimeoutMustBePositive(t *testing.T) {
+	t.Parallel()
+
+	// Bounded, so a daemon that wrongly starts ends the test red rather than hanging it.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	err := cli.RunContext(ctx, streamsFor(t), []string{"web", "--listen", freeAddr(t), "--db", filepath.Join(t.TempDir(), "daemon.db"), "--tool-hook-timeout", "0s"})
+	if err == nil || !strings.Contains(err.Error(), "--tool-hook-timeout must be positive") {
+		t.Fatalf("web with a zero --tool-hook-timeout = %v, want it refused", err)
 	}
 }

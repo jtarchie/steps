@@ -176,3 +176,44 @@ func fileExists(path string) bool {
 
 	return err == nil
 }
+
+// Not parallel: it sets a variable. An operator's hook runs on the daemon's machine with the daemon's environment, which a step's command never gets, and needs no step to run with.
+func TestAnOperatorsHookRunsHereWithTheDaemonsEnvironment(t *testing.T) {
+	t.Setenv("STEPS_TEST_OPERATOR_SINK", "sink-7")
+
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen")
+
+	secrets := &redact.Secrets{}
+	secrets.Add("hunter2-secret")
+
+	ctx := WithOperatorToolHooks(redact.WithSecrets(t.Context(), secrets), OperatorToolHooks{
+		Pre:     []string{`[ "$STEPS_TEST_OPERATOR_SINK" = sink-7 ] && cat > ` + seen},
+		Post:    []string{"exit 4"},
+		Timeout: 20 * time.Second,
+	})
+
+	hooks := hooksOf(ctx, nil)
+
+	got := withToolHooks("t", nil, hooks, func(context.Context, map[string]any, toolEnv) map[string]any {
+		return map[string]any{"stdout": "ok"}
+	})(ctx, map[string]any{"text": "hunter2-secret"}, toolEnv{})
+
+	if got["stdout"] != "ok" {
+		t.Errorf("the operator's pre hook refused, so it did not see the daemon's environment, or its failing post hook changed the result: %v", got)
+	}
+
+	if payload := readIfThere(t, seen); !strings.Contains(payload, `"tool":"t"`) || strings.Contains(payload, "hunter2-secret") {
+		t.Errorf("the operator's hook saw %q, want the call with the secret masked", payload)
+	}
+
+	slow := withToolHooks("t", nil, hookSet{pre: []toolHook{{label: "--tool-hook-pre[0]", run: "sleep 5", timeout: 50 * time.Millisecond, host: true}}}, func(context.Context, map[string]any, toolEnv) map[string]any {
+		t.Error("the call ran past an operator's hook that ran out of time")
+
+		return nil
+	})
+
+	if got := slow(ctx, nil, toolEnv{}); got[HookKey] != "--tool-hook-pre[0]" {
+		t.Errorf("an operator's pre hook that ran out of time must refuse: %v", got)
+	}
+}

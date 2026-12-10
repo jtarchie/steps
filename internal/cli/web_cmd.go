@@ -76,6 +76,10 @@ type WebCmd struct {
 	Fence string `default:"off" help:"what to do about a pipeline that runs a command unfenced (no image:, sandbox: where this machine has one, or privileged: true): off; warn to accept it and list each one on set and on its page; or enforce to refuse it unless the pipeline says unfenced: on it and --config's allow-unfenced: names it" name:"fence" placeholder:"POLICY"`
 	// The daemon's alone: a pipeline cannot loosen it, and the same file still runs untagged under `steps run`.
 	DefaultTag string `help:"the tag every step and resource that names none runs under, so nothing runs on this machine unless it cannot be placed (steps that run no command, in-process resource types); a pipeline that cannot comply is refused at set. Must be mapped by --worker" name:"default-tag" placeholder:"TAG"`
+	// sep:"none" because a command holds commas. The daemon's alone: a pipeline cannot turn them off, and `steps run` does not read them.
+	ToolHookPre     []string      `help:"a command run on this machine before every agent tool call in every pipeline, given the call as JSON on stdin; a nonzero exit refuses it (repeatable)"         name:"tool-hook-pre"                                                                                            placeholder:"CMD"        sep:"none"`
+	ToolHookPost    []string      `help:"a command run on this machine after every agent tool call in every pipeline, given the call and its result as JSON on stdin; a failure is logged (repeatable)" name:"tool-hook-post"                                                                                           placeholder:"CMD"        sep:"none"`
+	ToolHookTimeout time.Duration `default:"30s"                                                                                                                                                        help:"how long one --tool-hook-pre or --tool-hook-post run may take; a pre hook that runs out refuses the call" name:"tool-hook-timeout"`
 	// Web's alone, not global: `pipeline set` and `mcp login` already own --config, and only the daemon has settings that cannot be flags (configfile.go).
 	Config string `env:"STEPS_CONFIG" help:"a YAML file of these flags, under a web: key (a flag on the command line wins; see docs/web.md)" name:"config" placeholder:"PATH"`
 
@@ -366,8 +370,8 @@ func (w *WebCmd) hostOptions() []web.Option {
 	return opts
 }
 
-// Run serves until canceled, holding whatever the state database says was set.
-func (w *WebCmd) Run(streams Streams) error {
+// checkDurations refuses a duration flag no daemon could work with.
+func (w *WebCmd) checkDurations() error {
 	// Rejected rather than shrugged at: a server that quietly served forever
 	// without ever polling would be the exact confusion this command's
 	// polling default exists to remove.
@@ -380,7 +384,21 @@ func (w *WebCmd) Run(streams Streams) error {
 		return fmt.Errorf("web: --secret-cache-duration must be positive, got %s", w.SecretCache)
 	}
 
-	err := checkFence(w.Fence)
+	if w.ToolHookTimeout <= 0 {
+		return fmt.Errorf("web: --tool-hook-timeout must be positive, got %s", w.ToolHookTimeout)
+	}
+
+	return nil
+}
+
+// Run serves until canceled, holding whatever the state database says was set.
+func (w *WebCmd) Run(streams Streams) error {
+	err := w.checkDurations()
+	if err != nil {
+		return err
+	}
+
+	err = checkFence(w.Fence)
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
@@ -424,6 +442,7 @@ func (w *WebCmd) Run(streams Streams) error {
 	shell.IgnoreTerminalStops()
 
 	ctx = pipeline.WithSecrets(ctx, w.secrets)
+	ctx = pipeline.WithOperatorToolHooks(ctx, pipeline.OperatorToolHooks{Pre: w.ToolHookPre, Post: w.ToolHookPost, Timeout: w.ToolHookTimeout})
 
 	ctx, base, err := w.ExecFlags.Apply(ctx)
 	if err != nil {

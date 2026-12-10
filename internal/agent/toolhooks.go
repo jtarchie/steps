@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -21,12 +24,26 @@ const HookKey = "hook"
 // maxHookOutputBytes caps what a hook prints that is kept: a refusal's reason, or a failure's log line.
 const maxHookOutputBytes = 4_000
 
-// toolHook is one hook, resolved: the pipeline's, run by the step's runner.
+// OperatorToolHooks are a daemon's own hooks, wrapped around every pipeline's: run on the daemon's machine with its environment, never hashed, and beyond a pipeline's reach to turn off.
+type OperatorToolHooks struct {
+	Pre, Post []string
+	Timeout   time.Duration
+}
+
+type operatorHooksKey struct{}
+
+// WithOperatorToolHooks carries the daemon's hooks to every agent built under ctx.
+func WithOperatorToolHooks(ctx context.Context, hooks OperatorToolHooks) context.Context {
+	return context.WithValue(ctx, operatorHooksKey{}, hooks)
+}
+
+// toolHook is one hook, resolved: the pipeline's, run by the step's runner, or the operator's (host), run on this machine.
 type toolHook struct {
 	label   string
 	run     string
 	timeout time.Duration
 	tools   []string
+	host    bool
 }
 
 func (h toolHook) covers(tool string) bool {
@@ -38,22 +55,45 @@ type hookSet struct {
 	pre, post []toolHook
 }
 
-func hooksOf(cfg *config.Config) hookSet {
-	if cfg == nil || !cfg.ToolHooks.Any() {
-		return hookSet{}
+// hooksOf is the hooks around every call: the operator's pre, the pipeline's pre, the call, the pipeline's post, the operator's post.
+func hooksOf(ctx context.Context, cfg *config.Config) hookSet {
+	operator, _ := ctx.Value(operatorHooksKey{}).(OperatorToolHooks)
+
+	timeout := operator.Timeout
+	if timeout <= 0 {
+		timeout = config.DefaultToolHookTimeout
 	}
 
-	resolve := func(phase string, hooks []config.ToolHook) []toolHook {
-		out := make([]toolHook, 0, len(hooks))
+	set := hookSet{pre: operatorHooks("--tool-hook-pre", operator.Pre, timeout)}
 
-		for i, hook := range hooks {
-			out = append(out, toolHook{label: fmt.Sprintf("tool_hooks.%s[%d]", phase, i), run: hook.Run, timeout: hook.Deadline(), tools: hook.Tools})
-		}
-
-		return out
+	if cfg != nil && cfg.ToolHooks != nil {
+		set.pre = append(set.pre, pipelineHooks("pre", cfg.ToolHooks.Pre)...)
+		set.post = pipelineHooks("post", cfg.ToolHooks.Post)
 	}
 
-	return hookSet{pre: resolve("pre", cfg.ToolHooks.Pre), post: resolve("post", cfg.ToolHooks.Post)}
+	set.post = append(set.post, operatorHooks("--tool-hook-post", operator.Post, timeout)...)
+
+	return set
+}
+
+func pipelineHooks(phase string, hooks []config.ToolHook) []toolHook {
+	out := make([]toolHook, 0, len(hooks))
+
+	for i, hook := range hooks {
+		out = append(out, toolHook{label: fmt.Sprintf("tool_hooks.%s[%d]", phase, i), run: hook.Run, timeout: hook.Deadline(), tools: hook.Tools})
+	}
+
+	return out
+}
+
+func operatorHooks(flag string, runs []string, timeout time.Duration) []toolHook {
+	out := make([]toolHook, 0, len(runs))
+
+	for i, run := range runs {
+		out = append(out, toolHook{label: fmt.Sprintf("%s[%d]", flag, i), run: run, timeout: timeout, host: true})
+	}
+
+	return out
 }
 
 // forTool is the hooks that cover tool, or nothing.
@@ -151,8 +191,17 @@ func hookPayload(ctx context.Context, phase, tool string, args, result map[strin
 	return string(raw)
 }
 
-// exec runs the hook where the step runs its commands. It answers whether the hook said no — a nonzero exit, a crash or a timeout, since a check that could not decide has not said yes — and why.
+// exec runs the hook: the operator's on this machine, the pipeline's where the step runs its commands. It answers whether the hook said no — a nonzero exit, a crash or a timeout, since a check that could not decide has not said yes — and why.
 func (h toolHook) exec(ctx context.Context, env toolEnv, payload string) (string, bool) {
+	if h.host {
+		hookCtx, cancel := context.WithTimeout(ctx, h.timeout)
+		defer cancel()
+
+		res, err := execOnHost(hookCtx, h.run, payload)
+
+		return h.judge(hookCtx, res, err)
+	}
+
 	if env.runner == nil {
 		return fmt.Sprintf("tool hook %s could not run: this call has no step to run it with, so it was refused", h.label), true
 	}
@@ -185,4 +234,48 @@ func (h toolHook) judge(hookCtx context.Context, res shell.Result, err error) (s
 	}
 
 	return fmt.Sprintf("refused by tool hook %s: %s", h.label, said), true
+}
+
+// execOnHost runs an operator's hook with the daemon's whole environment, which is where its credentials and log sinks are, plus the build metadata a step's command gets.
+func execOnHost(ctx context.Context, script, payload string) (shell.Result, error) {
+	cmd := exec.CommandContext(ctx, "sh", "-c", script) //nolint:gosec // the operator's own command, from the daemon's flags
+	cmd.Stdin = strings.NewReader(payload)
+	cmd.WaitDelay = cliWaitDelay
+
+	cmd.Env = os.Environ()
+	for name, value := range shell.BuildEnv(ctx) {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+
+	// ponytail: buffered whole and cut after; the timeout is what bounds a runaway hook. A capped writer if one ever prints megabytes.
+	var stdout, stderr bytes.Buffer
+
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+
+	// A session of its own, so a timeout kills what the hook started along with it and a second ^C reaches it (shell.KillAll).
+	release, err := shell.Start(events.WithOutput(ctx, events.Output{Headless: true}), cmd)
+	if err == nil {
+		defer release()
+
+		err = cmd.Wait()
+	}
+
+	res := shell.Result{Stdout: capped(stdout.String()), Stderr: capped(stderr.String())}
+
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		res.Code = exit.ExitCode()
+
+		return res, nil
+	}
+
+	return res, err //nolint:wrapcheck // judge names the hook
+}
+
+func capped(text string) string {
+	if len(text) > maxHookOutputBytes {
+		return text[:maxHookOutputBytes]
+	}
+
+	return text
 }

@@ -659,6 +659,7 @@ jobs:
 - **Not on `mcp_exports:`.** A call an outside agent makes to an export has no step to run a hook with; it is guarded by the export's own `rules:` and recorded in the daemon's activity log. An exported sub-agent's own calls do cross the hooks.
 - **Timeouts**: `timeout:` bounds one run of a hook, 30s when unset.
 - **Caching**: `pre` hooks are part of the hash of every agent step (by `run:` and `tools:`), because they decide which calls happen. `post` hooks and every hook's `timeout:` are not. A cached step replays its result without running, so **no hook fires for it**; mark the step `volatile: true` if a hook must see every run.
+- **A daemon's operator can add hooks of their own** that wrap these, and that a pipeline cannot turn off: see [web.md](web.md#hooks-on-every-tool-call-tool-hook-pre-tool-hook-post).
 - **No Concourse equivalent**: Concourse has no tool calls, so this is new surface rather than a divergence.
 
 ## Delivering files the pipeline will read

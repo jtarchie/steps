@@ -17,11 +17,15 @@ type (
 	ExportHooks = agent.ExportHooks
 	// ExportWho is the person a call is made as, as the rules checking it see them.
 	ExportWho = agent.ExportWho
+	// OperatorToolHooks are a daemon's hooks around every agent tool call.
+	OperatorToolHooks = agent.OperatorToolHooks
 )
 
 var (
 	// WithExportWho carries who is calling to the rules checking the call.
 	WithExportWho = agent.WithExportWho //nolint:gochecknoglobals // a re-export, not state
+	// WithOperatorToolHooks carries a daemon's hooks to every agent built under the context.
+	WithOperatorToolHooks = agent.WithOperatorToolHooks //nolint:gochecknoglobals // a re-export, not state
 	// ErrRateLimited is a call past an export's rate:.
 	ErrRateLimited = agent.ErrRateLimited //nolint:gochecknoglobals // a re-export, not state
 )

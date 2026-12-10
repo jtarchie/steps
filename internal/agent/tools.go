@@ -231,7 +231,7 @@ type resolvedSpec struct {
 // — validateFixAgentSubAgents — though it may include MCP tools, so cfg must
 // be non-nil whenever an MCP grant is possible).
 func buildAgentTools(ctx context.Context, cfg *config.Config, specs []config.ToolSpec, image string) (agentTools, []io.Closer, error) {
-	return buildToolSet(ctx, cfg, specs, image, hooksOf(cfg))
+	return buildToolSet(ctx, cfg, specs, image, hooksOf(ctx, cfg))
 }
 
 // buildToolSet is buildAgentTools with the hooks that wrap each call named, which an export's own calls go without: no step runs them.

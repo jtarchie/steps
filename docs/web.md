@@ -1401,6 +1401,28 @@ jobs:
   export the same way; an `ensemble:` judge is listed as itself.
 - **Never hashed**: adding or editing a reason re-runs nothing.
 
+## Hooks on every tool call (`tool-hook-pre:`, `tool-hook-post:`)
+
+A pipeline's [`tool_hooks:`](agents.md#tool_hooks--commands-around-every-call) are its author's. An operator who needs a policy that holds for **every** pipeline the daemon runs (an audit trail of every tool an agent used, a company check before a command runs) sets the same thing on the daemon:
+
+```yaml config
+web:
+  tool-hook-pre:
+  - /usr/local/bin/policy-check
+  tool-hook-post:
+  - /usr/local/bin/audit-log
+  tool-hook-timeout: 10s
+```
+
+or `--tool-hook-pre CMD` / `--tool-hook-post CMD` (each repeatable) and `--tool-hook-timeout` on the command line.
+
+- **They wrap the pipeline's own**, in this order around each call: the operator's pre hooks, the pipeline's pre hooks, the call, the pipeline's post hooks, the operator's post hooks. A pipeline cannot turn them off or replace them.
+- **Same contract as a pipeline's hooks**: the call as JSON on stdin with the run's secrets masked, so the operator's audit sink never receives a raw `((secret))`; a pre hook's nonzero exit, crash or timeout refuses the call, named as `--tool-hook-pre[0]` in the refusal the model reads; a post hook only observes and a failure is logged. Neither changes a call. Calls a pipeline's `rules:` or `tool_hooks:` refused before the call reach none of the operator's post hooks.
+- **They run on the daemon's machine**, with the daemon's own environment (plus the run's `STEPS_*` [build metadata](infra.md)), never on a worker or in a step's image. That machine is trusted, holds the operator's credentials and log sinks, and a pipeline's image cannot tamper with them or leave out what they need. They are the operator's commands, so `fence:` does not count them.
+- **One timeout for all of them**, `--tool-hook-timeout` (default 30s); there is no per-hook timeout or tool narrowing: the hook reads `tool` from its stdin and decides.
+- **Never hashed**: changing them must not re-run every cached step in every pipeline. A cached step replays its result without running, so **no hook fires for it**, the operator's included.
+- **The daemon's alone.** `steps run`, `steps test` and `steps validate` do not read them, and a call an outside agent makes to an [`mcp_exports:`](mcp.md) tool reaches none, as with a pipeline's hooks.
+
 ## Flags
 
 `steps web` — facts about the box, all of them:
@@ -1432,6 +1454,13 @@ jobs:
 --fence          off (default); warn to list every command a pipeline would
                  run unfenced, on set and on its page; or enforce to refuse it
                  unless both keys opt it out (see Fencing commands)
+--tool-hook-pre / --tool-hook-post
+                 a command run on this machine before / after every agent
+                 tool call in every pipeline, given the call as JSON on stdin;
+                 a pre hook's nonzero exit refuses the call (repeatable; see
+                 Hooks on every tool call)
+--tool-hook-timeout
+                 how long one of those may run (default 30s)
 --read-only      serve without trigger, retry, approve/reject, answer, release,
                  pause, abort, connect or test controls, and serve no mcp_exports
                  (steps pipeline set is NOT withheld — see Security)
