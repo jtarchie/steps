@@ -1,11 +1,13 @@
 package resource
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/smithy-go/encoding/httpbinding"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -37,6 +40,13 @@ func newS3Client(ctx context.Context, source config.S3Source) (*s3Client, error)
 	client := &s3Client{source: source, http: &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}}}
 
 	if source.AccessKeyIDEnv == "" {
+		if source.EnableAWSCredsProvider {
+			err := client.machineCredential(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+
 		return client, nil
 	}
 
@@ -78,6 +88,23 @@ func newS3Client(ctx context.Context, source config.S3Source) (*s3Client, error)
 	client.creds = &creds
 
 	return client, nil
+}
+
+// machineCredential is the credential the AWS SDK's default chain finds on this machine, read once: a link signed with a temporary one stops working when it expires, whatever its own expiry says.
+func (c *s3Client) machineCredential(ctx context.Context) error {
+	cfg, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(c.source.Region()))
+	if err != nil {
+		return fmt.Errorf("source.enable_aws_creds_provider: reading this machine's AWS configuration: %w", err)
+	}
+
+	creds, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		return fmt.Errorf("source.enable_aws_creds_provider: this machine has no AWS credential to sign with: %w", err)
+	}
+
+	c.creds = &creds
+
+	return nil
 }
 
 func (c *s3Client) close() { c.http.CloseIdleConnections() }
@@ -144,12 +171,29 @@ func (c *s3Client) presign(ctx context.Context, method string, target *url.URL, 
 
 // transferURL is a link a transfer on another machine is handed, good for s3TransferTTL and kept out of whatever that transfer prints.
 func (c *s3Client) transferURL(ctx context.Context, method string, target *url.URL) (string, error) {
-	signed, err := c.presign(ctx, method, target, s3TransferTTL)
+	return c.maskedURL(ctx, method, target, s3TransferTTL)
+}
+
+// maskedURL is a presigned link registered as a secret, so no output shows it; an anonymous source's plain one is no credential and stays readable.
+func (c *s3Client) maskedURL(ctx context.Context, method string, target *url.URL, ttl time.Duration) (string, error) {
+	signed, err := c.presign(ctx, method, target, ttl)
 	if err == nil && c.creds != nil {
 		redact.SecretsFrom(ctx).Add(signed)
 	}
 
 	return signed, err
+}
+
+// s3SharedTTL is how long a private source's url file stays good, Concourse's 24 hours.
+const s3SharedTTL = 24 * time.Hour
+
+// urlFile is what a get writes to its url file: target itself, or for a private source a GET link good for s3SharedTTL.
+func (c *s3Client) urlFile(ctx context.Context, target *url.URL) (string, error) {
+	if !c.source.Private {
+		return target.String(), nil
+	}
+
+	return c.maskedURL(ctx, http.MethodGet, target, s3SharedTTL)
 }
 
 // s3MaxListBody bounds one page of a listing held in memory; a page is at most 1000 entries.
@@ -159,15 +203,32 @@ func (c *s3Client) getXML(ctx context.Context, query url.Values, out any) error 
 	target := c.bucketURL()
 	target.RawQuery = query.Encode()
 
-	signed, err := c.presign(ctx, http.MethodGet, target, s3ListTTL)
+	body, _, err := c.send(ctx, http.MethodGet, target, nil, nil)
 	if err != nil {
 		return err
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, signed, nil)
+	err = xml.Unmarshal(body, out)
 	if err != nil {
-		return fmt.Errorf("s3: %w", err)
+		return fmt.Errorf("s3: bucket %q: reading the listing: %w", c.source.Bucket, err)
 	}
+
+	return nil
+}
+
+// send makes one request from this process, presigned like every other, and answers the body and headers of a 2xx. A 200 whose body is an <Error> is a failure too: S3 answers a CompleteMultipartUpload that fails after it began that way.
+func (c *s3Client) send(ctx context.Context, method string, target *url.URL, header http.Header, payload []byte) ([]byte, http.Header, error) {
+	signed, err := c.presign(ctx, method, target, s3ListTTL)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	request, err := http.NewRequestWithContext(ctx, method, signed, bytes.NewReader(payload))
+	if err != nil {
+		return nil, nil, fmt.Errorf("s3: %w", err)
+	}
+
+	maps.Copy(request.Header, header)
 
 	response, err := c.http.Do(request)
 	if err != nil {
@@ -177,33 +238,29 @@ func (c *s3Client) getXML(ctx context.Context, query url.Values, out any) error 
 			err = urlErr.Err
 		}
 
-		return fmt.Errorf("s3: bucket %q: %w", c.source.Bucket, err)
+		return nil, nil, fmt.Errorf("s3: bucket %q: %w", c.source.Bucket, err)
 	}
 
 	defer func() { _ = response.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, s3MaxListBody))
 	if err != nil {
-		return fmt.Errorf("s3: bucket %q: %w", c.source.Bucket, err)
+		return nil, nil, fmt.Errorf("s3: bucket %q: %w", c.source.Bucket, err)
 	}
 
-	if response.StatusCode/100 != 2 {
-		var failure struct {
-			Code    string `xml:"Code"`
-			Message string `xml:"Message"`
-		}
-
-		_ = xml.Unmarshal(body, &failure)
-
-		return fmt.Errorf("s3: bucket %q: %s: %s %s", c.source.Bucket, response.Status, failure.Code, failure.Message)
+	var failure struct {
+		XMLName xml.Name `xml:"Error"`
+		Code    string   `xml:"Code"`
+		Message string   `xml:"Message"`
 	}
 
-	err = xml.Unmarshal(body, out)
-	if err != nil {
-		return fmt.Errorf("s3: bucket %q: reading the listing: %w", c.source.Bucket, err)
+	failed := xml.Unmarshal(body, &failure) == nil
+
+	if response.StatusCode/100 != 2 || failed {
+		return nil, nil, fmt.Errorf("s3: bucket %q: %s: %s %s", c.source.Bucket, response.Status, failure.Code, failure.Message)
 	}
 
-	return nil
+	return body, response.Header, nil
 }
 
 // list is every key under prefix.
@@ -308,4 +365,72 @@ func (c *s3Client) versions(ctx context.Context, key string) ([]string, error) {
 
 		keyMarker, versionMarker = page.NextKeyMarker, page.NextVersionIDMarker
 	}
+}
+
+// uploadURL is key's address with query, which names a multipart upload.
+func (c *s3Client) uploadURL(key string, query url.Values) *url.URL {
+	target := c.objectURL(key)
+	target.RawQuery = query.Encode()
+
+	return target
+}
+
+// createUpload opens a multipart upload of key and answers its id. A Content-Type is given here, not with the parts.
+func (c *s3Client) createUpload(ctx context.Context, key, contentType string) (string, error) {
+	header := http.Header{}
+	if contentType != "" {
+		header.Set("Content-Type", contentType)
+	}
+
+	body, _, err := c.send(ctx, http.MethodPost, c.uploadURL(key, url.Values{"uploads": {""}}), header, nil)
+	if err != nil {
+		return "", fmt.Errorf("opening a multipart upload of %s: %w", key, err)
+	}
+
+	var answer struct {
+		UploadID string `xml:"UploadId"`
+	}
+
+	err = xml.Unmarshal(body, &answer)
+	if err != nil || answer.UploadID == "" {
+		return "", fmt.Errorf("opening a multipart upload of %s: the bucket answered no upload id: %q", key, body)
+	}
+
+	return answer.UploadID, nil
+}
+
+// completeUpload joins the parts of upload id, whose ETags are in part order, into key, and answers the response's headers.
+func (c *s3Client) completeUpload(ctx context.Context, key, id string, etags []string) (http.Header, error) {
+	type part struct {
+		PartNumber int    `xml:"PartNumber"`
+		ETag       string `xml:"ETag"`
+	}
+
+	request := struct {
+		XMLName xml.Name `xml:"CompleteMultipartUpload"`
+		Parts   []part   `xml:"Part"`
+	}{}
+
+	for i, etag := range etags {
+		request.Parts = append(request.Parts, part{PartNumber: i + 1, ETag: etag})
+	}
+
+	body, err := xml.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("completing the multipart upload of %s: %w", key, err)
+	}
+
+	_, header, err := c.send(ctx, http.MethodPost, c.uploadURL(key, url.Values{"uploadId": {id}}), http.Header{"Content-Type": {"application/xml"}}, body)
+	if err != nil {
+		return nil, fmt.Errorf("completing the multipart upload of %s: %w", key, err)
+	}
+
+	return header, nil
+}
+
+// abortUpload gives back upload id of key and the parts it holds.
+func (c *s3Client) abortUpload(ctx context.Context, key, id string) error {
+	_, _, err := c.send(ctx, http.MethodDelete, c.uploadURL(key, url.Values{"uploadId": {id}}), nil, nil)
+
+	return err
 }

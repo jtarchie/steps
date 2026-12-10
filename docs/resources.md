@@ -2075,9 +2075,10 @@ jobs:
     plan:
       - get: release
         trigger: true
-      - task: unpack
+        params: {unpack: true}            # extract the .tgz in place
+      - task: inspect
         inputs: [release]
-        run: tar -tzf release/app-*.tgz && cat release/version
+        run: ls -R release && cat release/version
 ```
 
 | `source:` field | required | meaning |
@@ -2090,10 +2091,12 @@ jobs:
 | `endpoint` | no | a server that is not AWS, as a scheme and a host only (no path): `https://minio.internal:9000` |
 | `use_path_style` | no | address the bucket in the path (`endpoint/bucket/key`) rather than as a host name; most servers that are not AWS need it. A bucket with a dot in its name is always addressed this way over `https`, as its name cannot be a host under S3's certificate |
 | `skip_download` | no | a get writes the files that name the object and downloads nothing |
+| `private` | no | the `url` file a get writes is a link [presigned](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ShareObjectPreSignedURL.html) for 24 hours, and no `url` is shown beside a version |
 | `access_key_id_env`, `secret_access_key_env` | together | the **names** of the variables holding the credential, read from the resource's [`secrets:`](secrets.md) first and the daemon's environment otherwise |
 | `session_token_env` | no | the name of the variable holding a temporary credential's session token |
+| `enable_aws_creds_provider` | no | with no credential named, sign with the one [this machine's own AWS setup](#machine-credentials-enable_aws_creds_provider) holds instead of going anonymous |
 
-**With no credential, requests are anonymous**, as Concourse's are: a public bucket needs none, and this machine's own AWS configuration (`~/.aws`, an instance profile) is never read, so what a pipeline can reach is what its `source:` says.
+**With no credential, requests are anonymous**, as Concourse's are: a public bucket needs none, and this machine's own AWS configuration (`~/.aws`, an instance profile) is never read unless the source asks for it, so what a pipeline can reach is what its `source:` says.
 
 **A version under `regexp` is `{path}`**, the object's key. Versions are ordered by the number the capture group holds, not by upload time or by name, so `app-1.10.0.tgz` is newer than `app-1.9.0.tgz`. A file the pattern matches whose capture is not a version (numbers and words separated by dots, with an optional `-pre` and `+post` part) fails the check, naming the file. Each `/`-separated piece of the pattern matches one piece of the key, so `builds/app-(.*).tgz` never matches `builds/app-1/x.tgz`.
 
@@ -2109,6 +2112,7 @@ resources:
       endpoint: https://minio.internal:9000
       use_path_style: true
       skip_download: true
+      private: true                 # the url file is a link good for 24 hours
       access_key_id_env: MINIO_KEY
       secret_access_key_env: MINIO_SECRET
       session_token_env: MINIO_SESSION
@@ -2128,12 +2132,51 @@ jobs:
 
 | file | what it holds |
 |---|---|
-| the object | under the last piece of its key (`app-1.4.0.tgz`), unless `skip_download` |
+| the object | under the last piece of its key (`app-1.4.0.tgz`), unless `skip_download`; with `params.unpack`, what it held instead |
 | `version` | the number the capture group held, or the version id |
-| `url` | the object's URL, unsigned |
+| `url` | the object's URL, unsigned; with `private: true`, a link anyone holding it can download the object with for 24 hours |
 | `s3_uri` | `s3://bucket/key`, for a tool that takes one |
 
+**`params: {unpack: true}` extracts what the get fetched, in place**, as Concourse's does. The kind is read from the file's first bytes, not its name:
+
+- a tar or a zip is extracted, and the archive removed;
+- a gzip or bzip2 file is decompressed, and if what it held is a tar, that is extracted and removed too, so `app.tgz` and `app.tar.bz2` leave only their contents. A lone compressed file keeps its name less `.gz` or `.bz2` (`notes.txt.gz` becomes `notes.txt`); a gzip whose name has no `.gz` or `.tgz` suffix fails the get, and a bzip2 file with no `.bz2` gains `.out`, which is how `gunzip` and `bunzip2` name them;
+- anything else fails the get with `not an archive`;
+- under `skip_download` there is nothing to unpack, and it is ignored.
+
+It runs where the transfer runs, with that machine's `tar`, `unzip`, `gunzip`, `bunzip2` and `od` (in the `curlimages/curl` image on a container worker, busybox's), so those join `curl` as requirements on a machine that unpacks. The `version`, `url` and `s3_uri` files are written after extraction, so an archive holding a file by one of those names loses it, as in Concourse.
+
+**`private: true` makes `url` a credential.** It is for a bucket that refuses anonymous reads, so a later step, or a person the link is passed to, can fetch the object without the bucket's keys. Treat the file as a password for a day: steps masks the link in the output of the build that signed it, but the artifact holds it as written, and it stops working early if it was signed with a temporary (`session_token_env`) credential that expires first. With no credential to sign with, `url` stays the plain address, as in Concourse. The `url` fact shown beside a version is left out either way, for get and put alike. A private get is never served from the [resource cache](workspace.md#cross-build-resource-cache): each build fetches again and signs its own link, rather than being handed an older one.
+
 **A put uploads the one file `params.file` matches.** Under `regexp` it lands in the pattern's directory under its own name (`out/app-1.4.0.tgz` becomes `builds/app-1.4.0.tgz`), and the version is that key. Under `versioned_file` it becomes a new version of that key. A glob matching no file, or more than one, fails the put and lists what matched. As in Concourse, nothing checks the uploaded name against `regexp`: a file it does not match is uploaded, and no check will ever report it.
+
+### Machine credentials: `enable_aws_creds_provider`
+
+A daemon running on AWS usually has a credential of its own, from an instance role, and a pipeline can borrow it instead of naming keys:
+
+```yaml noexec=network
+resources:
+  - name: release
+    type: s3
+    source:
+      bucket: acme-releases
+      regexp: builds/app-(.*).tgz
+      enable_aws_creds_provider: true   # sign with this machine's own AWS credential
+
+jobs:
+  - name: deploy
+    plan:
+      - get: release
+      - task: show
+        inputs: [release]
+        run: cat release/version
+```
+
+steps reads the credential the AWS SDK's default chain finds: the `AWS_ACCESS_KEY_ID` family of variables, `~/.aws` and `AWS_PROFILE`, then a container or instance role. A credential the source names with `access_key_id_env` still wins, as in Concourse; and a machine with none fails the step, naming the field, rather than going anonymous.
+
+**This moves the trust boundary.** Without it, a pipeline reaches only what its own `source:` and `secrets:` give it. With it, any pipeline set on this daemon reaches whatever the daemon machine's AWS identity can, in any bucket, and a pipeline author no longer needs to hold a key to do so. Turn it on only where everyone who can set a pipeline here may use that identity, and give the machine's role no more than those pipelines need.
+
+Two more differences from Concourse, where the credential is the *worker's*: here it is always the machine steps runs on, since signing happens there and a worker only ever receives links; and a temporary credential (an instance role's is) is read once per step, so a link signed with it stops working when that credential expires, even if the link's own hour, or a `private` url's day, has not passed.
 
 ### Publishing a folder: `source.prefix`
 
@@ -2211,9 +2254,9 @@ jobs:
 What this costs:
 
 - **The endpoint has to be reachable from where the transfer runs.** A MinIO on this machine's `localhost` is not reachable from a worker.
-- **A put uploads at most 5 GB a file.** A larger object needs a multipart upload, which this type does not do yet; the put fails saying so before it sends anything.
+- **A file over 5 GB goes up in parts** ([multipart](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html)), since S3 takes at most 5 GB in one request. steps opens the upload and signs a link for each 64 MiB part (larger for a file that would need more than 10,000); `curl` sends the parts from wherever the file is, cutting each out with `dd` into a temporary file first, so the machine needs room for one part; and steps joins them when all are in. If any part fails, steps aborts the upload so no parts are left behind, and if even that fails, the error names the upload id to abort by hand. A file of 5 GB or less is one request, as before; Concourse's resource sends anything over 5 MiB in parts, and has `disable_multipart` for a provider without multipart uploads; steps has no such switch, so a file over 5 GB to such a provider fails.
 - **One connection per transfer**, where Concourse's resource downloads a large object in parallel pieces.
-- **Not yet here, and refused as unknown keys**: `private`, `acl`, `unpack`, `download_tags`, `initial_path` and its siblings, `server_side_encryption`, `aws_role_arn`, `enable_aws_creds_provider`, `ca_bundle`, `skip_ssl_verification`, `disable_ssl`, `cloudfront_url`.
+- **Not yet here, and refused as unknown keys**: `acl`, `download_tags`, `initial_path` and its siblings, `server_side_encryption`, `aws_role_arn`, `ca_bundle`, `skip_ssl_verification`, `disable_ssl`, `cloudfront_url`.
 - **Credentials are named, not written**: Concourse's `access_key_id: AKIA…` in `source:` is `access_key_id_env:` here, because every `source:` value is stored with each version.
 
 ## Writing a resource type

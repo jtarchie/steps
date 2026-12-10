@@ -1,13 +1,19 @@
 package resource
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/shell"
 )
@@ -279,25 +286,24 @@ func assertFolderBatches(t *testing.T, envs []map[string]string, files int) {
 	}
 }
 
-// TestS3ListedRefusesWhatItCannotCarry: a listing line that is not a size and a path, an oversized file, and an empty folder are each refused rather than half-published.
-func TestS3ListedRefusesWhatItCannotCarry(t *testing.T) {
+// TestS3ListingRefusesWhatItCannotCarry: a listing line that is not a size and a path, and an empty folder, are each refused rather than half-published; a file over 5 GB is listed with its size, for a multipart upload.
+func TestS3ListingRefusesWhatItCannotCarry(t *testing.T) {
 	t.Parallel()
 
 	for answer, want := range map[string]string{
 		"":                           "holds no files",
 		"3\t./a\nb.txt\n":            "line break",
-		"6000000000\t./big.bin\n":    "at most 5 GB",
 		"3\t./a\n3\t../escape.txt\n": "line break",
 	} {
-		_, err := s3Listed("deliver", answer)
+		_, err := s3Listing("deliver", answer)
 		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("s3Listed(%q) = %v, want an error naming %q", answer, err, want)
+			t.Errorf("s3Listing(%q) = %v, want an error naming %q", answer, err, want)
 		}
 	}
 
-	files, err := s3Listed("deliver", "1\t./b\tc\n2\t./a\n")
-	if err != nil || !reflect.DeepEqual(files, []string{"a", "b\tc"}) {
-		t.Errorf("s3Listed = %v, %v; want both paths, sorted, the tab kept", files, err)
+	files, err := s3Listing("deliver", "6000000000\t./b\tc\n2\t./a\n")
+	if err != nil || !reflect.DeepEqual(files, []s3Listed{{name: "a", size: 2}, {name: "b\tc", size: 6000000000}}) {
+		t.Errorf("s3Listing = %v, %v; want both paths, sorted, the tab kept, with their sizes", files, err)
 	}
 
 	if got := curlQuote("a\"b\\c\td"); got != `"a\"b\\c\td"` {
@@ -434,12 +440,198 @@ func TestS3SignedLinksAreSecretsPlainOnesAreNot(t *testing.T) {
 	}
 }
 
+// TestS3PrivateLeavesTheURLOutOfTheFacts: a private source's get and put show no url beside the version, as Concourse's metadata does, since the get's is a credential for a day; a public one's shows it.
+func TestS3PrivateLeavesTheURLOutOfTheFacts(t *testing.T) {
+	t.Parallel()
+
+	for _, private := range []bool{true, false} {
+		var envs []map[string]string
+
+		ctx := shell.WithSecretEnv(t.Context(), map[string]string{"K": "AKIDEXAMPLE", "S": "s"})
+		ctx = WithHere(ctx, func(context.Context, shell.RunnerSpec) (shell.Runner, error) {
+			return recordingRunner{answers: []string{"", "out/app-2.0.0.tgz\n12\n", ""}, envs: &envs}, nil
+		})
+
+		resource := config.Resource{Name: "r", Source: map[string]any{"bucket": "b", "regexp": "builds/app-(.*).tgz", "private": private, "access_key_id_env": "K", "secret_access_key_env": "S"}}
+
+		inCtx, inFacts := CollectFacts(ctx)
+
+		err := s3Backend{}.in(inCtx, Call{Resource: resource, Version: map[string]any{"path": "builds/app-1.0.0.tgz"}, Dir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		outCtx, outFacts := CollectFacts(ctx)
+
+		_, err = s3Backend{}.out(outCtx, Call{Resource: resource, Params: map[string]any{"file": "out/app-*.tgz"}, Dir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for stage, facts := range map[string][]events.Fact{"get": inFacts(), "put": outFacts()} {
+			shown := slices.ContainsFunc(facts, func(fact events.Fact) bool { return fact.Name == "url" })
+			if shown == private {
+				t.Errorf("private=%v: the %s showed %v, want the url shown only when not private", private, stage, facts)
+			}
+		}
+
+		urlFile := envs[0][s3EnvPlainURL]
+		if signed := strings.Contains(urlFile, "X-Amz-Expires=86400&"); signed != private {
+			t.Errorf("private=%v: the url file is %q, want a 24-hour link only when private", private, urlFile)
+		}
+	}
+}
+
 // TestS3MatchedKeepsTheNameAsPrinted: the matched file is read up to its line break, a name that starts with a space included.
 func TestS3MatchedKeepsTheNameAsPrinted(t *testing.T) {
 	t.Parallel()
 
-	file, err := s3Matched("*", " app.tgz\n      12\n")
-	if err != nil || file != " app.tgz" {
-		t.Errorf("s3Matched = %q, %v; want the name with its leading space", file, err)
+	file, size, err := s3Matched("*", " app.tgz\n      12\n")
+	if err != nil || file != " app.tgz" || size != 12 {
+		t.Errorf("s3Matched = %q, %d, %v; want the name with its leading space and its size", file, size, err)
+	}
+}
+
+// TestS3UnpackNamesWhatItDecompresses runs the unpack script with this machine's tools on the names Concourse's gunzip and bunzip2 treat apart: a gzip with no suffix to take off is refused, a bzip2 with none keeps its name plus .out, and a .tbz2 holding a tar is extracted.
+func TestS3UnpackNamesWhatItDecompresses(t *testing.T) {
+	t.Parallel()
+
+	compress := func(tool string, raw []byte) []byte {
+		command := exec.CommandContext(t.Context(), tool, "-c")
+		command.Stdin = bytes.NewReader(raw)
+
+		out, err := command.Output()
+		if err != nil {
+			t.Skipf("%s: %v", tool, err)
+		}
+
+		return out
+	}
+
+	var archive bytes.Buffer
+
+	writer := tar.NewWriter(&archive)
+	_ = writer.WriteHeader(&tar.Header{Name: "inside.txt", Mode: 0o644, Size: 2, Format: tar.FormatUSTAR})
+	_, _ = writer.Write([]byte("in"))
+	_ = writer.Close()
+
+	for name, tc := range map[string]struct {
+		body  []byte
+		files []string
+		fails string
+	}{
+		"notes.gzip":   {body: compress("gzip", []byte("x")), fails: "no .gz or .tgz suffix"},
+		"notes.data":   {body: compress("bzip2", []byte("x")), files: []string{"notes.data.out"}},
+		"app-1.0.tbz2": {body: compress("bzip2", archive.Bytes()), files: []string{"inside.txt"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(tc.body) }))
+			t.Cleanup(server.Close)
+
+			dir := t.TempDir()
+
+			command := exec.CommandContext(t.Context(), "sh", "-c", s3UnpackScript)
+			command.Dir = dir
+			command.Env = append(os.Environ(), s3EnvURL+"="+server.URL, s3EnvFile+"="+name, s3EnvVersion+"=1", s3EnvURI+"=s3://b/k", s3EnvPlainURL+"=u")
+
+			out, err := command.CombinedOutput()
+			if tc.fails != "" {
+				if err == nil || !strings.Contains(string(out), tc.fails) {
+					t.Errorf("unpack = %v, %s; want it refused naming %q", err, out, tc.fails)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("unpack: %v: %s", err, out)
+			}
+
+			entries, _ := os.ReadDir(dir)
+
+			var got []string
+			for _, entry := range entries {
+				got = append(got, entry.Name())
+			}
+
+			want := append(slices.Clone(tc.files), "s3_uri", "url", "version")
+			slices.Sort(want)
+
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("unpack left %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestS3MachineCredentialIsTheFallback: with enable_aws_creds_provider, keys the source names still win, as in Concourse; with none, the machine's is used, and a machine with none fails the source by name rather than going out anonymous. Serial: it sets the process's environment.
+func TestS3MachineCredentialIsTheFallback(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty")
+
+	err := os.WriteFile(empty, nil, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, value := range map[string]string{
+		"AWS_ACCESS_KEY_ID": "AKIDMACHINE", "AWS_SECRET_ACCESS_KEY": "machine-secret", "AWS_SESSION_TOKEN": "", "AWS_PROFILE": "", "AWS_DEFAULT_PROFILE": "",
+		"AWS_CONFIG_FILE": empty, "AWS_SHARED_CREDENTIALS_FILE": empty, "AWS_EC2_METADATA_DISABLED": "true",
+		"AWS_CONTAINER_CREDENTIALS_FULL_URI": "", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "", "AWS_WEB_IDENTITY_TOKEN_FILE": "",
+	} {
+		t.Setenv(name, value)
+	}
+
+	ctx := shell.WithSecretEnv(t.Context(), map[string]string{"K": "AKIDNAMED", "S": "named-secret"})
+
+	for source, want := range map[*config.S3Source]string{
+		{Bucket: "b", EnableAWSCredsProvider: true, AccessKeyIDEnv: "K", SecretAccessKeyEnv: "S"}: "AKIDNAMED",
+		{Bucket: "b", EnableAWSCredsProvider: true}:                                               "AKIDMACHINE",
+		{Bucket: "b"}: "",
+	} {
+		client, err := newS3Client(ctx, *source)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := ""
+		if client.creds != nil {
+			got = client.creds.AccessKeyID
+		}
+
+		if got != want {
+			t.Errorf("%+v signs as %q, want %q", *source, got, want)
+		}
+	}
+
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+
+	_, err = newS3Client(ctx, config.S3Source{Bucket: "b", EnableAWSCredsProvider: true})
+	if err == nil || !strings.Contains(err.Error(), "enable_aws_creds_provider") {
+		t.Errorf("a machine with no credential = %v, want the source refused by name", err)
+	}
+}
+
+// TestS3SkipDownloadLeavesNothingToUnpack: unpack applies to a fetched object, so under skip_download, the source's or the get's own, it is ignored, as in Concourse; a get's skip_download: false fetches and unpacks.
+func TestS3SkipDownloadLeavesNothingToUnpack(t *testing.T) {
+	t.Parallel()
+
+	yes, no := true, false
+
+	for _, tc := range []struct {
+		source config.S3Source
+		params config.S3GetParams
+		want   string
+	}{
+		{config.S3Source{SkipDownload: true}, config.S3GetParams{Unpack: true}, s3NameScript},
+		{config.S3Source{}, config.S3GetParams{Unpack: true, SkipDownload: &yes}, s3NameScript},
+		{config.S3Source{SkipDownload: true}, config.S3GetParams{Unpack: true, SkipDownload: &no}, s3UnpackScript},
+		{config.S3Source{}, config.S3GetParams{}, s3GetScript},
+	} {
+		if got := s3GetScriptFor(tc.source, tc.params); got != tc.want {
+			t.Errorf("source %+v, params %+v ran\n%.80s\nwant\n%.80s", tc.source, tc.params, got, tc.want)
+		}
 	}
 }

@@ -681,6 +681,10 @@
           "type": "boolean",
           "description": "A get writes version, url and s3_uri and downloads nothing. A get's own params.skip_download overrides it."
         },
+        "private": {
+          "type": "boolean",
+          "description": "The url file a get writes is a link presigned for 24 hours, which anyone holding it can fetch the object with, and no url is shown beside a version. Needs a credential to sign with; with none the url is the plain one."
+        },
         "access_key_id_env": {
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
@@ -695,6 +699,10 @@
           "type": "string",
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "description": "The NAME of the variable holding a temporary credential's session token."
+        },
+        "enable_aws_creds_provider": {
+          "type": "boolean",
+          "description": "With no *_env credential, sign with the one the machine steps runs on holds (its environment, ~/.aws, an instance role) instead of going anonymous. It hands the pipeline whatever that machine's AWS identity can reach."
         }
       }
     },

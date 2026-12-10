@@ -3,11 +3,15 @@ package e2e
 // The built-in s3 type against MinIO, a real S3 implementation that refuses a wrong signature. Skipped where no minio binary is on PATH.
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -192,6 +196,93 @@ jobs:
 	want := "app-1.10.0.tgz s3_uri url version \n1.10.0\ns3://releases/builds/app-1.10.0.tgz\n" + endpoint + "/releases/builds/app-1.10.0.tgz\nbytes of 1.10.0"
 	if strings.TrimSpace(got) != want {
 		t.Errorf("the get laid down\n%s\nwant\n%s", got, want)
+	}
+}
+
+// httpGet is the status and body of an unsigned GET of target.
+func httpGet(t *testing.T, target string) (int, string) {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{}}
+	defer client.CloseIdleConnections()
+
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("GET %s: %v", target, err)
+	}
+
+	defer func() { _ = response.Body.Close() }()
+
+	body, _ := io.ReadAll(response.Body)
+
+	return response.StatusCode, string(body)
+}
+
+// TestEndToEndS3PrivateURLIsALinkForADay: with source.private the url a get writes is presigned for 24 hours, so a reader holding no credential can fetch the object from a bucket that refuses its plain address; a task printing it shows it masked; and a later build signs a fresh one rather than reusing the fetch the resource cache kept.
+func TestEndToEndS3PrivateURLIsALinkForADay(t *testing.T) {
+	t.Parallel()
+
+	endpoint := startMinio(t, "127.0.0.1")
+	minioDo(t, http.MethodPut, endpoint+"/releases", nil)
+	minioDo(t, http.MethodPut, endpoint+"/releases/builds/app-1.0.0.tgz", []byte("private bytes"))
+
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen.txt")
+
+	consume := func(build string) string {
+		path := writePipeline(t, dir, `
+resources:
+- name: release
+  type: s3
+  source:
+    private: true
+    regexp: builds/app-(.*).tgz`+s3Source(endpoint, "releases")+`
+
+jobs:
+- name: consume
+  plan:
+  - get: release
+    params: {skip_download: true}
+  - task: look
+    inputs: [release]
+    run: |
+      cp release/url `+seen+`
+      echo "build `+build+` got $(cat release/url)"
+`)
+
+		printed := captureStdout(t, func() { mustRun(t, "run", path, "--job", "consume") })
+		if strings.Contains(printed, "X-Amz-Signature") || !strings.Contains(printed, "build "+build+" got ") {
+			t.Errorf("the task printed %q, want the link masked", printed)
+		}
+
+		return readFileString(t, seen)
+	}
+
+	link := consume("one")
+	plain := endpoint + "/releases/builds/app-1.0.0.tgz"
+
+	if !strings.HasPrefix(link, plain+"?") || !strings.Contains(link, "X-Amz-Expires=86400") {
+		t.Errorf("the url file holds %q, want %s presigned for 24 hours", link, plain)
+	}
+
+	if status, body := httpGet(t, link); status != http.StatusOK || body != "private bytes" {
+		t.Errorf("the presigned url answered %d %q, want the object", status, body)
+	}
+
+	if status, _ := httpGet(t, plain); status != http.StatusForbidden {
+		t.Errorf("the plain url answered %d, want the bucket to refuse it, or the test proves nothing", status)
+	}
+
+	// A signature carries its signing time to the second; past that, a fresh link differs from the first.
+	time.Sleep(1100 * time.Millisecond)
+
+	if again := consume("two"); again == link {
+		t.Errorf("the second build's url file is the first build's link, %q; want one signed for this build", link)
 	}
 }
 
@@ -640,5 +731,306 @@ jobs:
 				t.Errorf("validate = %v, want an error naming %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// tarOf is a tar holding files, by name.
+func tarOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	writer := tar.NewWriter(&out)
+
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(files[name])), Format: tar.FormatUSTAR})
+		if err == nil {
+			_, err = writer.Write([]byte(files[name]))
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := writer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out.Bytes()
+}
+
+func gzipOf(t *testing.T, raw []byte) []byte {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	writer := gzip.NewWriter(&out)
+
+	_, err := writer.Write(raw)
+	if err == nil {
+		err = writer.Close()
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out.Bytes()
+}
+
+// bzip2Of compresses with the bzip2 on PATH: Go's library reads bzip2 and does not write it.
+func bzip2Of(t *testing.T, raw []byte) []byte {
+	t.Helper()
+
+	binary, err := exec.LookPath("bzip2")
+	if err != nil {
+		t.Skip("bzip2 is not on PATH")
+	}
+
+	command := exec.CommandContext(t.Context(), binary, "-c") //nolint:gosec // the bzip2 on PATH
+	command.Stdin = bytes.NewReader(raw)
+
+	out, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out
+}
+
+func zipOf(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	writer := zip.NewWriter(&out)
+
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		file, err := writer.Create(name)
+		if err == nil {
+			_, err = file.Write([]byte(files[name]))
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := writer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return out.Bytes()
+}
+
+// unpackPipeline seeds the bucket with one object of every kind unpack takes, and one it does not, and answers a pipeline whose unpack job lists what each get laid down, its transfers placed by tags.
+func unpackPipeline(t *testing.T, endpoint, dir, seen, tags, image string) string {
+	t.Helper()
+
+	minioDo(t, http.MethodPut, endpoint+"/pkgs", nil)
+
+	inner := tarOf(t, map[string]string{"app/bin.txt": "from a tar", "README": "read me"})
+
+	for key, body := range map[string][]byte{
+		"tgz/app-1.0.0.tgz":      gzipOf(t, inner),
+		"tbz/app-1.0.0.tar.bz2":  bzip2Of(t, inner),
+		"tar/app-1.0.0.tar":      inner,
+		"zip/app-1.0.0.zip":      zipOf(t, map[string]string{"app/bin.txt": "from a zip"}),
+		"gz/notes-1.0.0.txt.gz":  gzipOf(t, []byte("plain notes")),
+		"bz/notes-1.0.0.txt.bz2": bzip2Of(t, []byte("plain bz notes")),
+		"plain/notes-1.0.0.txt":  []byte("not an archive at all"),
+	} {
+		minioDo(t, http.MethodPut, endpoint+"/pkgs/"+key, body)
+	}
+
+	var resources, gets strings.Builder
+
+	for _, kind := range []string{"tgz", "tbz", "tar", "zip", "gz", "bz", "plain"} {
+		fmt.Fprintf(&resources, "- name: %s\n  type: s3\n  %s\n  source:\n    regexp: %s/[a-z]+-([0-9.]+)\\..*%s\n", kind, tags, kind, s3Source(endpoint, "pkgs"))
+
+		if kind != "plain" {
+			fmt.Fprintf(&gets, "  - get: %s\n    params: {unpack: true}\n", kind)
+		}
+	}
+
+	return writePipeline(t, dir, `
+resources:
+`+resources.String()+`
+jobs:
+- name: unpack
+  plan:
+`+gets.String()+`  - task: look
+    `+tags+`
+    `+image+`
+    inputs: [tgz, tbz, tar, zip, gz, bz]
+    outputs: [listing]
+    run: |
+      for d in tgz tbz tar zip gz bz; do
+        (cd $d && find . -type f | LC_ALL=C sort | while read -r f; do
+          case $f in ./version|./url|./s3_uri) echo "$d $f" ;; *) echo "$d $f: $(cat "$f")" ;; esac
+        done)
+      done > listing/seen.txt
+  - task: publish
+    inputs: [listing]
+    run: cp listing/seen.txt `+seen+`
+- name: refused
+  plan:
+  - get: plain
+    params: {unpack: true}
+`)
+}
+
+const unpackWant = `tgz ./README: read me
+tgz ./app/bin.txt: from a tar
+tgz ./s3_uri
+tgz ./url
+tgz ./version
+tbz ./README: read me
+tbz ./app/bin.txt: from a tar
+tbz ./s3_uri
+tbz ./url
+tbz ./version
+tar ./README: read me
+tar ./app/bin.txt: from a tar
+tar ./s3_uri
+tar ./url
+tar ./version
+zip ./app/bin.txt: from a zip
+zip ./s3_uri
+zip ./url
+zip ./version
+gz ./notes-1.0.0.txt: plain notes
+gz ./s3_uri
+gz ./url
+gz ./version
+bz ./notes-1.0.0.txt: plain bz notes
+bz ./s3_uri
+bz ./url
+bz ./version
+`
+
+// assertUnpacked runs the unpack job and the refused one, and checks each archive was extracted in place, the archive itself gone, and a file that is no archive refused.
+func assertUnpacked(t *testing.T, path, seen string, extra ...string) {
+	t.Helper()
+
+	mustRun(t, append([]string{"run", path, "--job", "unpack"}, extra...)...)
+
+	if got := readFileString(t, seen); got != unpackWant {
+		t.Errorf("unpack laid down\n%s\nwant\n%s", got, unpackWant)
+	}
+
+	stderr := captureStderr(t)
+
+	err := stepsRun(t, append([]string{"run", path, "--job", "refused"}, extra...))
+	if out := stderr(); err == nil || !strings.Contains(out, "not an archive") {
+		t.Errorf("unpacking a plain file = %v, said %q; want it refused as not an archive", err, out)
+	}
+}
+
+// TestEndToEndS3UnpacksWhatItFetched: params.unpack extracts a fetched tar, tar.gz, tar.bz2 or zip in place and decompresses a lone .gz or .bz2, as Concourse's does, and refuses a file that is none of them.
+func TestEndToEndS3UnpacksWhatItFetched(t *testing.T) {
+	t.Parallel()
+
+	endpoint := startMinio(t, "127.0.0.1")
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen.txt")
+
+	assertUnpacked(t, unpackPipeline(t, endpoint, dir, seen, "", ""), seen)
+}
+
+// TestEndToEndS3UnpacksOnTheWorker: the same extraction run by the transfer's container on a worker, whose tools are busybox's, not this machine's.
+func TestEndToEndS3UnpacksOnTheWorker(t *testing.T) {
+	t.Parallel()
+	requireDockerE2E(t)
+	dockerSlot(t)
+
+	endpoint := startMinio(t, reachableHost(t))
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen.txt")
+
+	path := unpackPipeline(t, endpoint, dir, seen, "tags: [a]", "image: "+dockerE2EImage)
+
+	assertUnpacked(t, path, seen, "--worker", "a=local:"+filepath.Join(t.TempDir(), "a"))
+}
+
+// TestEndToEndS3MachineCredentials: enable_aws_creds_provider signs with the credential this machine's AWS setup holds (here, its environment), and without it the same resource stays anonymous and the bucket refuses it. Serial: it sets the process's environment.
+func TestEndToEndS3MachineCredentials(t *testing.T) {
+	endpoint := startMinio(t, "127.0.0.1")
+	minioDo(t, http.MethodPut, endpoint+"/releases", nil)
+
+	empty := filepath.Join(t.TempDir(), "empty")
+
+	err := os.WriteFile(empty, nil, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the environment: no profile, no shared files, no instance metadata, whatever this machine has.
+	for name, value := range map[string]string{
+		"AWS_ACCESS_KEY_ID": minioKey, "AWS_SECRET_ACCESS_KEY": minioSecret, "AWS_SESSION_TOKEN": "",
+		"AWS_PROFILE": "", "AWS_DEFAULT_PROFILE": "", "AWS_CONFIG_FILE": empty, "AWS_SHARED_CREDENTIALS_FILE": empty,
+		"AWS_EC2_METADATA_DISABLED": "true", "AWS_CONTAINER_CREDENTIALS_FULL_URI": "", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "", "AWS_WEB_IDENTITY_TOKEN_FILE": "",
+	} {
+		t.Setenv(name, value)
+	}
+
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen.txt")
+
+	resource := func(name string, provider bool) string {
+		return `
+- name: ` + name + `
+  type: s3
+  source:
+    bucket: releases
+    endpoint: ` + endpoint + `
+    use_path_style: true
+    enable_aws_creds_provider: ` + strconv.FormatBool(provider) + `
+    regexp: builds/app-(.*).tgz`
+	}
+
+	path := writePipeline(t, dir, `
+resources:`+resource("machine", true)+resource("anonymous", false)+`
+
+jobs:
+- name: publish
+  plan:
+  - task: build
+    outputs: [out]
+    run: printf 'signed by the machine' > out/app-1.0.0.tgz
+  - put: machine
+    inputs: [out]
+    params: {file: out/app-*.tgz}
+- name: consume
+  plan:
+  - get: machine
+  - task: look
+    inputs: [machine]
+    run: cat machine/app-1.0.0.tgz > `+seen+`
+- name: anonymous
+  plan:
+  - task: build
+    outputs: [out]
+    run: touch out/app-2.0.0.tgz
+  - put: anonymous
+    inputs: [out]
+    params: {file: out/app-*.tgz}
+`)
+
+	mustRun(t, "run", path, "--job", "publish")
+	mustRun(t, "run", path, "--job", "consume")
+
+	if got := readFileString(t, seen); got != "signed by the machine" {
+		t.Errorf("the get read %q, want what the put uploaded with the machine's credential", got)
+	}
+
+	stderr := captureStderr(t)
+
+	err = stepsRun(t, []string{"run", path, "--job", "anonymous"})
+	if out := stderr(); err == nil || !strings.Contains(out, "403") {
+		t.Errorf("the anonymous put = %v, said %q; want the bucket to refuse it, the machine's credential unused", err, out)
 	}
 }

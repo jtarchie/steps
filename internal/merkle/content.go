@@ -552,6 +552,14 @@ func ResourceCacheKey(
 	cfg *config.Config, resourceType config.ResourceType, extraEnv []string,
 	source, version, params map[string]any,
 ) (string, error) {
+	// A private s3 get's url file is a link signed for this build, good for a day and masked only where it was signed: a kept copy would hand a later build an older link, shown in clear.
+	if resourceType.Config.S3 {
+		parsed, err := config.ParseS3Source(source)
+		if err == nil && parsed.Private {
+			return "", nil
+		}
+	}
+
 	content := map[string]any{
 		"in_template": resourceType.Config.In,
 		"source":      source,

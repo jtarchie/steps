@@ -617,8 +617,10 @@ linters:
             # The registry client behind the built-in registry-image type, the one Concourse's resource uses. Never its authn.DefaultKeychain: the login is the resource's.
             - "github.com/google/go-containerregistry"
             - "github.com/Masterminds/semver/v3"
-            # The SigV4 signer behind the built-in s3 type: signing only, never the S3 service client or the ambient credential chain.
+            # The SigV4 signer behind the built-in s3 type: signing only, never the S3 service client.
             - "github.com/aws/aws-sdk-go-v2/aws"
+            # The ambient credential chain, read only for an s3 source that sets enable_aws_creds_provider.
+            - "github.com/aws/aws-sdk-go-v2/config"
             - "github.com/aws/smithy-go/encoding/httpbinding"
         # venue is the orchestrator half of remote execution, and the single
         # decision point one tier ABOVE shell: shell decides host vs container,

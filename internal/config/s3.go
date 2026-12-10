@@ -31,10 +31,14 @@ type S3Source struct {
 	UsePathStyle bool `yaml:"use_path_style,omitempty"`
 	// SkipDownload has a get write the files that name the object and not the object.
 	SkipDownload bool `yaml:"skip_download,omitempty"`
+	// Private makes the url a get writes a link presigned for 24 hours, and leaves the url out of the facts shown with a version, as Concourse's does.
+	Private bool `yaml:"private,omitempty"`
 	// AccessKeyIDEnv, SecretAccessKeyEnv and SessionTokenEnv NAME the variables holding the credential, never the values: a literal would be hashed into state.db. With none, requests are anonymous, as Concourse's are.
 	AccessKeyIDEnv     string `yaml:"access_key_id_env,omitempty"`
 	SecretAccessKeyEnv string `yaml:"secret_access_key_env,omitempty"`
 	SessionTokenEnv    string `yaml:"session_token_env,omitempty"`
+	// EnableAWSCredsProvider signs with the credential this machine's own AWS setup holds (environment, ~/.aws, an instance role) when no *_env names one, as Concourse's opt-in does. Off, a source with no credential is anonymous.
+	EnableAWSCredsProvider bool `yaml:"enable_aws_creds_provider,omitempty"`
 }
 
 // DefaultS3Image is the image a transfer runs in on a worker that only runs containers: the curl project's own, and all a transfer needs is curl and a shell.
@@ -56,6 +60,8 @@ func (s S3Source) Region() string {
 type S3GetParams struct {
 	// SkipDownload overrides the source's for this get.
 	SkipDownload *bool `yaml:"skip_download,omitempty"`
+	// Unpack extracts the fetched tar, tar.gz, tar.bz2 or zip in place, or decompresses a lone .gz or .bz2, as Concourse's does; told by its first bytes, not its name.
+	Unpack bool `yaml:"unpack,omitempty"`
 }
 
 // S3PutParams is a put's params: to an s3 resource.
