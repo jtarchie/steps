@@ -248,7 +248,7 @@ func (s *PreparedStep) Run(ctx context.Context, run StepRun) (StepResult, error)
 
 	saveAgentTranscript(ctx, s.st, run.NodeHash, run.JobName, res)
 
-	out := StepResult{Record: agentResultRecord(res), Response: res.text}
+	out := StepResult{Record: agentResultRecord(res, redact.SecretsFrom(ctx)), Response: res.text}
 	if err != nil {
 		return out, err
 	}
@@ -291,7 +291,7 @@ func printAgentResponse(ctx context.Context, res conversationResult) {
 // agentResultRecord builds the result map an agent step's node records:
 // always the response and turn count, plus whichever optional outcomes the run
 // actually produced.
-func agentResultRecord(res conversationResult) map[string]any {
+func agentResultRecord(res conversationResult, secrets *redact.Secrets) map[string]any {
 	result := map[string]any{"response": res.text, "turns": res.turns}
 
 	if res.wrappedUp {
@@ -319,7 +319,7 @@ func agentResultRecord(res conversationResult) map[string]any {
 		result["fallback_model"] = res.model
 	}
 
-	if trajectory := recordedTrajectory(res.trajectory); len(trajectory) > 0 {
+	if trajectory := recordedTrajectory(res.trajectory, secrets); len(trajectory) > 0 {
 		result["trajectory"] = trajectory
 	}
 
@@ -349,7 +349,7 @@ const maxRecordedArgBytes = 16_384
 // The trajectory used to die with the process — it existed only in memory. So
 // the most useful question about an agent step ("what did it actually do?")
 // had no answer once the run ended, and none at all for a step that failed.
-func recordedTrajectory(calls []recordedToolCall) []map[string]any {
+func recordedTrajectory(calls []recordedToolCall, secrets *redact.Secrets) []map[string]any {
 	if len(calls) == 0 {
 		return nil
 	}
@@ -359,7 +359,7 @@ func recordedTrajectory(calls []recordedToolCall) []map[string]any {
 	for _, call := range calls {
 		out = append(out, map[string]any{
 			"name": call.name,
-			"args": truncateArgs(call.args),
+			"args": truncateArgs(call.args, secrets),
 			"ok":   call.ok,
 		})
 	}
@@ -368,8 +368,10 @@ func recordedTrajectory(calls []recordedToolCall) []map[string]any {
 }
 
 // truncateArgs copies args with over-long string values elided, so one
-// enormous argument can't dominate a node's recorded result.
-func truncateArgs(args map[string]any) map[string]any {
+// enormous argument can't dominate a node's recorded result. Each is masked
+// before it is cut: whoever masks the record afterwards replaces only whole
+// values, and a secret straddling the cut would keep its head.
+func truncateArgs(args map[string]any, secrets *redact.Secrets) map[string]any {
 	if len(args) == 0 {
 		return nil
 	}
@@ -378,13 +380,18 @@ func truncateArgs(args map[string]any) map[string]any {
 
 	for key, value := range args {
 		text, isString := value.(string)
-		if isString && len(text) > maxRecordedArgBytes {
-			out[key] = text[:maxRecordedArgBytes] + "…(truncated)"
+		if !isString {
+			out[key] = value
 
 			continue
 		}
 
-		out[key] = value
+		text = secrets.String(text)
+		if len(text) > maxRecordedArgBytes {
+			text = text[:maxRecordedArgBytes] + "…(truncated)"
+		}
+
+		out[key] = text
 	}
 
 	return out

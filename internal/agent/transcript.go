@@ -168,7 +168,7 @@ func (r *transcriptRecorder) system(text string) {
 		return
 	}
 
-	text = truncateToolOutputLimit(text, maxRecordedResultBytes)
+	text = r.bounded(text)
 
 	r.record(transcriptEvent{Type: "system", Text: text})
 	r.publish(events.TypeAgentSystem, text, "", "")
@@ -188,7 +188,7 @@ func (r *transcriptRecorder) user(text string) {
 		return
 	}
 
-	text = truncateToolOutputLimit(text, maxRecordedResultBytes)
+	text = r.bounded(text)
 
 	r.record(transcriptEvent{Type: "user", Text: text})
 	r.publish(events.TypeAgentUser, text, "", "")
@@ -203,7 +203,7 @@ func (r *transcriptRecorder) compaction(label, summary string) {
 		return
 	}
 
-	summary = truncateToolOutputLimit(summary, maxRecordedResultBytes)
+	summary = r.bounded(summary)
 
 	r.record(transcriptEvent{Type: "compaction", Name: label, Text: summary})
 	r.publish(events.TypeAgentCompaction, summary, label, "")
@@ -243,7 +243,7 @@ func (r *transcriptRecorder) insertUserAt(at int, text string) {
 		return
 	}
 
-	text = truncateToolOutputLimit(text, maxRecordedResultBytes)
+	text = r.bounded(text)
 
 	r.insert(at, transcriptEvent{Type: "user", Text: text})
 
@@ -257,7 +257,7 @@ func (r *transcriptRecorder) call(name string, args map[string]any) {
 		return
 	}
 
-	bounded := truncateArgs(args)
+	bounded := truncateArgs(args, r.live.secrets)
 	r.record(transcriptEvent{Type: "call", Name: name, Args: bounded})
 	r.publish(events.TypeAgentCall, "", name, renderArgs(bounded))
 }
@@ -313,6 +313,15 @@ func (r *transcriptRecorder) result(name, content string) {
 
 	r.record(transcriptEvent{Type: "result", Name: name, Content: content})
 	r.publish(events.TypeAgentResult, "", name, content)
+}
+
+// bounded masks text and then caps it for the transcript. In that order: masking replaces only a whole value, so a secret straddling a cut made first would be kept with all but its tail in clear.
+func (r *transcriptRecorder) bounded(text string) string {
+	if r != nil {
+		text = r.live.secrets.String(text)
+	}
+
+	return truncateToolOutputLimit(text, maxRecordedResultBytes)
 }
 
 // recorded is the conversation captured so far, nil-safe so a caller that

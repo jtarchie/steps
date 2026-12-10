@@ -16,7 +16,7 @@ import (
 func TestAgentResultRecordWritesOnlyWhatTheRunProduced(t *testing.T) {
 	t.Parallel()
 
-	bare := agentResultRecord(conversationResult{text: "done", turns: 2})
+	bare := agentResultRecord(conversationResult{text: "done", turns: 2}, nil)
 	if keys := slices.Sorted(maps.Keys(bare)); !slices.Equal(keys, []string{"response", "turns"}) {
 		t.Errorf("a plain run recorded %v; want only response and turns", keys)
 	}
@@ -24,7 +24,7 @@ func TestAgentResultRecordWritesOnlyWhatTheRunProduced(t *testing.T) {
 	full := agentResultRecord(conversationResult{
 		text: "done", turns: 2, model: "backup", verdict: "approve", note: "lgtm",
 		trajectory: []recordedToolCall{{name: "run_shell", args: map[string]any{"command": "true"}, ok: true}},
-	})
+	}, nil)
 
 	if full["fallback_model"] != "backup" || full["verdict"] != "approve" || full["note"] != "lgtm" {
 		t.Errorf("full record = %v; want fallback_model, verdict and note carried", full)
@@ -40,7 +40,7 @@ func TestTruncateArgsKeepsAnArgumentOfExactlyTheCap(t *testing.T) {
 	t.Parallel()
 
 	exact := strings.Repeat("a", maxRecordedArgBytes)
-	if got := truncateArgs(map[string]any{"content": exact})["content"]; got != exact {
+	if got := truncateArgs(map[string]any{"content": exact}, nil)["content"]; got != exact {
 		t.Error("an argument of exactly the cap was truncated")
 	}
 }

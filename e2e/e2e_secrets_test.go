@@ -398,6 +398,65 @@ jobs:
 	assertNotInDatabase(t, served.state, e2eSecretValue)
 }
 
+// A recorded argument is cut at 16 KiB, and masking replaces only a whole value: masked after the cut, a secret straddling it was stored with its head in clear.
+func TestASecretStraddlingTheRecordingCutIsNotStored(t *testing.T) {
+	t.Parallel()
+
+	const cut, head = 16_384, 12
+
+	dir := t.TempDir()
+	command := ": " + strings.Repeat("x", cut-head-2) + e2eSecretValue
+
+	fake := newFakeLLM(t,
+		callsTool("run_shell", map[string]any{"command": command}),
+		says("done"),
+	)
+
+	path := pipelinePath(t, dir)
+	name := cli.PipelineName(path)
+
+	writePipelineFile(t, path, `
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: reviewer
+  source:
+    endpoint: `+fake.URL+`/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [run_shell]
+  secrets:
+    TOKEN: ((ci:gh_token))
+
+jobs:
+- name: review
+  plan:
+  - agent: reviewer
+    messages: [check the token]
+`)
+
+	served := secretDaemon(t, dir, map[string]string{name + "/gh_token": e2eSecretValue})
+	defer served.stopIfRunning(t)
+
+	err := stepsRun(t, []string{"pipeline", "set", "-p", name, "-c", path, "-n", "--target", authTarget(served.addr, "ops", "pw")})
+	if err != nil {
+		t.Fatalf("pipeline set: %v", err)
+	}
+
+	enqueueDirectly(t, served.state, name, "review")
+	waitForRunStatus(t, served.state, name, newestRun(t, served.state, name, "review").ID, "succeeded")
+
+	served.stop(t)
+
+	if !inDatabase(t, served.state, strings.Repeat("x", 64)) {
+		t.Fatal("the call's argument was not recorded at all, so this proves nothing")
+	}
+
+	assertNotInDatabase(t, served.state, e2eSecretValue[:head])
+}
+
 // Each place a secret would be silently dropped is a load error instead.
 func TestSecretsAreRefusedWhereNothingWouldResolveThem(t *testing.T) {
 	t.Parallel()

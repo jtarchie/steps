@@ -1103,7 +1103,7 @@ func TestRunAgentConversationCompactsWhenOverBudget(t *testing.T) {
 		t.Error("the post-compaction request still contains the original padded tool call -- compaction did not shrink it")
 	}
 
-	record := agentResultRecord(res)
+	record := agentResultRecord(res, nil)
 	if record["compactions"] != 1 {
 		t.Errorf("recorded compactions = %v, want 1", record["compactions"])
 	}
@@ -1118,7 +1118,7 @@ func TestRunAgentConversationCompactsWhenOverBudget(t *testing.T) {
 func TestAgentResultRecordOmitsCompactionWhenNone(t *testing.T) {
 	t.Parallel()
 
-	record := agentResultRecord(conversationResult{text: "done", turns: 1})
+	record := agentResultRecord(conversationResult{text: "done", turns: 1}, nil)
 
 	for _, key := range []string{"compactions", "compaction_stalled"} {
 		if _, ok := record[key]; ok {
@@ -1126,7 +1126,7 @@ func TestAgentResultRecordOmitsCompactionWhenNone(t *testing.T) {
 		}
 	}
 
-	record = agentResultRecord(conversationResult{compactions: 2, compactionStalled: true})
+	record = agentResultRecord(conversationResult{compactions: 2, compactionStalled: true}, nil)
 	if record["compactions"] != 2 || record["compaction_stalled"] != true {
 		t.Errorf("record = %v, want compactions 2 and compaction_stalled", record)
 	}

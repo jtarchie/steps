@@ -284,7 +284,7 @@ func buildAgentRequest(conv agentConversation) *model.LLMRequest {
 		args := map[string]any{}
 		contents = append(contents, syntheticToolExchange("memory_0", recallToolName, args, *conv.memory)...)
 		conv.env.transcript.call(recallToolName, args)
-		conv.env.transcript.result(recallToolName, truncateToolOutputLimit(conv.memory.content, maxRecordedResultBytes))
+		conv.env.transcript.result(recallToolName, conv.env.transcript.bounded(conv.memory.content))
 	}
 
 	// The decisions this step asked upstream steps for come first of the
@@ -298,7 +298,7 @@ func buildAgentRequest(conv agentConversation) *model.LLMRequest {
 		// recordCLIResults): block.content is a context: {from:} block, uncapped
 		// by anything upstream of this call, and result() deliberately does NOT
 		// cap on its own — it assumes the caller already did.
-		conv.env.transcript.result(readStepToolName, truncateToolOutputLimit(block.content, maxRecordedResultBytes))
+		conv.env.transcript.result(readStepToolName, conv.env.transcript.bounded(block.content))
 	}
 
 	for i, block := range conv.contextBlocks {
@@ -308,7 +308,7 @@ func buildAgentRequest(conv agentConversation) *model.LLMRequest {
 		// Bounded for the same reason: context_paths: caps what the MODEL sees
 		// at max_context_bytes (default 100,000, or uncapped at 0), which is a
 		// much looser ceiling than what a transcript result normally carries.
-		conv.env.transcript.result(config.ReadFileBuiltinName, truncateToolOutputLimit(block.content, maxRecordedResultBytes))
+		conv.env.transcript.result(config.ReadFileBuiltinName, conv.env.transcript.bounded(block.content))
 	}
 
 	return &model.LLMRequest{

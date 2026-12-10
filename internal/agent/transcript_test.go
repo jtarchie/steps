@@ -2,8 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/redact"
 
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
@@ -476,5 +481,150 @@ func TestTranscriptRecorderInsertClampsOutOfRange(t *testing.T) {
 		if got[i].Text != want {
 			t.Errorf("event %d text = %q, want %q", i, got[i].Text, want)
 		}
+	}
+}
+
+// Every recorded text is masked BEFORE it is cut: masking replaces only a whole value, so a secret straddling the cut would otherwise be stored, and published, with all but its tail in clear.
+func TestTranscriptMasksASecretStraddlingTheCut(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t-straddles-the-cut"
+
+	straddling := strings.Repeat("x", maxRecordedResultBytes-len(secret)/2) + secret + " tail"
+
+	for name, record := range map[string]func(rec *transcriptRecorder){
+		"system":      func(rec *transcriptRecorder) { rec.system(straddling) },
+		"user":        func(rec *transcriptRecorder) { rec.user(straddling) },
+		"compaction":  func(rec *transcriptRecorder) { rec.compaction("older turns", straddling) },
+		"insert user": func(rec *transcriptRecorder) { rec.insertUserAt(0, straddling) },
+		"call":        func(rec *transcriptRecorder) { rec.call("run_shell", map[string]any{"command": straddling}) },
+		"bounded":     func(rec *transcriptRecorder) { rec.result("read_file", rec.bounded(straddling)) },
+		"cli result": func(rec *transcriptRecorder) {
+			var event cliEvent
+
+			event.Message.Content = []cliContentBlock{{Type: "tool_result", ToolUseID: "c1", Content: json.RawMessage(strconv.Quote(straddling))}}
+			recordCLIResults(rec, []recordedToolCall{{name: "Read"}}, map[string]int{"c1": 0}, event)
+		},
+		"cli fork": func(rec *transcriptRecorder) {
+			recordCLIFork(rec, cliEvent{Subtype: "task_started", TaskID: "t1", Description: "review", Prompt: straddling})
+			recordCLIFork(rec, cliEvent{Subtype: "task_notification", TaskID: "t1"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			secrets := &redact.Secrets{}
+			secrets.Add(secret)
+
+			bus := events.New(nil)
+			live, cancel := bus.Subscribe()
+
+			defer cancel()
+
+			rec := &transcriptRecorder{live: liveContext{bus: bus, secrets: secrets}}
+			record(rec)
+
+			stored, err := json.Marshal(rec.recorded())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(string(stored), "xxxxxxxx") {
+				t.Fatalf("nothing was recorded: %s", stored)
+			}
+
+			if strings.Contains(string(stored), secret[:8]) {
+				t.Errorf("the stored transcript holds the head of the secret")
+			}
+
+			for len(live) > 0 {
+				event := <-live
+				if strings.Contains(event.Text+event.Detail, secret[:8]) {
+					t.Errorf("the published %s event holds the head of the secret", event.Type)
+				}
+			}
+		})
+	}
+}
+
+// The trajectory kept in a node's result is masked by the pipeline after this package cut it, so the cut has to come second here too.
+func TestRecordedTrajectoryMasksASecretStraddlingTheCut(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t-straddles-the-cut"
+
+	secrets := &redact.Secrets{}
+	secrets.Add(secret)
+
+	command := strings.Repeat("x", maxRecordedArgBytes-len(secret)/2) + secret
+
+	got := recordedTrajectory([]recordedToolCall{{name: "run_shell", args: map[string]any{"command": command}}}, secrets)
+
+	stored, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(string(stored), secret[:8]) || !strings.Contains(string(stored), "xxxxxxxx") {
+		t.Errorf("the trajectory holds the head of the secret, or nothing at all")
+	}
+
+	// A CLI's calls are cut as they arrive off its stream, the same way.
+	var (
+		event  cliEvent
+		result cliRunResult
+	)
+
+	event.Message.Content = []cliContentBlock{{Type: "tool_use", ID: "c1", Name: "Bash", Input: map[string]any{"command": command}}}
+	recordCLIToolCalls(&result, map[string]int{}, event, secrets)
+
+	stored, err = json.Marshal(result.trajectory[0].args)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(string(stored), secret[:8]) || !strings.Contains(string(stored), "xxxxxxxx") {
+		t.Errorf("the CLI trajectory holds the head of the secret, or nothing at all")
+	}
+}
+
+// What a conversation is handed before its first turn (memory, an upstream step's decision, a context_paths: file) is recorded as a tool result nothing masked on the way in.
+func TestRunAgentConversationMasksInjectedContentBeforeTheCut(t *testing.T) {
+	t.Parallel()
+
+	const secret = "s3cr3t-straddles-the-cut"
+
+	secrets := &redact.Secrets{}
+	secrets.Add(secret)
+
+	straddling := strings.Repeat("x", maxRecordedResultBytes-len(secret)/2) + secret + " tail"
+
+	conv := newTestConversation(t, "do the thing", t.TempDir())
+	conv.recorder = &transcriptRecorder{live: liveContext{secrets: secrets}}
+	conv.memory = &contextBlock{path: "memory", content: straddling}
+	conv.upstream = []contextBlock{{path: "review", content: straddling}}
+	conv.contextBlocks = []contextBlock{{path: "big.md", content: straddling}}
+
+	res, err := runAgentConversation(context.Background(), &fakeLLM{responses: []*model.LLMResponse{textResponse("done")}}, conv)
+	if err != nil {
+		t.Fatalf("runAgentConversation: %v", err)
+	}
+
+	var results int
+
+	for _, event := range res.transcript {
+		if event.Type != "result" {
+			continue
+		}
+
+		results++
+
+		if strings.Contains(event.Content, secret[:8]) {
+			t.Errorf("the recorded %s result holds the head of the secret", event.Name)
+		}
+	}
+
+	if results != 3 {
+		t.Errorf("recorded %d injected results, want memory, upstream and context", results)
 	}
 }

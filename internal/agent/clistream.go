@@ -23,6 +23,8 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+
+	"github.com/jtarchie/steps/internal/redact"
 )
 
 // cliStreamMaxLine bounds one event. A single assistant message carrying a
@@ -250,7 +252,7 @@ func parseCLILine(
 
 	switch event.Type {
 	case "assistant":
-		recordCLIToolCalls(result, index, event)
+		recordCLIToolCalls(result, index, event, redact.SecretsFrom(ctx))
 		recordCLITurn(rec, event)
 		addCLIUsage(&result.streamed, event.Message.Usage)
 	case "user":
@@ -313,7 +315,7 @@ func recordCLIFork(rec *transcriptRecorder, event cliEvent) {
 			return
 		}
 
-		rec.openFork(event.TaskID, event.Description, truncateToolOutputLimit(event.Prompt, maxRecordedResultBytes))
+		rec.openFork(event.TaskID, event.Description, rec.bounded(event.Prompt))
 	case "task_notification":
 		rec.closeFork(event.TaskID)
 	}
@@ -365,7 +367,7 @@ func addCLIUsage(total *cliUsage, turn cliUsage) {
 // surplus-tool signal alongside the init-event attestation (cliattest.go): a
 // stray `Bash` entry in a recorded trajectory is exactly what a fence failure
 // looks like to a reader of `steps runs --steps`.
-func recordCLIToolCalls(result *cliRunResult, index map[string]int, event cliEvent) {
+func recordCLIToolCalls(result *cliRunResult, index map[string]int, event cliEvent, secrets *redact.Secrets) {
 	for _, block := range event.Message.Content {
 		if block.Type != "tool_use" || block.Name == "" {
 			continue
@@ -375,7 +377,7 @@ func recordCLIToolCalls(result *cliRunResult, index map[string]int, event cliEve
 		// (truncateArgs). Stored raw, one Write call carried a whole file
 		// into the node's result — the CLI path was the only one paying that
 		// on disk, which footprint_test.go exists to keep honest.
-		args := truncateArgs(block.Input)
+		args := truncateArgs(block.Input, secrets)
 		if args == nil {
 			args = map[string]any{}
 		}
@@ -435,7 +437,7 @@ func recordCLIResults(rec *transcriptRecorder, trajectory []recordedToolCall, in
 		// Bounded here rather than in the recorder: a stream result is the
 		// one arrival that carries no cap of its own, where the hosted path's
 		// renderResultContent has already applied one (see recorder.result).
-		rec.result(trajectory[at].name, truncateToolOutputLimit(cliResultText(block.Content), maxRecordedResultBytes))
+		rec.result(trajectory[at].name, rec.bounded(cliResultText(block.Content)))
 	}
 }
 
