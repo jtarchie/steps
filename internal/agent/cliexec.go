@@ -108,7 +108,7 @@ func execCLI(
 		_, _ = io.Copy(io.Discard, stdout)
 	}
 
-	waitErr := cmd.Wait()
+	waitErr := shell.Wait(cmd)
 
 	events.RecordChild(ctx, cmd.ProcessState)
 

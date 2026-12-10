@@ -257,7 +257,7 @@ func execOnHost(ctx context.Context, script, payload string) (shell.Result, erro
 	if err == nil {
 		defer release()
 
-		err = cmd.Wait()
+		err = shell.Wait(cmd)
 	}
 
 	res := shell.Result{Stdout: capped(stdout.String()), Stderr: capped(stderr.String())}
@@ -274,7 +274,7 @@ func execOnHost(ctx context.Context, script, payload string) (shell.Result, erro
 
 func capped(text string) string {
 	if len(text) > maxHookOutputBytes {
-		return text[:maxHookOutputBytes]
+		return string(dropPartialRune([]byte(text[:maxHookOutputBytes])))
 	}
 
 	return text

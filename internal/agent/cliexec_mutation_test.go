@@ -55,3 +55,40 @@ func TestCLIExecDrainsAChildThatOutranTheParser(t *testing.T) {
 		t.Errorf("the step took %s to fail, want it to end when the child does rather than at its %s timeout", elapsed, timeout)
 	}
 }
+
+// A CLI that exits 0 while a child it left holds stderr exited cleanly: os/exec's ErrWaitDelay is not what the CLI said.
+func TestCLIExecReadsAWaitDelayAsTheCLIsOwnExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake cli binaries are shell scripts")
+	}
+
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	script := "#!/bin/sh\ncat > /dev/null\nsleep 30 > /dev/null &\necho $! > " + pidFile + "\n"
+
+	err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700) //nolint:gosec // a test stub must be executable
+	if err != nil {
+		t.Fatalf("writing the fake cli: %v", err)
+	}
+
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	t.Cleanup(func() {
+		raw, _ := os.ReadFile(pidFile) //nolint:gosec // the test's own temp file
+
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			return
+		}
+
+		proc, err := os.FindProcess(pid)
+		if err == nil {
+			_ = proc.Kill()
+		}
+	})
+
+	_, err = runCLIConversation(t.Context(), cliPrepared(t, nil), time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "exited cleanly without reporting a result") {
+		t.Fatalf("err = %v, want the CLI's clean exit without a result", err)
+	}
+}

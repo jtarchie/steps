@@ -831,7 +831,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 
 	release, runErr := Start(ctx, proc)
 	if runErr == nil {
-		runErr = proc.Wait()
+		runErr = Wait(proc)
 
 		events.RecordChild(ctx, proc.ProcessState)
 		release()
@@ -855,6 +855,16 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	return res, nil
+}
+
+// Wait is cmd.Wait for a command with a WaitDelay. os/exec reports ErrWaitDelay only in place of a nil error, so a process that exited 0 while something it started still held its stdout or stderr: that is the process's own clean exit, not a failure to run it.
+func Wait(cmd *exec.Cmd) error {
+	err := cmd.Wait()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil {
+		return nil
+	}
+
+	return err //nolint:wrapcheck // the caller names the command
 }
 
 // IsExitError reports whether err (however wrapped) stems from a process that

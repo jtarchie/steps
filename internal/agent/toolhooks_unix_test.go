@@ -54,3 +54,30 @@ func TestAnOperatorsHookThatTimesOutTakesItsChildrenWithIt(t *testing.T) {
 
 	t.Errorf("the hook's child %d outlived the hook", pid)
 }
+
+// A hook that exits 0 with a child still holding its stdout said yes: os/exec's ErrWaitDelay is not a hook that could not run.
+func TestAnOperatorsHookThatLeavesAChildBehindStillAllows(t *testing.T) {
+	t.Parallel()
+
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ran := false
+
+	hooked := withToolHooks("t", nil, hookSet{pre: []toolHook{{label: "--tool-hook-pre[0]", run: "sleep 30 & echo $! > " + pidFile, timeout: 20 * time.Second, host: true}}}, func(context.Context, map[string]any, toolEnv) map[string]any {
+		ran = true
+
+		return map[string]any{"stdout": "ok"}
+	})
+
+	t.Cleanup(func() {
+		raw, _ := os.ReadFile(pidFile) //nolint:gosec // the test's own temp file
+
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+
+	if got := hooked(t.Context(), nil, toolEnv{}); !ran || got["stdout"] != "ok" {
+		t.Errorf("a hook that exited 0 refused the call: %v", got)
+	}
+}

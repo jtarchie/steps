@@ -378,17 +378,17 @@ func (s *source) fetch(ctx context.Context, location string) (string, bool, erro
 
 	defer release()
 
-	err = cmd.Wait()
-
-	if parent.Err() != nil {
-		return "", false, fmt.Errorf("stopped by the step: %w", parent.Err())
-	}
-
-	if ctx.Err() != nil {
-		return "", false, fmt.Errorf("gave up after %s: %w", s.timeout, ctx.Err())
-	}
-
+	// A clean exit wins over a deadline that lapsed while a leftover child's grip on stdout was waited out.
+	err = shell.Wait(cmd)
 	if err != nil {
+		if parent.Err() != nil {
+			return "", false, fmt.Errorf("stopped by the step: %w", parent.Err())
+		}
+
+		if ctx.Err() != nil {
+			return "", false, fmt.Errorf("gave up after %s: %w", s.timeout, ctx.Err())
+		}
+
 		return s.failed(err, stderr.String())
 	}
 

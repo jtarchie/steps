@@ -41,8 +41,10 @@ func Start(ctx context.Context, cmd *exec.Cmd) (release func(), err error) {
 	pid := cmd.Process.Pid
 	live.pids[pid] = struct{}{}
 
+	// Called only after Wait: leftovers in the group die with the step, as they would with a Concourse task's destroyed container (a process that setsid'd away escapes).
 	return func() {
 		live.Lock()
+		_ = killGroup(pid)
 		delete(live.pids, pid)
 		live.Unlock()
 	}, nil

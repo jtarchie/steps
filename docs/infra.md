@@ -110,6 +110,8 @@ jobs:
 
 `start_api` returns at once and leaves the listener running; `ping_api`, a separate exec, finds it on loopback. The docs suite runs this block wherever a docker daemon answers.
 
+Without an `image:`, a command runs on the host instead. There, under `steps web` or any run whose output reaches nobody, what it leaves running in its process group is killed when it ends, as Concourse destroying a task's container would, and only a process that left the group with `setsid` survives; an interactive `steps run` keeps the terminal's foreground group, so leftovers keep running. Either way a leftover still holding the command's output is waited on for two seconds, then let go, and the command's own exit status stands.
+
 - **A task's `run:` is one command in [a container of its own](#container-execution-image)**: start the dependency and use it in the same script. It ends with that script, because the container ends with its command, so a re-run under `attempts:` starts it again from the image.
 - **`setsid … &`, output redirected.** `setsid` puts the process in a session of its own, apart from the command that started it. Send its output to a file: a process still writing to the command's stdout holds that stream open after the command ends (about two seconds per command, measured on Docker Desktop) and mixes its lines into the step's.
 - **Wait for it to answer.** `&` returns before the process listens, so poll, as `ping_api` does, or use the dependency's own probe (`pg_isready`, `redis-cli ping`).
@@ -557,7 +559,7 @@ steps run --artifact-store s3://my-bucket/team-prefix pipeline.yml
 - **The bucket holds bytes, never truth.** Each output travels as one zstd tarball keyed by its content digest, under `<prefix>/blobs/<digest>`. Which digest means what — the mapping from "this work over these input bytes" to "these output digests" — stays in the pipeline's own state database. That split is what makes an S3 lifecycle rule expiring untouched objects always safe: the worst case is a re-upload, never a wrong skip.
 - **A machine handed the state file inherits the cache.** A fresh checkout with the `.steps/<name>.db` and the same flag skips the steps the database says succeeded, fetching their outputs by digest — which is what makes a CI runner that persists only the small state file, not the workspace, warm on its second run.
 - **What arrives is verified, not trusted**: every fetched tree is re-digested before it is installed, and bytes that do not match their key are refused as an ordinary miss. Every mirror failure — store unreachable, blob expired, index unknown — costs a re-run and nothing else; no mirror failure can fail a build that is otherwise working.
-- **Uploads are skipped when the store already holds the digest** (one `HEAD` per output), so an unchanged output is never re-shipped, whoever produced it first.
+- **Uploads are skipped when the store already holds the digest** (one `HEAD` per output), so an unchanged output is never re-shipped, whoever produced it first — except a digest whose blob this process fetched and found corrupt: the run that re-earns those bytes overwrites it, so the corruption is not re-downloaded by every machine forever.
 - **Credentials and region** come from the ambient AWS configuration — the same chain every AWS tool reads — with `?region=` as an override. `?endpoint=` points at an S3-compatible server that is not AWS (minio and friends), switching to path-style addressing.
 - Applies to `run`, `test`, and `web`. `volatile:` steps are never cached, so they are never mirrored either.
 
@@ -1496,7 +1498,7 @@ jobs:
 - **A running build is stopped the way [an abort](web.md) stops it**, through the same cancel: its `on_abort` and `ensure` hooks run, it caches nothing, and its run reads **superseded**, naming the newer version, rather than aborted. It is not a failure — the [circuit breaker](#circuit-breaker-max_consecutive_failures) neither counts it nor clears its count, and a restart does not build it again. The daemon asks each running build once a second, so the stop does not wait on the newer build's own claim, which `max_in_flight:` and the worker pool may be holding behind the very build it replaces.
 - **Only the job's ordinary builds.** A retry, a resume or a run pinned to a version is somebody naming that build, and a newer version does not overrule them. A build a daemon restart resumed is left to finish as well.
 - **The [resources page](web.md) says superseded** for a version of the group a newer one replaced, in the job's column, whether it was dropped waiting or stopped running.
-- **Only where `version: every` is**, on a top-level get, and on one get per job: anywhere else it is a load error. A job without it — a main-branch job, where every commit's result matters — builds every version to the end, beside one that sets it on the same resource.
+- **Only where `version: every` is**, on a get the build fetches (a plan step, or a branch of an `in_parallel:` plan step), and on one get per job: anywhere else it is a load error. A job without it — a main-branch job, where every commit's result matters — builds every version to the end, beside one that sets it on the same resource.
 - **A deliberate divergence from Concourse**, which has no such setting (see [conformance.md](conformance.md)).
 
 ## Webhooks

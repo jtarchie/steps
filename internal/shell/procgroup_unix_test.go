@@ -171,3 +171,42 @@ func TestIgnoreTerminalStopsIsInherited(t *testing.T) {
 		t.Errorf("stdout = %q, want survived", out)
 	}
 }
+
+// A background child keeping stdout open outlives its shell, which exited 0: os/exec reports that as ErrWaitDelay, and a step is not a failure for it.
+func TestBackgroundChildHoldingStdout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("headless: exit 0, and the child dies with the step", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+
+		res, err := HostRunner{cwd: dir}.Exec(headless(), Command{Script: "sleep 30 & echo $! > pid", ExitAsData: true})
+		if err != nil {
+			t.Fatalf("Exec error = %v, want a clean exit", err)
+		}
+
+		if res.Code != 0 {
+			t.Errorf("Code = %d, want 0", res.Code)
+		}
+
+		if pid := readPid(t, filepath.Join(dir, "pid")); !exited(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("background child %d outlived its step", pid)
+		}
+	})
+
+	t.Run("interactive: exit 0", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+
+		_, err := RunCaptureInput(context.Background(), HostRunner{cwd: dir}, "sleep 30 & echo $! > pid", "")
+
+		t.Cleanup(func() { _ = syscall.Kill(readPid(t, filepath.Join(dir, "pid")), syscall.SIGKILL) })
+
+		if err != nil {
+			t.Errorf("Run error = %v, want a clean exit", err)
+		}
+	})
+}

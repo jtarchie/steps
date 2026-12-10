@@ -26,24 +26,34 @@ func (c *Client) StartWithInput(ctx context.Context, id string, input io.Reader)
 	if err != nil {
 		return fmt.Errorf("attaching to container %s's input: %w", id, err)
 	}
-	defer attached.Close()
 
 	err = c.StartContainer(ctx, id)
 	if err != nil {
+		attached.Close()
+
 		return err
 	}
 
-	_, err = io.Copy(attached.Conn, input)
-	if err != nil {
-		return fmt.Errorf("writing container %s's input: %w", id, err)
-	}
-
-	err = attached.CloseWrite()
-	if err != nil {
-		return fmt.Errorf("closing container %s's input: %w", id, err)
-	}
+	feedInput(ctx, &attached.HijackedResponse, input)
 
 	return nil
+}
+
+// feedInput writes input to a started command in the background and ends with the stream, ctx, or the command, whichever is first: a command that never reads more than a socket buffer would otherwise hold its caller past any cancel, and one that exits first answers the write with EPIPE, which (as os/exec ignores it) is the command having stopped listening, not a failure to run it. The returned channel closes when the feed is over.
+func feedInput(ctx context.Context, attached *client.HijackedResponse, input io.Reader) <-chan struct{} {
+	done := make(chan struct{})
+	stopWatching := watchForCancel(ctx, attached.Conn)
+
+	go func() {
+		defer close(done)
+		defer attached.Close()
+		defer stopWatching()
+
+		_, _ = io.Copy(attached.Conn, input)
+		_ = attached.CloseWrite()
+	}()
+
+	return done
 }
 
 // Logs copies a container's recorded output, demultiplexed. With follow it keeps reading until the container stops or the connection does; without, it reads what is recorded and returns. Follow decides nothing about completeness: Podman ends one early on an exited container, so a caller reads once more without it.

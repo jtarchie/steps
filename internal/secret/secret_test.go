@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -144,6 +145,40 @@ source:
 	_, err = resolver.Lookup(t.Context(), Ref{Source: "loud", Name: "a"})
 	if err == nil || strings.Contains(err.Error(), "the-value-itself") {
 		t.Errorf("a failed source = %v, want an error without its stdout", err)
+	}
+}
+
+// A source that leaves a child holding stdout exited 0 all the same: os/exec's ErrWaitDelay is not a failed lookup, nor is the timeout lapsing while that child is waited out.
+func TestLookupIgnoresABackgroundChildHoldingStdout(t *testing.T) {
+	t.Parallel()
+
+	pidFile := filepath.Join(t.TempDir(), "pid")
+
+	resolver := resolverFor(t, `
+source:
+  ci:
+    command: echo the-value; sleep 30 & echo $! > `+pidFile+`
+    timeout: 1s
+    lookup: [{path: x}]
+`)
+
+	t.Cleanup(func() {
+		b, _ := os.ReadFile(pidFile) //nolint:gosec // a path this test made
+
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			return
+		}
+
+		proc, err := os.FindProcess(pid)
+		if err == nil {
+			_ = proc.Kill()
+		}
+	})
+
+	value, err := resolver.Lookup(t.Context(), Ref{Source: "ci", Name: "a"})
+	if err != nil || value != "the-value" {
+		t.Fatalf("Lookup = %q, %v; want the-value", value, err)
 	}
 }
 
