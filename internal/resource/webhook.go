@@ -111,13 +111,15 @@ func (c *webhookCompiler) scheme(signature *config.WebhookSignature) *webhook.Sc
 	}
 }
 
-// webhookString is a version field as a string. A JSON number decodes to float64, and an id like 3370172613 must not come back as 3.370172613e+09.
+// webhookString is a version field as a string. A payload's integer arrives as int64 and anything else numeric as float64, and an id like 3370172613 must not come back as 3.370172613e+09.
 func webhookString(value any) (string, error) {
 	switch v := value.(type) {
 	case string:
 		return v, nil
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64), nil
+	case int64:
+		return strconv.FormatInt(v, 10), nil
 	case int:
 		return strconv.Itoa(v), nil
 	case bool:

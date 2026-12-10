@@ -339,7 +339,13 @@ func commentOlder(a, b map[string]any) bool {
 		return at < bt
 	}
 
-	return versionField(a, "id") < versionField(b, "id")
+	// GitHub ids are unsigned decimal, so the shorter is the smaller: "999" before "1000", which string order gets wrong.
+	ai, bi := versionField(a, "id"), versionField(b, "id")
+	if len(ai) != len(bi) {
+		return len(ai) < len(bi)
+	}
+
+	return ai < bi
 }
 
 // scan reads one comment listing newest first, back to the cursor.

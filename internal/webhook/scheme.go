@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
-	"encoding/hex"
 	"hash"
 	"maps"
 	"slices"
@@ -63,7 +62,11 @@ func (s Scheme) Verify(r Request, secret []byte, now time.Time) bool {
 	mac := hmac.New(s.hash(), secret)
 	mac.Write(message)
 
-	return hmac.Equal([]byte(got), []byte(s.encode(mac.Sum(nil))))
+	if s.Encoding == "base64" {
+		return hmac.Equal([]byte(got), []byte(base64.StdEncoding.EncodeToString(mac.Sum(nil))))
+	}
+
+	return equalHex(got, mac.Sum(nil))
 }
 
 func (s Scheme) hash() func() hash.Hash {
@@ -75,14 +78,6 @@ func (s Scheme) hash() func() hash.Hash {
 	default:
 		return sha256.New
 	}
-}
-
-func (s Scheme) encode(sum []byte) string {
-	if s.Encoding == "base64" {
-		return base64.StdEncoding.EncodeToString(sum)
-	}
-
-	return hex.EncodeToString(sum)
 }
 
 // ProviderNames is every value source.provider may take, sorted: the table, and custom.

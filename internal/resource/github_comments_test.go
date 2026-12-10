@@ -122,6 +122,25 @@ func laidDown(t *testing.T, dir string) (marker, sha string) {
 	return read("MARKER"), read("pr.sha")
 }
 
+// Two comments written in the same second are ordered by id as a number: as strings "1000" sorts before "999", and the older comment would become the cursor.
+func TestGitHubCommentsWrittenTogetherAreOrderedByNumericID(t *testing.T) {
+	pr := &commandedPR{head: headA, comments: []string{prComment("1000", "2026-11-01T00:00:00Z"), prComment("999", "2026-11-01T00:00:00Z")}}
+
+	versions, err := githubCommentsSince(context.Background(), pr.source(t), nil, nil, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := make([]string, 0, len(versions))
+	for _, version := range versions {
+		got = append(got, versionField(version, "id"))
+	}
+
+	if strings.Join(got, ",") != "999,1000" {
+		t.Errorf("reported %v, want 999 before 1000: the newest comment is the last version", got)
+	}
+}
+
 // TestGitHubCommentsGetFetchesTheHeadTheCheckSaw: a command is bound to the pull request's head when a check first reported it, so a push made afterwards is not built under it.
 func TestGitHubCommentsGetFetchesTheHeadTheCheckSaw(t *testing.T) {
 	pr := &commandedPR{head: headA, comments: []string{prComment("1", "2026-11-01T00:00:00Z")}}

@@ -308,15 +308,60 @@ func kept(header http.Header, signed []string) map[string]string {
 	return flat
 }
 
+// decodeJSON keeps an integral number an int64: as float64 an id past 2^53 reads as its neighbour, and the second of two such deliveries is dropped as a redelivery of the first.
 func decodeJSON(body []byte) any {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+
 	var payload any
 
-	err := json.Unmarshal(body, &payload)
+	err := decoder.Decode(&payload)
+	if err != nil {
+		return nil
+	}
+
+	_, err = decoder.Token()
+	if !errors.Is(err, io.EOF) {
+		return nil
+	}
+
+	payload, err = numbers(payload)
 	if err != nil {
 		return nil
 	}
 
 	return payload
+}
+
+// numbers replaces each json.Number with an int64 when it is one and a float64 otherwise, so neither expressions nor providers ever see a json.Number.
+func numbers(node any) (any, error) {
+	var err error
+
+	switch v := node.(type) {
+	case map[string]any:
+		for key, child := range v {
+			v[key], err = numbers(child)
+			if err != nil {
+				return nil, err
+			}
+		}
+	case []any:
+		for i, child := range v {
+			v[i], err = numbers(child)
+			if err != nil {
+				return nil, err
+			}
+		}
+	case json.Number:
+		n, intErr := v.Int64()
+		if intErr == nil {
+			return n, nil
+		}
+
+		return v.Float64() //nolint:wrapcheck // decodeJSON drops the error: a number past float64 is a body json.Unmarshal refused too
+	}
+
+	return node, nil
 }
 
 // ParseRequest reads a captured delivery: a request line, headers, a blank line, and the body — everything after the blank line, byte for byte, whatever Content-Length says, since a hand-written capture rarely carries one.

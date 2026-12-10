@@ -149,8 +149,11 @@ func sign(secret []byte, parts ...[]byte) []byte {
 	return mac.Sum(nil)
 }
 
+// equalHex compares bytes, not spellings: a sender that writes its digest in uppercase signed the same MAC.
 func equalHex(got string, want []byte) bool {
-	return hmac.Equal([]byte(got), []byte(hex.EncodeToString(want)))
+	decoded, err := hex.DecodeString(got)
+
+	return err == nil && hmac.Equal(decoded, want)
 }
 
 // fresh reports whether a signed unix timestamp is within Tolerance of now.
@@ -170,16 +173,16 @@ func within(sent, now time.Time) bool {
 	return skew <= Tolerance && skew >= -Tolerance
 }
 
-// linearVerify is a hex HMAC of the body, which carries when it was sent: webhookTimestamp, a JSON number of milliseconds. A body without one is nothing Linear sends, and is refused rather than left undated.
+// linearVerify is a hex HMAC of the body, which carries when it was sent: webhookTimestamp, a JSON integer of milliseconds. A body without one is nothing Linear sends, and is refused rather than left undated.
 func linearVerify(r Request, secret []byte, now time.Time) bool {
 	if !hmacBody("Linear-Signature", "")(r, secret, now) {
 		return false
 	}
 
 	object, _ := r.payload().(map[string]any)
-	sent, dated := object["webhookTimestamp"].(float64)
+	sent, dated := object["webhookTimestamp"].(int64)
 
-	return dated && within(time.UnixMilli(int64(sent)), now)
+	return dated && within(time.UnixMilli(sent), now)
 }
 
 // slackVerify is v0=hex(HMAC("v0:" + timestamp + ":" + body)).

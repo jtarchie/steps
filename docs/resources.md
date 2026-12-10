@@ -308,8 +308,8 @@ All three need `SLACK_BOT_TOKEN` (a bot token, `xoxb-`) in the environment, for 
 | `limit` (`slack-reaction`) | no | `reactions.list` page size, default `100` |
 | `pages` (`slack-reaction`) | no | how many pages a check reads, default `5` |
 | `channel` (`slack-reply`) | no | where a put with no fetched input and no `thread/channel` file posts, as a top-level message: a channel id, or a user id for a DM |
-| `base_url` (any) | no | overrides `https://slack.com` — for pointing a test at a fake server |
-| `token_env` (any) | no | overrides `SLACK_BOT_TOKEN` as the env var name to read the token from |
+| `base_url` (any) | no | overrides `https://slack.com` — for pointing a test at a fake server; plain `http` is accepted only for a loopback host (`localhost`, `127.0.0.0/8`, `::1`), as for `github-prs`'s `endpoint`, because the token would otherwise travel in cleartext |
+| `token_env` (any) | no | overrides `SLACK_BOT_TOKEN` as the env var name to read the token from; it must be a variable NAME, and a value that is not one (a pasted token) is a load error |
 
 `token_env` alone isn't enough to widen what a resource can read — `env()` only sees names its resource TYPE already declares (all three declare `SLACK_BOT_TOKEN`, shared by every resource of that type), which is what keeps a shared, possibly-external expr type from reading whatever variable a `source:` names. A resource naming a different token also needs `env:` *on the resource itself* to add that name to its own allow-list — `env:` and `source:` together, as in `reply-as-support-bot` above. Naming `token_env` without the matching `env:` entry is a run-time error (`env(...): not in this resource type's env:`), not a silent fall-back to `SLACK_BOT_TOKEN`. (`env:` on a resource only means something for an expr- or shell-backed type — an mcp-backed type authenticates via its `mcp_servers:` entry and rejects `env:` at load time.)
 
@@ -2855,6 +2855,8 @@ jobs:
 assert:
   execution: [latest-only, each-in-turn, pinned]
 ```
+
+**A pin that matches several versions takes the newest of them.** A `version:` mapping, or `steps run --pin` / `steps runs trigger --pin`, need only name some of a version's fields: `--pin branch=main` against versions that also carry a `sha` matches every commit on `main`, and the get fetches the newest, as an unpinned get would and as Concourse's `fly pin-resource -v` does ([conformance](conformance.md)).
 
 Under `every`, **each version is a run of its own**, as each is a build of its own in Concourse — so `max_in_flight:`, `serial:`, the job's history and **Retry** all count versions. `steps web` builds the oldest version the job has not taken and queues the job again while more wait, so a backlog drains one run per version and, under `max_in_flight: 2`, two at a time. `steps run` builds one version per invocation, as `fly trigger-job` does, and says how many still wait; `steps test` builds every version, each as its own run, and judges the job's `assert:` over all of them, which is why the example above asserts two passes. A failing version does not stop the ones behind it.
 

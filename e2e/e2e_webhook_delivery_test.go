@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -467,5 +468,39 @@ jobs:
 	printed, err := runAndCapture(t, "validate", "--syntax-only", path)
 	if err == nil || !strings.Contains(printed, "nothing would read OTHER") {
 		t.Errorf("validate = %v, want the stray key refused\n%s", err, printed)
+	}
+}
+
+// A JSON number decoded as float64 holds 53 bits: issue 9007199254740993 read as 9007199254740992, one version, and the second issue's delivery dropped as a redelivery of the first.
+func TestWebhookIDsPastFloatPrecisionAreTwoVersions(t *testing.T) {
+	t.Setenv("STEPS_TEST_GITHUB_SECRET", githubSecret)
+
+	dir := t.TempDir()
+	path := writePipeline(t, dir, strings.Replace(deliveryPipeline(filepath.Join(dir, "out")), "secret_env:", "filter: 'payload.issue.id > 1'\n    id: payload.issue.id\n    secret_env:", 1))
+
+	served := startWebFor(t, path, "--interval", "1h")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	url := fmt.Sprintf("http://%s/p/%s/hooks/push", served.addr, name)
+
+	for i, id := range []string{"9007199254740993", "9007199254740992"} {
+		body := []byte(`{"issue":{"id":` + id + `}}`)
+		if status := postDelivery(t, url, githubDelivery(githubSecret, "issues", fmt.Sprintf("d%d", i), body), body); status != http.StatusOK {
+			t.Fatalf("delivery of issue %s answered %d, want 200", id, status)
+		}
+	}
+
+	st := waitForStore(t, served.state, name)
+	defer func() { _ = st.Close() }()
+
+	versions, err := st.ResourceVersionsJSON(t.Context(), "push")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []store.VersionKey{`{"id":"9007199254740993"}`, `{"id":"9007199254740992"}`}
+	if len(versions) != 2 || !slices.Contains(versions, want[0]) || !slices.Contains(versions, want[1]) {
+		t.Errorf("versions = %v, want both %v: two issues are two versions however many digits their ids carry", versions, want)
 	}
 }

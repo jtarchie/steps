@@ -29,7 +29,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,7 +90,7 @@ func checkoutGit(ctx context.Context, c gitClone) error {
 	}
 
 	// The commit reaches git's argv, where one spelled as an option would be read as one.
-	if !commitID.MatchString(c.sha) {
+	if !config.GitHubCommitPattern.MatchString(c.sha) {
 		return fmt.Errorf("github: %q is not a commit id", c.sha)
 	}
 
@@ -221,9 +220,6 @@ func (c gitClone) baseRef() string {
 	return "+refs/heads/" + c.base + ":refs/remotes/origin/" + c.base
 }
 
-// commitID is a SHA-1 or SHA-256 object id.
-var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`) //nolint:gochecknoglobals // compiled once, read-only
-
 func depth(commits int) string { return "--depth=" + strconv.Itoa(max(commits, 0)+1) }
 
 // checkCloneURL holds the clone URL GitHub answered to source.endpoint's rule: https, or http to this machine only, since the token goes with it.
@@ -253,7 +249,7 @@ func (c gitClone) git(ctx context.Context, args ...string) error {
 		return c.gitInImage(ctx, args)
 	}
 
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // the arguments are fixed flags, refs built from a decimal number and GitHub's base branch, and a commit held to commitID
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // the arguments are fixed flags, refs built from a decimal number and GitHub's base branch, and a commit held to config.GitHubCommitPattern
 	cmd.Dir = c.dir
 	cmd.Env = c.environ()
 

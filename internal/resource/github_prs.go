@@ -294,6 +294,11 @@ func pullRequestReviews(ctx context.Context, client *githubClient, repo, number 
 // repository file of the same name is a loud collision rather than a silent
 // overwrite.
 func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, sha string, checkout config.GitHubCheckout, extra map[string][]byte, destDir string) error {
+	// The commit is spliced into the tarball and compare routes, so one spelled with a slash would steer a request carrying the token at another endpoint.
+	if !config.GitHubCommitPattern.MatchString(sha) {
+		return fmt.Errorf("github: %q is not a commit id", sha)
+	}
+
 	if checkout == config.GitHubCheckoutTree {
 		err := fetchTree(ctx, client, repo, sha, destDir)
 		if err != nil {
@@ -320,37 +325,14 @@ func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, s
 		return err
 	}
 
-	// The diff and the merge base both come from comparing the base BRANCH
-	// with the version's commit, not from the pull request: the pull
-	// request's own diff is of its CURRENT head, and a pinned or replayed
-	// version must see the change as it was at that commit.
-	compare := "/repos/" + repo + "/compare/" + escapeRef(pull.Base.Ref) + "..." + sha
-
-	var comparison struct {
-		MergeBase struct {
-			SHA string `json:"sha"`
-		} `json:"merge_base_commit"`
-		AheadBy  int `json:"ahead_by"`
-		BehindBy int `json:"behind_by"`
-	}
-
-	_, err = client.getJSON(ctx, compare, &comparison)
+	comparison, diff, err := compareWithBase(ctx, client, repo, pull.Base.Ref, sha)
 	if err != nil {
 		return err
-	}
-
-	diff, err := client.get(ctx, compare, githubDiff)
-	if err != nil {
-		return err
-	}
-
-	if diff.status != http.StatusOK {
-		return githubFailure(http.MethodGet, compare, diff)
 	}
 
 	files := map[string][]byte{
 		prJSONFile:      pullJSON,
-		prDiffFile:      diff.body,
+		prDiffFile:      diff,
 		prNumberFile:    []byte(number),
 		prSHAFile:       []byte(sha),
 		prMergeBaseFile: []byte(comparison.MergeBase.SHA),
@@ -375,6 +357,37 @@ func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, s
 	}
 
 	return writeGetFiles(destDir, files, checkout)
+}
+
+type baseComparison struct {
+	MergeBase struct {
+		SHA string `json:"sha"`
+	} `json:"merge_base_commit"`
+	AheadBy  int `json:"ahead_by"`
+	BehindBy int `json:"behind_by"`
+}
+
+// compareWithBase is the diff and the merge base from comparing the base BRANCH with the version's commit, not from the pull request: its own diff is of its CURRENT head, and a pinned or replayed version must see the change as it was at that commit.
+func compareWithBase(ctx context.Context, client *githubClient, repo, base, sha string) (baseComparison, []byte, error) {
+	compare := "/repos/" + repo + "/compare/" + escapeRef(base) + "..." + sha
+
+	var comparison baseComparison
+
+	_, err := client.getJSON(ctx, compare, &comparison)
+	if err != nil {
+		return comparison, nil, err
+	}
+
+	diff, err := client.get(ctx, compare, githubDiff)
+	if err != nil {
+		return comparison, nil, err
+	}
+
+	if diff.status != http.StatusOK {
+		return comparison, nil, githubFailure(http.MethodGet, compare, diff)
+	}
+
+	return comparison, diff.body, nil
 }
 
 // escapeRef keeps a branch's slashes, which the compare route reads as part

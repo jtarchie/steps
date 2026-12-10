@@ -53,6 +53,7 @@ Every version is `{id, event, ...}`:
 
 - **`id`** is the sender's own delivery id when it sends one (`X-GitHub-Delivery`, `webhook-id`, Stripe's `evt_…`), so a **redelivery lands on the version already recorded and builds nothing** — GitHub's "Redeliver" button and a sender's automatic retry are both safe. A sender with no id gets a random one. `source.id` replaces it: `id: 'payload.after'` above makes two deliveries of one commit one version.
 - **`event`** is what the sender says happened (`X-GitHub-Event`, Stripe's `type`, Sentry's resource), left out when it says nothing. It is also left out when you set `source.id` and the sender names the event in a header its signature does not cover (`github`, `gitlab`, `gitea`, `forgejo`, `bitbucket`, `sentry`, `linear`): your id is then the whole of what makes two deliveries one version, so one signed body cannot be recorded again under another event name. `event` is still there for `filter:` and `version:` to read; projecting it (`version: {kind: event}`) puts it back in the version, and the replay with it.
+- **A payload integer that fits 64 bits keeps every digit.** It is read as a 64-bit integer, not a float, so an id past 2^53 such as `9007199254740993` is its own version rather than landing on `9007199254740992`'s and being dropped as a redelivery; a fraction stays a float. Expressions compare either kind against `2` or `2.0` alike.
 - **`source.version`** adds fields, each an expression. They are what the web UI shows for the version, so something better than a GUID is worth one line. `id` and `event` cannot be set here.
 
 > **The default version mode is `latest`, as for every resource.** A burst of deliveries builds only the newest one; the rest are recorded and skipped over. If every delivery matters — each Sentry issue triaged, each payment handled — say so on the get:
@@ -188,7 +189,7 @@ jobs:
 
 `signed` and `timestamp` only **build strings**. The HMAC and the comparison happen in Go, the same code the built-in providers use, so an expression can never be the thing that decides a signature is valid. A `timestamp:` protects against replay only if `signed` includes it, as above, so a `timestamp:` without a `signed:` is refused at load (write `signed: 'body'` when the body carries the timestamp).
 
-A `hex` signature must be **lowercase**: the comparison is byte for byte, so a sender that sends `A1B2…` never verifies.
+A `hex` signature verifies in either case: the hex is decoded and the bytes compared, so `A1B2…` and `a1b2…` are the same MAC. `base64` is compared as sent.
 
 ## Receiving deliveries
 

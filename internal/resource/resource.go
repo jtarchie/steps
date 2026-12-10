@@ -233,7 +233,7 @@ func versionsFor(
 	return versions, nil
 }
 
-// SelectVersion returns the version matching all key/values in pinned, or
+// SelectVersion returns the newest version matching all key/values in pinned, or
 // (if pinned is empty) the last element of versions (latest, by convention).
 func SelectVersion(versions []map[string]any, pinned map[string]string) (map[string]any, error) {
 	slog.Debug("resource.select_version", "versions", len(versions), "pinned", pinned)
@@ -249,7 +249,8 @@ func SelectVersion(versions []map[string]any, pinned map[string]string) (map[str
 		return version, nil
 	}
 
-	for _, version := range versions {
+	// A partial pin can match several; newest wins, as fly pin-resource -v picks (concourse fly/commands/pin_resource.go, GetLatestResourceVersion).
+	for _, version := range slices.Backward(versions) {
 		if matchesPin(version, pinned) {
 			slog.Debug("resource.select_version", "version", version, "reason", "pinned", "pinned", pinned)
 

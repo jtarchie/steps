@@ -87,7 +87,7 @@ func TestEveryBadExpressionIsNamed(t *testing.T) {
 	}
 }
 
-// TestAVersionFieldIsAString: a JSON number decodes as float64, and a pull request id must not come back in exponent notation.
+// TestAVersionFieldIsAString: a pull request id must not come back in exponent notation.
 func TestAVersionFieldIsAString(t *testing.T) {
 	receiver, err := Receiver(webhookResource(map[string]any{"version": map[string]any{"pr": `payload.number`}}))
 	if err != nil {
@@ -101,5 +101,34 @@ func TestAVersionFieldIsAString(t *testing.T) {
 
 	if got := result.Delivery.Version["pr"]; got != "3370172613" {
 		t.Errorf("pr = %v, want 3370172613", got)
+	}
+}
+
+// TestPayloadNumbersKeepEveryDigitAndStillCompare: an id past 2^53 is its own version rather than its float64 neighbour's, and filters still compare payload integers and fractions against literals of either kind.
+func TestPayloadNumbersKeepEveryDigitAndStillCompare(t *testing.T) {
+	receiver, err := Receiver(webhookResource(map[string]any{
+		"filter":  `payload.id > 1 && payload.id != 9007199254740992 && payload.count == 2 && payload.count == 2.0 && payload.ratio > 1 && payload.ratio < 1.6`,
+		"id":      `payload.id`,
+		"version": map[string]any{"ratio": `payload.ratio`},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := receiver.Accept(webhook.Request{Header: http.Header{}, Body: []byte(`{"id":9007199254740993,"count":2,"ratio":1.5}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Filtered {
+		t.Fatal("filtered out: a payload number no longer compares against a literal")
+	}
+
+	if got := result.Delivery.Version["id"]; got != "9007199254740993" {
+		t.Errorf("id = %v, want 9007199254740993 to the digit", got)
+	}
+
+	if got := result.Delivery.Version["ratio"]; got != "1.5" {
+		t.Errorf("ratio = %v, want 1.5", got)
 	}
 }

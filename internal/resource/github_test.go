@@ -1594,7 +1594,7 @@ func TestGitHubCommentsCheckKeepsTheCursorAhead(t *testing.T) {
 	}
 }
 
-// TestGitHubVersionNumbersMustBeDecimal: an id or number is spliced into an API path, so a version pinned with `..` or a slash in it would steer a request carrying the token at another endpoint. GitHub mints only decimals, so anything else names nothing and no request is made.
+// TestGitHubVersionNumbersMustBeDecimal: an id, number or commit is spliced into an API path, so a version pinned with `..` or a slash in it would steer a request carrying the token at another endpoint. GitHub mints only decimals, so anything else names nothing and no request is made.
 func TestGitHubVersionNumbersMustBeDecimal(t *testing.T) {
 	var (
 		mu   sync.Mutex
@@ -1618,7 +1618,10 @@ func TestGitHubVersionNumbersMustBeDecimal(t *testing.T) {
 			return githubCommentsIn(context.Background(), source, map[string]any{"id": "..", "kind": "issue", "number": "7"}, t.TempDir())
 		},
 		"pull request number": func() error {
-			return githubPRsIn(context.Background(), source, map[string]any{"number": "7/../../../user", "sha": "abc"}, t.TempDir())
+			return githubPRsIn(context.Background(), source, map[string]any{"number": "7/../../../user", "sha": headA}, t.TempDir())
+		},
+		"pull request sha": func() error {
+			return githubPRsIn(context.Background(), source, map[string]any{"number": "7", "sha": "x/../../user"}, t.TempDir())
 		},
 		"comment put": func() error {
 			dir := t.TempDir()

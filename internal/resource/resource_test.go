@@ -84,6 +84,21 @@ func TestSelectVersion(t *testing.T) {
 		}
 	})
 
+	t.Run("newest of several partial matches", func(t *testing.T) {
+		t.Parallel()
+
+		partial := []map[string]any{{"branch": "main", "n": 1}, {"branch": "main", "n": 2}, {"branch": "other", "n": 3}}
+
+		got, err := SelectVersion(partial, map[string]string{"branch": "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got["n"] != 2 {
+			t.Errorf("got %v, want the newest version on main", got)
+		}
+	})
+
 	t.Run("error on no versions", func(t *testing.T) {
 		t.Parallel()
 
