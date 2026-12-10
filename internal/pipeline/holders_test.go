@@ -60,6 +60,27 @@ func TestDeferrableRefusesAStepThatReadsItsOwnOutputsHere(t *testing.T) {
 	}
 }
 
+// TestAgentDeferrableRefusesAStepThatReadsItsOwnOutputsHere: an agent's assert: is the step's own, and a nudge only ever accompanies files:.
+func TestAgentDeferrableRefusesAStepThatReadsItsOwnOutputsHere(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		step config.Step
+		want bool
+	}{
+		{name: "an ordinary agent", step: config.Step{Agent: "a"}, want: true},
+		{name: "an assert with no files", step: config.Step{Agent: "a", Assert: &config.Assert{Code: new(int)}}, want: true},
+		{name: "an assert on files", step: config.Step{Agent: "a", Assert: &config.Assert{Files: []string{"out/f"}}}, want: false},
+		{name: "an assert on a shape", step: config.Step{Agent: "a", Assert: &config.Assert{Shape: map[string]string{"out/f.json": "object"}}}, want: false},
+		{name: "a collecting cell", step: config.Step{Agent: "a", OutputSubdir: "alpha"}, want: false},
+	} {
+		if got := agentDeferrable(tc.step); got != tc.want {
+			t.Errorf("%s: agentDeferrable = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func withAssert(rt config.ResolvedTask, assert *config.Assert) config.ResolvedTask {
 	rt.Assert = assert
 

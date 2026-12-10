@@ -12,13 +12,15 @@ import (
 	"github.com/jtarchie/steps/internal/venue"
 )
 
-// placedAgentRunner is the factory internal/agent builds its runner through, carrying the one thing that package deliberately cannot know: which machine a tag resolves to. Everything else on the spec is the agent's own and arrives already filled in, and an untagged step still ends at shell.NewRunner by the route a task takes.
-func placedAgentRunner(step config.Step) agent.RunnerFactory {
+// placedAgentRunner is the factory internal/agent builds its runner through, carrying the one thing that package deliberately cannot know: which machine a tag resolves to. Everything else on the spec is the agent's own and arrives already filled in, and an untagged step still ends at shell.NewRunner by the route a task takes. hold leaves the step's outputs on its worker when the step ends: only a caller that then records them as held (holdRemoteOutputs) may ask, or its capture files an empty directory.
+func placedAgentRunner(step config.Step, hold bool) agent.RunnerFactory {
 	return func(ctx context.Context, spec shell.RunnerSpec) (shell.Runner, error) {
 		worker, placed, err := placeAgentSpec(ctx, step, spec)
 		if err != nil {
 			return nil, err
 		}
+
+		placed.DeferFetch = hold
 
 		runner, err := newRunner(worker, placed)
 		if err != nil {

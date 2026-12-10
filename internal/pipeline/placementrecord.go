@@ -54,6 +54,19 @@ func (s *placementSink) taken() (venue.Placement, bool) {
 	return s.last, s.noted
 }
 
+// watchedRunner is the runner an agent step left in its sink, or nil.
+func watchedRunner(ctx context.Context) shell.Runner {
+	sink, _ := ctx.Value(placementSinkKey{}).(*placementSink)
+	if sink == nil {
+		return nil
+	}
+
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+
+	return sink.watched
+}
+
 // watchPlacement leaves the runner itself, for a step whose runner outlives every frame here that could note it.
 func watchPlacement(ctx context.Context, runner shell.Runner) {
 	sink, _ := ctx.Value(placementSinkKey{}).(*placementSink)

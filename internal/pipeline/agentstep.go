@@ -12,6 +12,7 @@ import (
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/merkle"
 	"github.com/jtarchie/steps/internal/store"
+	"github.com/jtarchie/steps/internal/venue"
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
@@ -50,7 +51,7 @@ func executeAgentStep(ctx context.Context, r stepRunner, i int, step config.Step
 func runAgentStepUnrecorded(ctx context.Context, r stepRunner, i int, step config.Step, parentHash string) (agentOutcome, error) {
 	fail := func(err error) error { return fmt.Errorf("step %d (agent %q): %w", i, step.Agent, err) }
 
-	prepared, err := agent.PrepareStep(ctx, r.cfg, step, r.bw, r.st, placedAgentRunner(step))
+	prepared, err := agent.PrepareStep(ctx, r.cfg, step, r.bw, r.st, placedAgentRunner(step, agentDeferrable(step)))
 	if err != nil {
 		return agentOutcome{}, fail(err)
 	}
@@ -168,7 +169,7 @@ func runAgentConversation(
 		return agentOutcome{hash: node.Hash, response: res.Response}, fail(err)
 	}
 
-	err = captureHeld(ctx, prepared.Capture)
+	err = captureAgentOutputs(ctx, r, prepared)
 	if err == nil {
 		err = recordSucceeded(ctx, r, node, res.Record)
 	}
@@ -183,4 +184,26 @@ func runAgentConversation(
 	}
 
 	return agentOutcome{hash: node.Hash, verdict: res.Verdict, note: res.Note, response: res.Response}, nil
+}
+
+// captureAgentOutputs files the step's outputs, then records the ones its worker kept as held there, which replaces the empty directory the capture filed for each.
+func captureAgentOutputs(ctx context.Context, r stepRunner, prepared *agent.PreparedStep) error {
+	err := captureHeld(ctx, prepared.Capture)
+	if err != nil {
+		return err
+	}
+
+	return holdWatchedOutputs(ctx, r.bw, prepared.Step().Outputs)
+}
+
+// holdWatchedOutputs records what the worker of the agent runner in ctx's sink kept, after its capture.
+func holdWatchedOutputs(ctx context.Context, bw workspace.BuildWorkspace, outputs []string) error {
+	runner := watchedRunner(ctx)
+	if runner == nil {
+		return nil
+	}
+
+	held, holder, _ := venue.HeldOf(runner)
+
+	return holdRemoteOutputs(ctx, bw, outputs, nil, held, holder)
 }

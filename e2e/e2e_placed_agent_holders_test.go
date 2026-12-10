@@ -1,0 +1,251 @@
+package e2e
+
+// A placed agent's files stay on its worker, as a placed task's do: the daemon machine holds an artifact only when the work runs there (steps#347).
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// placedAgent is an agent whose tools run in a container, with run_shell to write its payload.
+func placedAgent(url string) string {
+	return fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: hand
+  image: %[2]s
+  source:
+    endpoint: %[1]s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [run_shell]
+`, url, dockerE2EImage)
+}
+
+// writesPayload is the fake model's one command: a random payload and its sum into src.
+func writesPayload() turn {
+	return callsTool("run_shell", map[string]any{"command": fmt.Sprintf("head -c %d /dev/urandom > src/blob.bin && sha256sum src/blob.bin | cut -d' ' -f1 > src/sum", untaggedPayload)})
+}
+
+// TestAPlacedAgentsOutputStaysOnItsWorker: the agent's output never lands on this machine, and the placed task after it reads the agent's bytes without being sent them.
+func TestAPlacedAgentsOutputStaysOnItsWorker(t *testing.T) {
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, writesPayload(), says("written"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - agent: hand
+    tags: [box]
+    outputs: [src]
+    messages:
+      - Write the payload.
+  - task: consume
+    tags: [box]
+    image: %[1]s
+    inputs: [src]
+    outputs: [out]
+    run: |
+      sha256sum src/blob.bin | cut -d' ' -f1 > out/got
+      cp src/sum out/want
+  - task: publish
+    inputs: [out]
+    run: cp out/got %[2]s/got && cp out/want %[2]s/want
+`, dockerE2EImage, dir))
+
+	out, kept, err := runKept(t, path, []string{"--worker", "box=local:"})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+
+	assertNeverLanded(t, kept)
+
+	got, want := readFileString(t, filepath.Join(dir, "got")), readFileString(t, filepath.Join(dir, "want"))
+	if got != want || strings.TrimSpace(got) == "" {
+		t.Errorf("the consumer hashed %q, the agent wrote %q: the consumer must read the agent's bytes", got, want)
+	}
+
+	placements := runPlacements(t, path)
+
+	if made := placementNamed(t, placements, "hand"); made.BytesReceived > movedNothing {
+		t.Errorf("hand received %d bytes home, want at most %d: its output stays on the worker", made.BytesReceived, movedNothing)
+	}
+
+	if consumed := placementNamed(t, placements, "consume"); consumed.BytesSent > movedNothing {
+		t.Errorf("consume sent %d bytes, want at most %d: the tree it reads is already on the worker", consumed.BytesSent, movedNothing)
+	}
+}
+
+// TestAPlacedAgentsCheckedOutputComesHome: assert: files: reads this machine's copy as part of the step, so an output it names is brought home rather than held.
+func TestAPlacedAgentsCheckedOutputComesHome(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, writesPayload(), says("written"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+`
+jobs:
+- name: build
+  plan:
+  - agent: hand
+    tags: [box]
+    outputs: [src]
+    assert:
+      files: [src/sum]
+    messages:
+      - Write the payload.
+`)
+
+	mustRun(t, path, "--worker", "box=local:")
+}
+
+// TestAResumeReadsWhatAPlacedAgentHeld: the failed run shelves nothing of the agent's on this machine, its output staying pinned on the worker, and the resumed run pulls it for the host step that reads it.
+func TestAResumeReadsWhatAPlacedAgentHeld(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fixed := filepath.Join(dir, "fixed")
+	fake := newFakeLLM(t, writesPayload(), says("written"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - agent: hand
+    tags: [box]
+    outputs: [src]
+    messages:
+      - Write the payload.
+  - task: fragile
+    run: test -f %s
+  - task: read
+    inputs: [src]
+    run: cp src/blob.bin src/sum %s/
+`, fixed, dir))
+
+	out := captureStdout(t, func() {
+		if stepsRun(t, []string{"run", path, "--worker", "box=local:"}) == nil {
+			t.Fatal("expected the fragile step to fail")
+		}
+	})
+
+	assertNeverLanded(t, filepath.Join(dir, ".steps"))
+
+	writePipelineFile(t, fixed, "")
+
+	out = captureStdout(t, func() {
+		err := stepsRun(t, []string{"run", path, "--worker", "box=local:", "--resume", resumeID(t, out)})
+		if err != nil {
+			t.Fatalf("resume failed: %v", err)
+		}
+	})
+
+	if !strings.Contains(out, "skip: hand") {
+		t.Fatalf("the resume ran the agent again, so this test proves nothing about a held output:\n%s", out)
+	}
+
+	requireSumMatches(t, dir)
+}
+
+// TestTheStepCacheKeepsWhatAPlacedAgentHeld: the entry records where the worker holds the agent's output, so the second run asks no model and brings nothing home.
+func TestTheStepCacheKeepsWhatAPlacedAgentHeld(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	sums := filepath.Join(dir, "sums")
+	fake := newFakeLLM(t, writesPayload(), says("written"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - agent: hand
+    tags: [box]
+    outputs: [src]
+    messages:
+      - Write the payload.
+  - task: consume
+    tags: [box]
+    image: %[1]s
+    inputs: [src]
+    outputs: [out]
+    run: sha256sum src/blob.bin | cut -d' ' -f1 > out/got
+  - task: publish
+    volatile: true
+    inputs: [out]
+    run: cat out/got >> %[2]s
+`, dockerE2EImage, sums))
+
+	mustRun(t, "run", path, "--force", "--worker", "box=local:", "--workspace-root", wsRoot(path))
+
+	assertNeverLanded(t, wsRoot(path))
+
+	rewritePipeline(t, path, "run: cat out/got >> ", "run: true && cat out/got >> ")
+
+	mustRun(t, "run", path, "--worker", "box=local:", "--workspace-root", wsRoot(path))
+
+	lines := strings.Fields(readFileString(t, sums))
+	if len(lines) != 2 || lines[0] != lines[1] {
+		t.Errorf("the two runs saw %q, want one payload twice: the agent must be restored from the cache, not run again", lines)
+	}
+
+	if got := storeNodeResult(t, path, "hand"); !strings.Contains(got, `"reused":true`) {
+		t.Errorf("hand on the second run: %s, want it restored from the step cache", got)
+	}
+
+	assertNeverLanded(t, wsRoot(path))
+}
+
+// TestAPlacedAgentHooksOutputStaysOnItsWorker: an agent run as a hook keeps its output on the worker too, and a later step reading the artifact it replaced reads the hook's bytes.
+func TestAPlacedAgentHooksOutputStaysOnItsWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+	fake := newFakeLLM(t, writesPayload(), says("written"))
+
+	path := writePipeline(t, dir, placedAgent(fake.URL)+fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - task: work
+    outputs: [src]
+    run: "true"
+    on_success:
+      agent: hand
+      tags: [box]
+      outputs: [src]
+      messages:
+        - Write the payload.
+  - task: read
+    inputs: [src]
+    run: cp src/blob.bin src/sum %s/
+`, dir))
+
+	mustRun(t, path, "--worker", "box=local:")
+
+	requireSumMatches(t, dir)
+
+	if hook := placementNamed(t, runPlacements(t, path), "hand"); hook.BytesReceived > movedNothing {
+		t.Errorf("the hook received %d bytes home, want at most %d: its output stays on the worker until the host step reads it", hook.BytesReceived, movedNothing)
+	}
+}

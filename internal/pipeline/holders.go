@@ -21,11 +21,20 @@ import (
 // its coordinates (findings/alpha) — a consumer of findings never resolves a
 // tree held under that path.
 func deferrable(step config.Step, rt config.ResolvedTask) bool {
-	if rt.Fix != nil || step.OutputSubdir != "" {
+	return rt.Fix == nil && outputsUnreadHere(step, rt.Assert)
+}
+
+// agentDeferrable is deferrable for an agent step, whose assert: is the step's own and which has no fix:.
+func agentDeferrable(step config.Step) bool {
+	return outputsUnreadHere(step, step.Assert)
+}
+
+func outputsUnreadHere(step config.Step, assert *config.Assert) bool {
+	if step.OutputSubdir != "" {
 		return false
 	}
 
-	return rt.Assert == nil || (len(rt.Assert.Files) == 0 && len(rt.Assert.Shape) == 0)
+	return assert == nil || (len(assert.Files) == 0 && len(assert.Shape) == 0)
 }
 
 // holdRemoteOutputs records each output the worker kept as an artifact held
