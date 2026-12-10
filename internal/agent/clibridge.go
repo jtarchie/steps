@@ -217,31 +217,29 @@ func (b *cliBridge) handler(name string, impl toolImpl, env toolEnv) sdkmcp.Tool
 		fork := env.transcript.forkRecorder()
 		fork.call(name, args)
 
-		ctx, span := startToolSpan(ctx, name, "", args)
+		// Rejected before the impl runs, never after: the point of a budget is bounding the side effect, which for ask_user is interrupting somebody. The refusal goes back as ordinary tool-result data, the same contract the HTTP path's admitTool honours, so the child reacts to it instead of the attempt aborting.
+		var (
+			rejection map[string]any
+			reason    string
+		)
 
-		// Rejected before the impl runs, never after: the point of a budget is
-		// bounding the side effect, which for ask_user is interrupting
-		// somebody. The refusal goes back as ordinary tool-result data, the
-		// same contract the HTTP path's admitTool honours, so the
-		// child reacts to it instead of the attempt aborting.
-		if exhausted, budget := b.overBudget(name); exhausted {
-			reason := fmt.Sprintf("%s: call budget (%d) exhausted for this attempt", name, budget)
+		exhausted, budget := b.overBudget(name)
+		if exhausted {
+			reason = fmt.Sprintf("%s: call budget (%d) exhausted for this attempt", name, budget)
+			rejection = errorResult(reason)
+		}
+
+		result := env.shown(runBudgetedTool(ctx, &genai.FunctionCall{Name: name, Args: args}, env, map[string]toolImpl{name: impl}, rejection))
+
+		if exhausted {
 			refusal := fmt.Sprintf(`{"error": %q}`, reason)
 			fork.result(name, refusal)
-			span.end(ctx, errorResult(reason))
 
 			return &sdkmcp.CallToolResult{
 				Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: refusal}},
 				IsError: true,
 			}, nil
 		}
-
-		result := scrubSecrets(ctx, impl(ctx, args, env))
-		if env.spillShown != "" {
-			result, _ = scrubValues(result, env.showSpill).(map[string]any)
-		}
-
-		span.end(ctx, result)
 
 		b.capture(name, args, result, false)
 		fork.result(name, renderResultContent(result))

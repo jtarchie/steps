@@ -17,12 +17,10 @@ package agent
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -404,76 +402,6 @@ func cliRoundAttempts(attempts, spent int) int {
 	return max(min(attempts, attempts+maxNudges-spent), 1)
 }
 
-// cliAttemptPrompt is what one invocation is told.
-//
-// A resumed attempt is NOT re-sent the task: the session already holds the
-// prompt, the recap and the context blocks, and repeating them invites
-// redoing finished work. It is told the one fact it cannot see instead —
-// which is the missing file when there is one, and otherwise that its
-// predecessor died.
-//
-// retrying separates the two reasons a session is rejoined, because they are
-// not interchangeable: a nudge round wakes a child that FINISHED, so the
-// missing file is the whole message; a retry wakes one that DIED, and telling
-// it only about the file drops both "continue, do not start over" and the
-// verdict-tool reminder cliContinuationPrompt carries. A retry that also owes
-// files gets both.
-//
-// The unmet set is recomputed here rather than captured when the round
-// opened: an attempt that wrote one of two declared files and then died
-// should be told about the one still missing, not both.
-func cliAttemptPrompt(resume, retrying bool, sent int, state *cliStepState, prepared preparedAgentStep) string {
-	if !resume {
-		return renderCLIPrompt(prepared.conv)
-	}
-
-	// A message the child has not been asked yet outranks both other reasons
-	// to rejoin: it did not die, and whatever it still owes belongs to the
-	// step rather than to this question. Only the message text is sent — the
-	// session already holds the task, the context blocks and the upstream
-	// decisions, and re-sending them is what invites redoing finished work.
-	if next, ok := pendingCLIMessage(prepared, sent, state); ok {
-		return next
-	}
-
-	_, owed := prepared.conv.expect.owed(state.trajectory)
-
-	if retrying {
-		prompt := cliContinuationPrompt(state, prepared)
-		if owed != "" {
-			prompt += " " + owed
-		}
-
-		return prompt
-	}
-
-	if owed != "" {
-		return owed
-	}
-
-	return cliContinuationPrompt(state, prepared)
-}
-
-// pendingCLIMessage is the message this invocation is opening, when it is one
-// the child has not seen.
-//
-// Every invocation for message N after the first is a retry of that same
-// message, and a retry must not re-ask it — the child either died mid-answer,
-// in which case it is told to continue, or it owes a file. The distinction is
-// whether anything has been absorbed since the boundary, which turns is the
-// only per-invocation counter that survives it.
-func pendingCLIMessage(prepared preparedAgentStep, sent int, state *cliStepState) (string, bool) {
-	if sent <= 0 || sent >= len(prepared.conv.messages) {
-		return "", false
-	}
-
-	if state.asked >= sent {
-		return "", false
-	}
-
-	return prepared.conv.messages[sent], true
-}
-
 // nudgeCLIForOwed reports whether the child should be woken again because
 // its step still owes something it opted into being told about.
 //
@@ -719,80 +647,6 @@ func (s *cliStepState) result(modelName string, rec *transcriptRecorder) convers
 		verdict:    s.verdict,
 		note:       s.note,
 		transcript: rec.recorded(),
-	}
-}
-
-// cliContinuationPrompt is what a resumed attempt is told.
-//
-// It names what went wrong and nothing else. This is deliberately NOT the
-// prompt-text workaround the hosted path's restart semantics needed: there the
-// model had lost its memory and had to be talked around the resulting
-// incoherence, whereas here the conversation is intact and this is simply the
-// one fact the model cannot see — the failure happened outside its transcript.
-func cliContinuationPrompt(state *cliStepState, prepared preparedAgentStep) string {
-	var out strings.Builder
-
-	out.WriteString("Your previous attempt did not finish. ")
-
-	if len(state.trajectory) > 0 {
-		fmt.Fprintf(&out, "You had made %d tool call(s) before it stopped. ", len(state.trajectory))
-	}
-
-	out.WriteString("Your conversation and your working directory are both intact. " +
-		"Continue from where you stopped — do not start the task over, and do not repeat work you have already done.")
-
-	if names := prepared.step.VerdictNames(); len(names) > 0 {
-		fmt.Fprintf(&out, " When you are done, call the %s tool with one of: %s.",
-			verdictToolName, strings.Join(names, ", "))
-	}
-
-	return out.String()
-}
-
-// newCLISessionID mints a random RFC 4122 version 4 UUID, the form
-// --session-id requires.
-func newCLISessionID() (string, error) {
-	var buf [16]byte
-
-	_, err := rand.Read(buf[:])
-	if err != nil {
-		return "", fmt.Errorf("generating a cli session id: %w", err)
-	}
-
-	buf[6] = (buf[6] & 0x0f) | 0x40 // version 4
-	buf[8] = (buf[8] & 0x3f) | 0x80 // variant 10
-
-	return fmt.Sprintf("%x-%x-%x-%x-%x", buf[0:4], buf[4:6], buf[6:8], buf[8:10], buf[10:16]), nil
-}
-
-// cleanupCLISession removes the transcript the CLI persisted for this step.
-//
-// Persistence has to stay on — it is what makes a retry able to resume — but a
-// pipeline should not accumulate a dead session file per agent step in the
-// operator's home directory. Matching on the session id we minted rather than on a derived
-// directory name keeps the deletion precise: the only file that can match is
-// one this step created, whatever layout the CLI uses around it.
-//
-// Best effort throughout. A step that did its work must not fail over tidying,
-// and a CLI that stores transcripts somewhere else simply leaves nothing to
-// find.
-func cleanupCLISession(ctx context.Context, session string) {
-	// ponytail: hardcodes claude's ~/.claude/projects/*/<id>.jsonl layout because cliProviders has only "claude"; add a per-CLI profile (transcript glob) when a second CLI appears.
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-
-	matches, err := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", session+".jsonl"))
-	if err != nil {
-		return
-	}
-
-	for _, match := range matches {
-		err := os.Remove(match)
-		if err != nil {
-			slog.DebugContext(ctx, "agent.cli.session_cleanup_failed", "path", match, "error", err)
-		}
 	}
 }
 

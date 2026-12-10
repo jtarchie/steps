@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -530,5 +532,40 @@ func TestCLIBridgeCarriesMCPPins(t *testing.T) {
 
 	if calls := *srv.echoCalled; len(calls) != 1 || calls[0]["query"] != "pinned" {
 		t.Errorf("server received %v, want query=pinned", calls)
+	}
+}
+
+// A bridged call goes through the same runBudgetedTool as the HTTP path, so --log-level debug brackets it with the same agent.tool_call/agent.tool_result pair.
+func TestCLIBridgeLogsToolCallPairAtDebug(t *testing.T) {
+	var buf bytes.Buffer
+
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	bridge, err := newCLIBridge(t.Context(), bridgeConversation(nil, map[string]toolImpl{}, nil), nil)
+	if err != nil {
+		t.Fatalf("newCLIBridge: %v", err)
+	}
+
+	t.Cleanup(func() { _ = bridge.Close(t.Context()) })
+
+	impl := func(context.Context, map[string]any, toolEnv) map[string]any {
+		return map[string]any{"exit_code": 0, "stdout": "bridged-output"}
+	}
+
+	_, err = bridge.handler("list_files", impl, toolEnv{})(t.Context(), &sdkmcp.CallToolRequest{
+		Params: &sdkmcp.CallToolParamsRaw{Name: "list_files", Arguments: json.RawMessage(`{"path":"bridged-arg"}`)},
+	})
+	if err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+
+	logged := buf.String()
+
+	for _, want := range []string{"msg=agent.tool_call tool=list_files", "bridged-arg", "msg=agent.tool_result tool=list_files", "bridged-output"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("debug log lacks %q:\n%s", want, logged)
+		}
 	}
 }

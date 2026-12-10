@@ -17,19 +17,7 @@ import (
 // from 48s to 81s as that accumulated, and the step hit its timeout without
 // producing anything.
 //
-// So every bound here is chosen so the WORST case is small enough to not
-// matter, rather than large enough to be safe: maxSearchContentResults *
-// (tree.MaxSearchLineBytes + a path) is ~25KB, comfortably under
-// maxToolOutputBytes. That is the whole design — the cap is arithmetic, not
-// a truncation applied after the fact, and this tool can never spill.
-//
-// It is implemented in Go rather than shelling out to grep/find for four
-// reasons: BSD and GNU grep differ in flags and output; a hard cap has to be
-// enforced deterministically rather than by piping through head (which pays
-// for the output before discarding it); under a step's image: a shell-out
-// would run inside a container whose filesystem may not match the host-side
-// file tools'; and regexp + filepath.WalkDir are stdlib, so the package's
-// depguard import allow-list is untouched.
+// So every bound here is chosen so the WORST case is small enough to not matter, rather than large enough to be safe: maxSearchContentResults * (tree.MaxSearchLineBytes + a path) is ~25KB, comfortably under maxToolOutputBytes. The cap is arithmetic, not a truncation applied after the fact, and this tool can never spill; how a search actually runs (host or container) is the tree's Search.
 const (
 	// Hard ceilings a model cannot raise with head_limit. Content mode is
 	// additionally bounded by tree.MaxSearchContentBudgetBytes below — the count
