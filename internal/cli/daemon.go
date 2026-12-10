@@ -386,6 +386,7 @@ func (d *daemon) Set(ctx context.Context, name string, req web.SetRequest) (web.
 
 	result.Repaired = repairing
 	result.Unfenced = d.unfenced(name, cfg)
+	result.UnfencedOptedOut = d.fence.optedOut()
 
 	return result, nil
 }
@@ -560,7 +561,7 @@ func (d *daemon) replace(existing *servedPipeline, cfg *config.Config, provider 
 	existing.target.SetConfig(cfg)
 	existing.checks.Set()
 	existing.target.SetPath(from)
-	existing.target.SetUnfenced(d.unfenced(existing.target.Slug, cfg))
+	existing.target.SetUnfenced(d.unfenced(existing.target.Slug, cfg), d.fence.optedOut())
 
 	// The daemon's context, never the request's: these are what make the queue obey the configuration just applied, and a sender that hung up must not leave serial: unwritten while the drain starts anyway.
 	scheduler.SyncQueueLimits(d.base, existing.target.Pipeline)
@@ -590,7 +591,7 @@ func (d *daemon) start(
 			}
 		}
 	}
-	target.SetUnfenced(d.unfenced(name, cfg))
+	target.SetUnfenced(d.unfenced(name, cfg), d.fence.optedOut())
 
 	// One memo for everything this pipeline resolves outside a run, built once: a poll and a delivery asking for the same reference share an answer for --secret-cache-duration, where a memo made per call would cache nothing.
 	// A poll is no run: its secrets are cached for that long rather than per run, or a trigger: true resource would prompt every poll.

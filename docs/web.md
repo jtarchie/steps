@@ -1449,6 +1449,10 @@ jobs:
 
 - **It weakens nothing on its own.** Under `off` it does nothing, and under
   `warn` it is shown beside the listed command.
+- **Under `enforce` the listing is the exceptions.** Everything else was
+  refused, so set, `validate --config` and the pipeline's page list each
+  opted-out command by its place, entity and reason, as allowed rather than as
+  a warning, and without the way to fence it the operator already declined.
 - **The reason cannot be blank**; `unfenced: " "` is a load error. On a step
   that runs no command and has no `when:` guard it covers nothing and is a load
   error too, and on a `put:` it belongs on the resource type, whose commands the

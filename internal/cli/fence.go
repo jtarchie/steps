@@ -82,12 +82,13 @@ func (p fencePolicy) judge(name string, cfg *config.Config) ([]string, error) {
 	var listed, refused []string
 
 	for _, host := range cfg.Unfenced(shell.SandboxAvailable() == nil) {
-		line := fmt.Sprintf("%s: %s [%s", host.Where, host.Why, host.Entity)
+		tag := "[" + host.Entity
 		if host.Reason != "" {
-			line += fmt.Sprintf(", unfenced: %q", host.Reason)
+			tag += fmt.Sprintf(", unfenced: %q", host.Reason)
 		}
 
-		line += "]"
+		tag += "]"
+		line := fmt.Sprintf("%s: %s %s", host.Where, host.Why, tag)
 
 		if p.mode == fenceWarn {
 			listed = append(listed, line)
@@ -101,7 +102,8 @@ func (p fencePolicy) judge(name string, cfg *config.Config) ([]string, error) {
 		case !slices.Contains(p.allow[name], host.Entity):
 			refused = append(refused, fmt.Sprintf("%s — allow-unfenced: does not name %q for %s", line, host.Entity, name))
 		default:
-			listed = append(listed, line)
+			// Both keys opted it out, so Why's way to fence it is advice the operator already declined: the place and the reason are the record.
+			listed = append(listed, host.Where+" "+tag)
 		}
 	}
 
@@ -119,13 +121,20 @@ func (d *daemon) unfenced(name string, cfg *config.Config) []string {
 	return lines
 }
 
-// sayUnfenced is the listing set and validate print, one place per line: under enforce, every one is opted out.
-func sayUnfenced(out io.Writer, lines []string) {
+// optedOut is whether every line the policy lists is an exception both keys allowed rather than a warning: true under enforce, which refuses the rest.
+func (p fencePolicy) optedOut() bool { return p.mode == fenceEnforce }
+
+// sayUnfenced is the listing set and validate print, one place per line: under enforce (optedOut), every one is an allowed exception, not a warning.
+func sayUnfenced(out io.Writer, lines []string, optedOut bool) {
 	if len(lines) == 0 {
 		return
 	}
 
-	sayf(out, "warning: fence: %d command(s) run unfenced:\n", len(lines))
+	if optedOut {
+		sayf(out, "fence: enforce: %d command(s) run unfenced, each opted out by unfenced: and allow-unfenced::\n", len(lines))
+	} else {
+		sayf(out, "warning: fence: %d command(s) run unfenced:\n", len(lines))
+	}
 
 	for _, line := range lines {
 		sayf(out, "  %s\n", line)

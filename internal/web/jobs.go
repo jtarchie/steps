@@ -56,6 +56,8 @@ func (s *Server) handleJobs(c *echo.Context) error {
 		"SHA":      pipeline.Config().Revision.SHA,
 		"Setter":   setterOf(ctx, s.renderer.localeOf(c), pipeline.Store),
 		"Unfenced": pipeline.Unfenced(),
+		// Enforce lists only what both keys allowed, so its copy must not read as warn's.
+		"UnfencedOptedOut": pipeline.UnfencedOptedOut(),
 	})
 }
 

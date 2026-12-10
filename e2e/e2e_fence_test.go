@@ -245,6 +245,31 @@ func TestFenceEnforceRefusesUnlessBothKeysOptOut(t *testing.T) {
 	}
 }
 
+// Under enforce every listed line is an exception both keys allowed, so neither set's answer nor the page calls it a warning, names warn, or tells the operator to fence what they just opted out.
+func TestFenceEnforceListsExceptionsNotWarnings(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	config := filepath.Join(dir, "steps.yml")
+	path := filepath.Join(dir, "app.yml")
+
+	writeConfigFile(t, config, enforceConfig)
+	writePipelineFile(t, path, optedOut)
+
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	defer served.stop(t)
+
+	out := captureStdout(t, func() { served.set(t, "app", path) })
+	if strings.Contains(out, "warning:") || strings.Contains(out, "set image:") || !strings.Contains(out, "allow-unfenced") {
+		t.Errorf("set's answer under enforce reads as a warning with a fix, not an allowed exception:\n%s", out)
+	}
+
+	_, page := served.get(t, "/p/app")
+	if strings.Contains(page, "fence: warn") || strings.Contains(page, "set image:") || !strings.Contains(page, "fence: enforce") {
+		t.Errorf("the pipeline page under enforce names the wrong policy or a fix for an allowed exception:\n%s", page)
+	}
+}
+
 // enforce follows a rule's judge: it is an agent with a runner of its own, so a host run_shell there is on the daemon's machine whatever image: holds the agent it judges.
 func TestFenceEnforceRefusesAHostJudgeBehindAContainerAgent(t *testing.T) {
 	t.Parallel()

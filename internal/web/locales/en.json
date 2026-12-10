@@ -316,6 +316,8 @@
  "jobs.setter.unknown": "unknown",
  "jobs.unfenced": "Runs commands unfenced.",
  "jobs.unfenced.body": "This daemon's fence: warn policy lists each command below that runs with no image:, no sandbox:, or with privileged: true.",
+ "jobs.unfenced.allowed": "Runs commands outside the fence, by exception.",
+ "jobs.unfenced.allowed.body": "This daemon's fence: enforce policy allows each command below to run with no image:, no sandbox:, or with privileged: true, because the pipeline says why (unfenced:) and the daemon's allow-unfenced: names it.",
  "json.array": "array · %[1]s · %[2]s",
  "json.items.one": "%[1]d item",
  "json.items.other": "%[1]d items",

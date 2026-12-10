@@ -316,6 +316,8 @@
  "jobs.setter.unknown": "desconhecido",
  "jobs.unfenced": "Executa comandos sem isolamento.",
  "jobs.unfenced.body": "A política fence: warn deste daemon lista abaixo cada comando que roda sem image:, sem sandbox: ou com privileged: true.",
+ "jobs.unfenced.allowed": "Executa comandos fora do isolamento, por exceção.",
+ "jobs.unfenced.allowed.body": "A política fence: enforce deste daemon permite que cada comando abaixo rode sem image:, sem sandbox: ou com privileged: true, porque o pipeline diz o motivo (unfenced:) e o allow-unfenced: do daemon o nomeia.",
  "json.array": "array · %[1]s · %[2]s",
  "json.items.one": "%[1]d item",
  "json.items.other": "%[1]d itens",

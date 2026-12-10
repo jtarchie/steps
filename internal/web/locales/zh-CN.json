@@ -307,6 +307,8 @@
  "jobs.setter.unknown": "未知",
  "jobs.unfenced": "以未隔离方式运行命令。",
  "jobs.unfenced.body": "此守护进程的 fence: warn 策略列出了下面每个没有 image:、没有 sandbox: 或带有 privileged: true 运行的命令。",
+ "jobs.unfenced.allowed": "作为例外，在隔离之外运行命令。",
+ "jobs.unfenced.allowed.body": "此守护进程的 fence: enforce 策略允许下面每个命令在没有 image:、没有 sandbox: 或带有 privileged: true 的情况下运行，因为流水线说明了原因（unfenced:），且守护进程的 allow-unfenced: 指名了它。",
  "json.array": "数组 · %[1]s · %[2]s",
  "json.items.other": "%[1]d 项",
  "json.keys.other": "%[1]d 个键",

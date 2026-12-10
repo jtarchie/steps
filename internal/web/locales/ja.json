@@ -307,6 +307,8 @@
  "jobs.setter.unknown": "不明",
  "jobs.unfenced": "隔離なしでコマンドを実行します。",
  "jobs.unfenced.body": "このデーモンの fence: warn ポリシーは、image: も sandbox: もなく、または privileged: true で実行される各コマンドを以下に列挙します。",
+ "jobs.unfenced.allowed": "例外として隔離の外でコマンドを実行します。",
+ "jobs.unfenced.allowed.body": "このデーモンの fence: enforce ポリシーは、パイプラインが理由（unfenced:）を示し、デーモンの allow-unfenced: がそれを指定しているため、以下の各コマンドを image: も sandbox: もなく、または privileged: true で実行することを許可しています。",
  "json.array": "配列 · %[1]s · %[2]s",
  "json.items.other": "%[1]d 件",
  "json.keys.other": "%[1]d キー",
