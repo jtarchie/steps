@@ -95,9 +95,14 @@ func ParseRegistryImageSource(raw map[string]any) (RegistryImageSource, error) {
 		return source, fmt.Errorf("source.repository %q must be a bare image name: a tag goes in source.tag, and a digest is what the check finds", source.Repository)
 	case strings.ContainsAny(source.Tag, "@:/ \t\n"):
 		return source, fmt.Errorf("source.tag %q is not a tag", source.Tag)
-	case source.PasswordEnv != "" && !envVarPattern.MatchString(source.PasswordEnv):
-		return source, fmt.Errorf("source.password_env must be the NAME of an environment variable holding the password, not %q — a literal would be hashed into state.db in cleartext", source.PasswordEnv)
-	case (source.Username == "") != (source.PasswordEnv == ""):
+	}
+
+	err = validateEnvName("password_env", source.PasswordEnv, "the password")
+	if err != nil {
+		return source, err
+	}
+
+	if (source.Username == "") != (source.PasswordEnv == "") {
 		return source, errors.New("source.username and source.password_env go together: a registry login is both, and one alone would be sent as an anonymous request")
 	}
 

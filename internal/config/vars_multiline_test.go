@@ -109,3 +109,56 @@ func TestMultiLineVarInUnparsableSourceFallsBackToText(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// TestASingleLineVarThatWouldChangeTheYAMLIsRefused: textual substitution is a deliberate divergence, so a value that would parse as more than the text it is (a comment, a mapping, an anchor, a flow item) in a plain landing is refused by name and line; a quoted string, a block, or a comment carries any text.
+func TestASingleLineVarThatWouldChangeTheYAMLIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		source, value, want, err string
+	}{
+		"a comment":            {source: "a: 1\nb: echo ((v)) end\n", value: "x # y", err: `p.yml:2: var "v" has a value YAML would read as more than text, used in a plain value`},
+		"a mapping":            {source: "a: ((v))\n", value: "k: x", err: `p.yml:1: var "v" has a value YAML would read as more than text, used in a plain value`},
+		"an anchor":            {source: "a: ((v))\n", value: "&x y", err: `p.yml:1: var "v"`},
+		"an alias":             {source: "a: ((v))\n", value: "*x", err: `p.yml:1: var "v"`},
+		"a flow sequence":      {source: "a: ((v))\n", value: "[1, 2]", err: `p.yml:1: var "v"`},
+		"quotes":               {source: "a: ((v))\n", value: "'x'", err: `p.yml:1: var "v"`},
+		"a tag":                {source: "a: ((v))\n", value: "!!int 5", err: `p.yml:1: var "v"`},
+		"a second flow item":   {source: "a: [((v))]\n", value: "x, y", err: `p.yml:1: var "v"`},
+		"a mapping key":        {source: "((v)): b\n", value: "k: x", err: `p.yml:1: var "v" has a value YAML would read as more than text, used in a mapping key`},
+		"a reserved indicator": {source: "a: ((v))\n", value: "@x", err: `p.yml:1: var "v"`},
+		"a plain word":         {source: "a: ((v))\n", value: "main", want: "a: main\n"},
+		"a value YAML types":   {source: "a: ((v))\n", value: "true", want: "a: true\n"},
+		"colons and hashes in a word": {
+			source: "a: https://((v))/p#x\n", value: "host:8080#y", want: "a: https://host:8080#y/p#x\n",
+		},
+		"text in a quoted string": {source: "a: \"((v))\"\n", value: "x # y: [z]", want: "a: \"x # y: [z]\"\n"},
+		"text in a literal block": {source: "a: |\n  echo ((v))\n", value: "x # y: &z", want: "a: |\n  echo x # y: &z\n"},
+		"text in a comment":       {source: "a: 1 # ((v))\n", value: "k: [x", want: "a: 1 # k: [x\n"},
+		"an empty value":          {source: "a: x ((v))\n", value: "", want: "a: x \n"},
+		"twice in one value":      {source: "a: cp ((v))/a ((v))/b\n", value: "x", want: "a: cp x/a x/b\n"},
+		"in the value and its comment": {
+			source: "a: ((v)) # ((v))\n", value: "x", want: "a: x # x\n",
+		}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := interpolateSource([]byte(c.source), "p.yml", map[string]string{"v": c.value})
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want it to contain %q", err, c.err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("interpolate: %v", err)
+			}
+
+			if string(got) != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}

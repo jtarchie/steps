@@ -4,12 +4,8 @@ package config
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 )
-
-// envVarPattern is what a plausible environment variable name looks like.
-var envVarPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`) //nolint:gochecknoglobals // compiled once, read-only
 
 // WebhookSource is a webhook resource's source:, typed. Config knows its shape; the provider table and the expression compiler it names live in internal/webhook and internal/exprlang, which is where resource.Receiver finishes the job.
 type WebhookSource struct {

@@ -125,6 +125,51 @@ jobs:
 	}
 }
 
+// TestAVarYAMLWouldReadAsSyntaxIsRefusedInAPlainValue: textual substitution would turn " # " into a comment and silently drop the rest of the command, so the load names the var and line; the same value in a | block reaches the step whole.
+func TestAVarYAMLWouldReadAsSyntaxIsRefusedInAPlainValue(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	log := filepath.Join(dir, "note.log")
+
+	refused := writePipeline(t, dir, fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - task: announce
+    inputs: []
+    run: echo ((note)) > %s
+`, log))
+
+	err := stepsRun(t, []string{"run", refused, "--job", "build", "--var", "note=ship it # now"})
+	if err == nil {
+		t.Fatal("a var holding a YAML comment loaded in a plain value")
+	}
+
+	if msg := err.Error(); !strings.Contains(msg, `"note"`) || !strings.Contains(msg, refused+":7") {
+		t.Errorf("error does not name the var and the line it was used on: %v", err)
+	}
+
+	accepted := writePipeline(t, t.TempDir(), fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - task: announce
+    inputs: []
+    run: |
+      printf '%%s' '((note))' > %s
+`, log))
+
+	err = stepsRun(t, []string{"run", accepted, "--job", "build", "--var", "note=ship it # now"})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	if got := readFileString(t, log); got != "ship it # now" {
+		t.Errorf("the step saw %q, want the whole value", got)
+	}
+}
+
 // TestUnresolvedVarIsALoadError covers the failure that would otherwise reach
 // a shell as the literal text ((repo_uri)) and fail somewhere far from the
 // mistake.

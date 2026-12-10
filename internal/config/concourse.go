@@ -148,14 +148,11 @@ func checkTypePullLogin(source map[string]any) error {
 	username, _ := source["username"].(string)
 	passwordEnv, _ := source["password_env"].(string)
 
-	switch {
-	case (username == "") != (passwordEnv == ""):
+	if (username == "") != (passwordEnv == "") {
 		return errors.New("source.username and source.password_env go together: a registry login is both, and one alone would be sent as an anonymous pull")
-	case passwordEnv != "" && !envVarPattern.MatchString(passwordEnv):
-		return fmt.Errorf("source.password_env must be the NAME of an environment variable holding the password, not %q — a literal would be hashed into state.db in cleartext", passwordEnv)
 	}
 
-	return nil
+	return validateEnvName("password_env", passwordEnv, "the password")
 }
 
 // PullLogin is the registry login a type pulls its image with: a type: registry-image entry's source:, or image_login: beside image:. The user and the NAME of the variable holding the password, both empty for an anonymous pull. Read from the daemon's environment, since a resource type has no secrets: of its own.

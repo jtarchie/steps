@@ -76,16 +76,37 @@ func (c *Config) validateSlackResources() error {
 }
 
 func checkSlackSource(kind string, source map[string]any) error {
+	var err error
+
+	var tokenEnv, baseURL string
+
 	switch kind {
 	case slackMentionsType:
-		return decodeSource(source, &SlackMentionsSource{})
+		var typed SlackMentionsSource
+		err = decodeSource(source, &typed)
+		tokenEnv, baseURL = typed.TokenEnv, typed.BaseURL
 	case slackReplyType:
-		return decodeSource(source, &SlackReplySource{})
+		var typed SlackReplySource
+		err = decodeSource(source, &typed)
+		tokenEnv, baseURL = typed.TokenEnv, typed.BaseURL
 	case slackReactionType:
-		return decodeSource(source, &SlackReactionSource{})
+		var typed SlackReactionSource
+		err = decodeSource(source, &typed)
+		tokenEnv, baseURL = typed.TokenEnv, typed.BaseURL
+	default:
+		return nil
 	}
 
-	return nil
+	if err != nil {
+		return err
+	}
+
+	err = validateEnvName("token_env", tokenEnv, "the bot token")
+	if err != nil {
+		return err
+	}
+
+	return validateEndpoint("base_url", baseURL, "https://slack.com")
 }
 
 func (c *Config) checkSlackStep(label string, step *Step) error {

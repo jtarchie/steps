@@ -76,6 +76,60 @@ jobs:
 	served.stop(t)
 }
 
+// The get sits in an in_parallel: branch, which validation and the queue's dedup already accept; the running-build check must find it there too.
+func TestSupersedeOnAGetInAnInParallelBranchStopsTheRunningBuild(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	versions := filepath.Join(dir, "versions.json")
+	started := filepath.Join(dir, "started")
+
+	writePipelineFile(t, versions, `[{"number":"7","sha":"a1"}]`)
+
+	path := writePipeline(t, dir, `
+resource_types:
+- name: prs
+  config:
+    check: cat `+versions+`
+    in: echo {{ .version.sha | shellquote }} > sha
+resources:
+- name: pr
+  type: prs
+  source: {}
+jobs:
+- name: test
+  plan:
+  - in_parallel:
+    - get: pr
+      trigger: true
+      version: every
+      supersede: number
+  - task: run
+    inputs: [pr]
+    run: |
+      sha=$(cat pr/sha)
+      touch `+started+`-$sha
+      if [ "$sha" = a1 ]; then sleep 60; fi
+`)
+
+	served := startWebFor(t, path, "--interval", "200ms")
+	defer served.stopIfRunning(t)
+
+	name := cli.PipelineName(path)
+
+	waitForFile(t, started+"-a1")
+
+	older := newestRun(t, served.state, name, "test")
+
+	writePipelineFile(t, versions, `[{"number":"7","sha":"a1"},{"number":"7","sha":"b2"}]`)
+
+	waitForRunStatus(t, served.state, name, older.ID, "superseded")
+	waitForFile(t, started+"-b2")
+	waitForQueueSuccess(t, served.state, name, 1)
+
+	served.stop(t)
+}
+
 // A main-branch job sharing the resource has no supersede: and must build every version to the end.
 func TestAJobWithoutSupersedeBuildsEveryVersion(t *testing.T) {
 	t.Parallel()

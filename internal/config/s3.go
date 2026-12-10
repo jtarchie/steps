@@ -138,8 +138,9 @@ func checkS3Credential(source S3Source) error {
 	}
 
 	for field, name := range map[string]string{"access_key_id_env": source.AccessKeyIDEnv, "secret_access_key_env": source.SecretAccessKeyEnv, "session_token_env": source.SessionTokenEnv} {
-		if name != "" && !envVarPattern.MatchString(name) {
-			return fmt.Errorf("source.%s must be the NAME of an environment variable, not %q — a literal would be hashed into state.db in cleartext", field, name)
+		err := validateEnvName(field, name, "")
+		if err != nil {
+			return err
 		}
 	}
 

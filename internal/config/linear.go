@@ -303,11 +303,12 @@ func ParseLinearPostSource(raw map[string]any) (LinearPostSource, error) {
 }
 
 func validateLinearConnection(connection LinearConnection) error {
-	if connection.TokenEnv != "" && !envVarPattern.MatchString(connection.TokenEnv) {
-		return fmt.Errorf("source.token_env must be the NAME of an environment variable holding the key, not %q — a literal would be hashed into state.db in cleartext", connection.TokenEnv)
+	err := validateEnvName("token_env", connection.TokenEnv, "the key")
+	if err != nil {
+		return err
 	}
 
-	return validateEndpoint(connection.Endpoint, DefaultLinearEndpoint)
+	return validateEndpoint("endpoint", connection.Endpoint, DefaultLinearEndpoint)
 }
 
 // ParseLinearCommentParams decodes a linear-comment put's params:.

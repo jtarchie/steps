@@ -61,28 +61,26 @@ func InterpolateVars(source []byte, vars map[string]string) []byte {
 	})
 }
 
-// interpolateSource is InterpolateVars for a whole pipeline file: Concourse substitutes into the parsed document, and text reproduces that for a multi-line value only inside a literal | block (continuation lines indented to its content), so anywhere else it is refused by name and line rather than failing the parse later; one trailing newline is dropped first, since a vars file's > or | adds it by default and kept it would end the line the ((name)) sits on.
+// interpolateSource is InterpolateVars for a whole pipeline file: Concourse substitutes into the parsed document, and text reproduces that for a multi-line value only inside a literal | block (continuation lines indented to its content), so anywhere else it is refused by name and line rather than failing the parse later, as is a single-line value that a plain landing would read as more than text (landAsText); one trailing newline is dropped first, since a vars file's > or | adds it by default and kept it would end the line the ((name)) sits on.
 func interpolateSource(source []byte, label string, vars map[string]string) ([]byte, error) {
 	values := make(map[string]string, len(vars))
-	multiLine := false
 
 	for name, value := range vars {
 		values[name] = strings.TrimSuffix(value, "\n")
-		multiLine = multiLine || strings.Contains(values[name], "\n")
 	}
 
-	if !multiLine {
-		return InterpolateVars(source, values), nil
+	if len(values) == 0 {
+		return source, nil
 	}
 
 	var doc yaml.Node
 
 	err := yaml.Unmarshal(source, &doc)
 	if err != nil {
-		return InterpolateVars(source, vars), nil //nolint:nilerr // a source with no structure to judge a var by is substituted as text, as it always was, and its parse after substitution reports the error
+		return InterpolateVars(source, values), nil //nolint:nilerr // a source with no structure to judge a var by is substituted as text, as it always was, and its parse after substitution reports the error
 	}
 
-	raw := rawSource{text: source, label: label, lines: lineStarts(source)}
+	raw := rawSource{text: source, label: label, lines: lineStarts(source), doc: &doc}
 	raw.nodes = sourceNodes(&doc, source, raw.lines)
 
 	var out bytes.Buffer
@@ -97,11 +95,9 @@ func interpolateSource(source []byte, label string, vars map[string]string) ([]b
 			continue
 		}
 
-		if strings.Contains(value, "\n") {
-			value, err = raw.landInBlock(name, value, match[0])
-			if err != nil {
-				return nil, err
-			}
+		value, err = raw.land(name, value, match[0], match[1])
+		if err != nil {
+			return nil, err
 		}
 
 		out.Write(source[last:match[0]])
@@ -121,10 +117,11 @@ type rawSource struct {
 	label string
 	lines []int
 	nodes []sourceNode
+	doc   *yaml.Node
 }
 
-// landInBlock is a multi-line value indented for the | block holding the ((name)) at offset, or an error naming where it was used instead.
-func (r rawSource) landInBlock(name string, value string, offset int) (string, error) {
+// at is the line (1-based) holding offset and the innermost node there.
+func (r rawSource) at(offset int) (int, sourceNode) {
 	line := sort.Search(len(r.lines), func(i int) bool { return r.lines[i] > offset })
 	at := sort.Search(len(r.nodes), func(i int) bool { return r.nodes[i].offset > offset }) - 1
 
@@ -132,6 +129,73 @@ func (r rawSource) landInBlock(name string, value string, offset int) (string, e
 	if at >= 0 {
 		held = r.nodes[at]
 	}
+
+	return line, held
+}
+
+// land is value as it goes in place of the ((name)) at start:end, or an error naming why it cannot.
+func (r rawSource) land(name, value string, start, end int) (string, error) {
+	if strings.Contains(value, "\n") {
+		return r.landInBlock(name, value, start)
+	}
+
+	return value, r.landAsText(name, value, start, end)
+}
+
+// landAsText refuses a single-line value that, put in place of the ((name)) at start:end of a plain scalar, would parse as anything but that scalar with the text in it: Concourse's structural substitution keeps any value one scalar, and text only does when YAML reads it as text there. A quoted string, a block or a comment carries any single line, so only a plain landing is judged.
+func (r rawSource) landAsText(name, value string, start, end int) error {
+	line, held := r.at(start)
+
+	ref := "((" + name + "))"
+	if held.node == nil || held.node.Kind != yaml.ScalarNode || !strings.Contains(held.node.Value, ref) ||
+		held.node.Style&(yaml.LiteralStyle|yaml.FoldedStyle|yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0 {
+		return nil
+	}
+
+	// The source splices this occurrence, so the value must too; one past the value's last is in a comment after it.
+	nth := strings.Count(string(r.text[held.offset:start]), ref)
+
+	parts := strings.Split(held.node.Value, ref)
+	if nth >= len(parts)-1 {
+		return nil
+	}
+
+	// A plain scalar never keeps surrounding blanks, so an empty value or one ending in a space is still the same text.
+	want := strings.Trim(strings.Join(parts[:nth+1], ref)+value+strings.Join(parts[nth+1:], ref), " \t")
+
+	var after yaml.Node
+
+	err := yaml.Unmarshal(slices.Concat(r.text[:start], []byte(value), r.text[end:]), &after)
+	if err == nil && sameTree(r.doc, &after, held.node, want) {
+		return nil
+	}
+
+	return fmt.Errorf("%s:%d: var %q has a value YAML would read as more than text, used %s: substitution is textual, so put the ((%s)) in quotes or a | block, or change the value", r.label, line, name, held.describe(name), name)
+}
+
+// sameTree reports whether after has before's shape and values, target's value being want.
+func sameTree(before, after, target *yaml.Node, want string) bool {
+	value := before.Value
+	if before == target {
+		value = want
+	}
+
+	if before.Kind != after.Kind || value != after.Value || len(before.Content) != len(after.Content) {
+		return false
+	}
+
+	for i := range before.Content {
+		if !sameTree(before.Content[i], after.Content[i], target, want) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// landInBlock is a multi-line value indented for the | block holding the ((name)) at offset, or an error naming where it was used instead.
+func (r rawSource) landInBlock(name string, value string, offset int) (string, error) {
+	line, held := r.at(offset)
 
 	indent, ok := literalIndent(held.node, r.text, r.lines, line)
 	if !ok {

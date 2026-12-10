@@ -28,6 +28,13 @@ resources:
     version: every
     supersede: number
 `, ""},
+		{"in an in_parallel branch", `
+  - in_parallel:
+    - get: b
+    - get: a
+      version: every
+      supersede: number
+`, ""},
 		{"without version every", `
   - get: a
     supersede: number
