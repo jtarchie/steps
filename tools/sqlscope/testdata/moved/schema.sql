@@ -1,0 +1,4 @@
+CREATE TABLE hidden (
+	pipeline_id INTEGER NOT NULL,
+	id TEXT PRIMARY KEY
+);

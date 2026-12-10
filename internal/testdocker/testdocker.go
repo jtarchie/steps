@@ -59,6 +59,19 @@ func Require(t testing.TB) {
 			t.Fatalf("%s=%s names the daemon this run must reach, and it is not answering (run through `task test`, which opens the tunnel, or export DOCKER_HOST=unix://$(hack/docker-tunnel.sh open)/docker.sock): %s", remoteDaemonEnv, remote, reason)
 		}
 
-		t.Skip(reason)
+		skipOrFail(t, reason)
 	}
+}
+
+// skipOrFail is every skip this package takes for want of what the docker tier needs: it leaves the marker so the stamp says the tier did not run, and fails where STEPS_TEST_DOCKER_SSH says this run must exercise it. An image a reachable daemon cannot pull is the same hole as no daemon: the test guarding the feature did not run.
+func skipOrFail(t testing.TB, reason string) {
+	t.Helper()
+
+	markUnreachable(reason)
+
+	if remote := os.Getenv(remoteDaemonEnv); remote != "" {
+		t.Fatalf("%s=%s says this run exercises the docker tier, and it cannot: %s", remoteDaemonEnv, remote, reason)
+	}
+
+	t.Skip(reason)
 }

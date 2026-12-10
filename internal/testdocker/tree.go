@@ -111,7 +111,7 @@ func treeHolder(t testing.TB) (*dockerapi.Client, string, dockerapi.Bind) {
 	if !client.ImagePresent(t.Context(), holderImage) {
 		err = client.Pull(t.Context(), holderImage, io.Discard)
 		if err != nil {
-			t.Skipf("cannot pull %s: %v", holderImage, err)
+			skipOrFail(t, fmt.Sprintf("cannot pull %s: %v", holderImage, err))
 		}
 	}
 

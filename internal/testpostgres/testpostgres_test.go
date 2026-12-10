@@ -3,6 +3,10 @@ package testpostgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
@@ -116,7 +120,7 @@ func TestTakenPortGivesUpAfterThree(t *testing.T) {
 	}
 }
 
-var errSum = errors.New("this build of postgres sums the bigints 200 and 200 as 7378697629483820646400")
+var errSum = fmt.Errorf("%w: it sums the bigints 200 and 200 as 7378697629483820646400", errMiscomputes)
 
 func TestAServerThatCannotAddSkipsByDefault(t *testing.T) {
 	t.Setenv(RequireEnv, "")
@@ -137,5 +141,36 @@ func TestAServerThatCannotAddFailsWhenRequired(t *testing.T) {
 	_, err := Start(nil)
 	if err == nil || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v, want a failure that is not ErrUnavailable", err)
+	}
+}
+
+// A server that started and then refused a connection or a query is broken, not missing: reading it as unavailable would turn a real failure into a skipped tier.
+func TestAServerThatStartedButCannotAnswerFails(t *testing.T) {
+	t.Setenv(RequireEnv, "")
+	fakeStart(t)
+	fakeCanary(t, errors.New("asking the test postgres to add: connection refused"))
+
+	server, err := Start(nil)
+	if err == nil || errors.Is(err, ErrUnavailable) || server != nil {
+		t.Fatalf("Start = %v, %v; want a failure that is not ErrUnavailable", server, err)
+	}
+}
+
+// The marker is the seam to tools/stamp: a skip leaves it, so the stamp says the Postgres tier never ran.
+func TestASkipLeavesTheMarker(t *testing.T) {
+	t.Setenv(RequireEnv, "")
+
+	marker := filepath.Join(t.TempDir(), "marker")
+	t.Setenv(unavailableMarkerEnv, marker)
+	fakeStart(t, errFetch)
+
+	_, err := Start(nil)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+
+	reason, err := os.ReadFile(marker) //nolint:gosec // a path under this test's own temp dir
+	if err != nil || !strings.Contains(string(reason), "error fetching postgres") {
+		t.Fatalf("a skipped Postgres tier left no marker saying why: %q, %v", reason, err)
 	}
 }

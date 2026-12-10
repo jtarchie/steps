@@ -24,6 +24,9 @@ func repo(t *testing.T) string {
 		_ = os.Unsetenv(name)
 	}
 
+	// seal asks `go env`, so a GOFLAGS the person running the tests set with go env -w would leak in the same way.
+	t.Setenv("GOENV", "off")
+
 	sh(t, "init", "-q")
 	write(t, "kept.txt", "one")
 
@@ -53,12 +56,12 @@ func validate(t *testing.T) {
 
 	ctx := context.Background()
 
-	err := begin(ctx)
+	err := begin(ctx, testRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	err = seal(ctx, io.Discard)
+	err = seal(ctx, testRun, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,55 +142,108 @@ func commit(t *testing.T, message string) string {
 
 const zeroSHA = "0000000000000000000000000000000000000000"
 
-func dockerMarkerPath(t *testing.T) string {
+// testRun is the nonce the Taskfile would mint for one `task` process.
+const testRun = "run-aaaaaaaa"
+
+// markerPath is where a test process of the run testRun leaves marker, as the Taskfile names it.
+func markerPath(t *testing.T, marker string) string {
 	t.Helper()
 
-	marker, err := gitFile(context.Background(), dockerMarker)
+	path, err := gitFile(context.Background(), marker+"-"+testRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return marker
+	return path
 }
 
-func TestBeginClearsAMarkerAnUnsealedRunLeft(t *testing.T) {
+// Two `task` runs on one checkout: the first to begin must not seal, because the tree recorded is the second's, and neither may touch the other's markers.
+func TestARunCannotSealOverAnotherRunsBegin(t *testing.T) {
 	repo(t)
+	ctx := context.Background()
 
-	marker := dockerMarkerPath(t)
-	write(t, marker, "left by a run that never sealed")
+	const other = "run-bbbbbbbb"
 
-	err := begin(context.Background())
+	err := begin(ctx, testRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = os.Stat(marker)
+	write(t, markerPath(t, dockerMarker), "first run found no daemon")
+
+	err = begin(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = os.Stat(markerPath(t, dockerMarker))
+	if err != nil {
+		t.Errorf("the second run's begin removed the first run's marker: %v", err)
+	}
+
+	err = seal(ctx, testRun, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "another `task` began") {
+		t.Fatalf("the first run sealed over the second's begin: %v", err)
+	}
+
+	var sealed strings.Builder
+
+	err = seal(ctx, other, &sealed)
+	if err != nil {
+		t.Fatalf("the run that began last was refused: %v", err)
+	}
+
+	if sealed.Len() != 0 {
+		t.Errorf("the second run reported the first run's marker: %q", sealed.String())
+	}
+
+	err = seal(ctx, other, io.Discard)
 	if err == nil {
-		t.Error("begin kept a marker an earlier run left, so this run would be reported for tests it has not run")
+		t.Error("a run sealed twice: seal must consume the pending record")
 	}
 }
 
-// D13: a run whose docker tier skipped wholesale is sealed all the same, but says so at seal and again at push rather than vouching in silence.
+func TestSealRefusesWithoutTheRunsNonce(t *testing.T) {
+	repo(t)
+	ctx := context.Background()
+
+	err := begin(ctx, testRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = seal(ctx, "", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "nonce") {
+		t.Fatalf("seal with no nonce = %v, want a refusal", err)
+	}
+}
+
+func namesBoth(said string) bool {
+	return strings.Contains(said, "no docker daemon") && strings.Contains(said, "no postgres binaries")
+}
+
+// D13: a run whose docker or Postgres tier skipped wholesale is sealed all the same, but says so at seal and again at push rather than vouching in silence.
 func TestASealOverASkippedDockerTierSaysSoWithoutRefusing(t *testing.T) {
 	repo(t)
 	ctx := context.Background()
 
-	err := begin(ctx)
+	err := begin(ctx, testRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	write(t, dockerMarkerPath(t), "no docker daemon\n")
+	write(t, markerPath(t, dockerMarker), "no docker daemon\n")
+	write(t, markerPath(t, postgresMarker), "no postgres binaries\n")
 
 	var sealed strings.Builder
 
-	err = seal(ctx, &sealed)
+	err = seal(ctx, testRun, &sealed)
 	if err != nil {
 		t.Fatalf("a run with the docker tier skipped was refused; D13 says note it, never fail it: %v", err)
 	}
 
-	if strings.Count(sealed.String(), "\n") != 1 || !strings.Contains(sealed.String(), "no docker daemon") {
-		t.Errorf("seal said %q, want one line carrying the reason", sealed.String())
+	if strings.Count(sealed.String(), "\n") != 2 || !namesBoth(sealed.String()) {
+		t.Errorf("seal said %q, want one line per skipped tier carrying its reason", sealed.String())
 	}
 
 	sh(t, "add", "-A")
@@ -197,7 +253,7 @@ func TestASealOverASkippedDockerTierSaysSoWithoutRefusing(t *testing.T) {
 	var pushing strings.Builder
 
 	err = pushed(ctx, strings.NewReader(refs), &pushing)
-	if err != nil || !strings.Contains(pushing.String(), "no docker daemon") {
+	if err != nil || !namesBoth(pushing.String()) {
 		t.Errorf("pushed = %q, %v; want the push allowed with the skipped tier named", pushing.String(), err)
 	}
 
@@ -265,14 +321,14 @@ func TestATreeEditedDuringTheRunIsNotSealed(t *testing.T) {
 	dir := repo(t)
 	ctx := context.Background()
 
-	err := begin(ctx)
+	err := begin(ctx, testRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	write(t, "kept.txt", "edited by another session mid-run")
 
-	err = seal(ctx, io.Discard)
+	err = seal(ctx, testRun, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "kept.txt") {
 		t.Fatalf("error = %v, want a refusal naming kept.txt", err)
 	}
@@ -288,16 +344,41 @@ func TestARunThatSkippedTestsIsNotSealed(t *testing.T) {
 	dir := repo(t)
 	ctx := context.Background()
 
-	err := begin(ctx)
+	err := begin(ctx, testRun)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	t.Setenv("GOFLAGS", "-skip=TestSlow")
 
-	err = seal(ctx, io.Discard)
+	err = seal(ctx, testRun, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "GOFLAGS") {
 		t.Fatalf("error = %v, want a refusal naming GOFLAGS", err)
+	}
+
+	_, statErr := os.Stat(filepath.Join(dir, ".git", stampFile))
+	if statErr == nil {
+		t.Fatal("a stamp was written for a run that skipped tests")
+	}
+}
+
+// `go env -w GOFLAGS=-skip=...` skips tests with nothing in the environment, so seal asks the go command rather than os.Getenv.
+func TestARunThatSkippedTestsThroughGoEnvIsNotSealed(t *testing.T) {
+	dir := repo(t)
+	ctx := context.Background()
+
+	goenv := filepath.Join(t.TempDir(), "go.env")
+	write(t, goenv, "GOFLAGS=-skip=TestSlow\n")
+	t.Setenv("GOENV", goenv)
+
+	err := begin(ctx, testRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = seal(ctx, testRun, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "-skip=TestSlow") {
+		t.Fatalf("error = %v, want a refusal naming the go env file's GOFLAGS", err)
 	}
 
 	_, statErr := os.Stat(filepath.Join(dir, ".git", stampFile))

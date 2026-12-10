@@ -19,30 +19,49 @@ import (
 const (
 	pendingFile = "steps-task-pending"
 	stampFile   = "steps-task-stamp"
-	// dockerMarker is written by internal/testdocker when the tests `task` runs found no daemon (the Taskfile names it in STEPS_DOCKER_UNREACHABLE_MARKER); dockerNote is that marker kept beside the stamp it qualifies.
+	// dockerMarker is written by internal/testdocker when the tests `task` runs found no daemon (the Taskfile names it, suffixed with the run's nonce, in STEPS_DOCKER_UNREACHABLE_MARKER); dockerNote is that marker kept beside the stamp it qualifies.
 	dockerMarker = "steps-docker-unreachable"
 	dockerNote   = "steps-task-stamp-docker"
+	// postgresMarker is internal/testpostgres' counterpart (STEPS_POSTGRES_UNAVAILABLE_MARKER): the Postgres-backed tests skipped for want of a server.
+	postgresMarker = "steps-postgres-unavailable"
+	postgresNote   = "steps-task-stamp-postgres"
 )
 
+// skippedTier is a marker a test process leaves when a whole tier skipped, and how seal and pushed say so.
+type skippedTier struct{ marker, note, what string }
+
+var skippedTiers = []skippedTier{ //nolint:gochecknoglobals // a fixed table
+	{dockerMarker, dockerNote, "the docker-backed tests skipped (no daemon, or an image it could not pull)"},
+	{postgresMarker, postgresNote, "no test postgres could run, so every Postgres-backed test skipped"},
+}
+
+// runNonce is what the Taskfile passes begin and seal: one random token per `task` process, so two runs sharing a checkout cannot seal each other's tree or report each other's markers.
+var runNonce = regexp.MustCompile(`^[A-Za-z0-9-]{8,64}$`)
+
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: stamp begin|seal|check|pushed|guard")
+	if len(os.Args) < 2 || len(os.Args) > 3 {
+		fmt.Fprintln(os.Stderr, "usage: stamp begin <run>|seal <run>|check|pushed|guard")
 		os.Exit(2)
 	}
 
-	err := run(context.Background(), os.Args[1], os.Stdin, os.Stdout)
+	err := run(context.Background(), os.Args[1:], os.Stdin, os.Stdout)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stamp: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, verb string, stdin io.Reader, stdout io.Writer) error {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
+	verb, nonce := args[0], ""
+	if len(args) > 1 {
+		nonce = args[1]
+	}
+
 	switch verb {
 	case "begin":
-		return begin(ctx)
+		return begin(ctx, nonce)
 	case "seal":
-		return seal(ctx, stdout)
+		return seal(ctx, nonce, stdout)
 	case "check":
 		return check(ctx)
 	case "pushed":
@@ -54,25 +73,20 @@ func run(ctx context.Context, verb string, stdin io.Reader, stdout io.Writer) er
 	}
 }
 
-func begin(ctx context.Context) error {
-	tree, err := worktreeTree(ctx)
-	if err != nil {
-		return err
+func validNonce(nonce string) error {
+	if !runNonce.MatchString(nonce) {
+		return fmt.Errorf("run nonce %q: begin and seal take the token the Taskfile mints per run (STAMP_RUN); sealing by hand is forging the stamp", nonce)
 	}
 
-	// A marker an earlier, unsealed run left is about tests this run has not run yet.
-	err = removeGitFile(ctx, dockerMarker)
-	if err != nil {
-		return err
-	}
-
-	return writeGitFile(ctx, pendingFile, tree)
+	return nil
 }
 
-func seal(ctx context.Context, stdout io.Writer) error {
-	began, err := readGitFile(ctx, pendingFile)
+// begin records the run's nonce with its tree. It touches no marker: each run's markers carry its own nonce, so clearing "a stale one" would be deleting another live run's.
+// ponytail: a run that never seals (a failed `task`, a bare `task test`) leaves its few-byte markers in .git for good; sweep ones older than a day here if they ever pile up.
+func begin(ctx context.Context, nonce string) error {
+	err := validNonce(nonce)
 	if err != nil {
-		return fmt.Errorf("no run to seal: %w", err)
+		return err
 	}
 
 	tree, err := worktreeTree(ctx)
@@ -80,8 +94,28 @@ func seal(ctx context.Context, stdout io.Writer) error {
 		return err
 	}
 
-	if flags := os.Getenv("GOFLAGS"); strings.Contains(flags, "-skip") || strings.Contains(flags, "-run") {
-		return fmt.Errorf("GOFLAGS=%q left tests out of this run, so it vouches for less than a stamp says — unset it and rerun `task`", flags)
+	return writeGitFile(ctx, pendingFile, nonce+" "+tree)
+}
+
+func seal(ctx context.Context, nonce string, stdout io.Writer) error {
+	err := validNonce(nonce)
+	if err != nil {
+		return err
+	}
+
+	began, err := pendingTree(ctx, nonce)
+	if err != nil {
+		return err
+	}
+
+	tree, err := worktreeTree(ctx)
+	if err != nil {
+		return err
+	}
+
+	err = everyTestRan(ctx)
+	if err != nil {
+		return err
 	}
 
 	if tree != began {
@@ -93,17 +127,56 @@ func seal(ctx context.Context, stdout io.Writer) error {
 		return err
 	}
 
-	return noteDockerSkipped(ctx, stdout)
+	for _, tier := range skippedTiers {
+		err = noteSkipped(ctx, nonce, tier, stdout)
+		if err != nil {
+			return err
+		}
+	}
+
+	return removeGitFile(ctx, pendingFile)
 }
 
-// noteDockerSkipped says, in one line and without refusing (D13), that the stamp vouches for a run whose docker-backed tests all skipped, and keeps the reason beside the stamp for pre-push.
-func noteDockerSkipped(ctx context.Context, stdout io.Writer) error {
-	err := removeGitFile(ctx, dockerNote)
+// pendingTree is the tree this run's begin recorded, refused when another run's begin has replaced it.
+func pendingTree(ctx context.Context, nonce string) (string, error) {
+	pending, err := readGitFile(ctx, pendingFile)
+	if err != nil {
+		return "", fmt.Errorf("no run to seal (another run may have sealed over this one's begin — rerun `task`): %w", err)
+	}
+
+	pendingNonce, began, _ := strings.Cut(pending, " ")
+	if pendingNonce != nonce {
+		return "", errors.New("another `task` began on this checkout after this run did, so the tree this run saw is not the one recorded — rerun `task` once the other finishes")
+	}
+
+	return began, nil
+}
+
+// everyTestRan asks the go command, not just the environment: `go env -w GOFLAGS=-skip=...` lands in the go env file and skips tests as surely as an export does.
+func everyTestRan(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "go", "env", "GOFLAGS").Output()
+	if err != nil {
+		return fmt.Errorf("reading GOFLAGS from go env: %w", err)
+	}
+
+	flags := strings.TrimSpace(string(out))
+	if strings.Contains(flags, "-skip") || strings.Contains(flags, "-run") {
+		return fmt.Errorf("GOFLAGS=%q (go env, so a go env -w counts) left tests out of this run, so it vouches for less than a stamp says — unset it and rerun `task`", flags)
+	}
+
+	return nil
+}
+
+// noteSkipped says, in one line and without refusing (D13), that the stamp vouches for a run in which a whole tier skipped, and keeps the reason beside the stamp for pre-push.
+func noteSkipped(ctx context.Context, nonce string, tier skippedTier, stdout io.Writer) error {
+	err := removeGitFile(ctx, tier.note)
 	if err != nil {
 		return err
 	}
 
-	reason, err := readGitFile(ctx, dockerMarker)
+	marker := tier.marker + "-" + nonce
+
+	reason, err := readGitFile(ctx, marker)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -112,14 +185,14 @@ func noteDockerSkipped(ctx context.Context, stdout io.Writer) error {
 		return err
 	}
 
-	_, _ = fmt.Fprintf(stdout, "stamp: sealed, but no docker daemon was reachable, so every docker-backed test skipped (%s)\n", reason)
+	_, _ = fmt.Fprintf(stdout, "stamp: sealed, but %s (%s)\n", tier.what, reason)
 
-	err = writeGitFile(ctx, dockerNote, reason)
+	err = writeGitFile(ctx, tier.note, reason)
 	if err != nil {
 		return err
 	}
 
-	return removeGitFile(ctx, dockerMarker)
+	return removeGitFile(ctx, marker)
 }
 
 func check(ctx context.Context) error {
@@ -175,9 +248,15 @@ func pushed(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 		sent = true
 	}
 
-	reason, err := readGitFile(ctx, dockerNote)
-	if sent && err == nil {
-		_, _ = fmt.Fprintf(stdout, "stamp: pushing a tree validated with every docker-backed test skipped (%s)\n", reason)
+	if !sent {
+		return nil
+	}
+
+	for _, tier := range skippedTiers {
+		reason, err := readGitFile(ctx, tier.note)
+		if err == nil {
+			_, _ = fmt.Fprintf(stdout, "stamp: pushing a tree validated when %s (%s)\n", tier.what, reason)
+		}
 	}
 
 	return nil
@@ -261,7 +340,7 @@ func writeGitFile(ctx context.Context, name, content string) error {
 		return err
 	}
 
-	err = os.WriteFile(path, []byte(content+"\n"), 0o600)
+	err = os.WriteFile(path, []byte(content+"\n"), 0o600) //nolint:gosec // a path git reported for a fixed name, or one suffixed with a nonce runNonce admitted
 	if err != nil {
 		return fmt.Errorf("writing %s: %w", name, err)
 	}

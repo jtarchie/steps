@@ -28,6 +28,12 @@ var ErrUnavailable = errors.New("the test postgres is unavailable on this machin
 // RequireEnv names the variable that, set to 1, turns ErrUnavailable from a skip into a failure, for a run that must not pass by not testing Postgres.
 const RequireEnv = "STEPS_REQUIRE_POSTGRES"
 
+// unavailableMarkerEnv names the file `task` asks a process whose Postgres tests skip to write, so the commit stamp says the tier never ran (tools/stamp), as internal/testdocker does for docker.
+const unavailableMarkerEnv = "STEPS_POSTGRES_UNAVAILABLE_MARKER"
+
+// errMiscomputes is the canary's one answer that means this build of Postgres, not the code under test, is wrong; any other canary error is from a server that started and should have answered.
+var errMiscomputes = errors.New("this build of postgres miscomputes")
+
 // Fast trades durability for speed, for tests whose database dies with the run. A measurement leaves it out: Postgres' own defaults are what an operator gets.
 var Fast = map[string]string{
 	"max_connections":    "500",
@@ -86,16 +92,20 @@ var canary = func(ctx context.Context, url string) error {
 	}
 
 	if sum != "400" {
-		return fmt.Errorf("this build of postgres sums the bigints 200 and 200 as %s", sum)
+		return fmt.Errorf("%w: it sums the bigints 200 and 200 as %s", errMiscomputes, sum)
 	}
 
 	return nil
 }
 
-// unavailable is a skip for a caller, and a failure for a run that set RequireEnv.
+// unavailable is a skip for a caller, and a failure for a run that set RequireEnv. A skip leaves the marker, so a stamp never vouches for a Postgres tier that did not run without saying so.
 func unavailable(err error) error {
 	if os.Getenv(RequireEnv) == "1" {
 		return fmt.Errorf("%s=1 but the test postgres is unavailable: %w", RequireEnv, err)
+	}
+
+	if path := os.Getenv(unavailableMarkerEnv); path != "" {
+		_ = os.WriteFile(path, []byte(err.Error()+"\n"), 0o600) //nolint:gosec // a path the Taskfile names for the test process it starts; best-effort, like testdocker's
 	}
 
 	return fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -175,7 +185,11 @@ func startOnce(settings map[string]string) (*Server, error) {
 	if err != nil {
 		server.Stop()
 
-		return nil, unavailable(err)
+		if errors.Is(err, errMiscomputes) {
+			return nil, unavailable(err)
+		}
+
+		return nil, fmt.Errorf("the test postgres started and then could not answer: %w", err)
 	}
 
 	return server, nil

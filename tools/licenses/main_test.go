@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -20,10 +22,57 @@ func TestClassify(t *testing.T) {
 		"mpl":      {"Mozilla Public License Version 2.0", "copyleft"},
 		"copyleft": {"Permission is hereby granted, free of charge ... GNU LESSER GENERAL", "copyleft"},
 		"unknown":  {"Do whatever you want", "unrecognised"},
+		"mit caps": {"MIT License\n\nPERMISSION is hereby granted, free of charge, to any person", "permissive"},
+		"dual gpl": {"/* SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0-only */\nRedistribution and use in source and binary forms", "copyleft"},
 	} {
 		if got := classify(tc.text); got != tc.want {
 			t.Errorf("%s: classify = %s, want %s", name, got, tc.want)
 		}
+	}
+}
+
+// The release ships four binaries, and the host's dependency set is one of them: go-landlock and psx link only into linux, and listing the host alone is how they shipped absent from the notices.
+func TestTheLinuxBuildsDependenciesAreListed(t *testing.T) {
+	t.Parallel()
+
+	targets, err := releaseTargets("../../" + goreleaserFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(targets) != 4 || !slices.Contains(targets, target{"linux", "arm64"}) || !slices.Contains(targets, target{"darwin", "amd64"}) {
+		t.Fatalf("release targets = %v, want linux and darwin on amd64 and arm64", targets)
+	}
+
+	for _, tc := range []struct {
+		goos string
+		psx  bool
+	}{{"linux", true}, {"darwin", false}} {
+		mods, err := modules(t.Context(), "../..", []target{{tc.goos, "amd64"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		listed := slices.ContainsFunc(mods, func(m module) bool { return m.path == "kernel.org/pub/linux/libs/security/libcap/psx" })
+		if listed != tc.psx {
+			t.Errorf("GOOS=%s lists psx = %t, want %t", tc.goos, listed, tc.psx)
+		}
+	}
+}
+
+func TestAConfigWithNoTargetsIsRefused(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "goreleaser.yml")
+
+	err := os.WriteFile(path, []byte("version: 2\nbuilds:\n  - id: steps\n    env: [CGO_ENABLED=0]\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = releaseTargets(path)
+	if err == nil {
+		t.Fatal("a goreleaser config naming no targets was accepted; the check would vouch for no binary")
 	}
 }
 

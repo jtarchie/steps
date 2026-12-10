@@ -22,7 +22,9 @@ type Finding struct {
 
 // Report is what a directory's source says: the findings, and how much was read — so a caller can tell "nothing wrong" from "nothing parsed".
 type Report struct {
-	Findings   []Finding
+	Findings []Finding
+	// Created is how many tables the CREATE TABLEs in the parsed strings name, scoped or not.
+	Created    int
 	Tables     int
 	RunTables  int
 	Statements int
@@ -30,10 +32,12 @@ type Report struct {
 
 var (
 	createTable = regexp.MustCompile(`(?s)CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*?)\n\s*\)`)
-	statement   = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH)\b`)
-	runColumn   = regexp.MustCompile(`(?i)\brun_id\b[^,\n]*\bREFERENCES\s+runs\b`)
-	addColumn   = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+ADD\s+(?:COLUMN\s+)?pipeline_id\b`)
-	runsTable   = regexp.MustCompile(`\bruns\b`)
+	// rawCreate is deliberately looser than createTable and reads bytes, not parsed strings: it is what the parse is held to.
+	rawCreate = regexp.MustCompile(`CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(\w+)\s*\(`)
+	statement = regexp.MustCompile(`(?i)^\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH)\b`)
+	runColumn = regexp.MustCompile(`(?i)\brun_id\b[^,\n]*\bREFERENCES\s+runs\b`)
+	addColumn = regexp.MustCompile(`(?i)ALTER TABLE\s+(\w+)\s+ADD\s+(?:COLUMN\s+)?pipeline_id\b`)
+	runsTable = regexp.MustCompile(`\bruns\b`)
 )
 
 // Check reads every non-test Go file in dir. The scoped tables come from the CREATE TABLE statements found there rather than from a list, so a new table is held to the rule the day it is created.
@@ -45,9 +49,14 @@ func Check(dir string) (Report, error) {
 		return Report{}, err
 	}
 
-	scoped, runScoped := tablesOf(texts)
+	scoped, runScoped, created := tablesOf(texts)
 
-	report := Report{Tables: len(scoped), RunTables: len(runScoped)}
+	err = everyTableParsed(dir, created)
+	if err != nil {
+		return Report{}, err
+	}
+
+	report := Report{Created: len(created), Tables: len(scoped), RunTables: len(runScoped)}
 
 	for _, sql := range texts {
 		if !statement.MatchString(sql.text) {
@@ -71,11 +80,13 @@ func Check(dir string) (Report, error) {
 }
 
 // tablesOf is the pipeline-scoped tables and the run-scoped ones (a run_id into runs and no pipeline_id), read from CREATE TABLE bodies and from ALTER TABLE ... ADD pipeline_id, which a migration-added column would otherwise hide.
-func tablesOf(texts []sqlText) (scoped, runScoped map[string]*regexp.Regexp) {
-	scoped, runScoped = map[string]*regexp.Regexp{}, map[string]*regexp.Regexp{}
+func tablesOf(texts []sqlText) (scoped, runScoped map[string]*regexp.Regexp, created map[string]bool) {
+	scoped, runScoped, created = map[string]*regexp.Regexp{}, map[string]*regexp.Regexp{}, map[string]bool{}
 
 	for _, sql := range texts {
 		for _, match := range createTable.FindAllStringSubmatch(sql.text, -1) {
+			created[match[1]] = true
+
 			switch {
 			case strings.Contains(match[2], "pipeline_id"):
 				scoped[match[1]] = named(match[1])
@@ -90,7 +101,55 @@ func tablesOf(texts []sqlText) (scoped, runScoped map[string]*regexp.Regexp) {
 		}
 	}
 
-	return scoped, runScoped
+	return scoped, runScoped, created
+}
+
+// everyTableParsed fails when a CREATE TABLE sits anywhere under dir (a .sql file, an embedded asset, a subdirectory, a spelling createTable does not match) where the parse above did not read it: that table's statements would be held to nothing, and the report would not say so.
+func everyTableParsed(dir string, created map[string]bool) error {
+	var missed []string
+
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && path != dir && entry.Name() == "testdata":
+			return filepath.SkipDir
+		case entry.IsDir() || strings.HasSuffix(path, "_test.go"):
+			return nil
+		}
+
+		unparsed, err := unparsedIn(path, created)
+		missed = append(missed, unparsed...)
+
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("walking %s: %w", dir, err)
+	}
+
+	if len(missed) > 0 {
+		return fmt.Errorf("CREATE TABLE outside what the checker parses, so no statement on it is checked: %s", strings.Join(missed, ", "))
+	}
+
+	return nil
+}
+
+// unparsedIn is every table a CREATE TABLE in path's bytes names that the parse did not see.
+func unparsedIn(path string, created map[string]bool) ([]string, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // a file under the directory being checked
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+
+	var missed []string
+
+	for _, match := range rawCreate.FindAllSubmatch(raw, -1) {
+		if !created[string(match[1])] {
+			missed = append(missed, fmt.Sprintf("%s (in %s)", match[1], path))
+		}
+	}
+
+	return missed, nil
 }
 
 func mentions(sql sqlText, tables map[string]*regexp.Regexp) []Finding {

@@ -54,6 +54,7 @@ func Loopback(t testing.TB, port int) string {
 	}
 
 	if !strings.Contains(stderr, "HTTP/") {
+		// Not skipOrFail: the daemon ran this probe, so the tier is running; what is missing is a route a remote daemon (STEPS_TEST_DOCKER_SSH) structurally never has, and failing there would make the gate unpassable.
 		t.Skipf("this daemon's containers cannot reach this machine's loopback: %s", strings.TrimSpace(stderr))
 	}
 

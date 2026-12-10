@@ -190,7 +190,7 @@ tasks:
       export GOFLAGS='-skip=^(TestProbeRefusesAnImageWithoutTheFileUtilities|TestSSHWorkerCancelKillsACommandIgnoringTERM|TestSSHWorkerCancelGivesTERMItsGrace|TestKeepWorkspaceKeepsSpilledToolOutput)$'
       cd "$1/repo"
       # `task fmt` minus its stamp: seal refuses a run under a GOFLAGS -skip by design, and nothing here commits. Keep in step with the Taskfile's fmt list.
-      task lint kindswitch vuln nilaway test build
+      task lint kindswitch licenses vuln nilaway test build
       INNER
       su tester -c "sh /tmp/asuser.sh /src"
 

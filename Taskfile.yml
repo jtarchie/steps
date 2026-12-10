@@ -10,6 +10,9 @@ vars:
   # Never `go mod tidy -modfile=go.tool.mod` — tidy would add every production
   # dependency to it.
   GO_TOOL: go tool -modfile=go.tool.mod
+  # One random token per `task` process (task caches a dynamic var, so begin, the tests' markers and seal all see the same one): two runs on one checkout cannot seal each other's tree or report each other's skipped tiers (tools/stamp).
+  STAMP_RUN:
+    sh: od -An -N8 -tx1 /dev/urandom | tr -d ' \n'
 
 tasks:
   fmt:
@@ -20,7 +23,7 @@ tasks:
       # Bracketing the gates, AFTER fmt and tidy have made their edits: the
       # commit hook (hack/hooks/pre-commit) only accepts the tree this run
       # validated, and a run is long enough for another session to change it.
-      - go run ./tools/stamp begin
+      - go run ./tools/stamp begin {{.STAMP_RUN}}
       - task: lint
       - task: kindswitch
       - task: licenses
@@ -49,7 +52,7 @@ tasks:
     desc: Record that the full sequence passed on exactly this tree, and point git at the hook that checks it. Only ever reached through `task fmt` — sealing by hand is forging the stamp. See tools/stamp/CLAUDE.md.
     internal: true
     cmds:
-      - go run ./tools/stamp seal
+      - go run ./tools/stamp seal {{.STAMP_RUN}}
       - git config core.hooksPath hack/hooks
 
   tidy:
@@ -141,7 +144,10 @@ tasks:
       GORACE: atexit_sleep_ms=0
       # Where a test process that found no docker daemon says so (internal/testdocker); the seal prints it, so a stamp never vouches for a skipped docker tier in silence. Absolute, since each test runs in its own package directory.
       STEPS_DOCKER_UNREACHABLE_MARKER:
-        sh: git rev-parse --path-format=absolute --git-path steps-docker-unreachable
+        sh: git rev-parse --path-format=absolute --git-path steps-docker-unreachable-{{.STAMP_RUN}}
+      # The same for a test process whose Postgres-backed tests skipped for want of a server (internal/testpostgres).
+      STEPS_POSTGRES_UNAVAILABLE_MARKER:
+        sh: git rev-parse --path-format=absolute --git-path steps-postgres-unavailable-{{.STAMP_RUN}}
     cmds:
       # -race on every package but ./e2e. A data race in the SSM data
       # channel's retransmit path shipped green through this whole sequence,

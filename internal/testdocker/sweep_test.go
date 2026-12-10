@@ -138,6 +138,10 @@ func TestATreeThatSkipsLeavesNoVolume(t *testing.T) {
 	holderImage = "127.0.0.1:1/steps-test/absent:1"
 
 	t.Run("holder image absent", func(t *testing.T) {
+		// This pull fails on purpose: neither fail the remote tier nor mark the run's docker tier skipped.
+		t.Setenv(remoteDaemonEnv, "")
+		t.Setenv(unreachableMarkerEnv, "")
+
 		Tree(t, t.TempDir())
 	})
 

@@ -2,6 +2,7 @@ package testdocker
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -33,7 +34,7 @@ func Registry(t testing.TB) string {
 	if !client.ImagePresent(t.Context(), registryImage) {
 		err := client.Pull(t.Context(), registryImage, io.Discard)
 		if err != nil {
-			t.Skipf("cannot pull %s: %v", registryImage, err)
+			skipOrFail(t, fmt.Sprintf("cannot pull %s: %v", registryImage, err))
 		}
 	}
 
@@ -159,7 +160,7 @@ func RootFS(t testing.TB, image string) ([]byte, string, string) {
 	if !client.ImagePresent(t.Context(), image) {
 		err := client.Pull(t.Context(), image, io.Discard)
 		if err != nil {
-			t.Skipf("cannot pull %s: %v", image, err)
+			skipOrFail(t, fmt.Sprintf("cannot pull %s: %v", image, err))
 		}
 	}
 

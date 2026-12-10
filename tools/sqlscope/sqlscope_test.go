@@ -40,9 +40,7 @@ func TestEveryStoreStatementOnAScopedTableNamesThePipeline(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if report.Tables < 5 || report.RunTables < 3 || report.Statements < 50 {
-				t.Fatalf("read %d scoped tables, %d run-scoped tables and %d statements: the source walk has stopped working, and an empty report would pass for a clean one", report.Tables, report.RunTables, report.Statements)
-			}
+			readEnough(t, report)
 
 			used := map[string]bool{}
 
@@ -58,6 +56,15 @@ func TestEveryStoreStatementOnAScopedTableNamesThePipeline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// readEnough holds the report to floors just under the smaller driver (41 tables created, 25 scoped, 5 run-scoped, 200-odd statements); Check itself refuses a CREATE TABLE it did not parse, so these catch the walk going quiet as a whole.
+func readEnough(t *testing.T, report sqlscope.Report) {
+	t.Helper()
+
+	if report.Created < 40 || report.Tables < 24 || report.RunTables < 5 || report.Statements < 200 {
+		t.Fatalf("read %d created tables, %d scoped, %d run-scoped and %d statements: the source walk has stopped working, and an empty report would pass for a clean one", report.Created, report.Tables, report.RunTables, report.Statements)
 	}
 }
 
@@ -96,5 +103,13 @@ func TestCheckFindsExactlyTheUnscopedStatements(t *testing.T) {
 
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A table whose DDL moved where the parse does not reach (a .sql file here) would have every statement on it pass unchecked; Check refuses rather than report clean.
+func TestCheckRefusesATableItCannotRead(t *testing.T) {
+	_, err := sqlscope.Check("testdata/moved")
+	if err == nil || !strings.Contains(err.Error(), "hidden (in testdata/moved/schema.sql)") {
+		t.Fatalf("Check over a .sql-held table = %v, want an error naming hidden in schema.sql", err)
 	}
 }

@@ -1,2 +1,2 @@
-// Package depguardcover holds .golangci.yml's depguard rules to covering every internal/ package: Main excludes **/internal/**, so a package no rule names may import anything, and the acyclic graph CLAUDE.md promises has a hole nobody sees. Its test is the whole of it.
+// Package depguardcover holds .golangci.yml's depguard rules to covering every package in the module but tools/'s build-time checkers: Main excludes internal/, docs/, e2e/ and tools/, so a package no rule names may import anything, and the acyclic graph CLAUDE.md promises has a hole nobody sees. It also holds every allow entry naming this module to an anchored $, since depguard reads an unanchored one as a prefix. Its test is the whole of it.
 package depguardcover
