@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -255,17 +256,41 @@ func authorizedHTTPClient(ctx context.Context, pipeline string, srv config.MCPSe
 			return nil, fmt.Errorf("mcp server %q: %w", srv.Name, err)
 		}
 
-		return oauth2.NewClient(context.WithValue(ctx, oauth2.HTTPClient, tracedClient()), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})), nil
+		return sameOriginOnly(oauth2.NewClient(context.WithValue(ctx, oauth2.HTTPClient, tracedClient()), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}))), nil
 	case config.MCPAuthOAuth:
 		ts, err := oauthTokenSource(ctx, pipeline, srv)
 		if err != nil {
 			return nil, err
 		}
 
-		return oauth2.NewClient(context.WithValue(ctx, oauth2.HTTPClient, tracedClient()), ts), nil
+		return sameOriginOnly(oauth2.NewClient(context.WithValue(ctx, oauth2.HTTPClient, tracedClient()), ts)), nil
 	default:
 		return nil, fmt.Errorf("mcp server %q: unknown auth.type %q", srv.Name, srv.Auth.Type)
 	}
+}
+
+// sameOriginOnly refuses a redirect off the endpoint's scheme+host+port: oauth2.Transport sets Authorization on every hop, undoing net/http's cross-host strip. go-sdk v1.9.1 refuses one too, but only while MCPGODEBUG=followallredirects=1 is unset, and setting CheckRedirect here switches its check off, so its method rule is kept as well.
+func sameOriginOnly(client *http.Client) *http.Client {
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		const maxRedirects = 10
+
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+
+		from := via[0].URL
+		if req.URL.Scheme != from.Scheme || !strings.EqualFold(req.URL.Host, from.Host) {
+			return fmt.Errorf("mcp: refusing redirect from %s://%s to %s://%s: the server's credentials would go to another host", from.Scheme, from.Host, req.URL.Scheme, req.URL.Host)
+		}
+
+		if req.Method != via[0].Method {
+			return fmt.Errorf("mcp: refusing redirect that changes the method from %s to %s", via[0].Method, req.Method)
+		}
+
+		return nil
+	}
+
+	return client
 }
 
 // tracedClient is the base every MCP request goes through, so a call made under a tool's span is traced beneath it.
