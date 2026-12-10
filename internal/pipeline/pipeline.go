@@ -203,7 +203,7 @@ func recordStepFailure(ctx context.Context, r stepRunner, node merkle.Node, err 
 func recordStepFailureWith(ctx context.Context, r stepRunner, node merkle.Node, result map[string]any, err error) {
 	status := store.NodeStatus(outcome.Classify(ctx, err))
 	recCtx := context.WithoutCancel(ctx)
-	bestEffort(ctx, "RecordNode", r.st.RecordNode(recCtx, nodeRecord(ctx, node), r.jobName, status, result, err))
+	bestEffort(ctx, "RecordNode", r.st.RecordNode(recCtx, nodeRecord(ctx, node), r.jobName, status, result, redact.SecretsFrom(ctx).Error(err)))
 	bestEffort(ctx, "ForgetChain", r.st.ForgetChain(recCtx, r.jobName, node.Hash))
 }
 
@@ -222,7 +222,7 @@ func recordBlockAs(ctx context.Context, r stepRunner, node merkle.Node, class ou
 		return
 	}
 
-	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), nodeRecord(ctx, node), r.jobName, store.NodeStatus(class), result, err))
+	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), nodeRecord(ctx, node), r.jobName, store.NodeStatus(class), result, redact.SecretsFrom(ctx).Error(err)))
 }
 
 type ownNodeKey struct{}
@@ -257,7 +257,7 @@ func (own *ownNode) failedBy(ctx context.Context, r stepRunner, err error) {
 		return
 	}
 
-	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), own.record, r.jobName, store.NodeStatus(outcome.Classify(ctx, err)), own.result, err))
+	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), own.record, r.jobName, store.NodeStatus(outcome.Classify(ctx, err)), own.result, redact.SecretsFrom(ctx).Error(err)))
 }
 
 // runPlaced owns a leaf step's recording order: the node, then where it ran — run_placements references the node, and a step that FAILED on a worker is the one whose machine somebody wants named.

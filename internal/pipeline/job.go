@@ -18,6 +18,7 @@ import (
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/merkle"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/redact"
 	rsrc "github.com/jtarchie/steps/internal/resource"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/store"
@@ -90,6 +91,9 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 		status, text := runOutcome(ctx, err)
 		events.EndRun(ctx, status, text)
 	}()
+
+	// Registered after EndRun's defer so it runs first: the span status, the queue row, the daemon log and the terminal all read this error, and only the run's ctx knows what to mask.
+	defer func() { err = redact.SecretsFrom(ctx).Error(err) }()
 
 	slog.InfoContext(ctx, "job.run", "steps", len(job.Plan))
 
