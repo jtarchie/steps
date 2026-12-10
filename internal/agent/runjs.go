@@ -10,7 +10,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/dop251/goja"
 	"google.golang.org/genai"
 
@@ -19,6 +21,12 @@ import (
 
 // runJSDefaultTimeout bounds a script whose grant set no timeout:. Unlike every other tool, a script can spin without calling anything, so "no deadline unless asked" is not a default it can have.
 const runJSDefaultTimeout = "60s"
+
+// runJSMatchTimeout bounds one regular-expression match a script makes. goja hands a pattern Go's regexp cannot run (a lookahead, a backreference) to regexp2 and matches it inside one native call no interrupt reaches, so the script's deadline only lands between matches.
+const runJSMatchTimeout = 2 * time.Second
+
+// ponytail: regexp2 reads this default when a pattern is compiled and goja exposes no per-runtime setting, so it is the process's; the only other user, chroma, sets its own on every rule. A script's memory is still unbounded: running it in a child process bounds both.
+var _ = func() bool { regexp2.DefaultMatchTimeout = runJSMatchTimeout; return true }()
 
 // runJSMaxCallStack ends a runaway recursion as a RangeError the script can read, long before it is a memory problem.
 const runJSMaxCallStack = 1024

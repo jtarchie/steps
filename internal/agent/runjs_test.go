@@ -226,6 +226,53 @@ func TestRunJSTimeoutStopsAScriptThatCallsNothing(t *testing.T) {
 	}
 }
 
+// A regular expression goja hands to regexp2 (a lookahead, a backreference) is matched inside one native call, which an interrupt cannot reach: unbounded, a backtracking one ran until the daemon restarted, deadline and abort notwithstanding.
+func TestRunJSTimeoutStopsABacktrackingRegexp(t *testing.T) {
+	t.Parallel()
+
+	tools, closers, err := buildAgentTools(t.Context(), nil, []config.ToolSpec{{Builtin: config.RunJSBuiltinName, Timeout: "50ms"}}, "")
+	if err != nil {
+		t.Fatalf("buildAgentTools: %v", err)
+	}
+
+	t.Cleanup(func() { closeAll(closers) })
+
+	done := make(chan map[string]any, 1)
+
+	go func() {
+		done <- tools.registry[config.RunJSBuiltinName](context.WithoutCancel(t.Context()), map[string]any{runJSCodeArg: `/^(a+)+(?=b)$/.test("a".repeat(64))`}, toolEnv{dir: "."})
+	}()
+
+	select {
+	case got := <-done:
+		if message, _ := got[resultErrorKey].(string); message == "" {
+			t.Errorf("result = %v, want the script ended with an error", got)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a backtracking regular expression outlived its script's timeout")
+	}
+}
+
+// A script may catch the match that ran out of time, and is still held to its own deadline at the next thing it does.
+func TestRunJSBoundsEachRegexpMatch(t *testing.T) {
+	t.Parallel()
+
+	started := time.Now()
+
+	got := execRunJS(t.Context(), map[string]any{runJSCodeArg: `
+		var caught = "";
+		try { /^(a+)+(?=b)$/.test("a".repeat(64)) } catch (e) { caught = String(e) }
+		caught`}, scriptEnv(nil))
+
+	if result, _ := got["result"].(string); !strings.Contains(result, "RangeError") {
+		t.Errorf("result = %v, want the match ended as a RangeError the script can catch", got)
+	}
+
+	if took := time.Since(started); took > 20*time.Second {
+		t.Errorf("one match took %s, want it held near %s", took, runJSMatchTimeout)
+	}
+}
+
 func TestRunJSHasADeadlineEvenWhenItsGrantSetsNone(t *testing.T) {
 	t.Parallel()
 

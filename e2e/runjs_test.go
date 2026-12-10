@@ -146,3 +146,46 @@ jobs:
 		t.Errorf("want all four calls marked succeeded, each by its own result; result: %s", result)
 	}
 }
+
+// A pattern goja hands to its backtracking matcher runs inside one call no deadline reaches: unbounded, this step never ended, timeout: and abort notwithstanding. The model is told its script failed and the step goes on.
+func TestRunJSRegexpThatBacktracksForeverEndsTheScriptNotTheDaemon(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	llm := newFakeLLM(t,
+		callsTool("run_js", map[string]any{"code": `/^(a+)+(?=b)$/.test("a".repeat(64))`}),
+		says("Gave up."),
+	)
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: scripter
+  source:
+    endpoint: %s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools:
+  - builtin: run_js
+    timeout: 100ms
+
+jobs:
+- name: build
+  plan:
+  - agent: scripter
+    messages:
+      - Match it.
+    assert:
+      stdout: Gave up.
+`, llm.URL))
+
+	mustRun(t, path)
+
+	if second := llm.request(2); !second.toolResultContains("run_js") || !second.toolResultContains("error") {
+		t.Errorf("the model was not told its script failed; tool results: %v", second.toolResults())
+	}
+}
