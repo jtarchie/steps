@@ -82,6 +82,8 @@ type Provider struct {
 	ID func(r Request) string
 	// Event is what the sender says happened, or "".
 	Event func(r Request) string
+	// EventUnsigned marks an event read from a header the signature does not cover: whoever holds one signed body can send it under any event. It is left out of a version the pipeline keys with source.id (Receiver.version).
+	EventUnsigned bool
 	// Handshake, when set, answers a verified delivery that is the sender checking the URL rather than reporting anything.
 	Handshake func(r Request) ([]byte, bool)
 	// Secret, when set, turns the configured secret into the key; a nil Secret uses its bytes.
@@ -227,7 +229,7 @@ func (r *Receiver) Accept(request Request) (Result, error) {
 		return Result{}, err
 	}
 
-	version, err := r.version(in, id)
+	version, err := r.version(in, id, provider.EventUnsigned)
 	if err != nil {
 		return Result{}, err
 	}
@@ -235,10 +237,10 @@ func (r *Receiver) Accept(request Request) (Result, error) {
 	return Result{Delivery: Delivery{Version: version, Body: request.Body, Headers: kept(request.Header, provider.Signed)}}, nil
 }
 
-// version is {id, event, ...what the pipeline projects}; event is left out when the sender names none.
-func (r *Receiver) version(in Input, id string) (map[string]any, error) {
+// version is {id, event, ...what the pipeline projects}; event is left out when the sender names none, and when the pipeline gave the id and the event is one the sender does not sign: the id is then the whole of what makes two deliveries one, or a single signed body would be a new version under every event name it is sent with.
+func (r *Receiver) version(in Input, id string, eventUnsigned bool) (map[string]any, error) {
 	version := map[string]any{"id": id}
-	if in.Event != "" {
+	if in.Event != "" && (r.ID == nil || !eventUnsigned) {
 		version["event"] = in.Event
 	}
 

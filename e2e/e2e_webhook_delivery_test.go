@@ -257,7 +257,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	want := store.VersionKey(`{"branch":"main","event":"push","id":"aaa"}`)
+	want := store.VersionKey(`{"branch":"main","id":"aaa"}`)
 	if len(versions) != 1 || versions[0] != want {
 		t.Errorf("versions = %v, want only %s: the ping and the feature push filtered out, the second delivery of aaa the same version", versions, want)
 	}
@@ -266,6 +266,39 @@ jobs:
 }
 
 // TestRunDeliversACapturedRequest: a local command has no daemon to POST to, so --deliver hands it a captured request — through the pipeline's own filter:, id: and version:, with only the signature skipped, which is where a pipeline's mistakes live.
+// source.id is the pipeline saying what makes two deliveries one. GitHub signs the body and not the header naming the event, so with the event in the version one captured body was a new version, and a new build, under every event name somebody cared to send it with.
+func TestAnIDFromTheSignedBodyIsTheWholeVersion(t *testing.T) {
+	t.Setenv("STEPS_TEST_GITHUB_SECRET", githubSecret)
+
+	dir := t.TempDir()
+	path := writePipeline(t, dir, strings.Replace(deliveryPipeline(filepath.Join(dir, "out")), "secret_env:", "id: payload.after\n    secret_env:", 1))
+
+	served := startWebFor(t, path, "--interval", "1h")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	url := fmt.Sprintf("http://%s/p/%s/hooks/push", served.addr, name)
+	body := []byte(`{"ref":"refs/heads/main","after":"aaa"}`)
+
+	for i, event := range []string{"push", "pull_request", "relabelled", "push"} {
+		if status := postDelivery(t, url, githubDelivery(githubSecret, event, fmt.Sprintf("d%d", i), body), body); status != http.StatusOK {
+			t.Fatalf("delivery as %q answered %d, want 200", event, status)
+		}
+	}
+
+	st := waitForStore(t, served.state, name)
+	defer func() { _ = st.Close() }()
+
+	versions, err := st.ResourceVersionsJSON(t.Context(), "push")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := store.VersionKey(`{"id":"aaa"}`); len(versions) != 1 || versions[0] != want {
+		t.Errorf("versions = %v, want only %s: one signed body is one version whatever its unsigned event header says", versions, want)
+	}
+}
+
 func TestRunDeliversACapturedRequest(t *testing.T) {
 	t.Parallel()
 

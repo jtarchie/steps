@@ -52,7 +52,7 @@ The delivery's URL is `POST /p/<pipeline>/hooks/<resource>` on the daemon — he
 Every version is `{id, event, ...}`:
 
 - **`id`** is the sender's own delivery id when it sends one (`X-GitHub-Delivery`, `webhook-id`, Stripe's `evt_…`), so a **redelivery lands on the version already recorded and builds nothing** — GitHub's "Redeliver" button and a sender's automatic retry are both safe. A sender with no id gets a random one. `source.id` replaces it: `id: 'payload.after'` above makes two deliveries of one commit one version.
-- **`event`** is what the sender says happened (`X-GitHub-Event`, Stripe's `type`, Sentry's resource), left out when it says nothing.
+- **`event`** is what the sender says happened (`X-GitHub-Event`, Stripe's `type`, Sentry's resource), left out when it says nothing. It is also left out when you set `source.id` and the sender names the event in a header its signature does not cover (`github`, `gitlab`, `gitea`, `forgejo`, `bitbucket`, `sentry`, `linear`): your id is then the whole of what makes two deliveries one version, so one signed body cannot be recorded again under another event name. `event` is still there for `filter:` and `version:` to read; projecting it (`version: {kind: event}`) puts it back in the version, and the replay with it.
 - **`source.version`** adds fields, each an expression. They are what the web UI shows for the version, so something better than a GUID is worth one line. `id` and `event` cannot be set here.
 
 > **The default version mode is `latest`, as for every resource.** A burst of deliveries builds only the newest one; the rest are recorded and skipped over. If every delivery matters — each Sentry issue triaged, each payment handled — say so on the get:
