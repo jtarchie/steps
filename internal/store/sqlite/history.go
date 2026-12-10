@@ -127,7 +127,7 @@ func insertNewVersions(
 	return int(changed), nil
 }
 
-// pruneVersions drops the oldest versions beyond the cap, but never one at or
+// pruneVersions drops the oldest versions beyond the cap, never one a queued pin names (pinnedVersions), and never one at or
 // above the lowest order the check just reported. A version still in the
 // report is still real, whatever the cap says — deleting it means the next
 // poll "discovers" it again at a fresh top order, and with a cap smaller than
@@ -143,7 +143,12 @@ func insertNewVersions(
 func pruneVersions(
 	ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, limit int, reported []store.VersionKey,
 ) error {
-	_, err := tx.ExecContext(ctx, `
+	pinned, err := pinnedVersions(ctx, tx, pipelineID, resourceName)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `
 		DELETE FROM resource_versions
 		WHERE pipeline_id = ? AND resource_name = ?
 		  AND check_order < COALESCE((
@@ -157,7 +162,8 @@ func pruneVersions(
 		      ORDER BY check_order DESC
 		      LIMIT ?
 		  )
-	`, pipelineID, resourceName, pipelineID, resourceName, jsonList(reported), pipelineID, resourceName, limit)
+		  AND version_json NOT IN (SELECT value FROM json_each(?))
+	`, pipelineID, resourceName, pipelineID, resourceName, jsonList(reported), pipelineID, resourceName, limit, jsonList(pinned))
 	if err != nil {
 		return fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
 	}
@@ -270,9 +276,14 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 	return order, nil
 }
 
-// pruneRunFiledVersions is RecordVersionOrder's cap. A version a passed: record names would take that record with it by cascade, and one a run's inputs name is what --resume and a rerun build again, so both stay until their own retention lets them go.
+// pruneRunFiledVersions is RecordVersionOrder's cap. A version a passed: record names would take that record with it by cascade, and one a run's inputs name is what --resume and a rerun build again, so both stay until their own retention lets them go; so does one a queued pin names (pinnedVersions).
 func pruneRunFiledVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, limit int, kept store.VersionKey) error {
-	_, err := tx.ExecContext(ctx, `
+	pinned, err := pinnedVersions(ctx, tx, pipelineID, resourceName)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `
 		DELETE FROM resource_versions
 		WHERE pipeline_id = ? AND resource_name = ? AND from_check = 0 AND version_json != ?
 		  AND check_order NOT IN (
@@ -291,12 +302,41 @@ func pruneRunFiledVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, re
 		      WHERE r.pipeline_id = resource_versions.pipeline_id AND i.resource_name = resource_versions.resource_name
 		        AND i.version_json = resource_versions.version_json
 		  )
-	`, pipelineID, resourceName, kept, pipelineID, resourceName, limit)
+		  AND version_json NOT IN (SELECT value FROM json_each(?))
+	`, pipelineID, resourceName, kept, pipelineID, resourceName, limit, jsonList(pinned))
 	if err != nil {
 		return fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
 	}
 
 	return nil
+}
+
+// pinnedVersions is what a prune of resourceName must spare for a queued trigger pinned by fields: claimed rows too, since a claimed run records its inputs only once it resolves them. Matched in Go so it agrees with the get's own matching, which no SQL json operator does for numbers.
+func pinnedVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string) ([]store.VersionKey, error) {
+	pins, err := collect(ctx, tx, "queued pins",
+		`SELECT pin FROM trigger_queue WHERE pipeline_id = ? AND pin IS NOT NULL AND status IN ('pending', 'running')`,
+		[]any{pipelineID}, scanString)
+	if err != nil || len(pins) == 0 {
+		return nil, err
+	}
+
+	versions, err := collect(ctx, tx, "versions of "+resourceName,
+		`SELECT version_json FROM resource_versions WHERE pipeline_id = ? AND resource_name = ?`,
+		[]any{pipelineID, resourceName}, func(rows *sql.Rows) (store.VersionKey, error) {
+			var encoded store.VersionKey
+
+			return encoded, rows.Scan(&encoded)
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	pinned, err := store.PinnedVersions(versions, pins)
+	if err != nil {
+		return nil, fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
+	}
+
+	return pinned, nil
 }
 
 // RecordVersionMetadata keeps what a resource said about a version, filing

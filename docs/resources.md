@@ -2481,7 +2481,9 @@ jobs:
 
 `--version-history` sets a default for a pipeline that does not; when neither
 says, steps keeps 1000. Whatever the limit, the newest versions are the ones
-kept.
+kept — and so is any older version a queued `steps runs trigger --pin` names,
+until that run has been built, so newer versions landing while it waits in the
+queue cannot take away what it was promised.
 
 ```yaml
 resource_types:

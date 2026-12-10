@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // DefaultResourceVersionCap bounds resource_versions per resource when
@@ -96,4 +97,46 @@ func DecodeVersions(encoded []VersionKey) ([]map[string]any, error) {
 	}
 
 	return versions, nil
+}
+
+// PinnedVersions is which of versions some pin names, each pin a queued trigger's stored JSON object of fields, matched as the get that claims it will match (resource.MatchesPin): every field present and equal as text. ponytail: a partial pin keeps every version it matches, not just the newest a get would select, so a broad pin holds the cap open while queued; narrow to the newest match per pin if that ever shows.
+func PinnedVersions(versions []VersionKey, pins []string) ([]VersionKey, error) {
+	fields := make([]map[string]string, 0, len(pins))
+
+	for _, pin := range pins {
+		var one map[string]string
+
+		err := json.Unmarshal([]byte(pin), &one)
+		if err != nil {
+			return nil, fmt.Errorf("could not read a queued pin %q: %w", pin, err)
+		}
+
+		fields = append(fields, one)
+	}
+
+	var pinned []VersionKey
+
+	for _, encoded := range versions {
+		version, err := DecodeVersion(encoded)
+		if err != nil {
+			return nil, err
+		}
+
+		if slices.ContainsFunc(fields, func(pin map[string]string) bool { return matchesFields(version, pin) }) {
+			pinned = append(pinned, encoded)
+		}
+	}
+
+	return pinned, nil
+}
+
+func matchesFields(version map[string]any, pin map[string]string) bool {
+	for key, want := range pin {
+		got, ok := version[key]
+		if !ok || fmt.Sprint(got) != want {
+			return false
+		}
+	}
+
+	return true
 }

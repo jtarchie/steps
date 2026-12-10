@@ -434,6 +434,69 @@ func (s suite) TestRecordVersionOrderCapsWhatOnlyPutsFile(t *testing.T) {
 	}
 }
 
+// TestALivePinOutlivesTheCap: a queued trigger names its version by fields, and both caps keep every version it names while the row is pending or running — a run claimed but not yet started has recorded no inputs — and let it go once the row is done.
+func (s suite) TestALivePinOutlivesTheCap(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+
+	putN(t, st, "pushed", 0, "1")
+	recordN(t, st, "checked", "1")
+
+	id, err := st.EnqueuePinnedJob(ctx, "deploy", "test", `{"n":"1"}`, "")
+	if err != nil {
+		t.Fatalf("EnqueuePinnedJob: %v", err)
+	}
+
+	putN(t, st, "pushed", 2, "2", "3", "4")
+	recordN(t, st, "checked", "2")
+	recordWithCap(t, st, "checked", 2, "3", "4")
+
+	assertBothHeld(t, st, "under a pending pin", []string{"1", "3", "4"})
+
+	claim, claimed, err := st.ClaimNextJob(ctx)
+	if err != nil || !claimed || claim.ID != id {
+		t.Fatalf("ClaimNextJob = %+v, %v, %v; want the pinned row", claim, claimed, err)
+	}
+
+	putN(t, st, "pushed", 2, "5")
+	recordWithCap(t, st, "checked", 2, "5")
+
+	assertBothHeld(t, st, "under a running pin", []string{"1", "4", "5"})
+
+	err = st.CompleteJob(ctx, id, store.QueueSucceeded, nil)
+	if err != nil {
+		t.Fatalf("CompleteJob: %v", err)
+	}
+
+	putN(t, st, "pushed", 2, "6")
+	recordWithCap(t, st, "checked", 2, "6")
+
+	assertBothHeld(t, st, "once the pin is done", []string{"5", "6"})
+}
+
+func assertBothHeld(t *testing.T, st store.Store, when string, want []string) {
+	t.Helper()
+
+	for _, resource := range []string{"pushed", "checked"} {
+		if got := heldN(t, st, resource); !slices.Equal(got, want) {
+			t.Errorf("%s history %s = %v, want %v", resource, when, got, want)
+		}
+	}
+}
+
+func recordWithCap(t *testing.T, st store.Store, resource string, limit int, names ...string) {
+	t.Helper()
+
+	for _, name := range names {
+		_, err := st.RecordVersions(ctxFor(t), resource, []map[string]any{{"n": name}}, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestRecordVersionOrderKeepsTheVersionInHand: a re-put of an old version under a cap answers the order it already has, which must still name a row.
 func (s suite) TestRecordVersionOrderKeepsTheVersionInHand(t *testing.T) {
 	t.Parallel()

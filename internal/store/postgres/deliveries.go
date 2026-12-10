@@ -77,7 +77,7 @@ func (s *Store) dispatchDelivery(ctx context.Context, tx *sql.Tx, resourceName s
 }
 
 // pruneAfterDelivery is RecordVersions' cap, with the delivery as the whole
-// report.
+// report, sparing a version a queued pin names.
 func pruneAfterDelivery(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, encoded store.VersionKey, limit int) error {
 	limit, bounded := store.VersionCap(limit)
 	if !bounded {

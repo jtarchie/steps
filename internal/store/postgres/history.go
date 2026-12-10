@@ -99,12 +99,17 @@ func insertNewVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resour
 	return int(changed), nil
 }
 
-// pruneVersions drops the oldest versions beyond the cap, never one at or
+// pruneVersions drops the oldest versions beyond the cap, never one a queued pin names (pinnedVersions), never one at or
 // above the lowest order the check just reported — the floor is a subquery,
 // so it is one statement under the lock rather than two. Every caller has
 // just filed the report, so the COALESCE's arm is never reached.
 func pruneVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, limit int, reported []store.VersionKey) error {
-	_, err := tx.ExecContext(ctx, `
+	pinned, err := pinnedVersions(ctx, tx, pipelineID, resourceName)
+	if err != nil {
+		return err
+	}
+
+	_, err = tx.ExecContext(ctx, `
 		DELETE FROM resource_versions
 		WHERE pipeline_id = $1 AND resource_name = $2
 		  AND check_order < COALESCE((
@@ -117,12 +122,37 @@ func pruneVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceNa
 		      ORDER BY check_order DESC
 		      LIMIT $4
 		  )
-	`, pipelineID, resourceName, textArray(reported), limit)
+		  AND NOT version_json = ANY($5::text[])
+	`, pipelineID, resourceName, textArray(reported), limit, textArray(pinned))
 	if err != nil {
 		return fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
 	}
 
 	return nil
+}
+
+// pinnedVersions is what a prune of resourceName must spare for a queued trigger pinned by fields: claimed rows too, since a claimed run records its inputs only once it resolves them. Matched in Go so it agrees with the get's own matching, which no SQL json operator does for numbers.
+func pinnedVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string) ([]store.VersionKey, error) {
+	pins, err := collect(ctx, tx, "queued pins",
+		`SELECT pin FROM trigger_queue WHERE pipeline_id = $1 AND pin IS NOT NULL AND status IN ('pending', 'running')`,
+		[]any{pipelineID}, scanString[string])
+	if err != nil || len(pins) == 0 {
+		return nil, err
+	}
+
+	versions, err := collect(ctx, tx, "versions of "+resourceName,
+		`SELECT version_json FROM resource_versions WHERE pipeline_id = $1 AND resource_name = $2`,
+		[]any{pipelineID, resourceName}, scanString[store.VersionKey])
+	if err != nil {
+		return nil, err
+	}
+
+	pinned, err := store.PinnedVersions(versions, pins)
+	if err != nil {
+		return nil, fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
+	}
+
+	return pinned, nil
 }
 
 // ResourceVersionsJSON returns the versions a CHECK has reported for a
@@ -183,6 +213,11 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 			return err //nolint:wrapcheck // wrapped below
 		}
 
+		pinned, err := pinnedVersions(ctx, tx, s.pipelineID, resourceName)
+		if err != nil {
+			return err
+		}
+
 		_, err = tx.ExecContext(ctx, `
 			DELETE FROM resource_versions rv
 			WHERE rv.pipeline_id = $1 AND rv.resource_name = $2 AND NOT rv.from_check AND rv.version_json <> $3
@@ -200,7 +235,8 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 			      SELECT 1 FROM run_inputs i JOIN runs r ON r.id = i.run_id
 			      WHERE r.pipeline_id = rv.pipeline_id AND i.resource_name = rv.resource_name AND i.version_json = rv.version_json
 			  )
-		`, s.pipelineID, resourceName, versionJSON, limit)
+			  AND NOT rv.version_json = ANY($5::text[])
+		`, s.pipelineID, resourceName, versionJSON, limit, textArray(pinned))
 
 		return err //nolint:wrapcheck // wrapped below
 	})
