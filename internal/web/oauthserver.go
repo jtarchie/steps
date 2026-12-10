@@ -116,12 +116,8 @@ func (s *Server) mayUse(ctx context.Context, who actor.Actor, target *Pipeline, 
 
 // mayUseAs is mayUse, and the person the rules saw when it said yes, which a call's own rules are then written against.
 func (s *Server) mayUseAs(ctx context.Context, who actor.Actor, target *Pipeline, export config.MCPExport) (Identity, bool) {
-	if !s.signsIn(who) {
-		return Identity{}, false
-	}
-
-	id := s.identityOf(ctx, who)
-	if target.narrow(s.roles.highest(id), id) < RoleViewer {
+	id, sees := s.seesPipeline(ctx, who, target)
+	if !sees {
 		return Identity{}, false
 	}
 
@@ -131,6 +127,17 @@ func (s *Server) mayUseAs(ctx context.Context, who actor.Actor, target *Pipeline
 	}
 
 	return id, holds(program, id)
+}
+
+// seesPipeline is whether the daemon lets a person see a pipeline at all, and who the rules saw.
+func (s *Server) seesPipeline(ctx context.Context, who actor.Actor, target *Pipeline) (Identity, bool) {
+	if !s.signsIn(who) {
+		return Identity{}, false
+	}
+
+	id := s.identityOf(ctx, who)
+
+	return id, target.narrow(s.roles.highest(id), id) >= RoleViewer
 }
 
 func randomToken() string {
@@ -328,6 +335,11 @@ func (s *Server) handleAuthorize(c *echo.Context) error {
 
 	target, export, found := s.exportOfResource(query.Get("resource"))
 	if !found {
+		return refuse("invalid_target")
+	}
+
+	// A pipeline hidden from this person answers as a name nobody set; the refusal page below names the pipeline and its tools, so it is only for a pipeline they can already see.
+	if _, sees := s.seesPipeline(c.Request().Context(), who, target); !sees {
 		return refuse("invalid_target")
 	}
 

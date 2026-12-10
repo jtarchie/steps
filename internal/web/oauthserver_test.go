@@ -270,6 +270,40 @@ func TestAuthorizeRefusesBeforeRedirecting(t *testing.T) {
 	}
 }
 
+// TestAuthorizeAnswersAHiddenPipelineAsAMissingExport: a viewer whom the pipeline's access: hides gets the redirect a name nobody set gets, byte for byte, never a page naming the pipeline and its tools.
+func TestAuthorizeAnswersAHiddenPipelineAsAMissingExport(t *testing.T) {
+	t.Parallel()
+
+	roles, err := CompileRoles([]string{`admin=UserID == "alex"`})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server, _ := exportServer(t, WithRoles(roles))
+
+	hidden, err := config.Parse([]byte("access:\n  viewer: UserID != \"bob\"\n"+exportingPipeline), "ops", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server.Lookup("ops").SetConfig(hidden)
+
+	redirect := "https://agent.example/cb"
+	client := register(t, server, redirect)
+	missing := strings.Replace(authorizeURL(client, redirect), url.QueryEscape("/ops/support"), url.QueryEscape("/ops/nope"), 1)
+
+	got := serve(t, server, http.MethodGet, authorizeURL(client, redirect), "", "bob")
+	want := serve(t, server, http.MethodGet, missing, "", "bob")
+
+	if want.Code != http.StatusFound || !strings.Contains(want.Header().Get("Location"), "error=invalid_target") {
+		t.Fatalf("a missing export = %d to %q; want invalid_target redirected", want.Code, want.Header().Get("Location"))
+	}
+
+	if got.Code != want.Code || got.Header().Get("Location") != want.Header().Get("Location") || got.Body.String() != want.Body.String() {
+		t.Errorf("a hidden pipeline = %d to %q, a missing export = %d to %q; want identical:\n%s", got.Code, got.Header().Get("Location"), want.Code, want.Header().Get("Location"), got.Body.String())
+	}
+}
+
 // TestPKCEIsRequiredAndChecked: a code is only worth something with the verifier its challenge was made from.
 func TestPKCEIsRequiredAndChecked(t *testing.T) {
 	t.Parallel()
