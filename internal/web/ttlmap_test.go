@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,4 +172,71 @@ func TestAnOwnersCapCountsOnlyWhatItStillHolds(t *testing.T) {
 			t.Errorf("%s's trip was displaced by one that had already completed", key)
 		}
 	}
+}
+
+// A consent and a code are minted for a signed-in person, so each person's are held to a cap of their own: one account asking a thousand times used to push everybody else's unanswered consent and unexchanged code out of the maps.
+func TestAFloodOfConsentsFromOnePersonLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
+
+	server, _ := exportServer(t)
+
+	redirect := "https://agent.example/cb"
+	client := register(t, server, redirect)
+
+	ask := func(who, authorize string) string {
+		page := serve(t, server, http.MethodGet, authorize, "", who)
+		if page.Code != http.StatusOK {
+			t.Fatalf("%s's authorize = %d", who, page.Code)
+		}
+
+		return consentField.FindStringSubmatch(page.Body.String())[1]
+	}
+
+	allow := func(who, consent string) string {
+		rec := serve(t, server, http.MethodPost, "/oauth/authorize", "consent="+consent+"&decision=allow", who)
+
+		to, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return to.Query().Get("code")
+	}
+
+	export, read := authorizeURL(client, redirect), readAuthorizeURL(client, redirect)
+
+	for _, tc := range []struct{ victim, asks, flooder, floods string }{
+		{"alex", export, "bob", read},
+		{"bob", read, "alex", export},
+	} {
+		code, waiting := allow(tc.victim, ask(tc.victim, tc.asks)), ask(tc.victim, tc.asks)
+
+		for range maxPending + 5 {
+			ask(tc.flooder, tc.floods)
+		}
+
+		if got := server.auths.consents.len(); got != pendingPerPerson+1 {
+			t.Errorf("pending consents = %d, want %s's held to %d beside %s's one", got, tc.flooder, pendingPerPerson, tc.victim)
+		}
+
+		for range maxPending + 5 {
+			allow(tc.flooder, ask(tc.flooder, tc.floods))
+		}
+
+		if got := server.auths.codes.len(); got != pendingPerPerson+1 {
+			t.Errorf("pending codes = %d, want %s's held to %d beside %s's one", got, tc.flooder, pendingPerPerson, tc.victim)
+		}
+
+		if allow(tc.victim, waiting) == "" {
+			t.Errorf("%s's unanswered consent was displaced by %s's flood", tc.victim, tc.flooder)
+		}
+
+		exchange(t, server, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {client}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+
+		server.auths = pendingAuth{}
+	}
+}
+
+func readAuthorizeURL(client, redirect string) string {
+	return strings.Replace(authorizeURL(client, redirect), url.QueryEscape("https://steps.example/mcp/x/ops/support"), url.QueryEscape("https://steps.example/mcp"), 1)
 }

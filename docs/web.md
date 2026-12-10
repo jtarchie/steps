@@ -1087,7 +1087,9 @@ flood of them evicts the oldest rather than growing without end. A sign-in
 start is also held to 32 in flight per address the connection came from (an
 IPv6 address counts by its /64), past which an address displaces only its own,
 so a flood from one place cannot push out anybody else's sign-in. Behind a
-proxy every visitor shares the proxy's address and that cap. A live stream
+proxy every visitor shares the proxy's address and that cap. Consents and
+authorization codes are minted for somebody signed in, so each person is held
+to 32 unanswered consents and 32 unexchanged codes the same way. A live stream
 is authorized when it opens and re-checked every 30 seconds, so a sign-out, a
 removed account or a narrowed `access:` rule stops it without waiting for the
 run to end.

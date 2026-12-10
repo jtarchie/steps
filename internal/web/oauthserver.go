@@ -257,6 +257,9 @@ type authRequest struct {
 	grant       store.Grant
 }
 
+// pendingPerPerson is how many unanswered consents, and how many unexchanged codes, one signed-in person may hold: connecting an agent takes one of each, and past it they displace only their own, so one account's flood cannot push out anybody else's.
+const pendingPerPerson = 32
+
 // pendingAuth holds consents awaiting an answer and codes awaiting exchange, both single-use, in memory: one daemon is the only thing that will ever be asked for them.
 type pendingAuth struct {
 	consents ttlMap[authRequest]
@@ -337,7 +340,7 @@ func (s *Server) handleAuthorize(c *echo.Context) error {
 	}
 
 	consent := randomToken()
-	s.auths.consents.put(consent, authRequest{
+	s.auths.consents.putFrom(who.String(), pendingPerPerson, consent, authRequest{
 		client:      client,
 		redirectURI: query.Get("redirect_uri"),
 		state:       query.Get("state"),
@@ -362,7 +365,7 @@ func (s *Server) authorizeRead(c *echo.Context, client store.OAuthClient, who ac
 	}
 
 	consent := randomToken()
-	s.auths.consents.put(consent, authRequest{
+	s.auths.consents.putFrom(who.String(), pendingPerPerson, consent, authRequest{
 		client:      client,
 		redirectURI: query.Get("redirect_uri"),
 		state:       query.Get("state"),
@@ -411,7 +414,7 @@ func (s *Server) handleConsent(c *echo.Context) error {
 	}
 
 	code := randomToken()
-	s.auths.codes.put(code, req, time.Now().Add(authCodeTTL))
+	s.auths.codes.putFrom(req.grant.Actor, pendingPerPerson, code, req, time.Now().Add(authCodeTTL))
 
 	// A read grant names no pipeline to record it through, so it is the daemon's log that says it was given, as a sign-in is; every call it makes is recorded against the pipelines it reads.
 	if req.grant.Kind == store.GrantRead {
