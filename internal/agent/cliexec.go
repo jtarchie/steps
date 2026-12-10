@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -73,10 +74,9 @@ func execCLI(
 	cmd.Stderr = &cliStderrLogger{ctx: ctx, agent: prepared.ri.AgentName}
 	cmd.WaitDelay = cliWaitDelay
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return cliRunResult{}, fmt.Errorf("cli stdout: %w", err)
-	}
+	// Not StdoutPipe: os/exec must own the copy so WaitDelay can close it once the CLI exits, and waiting must run beside the parse rather than after it, or a grandchild holding stdout keeps the parse reading until the step's timeout. Unbounded, so a parser lagging behind a synchronous bus observer still gets every byte the CLI wrote before WaitDelay cut the pipe.
+	stdout := newCLIStdout()
+	cmd.Stdout = stdout
 
 	release, err := shell.Start(runCtx, cmd)
 	if err != nil {
@@ -85,6 +85,14 @@ func execCLI(
 
 	defer release()
 
+	waited := make(chan error, 1)
+
+	go func() {
+		waitErr := shell.Wait(cmd)
+		stdout.close()
+		waited <- waitErr
+	}()
+
 	// Parsed as it arrives, not buffered whole: a step that times out
 	// mid-conversation still has the trajectory of what it managed to do.
 	// The step's own recorder, so every turn the child takes is published as
@@ -92,23 +100,20 @@ func execCLI(
 	// step in PreparedStep.Run, whichever path runs — this one just never used it.
 	run, parseErr := parseCLIStream(ctx, stdout, prepared.conv.recorder, expected)
 
-	// An attestation failure kills the child right here, before Wait: the
-	// child's own natives are gone and its tool surface is exactly what the
-	// bridge served, but the kill is what turns that claim into an enforced
-	// one for the calls the child has not made yet.
+	// An attestation failure kills the child right here, before it exits on
+	// its own: the child's own natives are gone and its tool surface is
+	// exactly what the bridge served, but the kill is what turns that claim
+	// into an enforced one for the calls the child has not made yet.
 	if errors.Is(parseErr, errCLIToolSurface) {
 		cancel()
 	}
 
-	// Drain whatever is left before waiting. A parse that stopped early (an
-	// over-long line, an attestation kill) leaves the child writing into a
-	// pipe nobody reads, and waiting would then block on a process blocked on
-	// us until the step timeout expired.
+	// A parse that stopped early (an over-long line, an attestation kill) leaves the child writing; the drain discards it as it arrives rather than holding all of it until the child exits.
 	if parseErr != nil {
 		_, _ = io.Copy(io.Discard, stdout)
 	}
 
-	waitErr := shell.Wait(cmd)
+	waitErr := <-waited
 
 	events.RecordChild(ctx, cmd.ProcessState)
 
@@ -392,4 +397,51 @@ func (w *cliStderrLogger) Write(p []byte) (int, error) {
 	}
 
 	return len(p), nil
+}
+
+// cliStdout is an unbounded pipe from os/exec's copy to the parser: writes never block, and a read returns EOF once close has been called and everything written was read.
+type cliStdout struct {
+	mu     sync.Mutex
+	more   *sync.Cond
+	buf    bytes.Buffer
+	closed bool
+}
+
+func newCLIStdout() *cliStdout {
+	out := &cliStdout{}
+	out.more = sync.NewCond(&out.mu)
+
+	return out
+}
+
+func (o *cliStdout) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	o.more.Broadcast()
+
+	return o.buf.Write(p) //nolint:wrapcheck // bytes.Buffer only panics
+}
+
+func (o *cliStdout) Read(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	for o.buf.Len() == 0 && !o.closed {
+		o.more.Wait()
+	}
+
+	if o.buf.Len() == 0 {
+		return 0, io.EOF
+	}
+
+	return o.buf.Read(p) //nolint:wrapcheck // never io.EOF here: the buffer is not empty
+}
+
+func (o *cliStdout) close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	o.closed = true
+	o.more.Broadcast()
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,5 +91,26 @@ func TestCLIExecReadsAWaitDelayAsTheCLIsOwnExit(t *testing.T) {
 	_, err = runCLIConversation(t.Context(), cliPrepared(t, nil), time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "exited cleanly without reporting a result") {
 		t.Fatalf("err = %v, want the CLI's clean exit without a result", err)
+	}
+}
+
+// os/exec's copy must never wait on the parser: a write with nobody reading returns, and what was written before close is all still read.
+func TestCLIStdoutKeepsWhatWasWrittenBeforeClose(t *testing.T) {
+	t.Parallel()
+
+	out := newCLIStdout()
+
+	for _, line := range []string{"one\n", "two\n"} {
+		_, err := out.Write([]byte(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out.close()
+
+	got, err := io.ReadAll(out)
+	if err != nil || string(got) != "one\ntwo\n" {
+		t.Errorf("read %q, %v; want both lines then EOF", got, err)
 	}
 }
