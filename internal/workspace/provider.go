@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,8 +46,32 @@ type isolatingProvider struct {
 	builds           atomic.Int64
 }
 
-// legacyCacheDirs held whole trees per entry before the store and the index replaced them; nothing reads them, and they can be gigabytes.
+// legacyCacheDirs held whole trees per entry before the store and the index replaced them; nothing reads them, and they can be gigabytes. cache/ is a name an operator's own root may use, so it goes only when it looks like ours (isLegacyCache).
 var legacyCacheDirs = []string{"cache", "steps-cache"} //nolint:gochecknoglobals // a fact about old roots
+
+// legacyCacheEntry is an old cache/ child: a directory named by a ResourceCacheKey (sha256 hex), or one's staging sibling a SIGKILL left behind.
+var legacyCacheEntry = regexp.MustCompile(`^[0-9a-f]{64}(` + regexp.QuoteMeta(stagedMarker) + `[0-9a-f]{16})?$`) //nolint:gochecknoglobals // compiled once
+
+// isLegacyCache reports whether dir is a real directory holding nothing but old cache entries. An empty one is left: nothing to reclaim, and it may be the operator's.
+func isLegacyCache(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return false
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() || !legacyCacheEntry.MatchString(entry.Name()) {
+			return false
+		}
+	}
+
+	return true
+}
 
 // enableCache prepares what a durable root keeps across builds. The step and resource caches ask for no opt-in beyond the root (Concourse's resource caches are always on); volatile: is the per-step control.
 func (p *isolatingProvider) enableCache(ws *Settings) error {
@@ -62,6 +87,10 @@ func (p *isolatingProvider) enableCache(ws *Settings) error {
 	}
 
 	for _, dir := range legacyCacheDirs {
+		if dir == "cache" && !isLegacyCache(filepath.Join(p.root, dir)) {
+			continue
+		}
+
 		removeErr := p.backend.remove(filepath.Join(p.root, dir))
 		if removeErr != nil {
 			slog.Warn("workspace.legacy_cache_remove_failed", "dir", dir, "error", removeErr)

@@ -93,14 +93,19 @@ func TestStoreSweepSparesATreeYoungerThanItsGrace(t *testing.T) {
 	}
 }
 
-// TestADurableRootDropsTheOldWholeTreeCaches: nothing reads cache/ and steps-cache/ since the store and the index replaced them, and they can hold gigabytes.
+// TestADurableRootDropsTheOldWholeTreeCaches: nothing reads cache/ and steps-cache/ since the store and the index replaced them, and they can hold gigabytes. cache/ goes only in the shape steps left it: hex-keyed entries and their staging leftovers.
 func TestADurableRootDropsTheOldWholeTreeCaches(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
+	key := strings.Repeat("0a", 32)
 
-	for _, dir := range []string{"cache", "steps-cache"} {
-		err := os.MkdirAll(filepath.Join(root, dir, "entry"), 0o750)
+	for _, dir := range []string{
+		filepath.Join("cache", key, "tree"),
+		filepath.Join("cache", key+stagedMarker+strings.Repeat("f1", 8)),
+		filepath.Join("steps-cache", "entry"),
+	} {
+		err := os.MkdirAll(filepath.Join(root, dir), 0o750)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,6 +117,65 @@ func TestADurableRootDropsTheOldWholeTreeCaches(t *testing.T) {
 		_, err := os.Stat(filepath.Join(root, dir))
 		if err == nil {
 			t.Errorf("%s/ survived; nothing reads it any more", dir)
+		}
+	}
+}
+
+// TestADurableRootSparesACacheDirItDidNotWrite: --workspace-root . in a project with its own cache/ must not wipe it, even beside something that looks like an old entry.
+func TestADurableRootSparesACacheDirItDidNotWrite(t *testing.T) {
+	t.Parallel()
+
+	for name, plant := range map[string][]string{
+		"a file":           {"notes.txt"},
+		"a file and a key": {"notes.txt", strings.Repeat("0a", 32) + "/"},
+		"a short hex dir":  {"abc123/"},
+		"a hex-named file": {strings.Repeat("0a", 32)},
+		"an uppercase key": {strings.Repeat("0A", 32) + "/"},
+		"nothing":          nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			plantCache(t, root, plant)
+
+			stepCacheProvider(t, root)
+
+			_, err := os.Stat(filepath.Join(root, "cache"))
+			if err != nil {
+				t.Errorf("cache/ was removed: %v", err)
+			}
+
+			for _, child := range plant {
+				_, err := os.Stat(filepath.Join(root, "cache", child))
+				if err != nil {
+					t.Errorf("cache/%s was removed: %v", child, err)
+				}
+			}
+		})
+	}
+}
+
+// plantCache makes root/cache holding children: a trailing / makes a directory, anything else a file.
+func plantCache(t *testing.T, root string, children []string) {
+	t.Helper()
+
+	err := os.Mkdir(filepath.Join(root, "cache"), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, child := range children {
+		path := filepath.Join(root, "cache", child)
+
+		if strings.HasSuffix(child, "/") {
+			err = os.MkdirAll(path, 0o750)
+		} else {
+			err = os.WriteFile(path, []byte("mine\n"), 0o600)
+		}
+
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }
