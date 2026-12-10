@@ -21,11 +21,9 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 		return 0, nil
 	}
 
-	if limit < 0 {
-		limit = store.DefaultResourceVersionCap
-	}
+	limit, bounded := store.VersionCap(limit)
 
-	encoded, err := encodeVersions(versions)
+	encoded, err := store.EncodeVersions(versions)
 	if err != nil {
 		return 0, fmt.Errorf("could not record versions for %q: %w", resourceName, err)
 	}
@@ -38,7 +36,7 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 			return err
 		}
 
-		if limit == 0 {
+		if !bounded {
 			return nil
 		}
 
@@ -49,21 +47,6 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 	}
 
 	return added, nil
-}
-
-func encodeVersions(versions []map[string]any) ([]store.VersionKey, error) {
-	encoded := make([]store.VersionKey, 0, len(versions))
-
-	for _, version := range versions {
-		one, err := store.EncodeVersion(version)
-		if err != nil {
-			return nil, err //nolint:wrapcheck // the caller names the resource
-		}
-
-		encoded = append(encoded, one)
-	}
-
-	return encoded, nil
 }
 
 // insertNewVersions files the versions check-history does not hold, each
@@ -182,9 +165,7 @@ func (s *Store) VersionOrders(ctx context.Context, resourceName string) (map[sto
 // RecordVersionOrder files a version if it is not already known and returns
 // the order it sits at, pruning as the sqlite driver's does.
 func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, versionJSON store.VersionKey, limit int) (int64, error) {
-	if limit < 0 {
-		limit = store.DefaultResourceVersionCap
-	}
+	limit, bounded := store.VersionCap(limit)
 
 	var order int64
 
@@ -198,7 +179,7 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 			`SELECT check_order FROM resource_versions
 			 WHERE pipeline_id = $1 AND resource_name = $2 AND version_json = $3`,
 			s.pipelineID, resourceName, versionJSON).Scan(&order)
-		if err != nil || limit == 0 {
+		if err != nil || !bounded {
 			return err //nolint:wrapcheck // wrapped below
 		}
 

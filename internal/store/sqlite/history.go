@@ -35,16 +35,9 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 		return 0, nil
 	}
 
-	// limit == 0 means no limit (docs/attempts-timeout.md's convention), so the
-	// prune below is skipped entirely rather than falling back to the default —
-	// which is what this did, making `version_history: 0` mean "cap at 1000".
-	// A negative value cannot arrive from config (the schema forbids it) and is
-	// treated as unset rather than as an error a storage call should invent.
-	if limit < 0 {
-		limit = store.DefaultResourceVersionCap
-	}
+	limit, bounded := store.VersionCap(limit)
 
-	encoded, err := encodeVersions(versions)
+	encoded, err := store.EncodeVersions(versions)
 	if err != nil {
 		return 0, fmt.Errorf("could not record versions for %q: %w", resourceName, err)
 	}
@@ -61,7 +54,7 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 		return 0, err
 	}
 
-	if limit > 0 {
+	if bounded {
 		err = pruneVersions(ctx, tx, s.pipelineID, resourceName, limit, encoded)
 		if err != nil {
 			return 0, err
@@ -74,22 +67,6 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 	}
 
 	return added, nil
-}
-
-// encodeVersions encodes once for both the upsert and the floor query, which each used to encode every version again.
-func encodeVersions(versions []map[string]any) ([]store.VersionKey, error) {
-	encoded := make([]store.VersionKey, 0, len(versions))
-
-	for _, version := range versions {
-		one, err := store.EncodeVersion(version)
-		if err != nil {
-			return nil, err //nolint:wrapcheck // the caller names the resource
-		}
-
-		encoded = append(encoded, one)
-	}
-
-	return encoded, nil
 }
 
 // insertNewVersions files the versions check-history does not hold, each
@@ -254,9 +231,7 @@ func (s *Store) VersionOrders(ctx context.Context, resourceName string) (map[sto
 // the order it sits at, so a caller that resolved its own versions can
 // advance a cursor over them. A limit prunes as store.Versions says.
 func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, versionJSON store.VersionKey, limit int) (int64, error) {
-	if limit < 0 {
-		limit = store.DefaultResourceVersionCap
-	}
+	limit, bounded := store.VersionCap(limit)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -280,7 +255,7 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 		return 0, fmt.Errorf("could not read version order for %q: %w", resourceName, err)
 	}
 
-	if limit > 0 {
+	if bounded {
 		err = pruneRunFiledVersions(ctx, tx, s.pipelineID, resourceName, limit, versionJSON)
 		if err != nil {
 			return 0, err

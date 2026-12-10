@@ -90,7 +90,7 @@ func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key 
 		return nil, fmt.Errorf("could not record cache entry: %w", err)
 	}
 
-	return released(before, after), nil
+	return store.Released(before, after), nil
 }
 
 func insertCacheTrees(ctx context.Context, tx *sql.Tx, kind store.CacheKind, key string, trees map[string]store.CachedTree) error {
@@ -129,18 +129,6 @@ func localTrees(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
 	}
 
 	return digests, rows.Err() //nolint:wrapcheck // a cursor error, named by the caller
-}
-
-func released(before, after map[string]bool) []string {
-	var gone []string
-
-	for digest := range before {
-		if !after[digest] {
-			gone = append(gone, digest)
-		}
-	}
-
-	return gone
 }
 
 // TouchCacheEntry implements store.Blobs.

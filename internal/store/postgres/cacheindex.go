@@ -69,11 +69,7 @@ func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key 
 			return err
 		}
 
-		for digest := range before {
-			if !after[digest] {
-				gone = append(gone, digest)
-			}
-		}
+		gone = store.Released(before, after)
 
 		return nil
 	})

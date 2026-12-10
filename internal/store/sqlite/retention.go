@@ -81,7 +81,7 @@ func (s *Store) pruneRuns(ctx context.Context, jobName string, limit, green int,
 		// configurations are not the same question: a revision nothing points
 		// at is unreachable however many runs are kept, and a reload can
 		// orphan one without any run being reaped at all.
-		return s.pruneAllRevisions(ctx)
+		return s.pruneOrphanedRevisions(ctx)
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)

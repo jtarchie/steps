@@ -22,6 +22,15 @@ import (
 // pipeline, or --version-history on the command line.
 const DefaultResourceVersionCap = 1000
 
+// VersionCap reads a version_history-shaped limit: zero is unbounded (docs/attempts-timeout.md's convention, where falling back to the default once made `version_history: 0` mean "cap at 1000"), and a negative one, which the schema keeps out of config, is unset rather than an error a storage call should invent.
+func VersionCap(limit int) (n int, bounded bool) {
+	if limit < 0 {
+		return DefaultResourceVersionCap, true
+	}
+
+	return limit, limit > 0
+}
+
 // VersionKey is a version as the canonical JSON every version table keys on.
 //
 // A type rather than a string because two spellings of one version are two
@@ -39,6 +48,22 @@ func EncodeVersion(version map[string]any) (VersionKey, error) {
 	}
 
 	return VersionKey(encoded), nil
+}
+
+// EncodeVersions encodes a whole report once, for both the upsert and the floor query, which each used to encode every version again.
+func EncodeVersions(versions []map[string]any) ([]VersionKey, error) {
+	encoded := make([]VersionKey, 0, len(versions))
+
+	for _, version := range versions {
+		one, err := EncodeVersion(version)
+		if err != nil {
+			return nil, err
+		}
+
+		encoded = append(encoded, one)
+	}
+
+	return encoded, nil
 }
 
 // DecodeVersion parses one stored version, keeping numbers as exact digits.

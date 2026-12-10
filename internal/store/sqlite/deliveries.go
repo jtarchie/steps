@@ -84,11 +84,8 @@ func (s *Store) dispatchDelivery(ctx context.Context, tx *sql.Tx, resourceName s
 
 // pruneAfterDelivery is RecordVersions' cap, with the delivery as the whole report: everything older than the newest limit goes, payloads with it.
 func (s *Store) pruneAfterDelivery(ctx context.Context, tx *sql.Tx, resourceName string, encoded store.VersionKey, limit int) error {
-	if limit < 0 {
-		limit = store.DefaultResourceVersionCap
-	}
-
-	if limit == 0 {
+	limit, bounded := store.VersionCap(limit)
+	if !bounded {
 		return nil
 	}
 

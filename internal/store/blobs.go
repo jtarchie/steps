@@ -28,3 +28,16 @@ type CachedTree struct {
 	Digest string
 	Holder string
 }
+
+// Released is RecordCacheEntry's answer from the local digests the index named before and after the change.
+func Released(before, after map[string]bool) []string {
+	var gone []string
+
+	for digest := range before {
+		if !after[digest] {
+			gone = append(gone, digest)
+		}
+	}
+
+	return gone
+}

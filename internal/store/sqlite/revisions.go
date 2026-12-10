@@ -182,7 +182,7 @@ func (s *Store) FindRevision(ctx context.Context, sha string) (store.Revision, b
 	return rev, true, nil
 }
 
-// pruneAllRevisions drops the configurations nothing points at any more.
+// pruneOrphanedRevisions drops the configurations nothing points at any more.
 //
 // Reached from a zero Retention as well as from a run prune, because the two
 // orphaning events are different: runs are reaped when a job passes its cap,
@@ -190,7 +190,7 @@ func (s *Store) FindRevision(ctx context.Context, sha string) (store.Revision, b
 // one nothing ever ran. An operator iterating on a pipeline with `steps web`
 // running mints a multi-kilobyte row per distinct save, and waiting for a job
 // to pass run_history: before reclaiming any of them is not a bound.
-func (s *Store) pruneAllRevisions(ctx context.Context) error {
+func (s *Store) pruneOrphanedRevisions(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("could not prune configurations: %w", err)
