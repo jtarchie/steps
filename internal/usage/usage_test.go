@@ -48,3 +48,22 @@ func TestRunUsageWithoutABudgetNeverTrips(t *testing.T) {
 		t.Errorf("Steps() = %d entries, want 1", len(run.Steps()))
 	}
 }
+
+func TestRunBoundedWalksTheParentChain(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		run  *Run
+		want bool
+	}{
+		{name: "own ceiling", run: NewRun(1), want: true},
+		{name: "none", run: NewRun(0)},
+		{name: "scoped under a ceiling", run: NewScopedRun(NewScopedRun(NewRun(1))), want: true},
+		{name: "scoped under none", run: NewScopedRun(NewRun(0))},
+	} {
+		if got := tc.run.Bounded(); got != tc.want {
+			t.Errorf("%s: Bounded() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

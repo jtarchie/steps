@@ -204,6 +204,16 @@ func (u *Run) WouldExceed(pending int) bool {
 	return parent != nil && parent.WouldExceed(pending)
 }
 
+// Bounded reports whether this accumulator or any it forwards to has a ceiling: a scoped accumulator's Budget is 0 even when the job's binds it.
+func (u *Run) Bounded() bool {
+	u.mu.Lock()
+	own := u.budget > 0
+	parent := u.parent
+	u.mu.Unlock()
+
+	return own || (parent != nil && parent.Bounded())
+}
+
 // RunningTotals renders the per-step breakdown a job breach must report,
 // with the in-flight step last: "planner 120338 -> coder 79662 (tripped here)".
 // A job breach is cumulative, so naming only the step that crossed the line

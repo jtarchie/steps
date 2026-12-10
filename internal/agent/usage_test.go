@@ -215,6 +215,8 @@ func TestABudgetWarnsOnceWhenTheProviderReportsNoUsage(t *testing.T) {
 		{name: "agent budget", budget: 1000, warnings: 1},
 		{name: "job budget", job: usage.NewRun(1000), warnings: 1},
 		{name: "job without a budget", job: usage.NewRun(0)},
+		{name: "job budget behind an across scope", job: usage.NewScopedRun(usage.NewRun(1000)), warnings: 1},
+		{name: "across scope under an unbudgeted job", job: usage.NewScopedRun(usage.NewRun(0))},
 		{name: "no budget"},
 		{name: "usage reported", budget: 1000, metered: true},
 	} {
@@ -245,5 +247,31 @@ func TestABudgetWarnsOnceWhenTheProviderReportsNoUsage(t *testing.T) {
 				t.Errorf("warned %d times, want %d:\n%s", got, tc.warnings, logs)
 			}
 		})
+	}
+}
+
+// TestAnUnmeteredSummaryWarnsOnceWithTheConversation: a compaction summary is a model call the budget must see, and it shares the conversation's one warning rather than adding its own. Serial: captureLogs swaps the process's default logger.
+func TestAnUnmeteredSummaryWarnsOnceWithTheConversation(t *testing.T) {
+	logs := captureLogs(t)
+
+	spend := &stepUsage{name: "writer", budget: 1000}
+	fake := &fakeLLM{responses: []*model.LLMResponse{textResponse("summary one"), textResponse("summary two")}}
+	old := []*genai.Content{textContent(genai.RoleUser, "something that happened")}
+
+	for range 2 {
+		_, _, err := summarizeConversation(context.Background(), fake, spend, old, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := strings.Count(logs.String(), "agent.usage_unreported"); got != 1 {
+		t.Errorf("summaries warned %d times, want 1:\n%s", got, logs)
+	}
+
+	spend.warnUnmetered(context.Background(), textResponse("a turn"))
+
+	if got := strings.Count(logs.String(), "agent.usage_unreported"); got != 1 {
+		t.Errorf("warned %d times, want 1:\n%s", got, logs)
 	}
 }

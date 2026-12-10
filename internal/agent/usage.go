@@ -106,8 +106,7 @@ func (s *stepUsage) warnUnmetered(ctx context.Context, resp *model.LLMResponse) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// ponytail: Budget() is this accumulator's own ceiling; a scoped across: run with only a parent ceiling goes unwarned. Walk the parent chain in usage if that case matters.
-	budgeted := s.budget > 0 || (s.run != nil && s.run.Budget() > 0)
+	budgeted := s.budget > 0 || (s.run != nil && s.run.Bounded())
 	if !budgeted || s.warnedUnmetered {
 		return
 	}

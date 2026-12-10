@@ -381,6 +381,7 @@ func summarizeConversation(
 		return "", false, fmt.Errorf("agent: summarize conversation: %w", err)
 	}
 
+	usage.warnUnmetered(ctx, resp)
 	overBudget = usage.recordSummary(resp)
 
 	_, text := collectParts(resp.Content)
