@@ -59,6 +59,11 @@ func TestAnIdlePipelinesWorkersAskTheStoreNothingUntilTheWatchWakesThem(t *testi
 
 	waitFor(t, "the row drainable queued to finish", func() bool { return succeeded(t, st) == 1 })
 
+	// The run's row says succeeded a moment before its queue row stops being pending, so the watch may wake the workers once more after it; a few ticks let that tail finish before the count starts.
+	drained := asked.Load()
+
+	waitFor(t, "the watch to ask past the run's own tail", func() bool { return asked.Load() >= drained+5 })
+
 	settled, since := reads.Load(), asked.Load()
 
 	waitFor(t, "the watch to ask fifty more times", func() bool { return asked.Load() >= since+50 })
