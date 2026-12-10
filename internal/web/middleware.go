@@ -7,7 +7,7 @@ import (
 )
 
 // resolvePipeline is the middleware that turns :pipeline into the loaded
-// pipeline every handler under /p/ works from.
+// pipeline every handler under /p/, and each /api route that needs one, works from.
 func (s *Server) resolvePipeline(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		pipeline := s.Lookup(c.Param("pipeline"))

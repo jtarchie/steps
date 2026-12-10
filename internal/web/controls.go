@@ -257,17 +257,9 @@ func (s *Server) handleResume(c *echo.Context) error {
 }
 
 func (s *Server) handleAPIResume(c *echo.Context) error {
-	err := s.requireControls()
-	if err != nil {
-		return err
-	}
+	target := pipelineOf(c)
 
-	target := s.Lookup(c.Param("pipeline"))
-	if target == nil {
-		return s.notServed(c, c.Param("pipeline"))
-	}
-
-	_, err = s.queueResume(c.Request().Context(), target, c.Param("run"), "cli")
+	_, err := s.queueResume(c.Request().Context(), target, c.Param("run"), "cli")
 	if err != nil {
 		return err
 	}
@@ -316,15 +308,7 @@ type TriggerResult struct {
 
 // handleAPITrigger answers 202: the run is queued, not started.
 func (s *Server) handleAPITrigger(c *echo.Context) error {
-	err := s.requireControls()
-	if err != nil {
-		return err
-	}
-
-	target := s.Lookup(c.Param("pipeline"))
-	if target == nil {
-		return s.notServed(c, c.Param("pipeline"))
-	}
+	target := pipelineOf(c)
 
 	var req TriggerRequest
 
@@ -332,7 +316,7 @@ func (s *Server) handleAPITrigger(c *echo.Context) error {
 	decoder := json.NewDecoder(c.Request().Body)
 	decoder.DisallowUnknownFields()
 
-	err = decoder.Decode(&req)
+	err := decoder.Decode(&req)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return echo.NewHTTPError(http.StatusBadRequest, "the request body is not a trigger request: "+err.Error())
 	}
@@ -346,17 +330,9 @@ func (s *Server) handleAPITrigger(c *echo.Context) error {
 }
 
 func (s *Server) handleAPIRerun(c *echo.Context) error {
-	err := s.requireControls()
-	if err != nil {
-		return err
-	}
+	target := pipelineOf(c)
 
-	target := s.Lookup(c.Param("pipeline"))
-	if target == nil {
-		return s.notServed(c, c.Param("pipeline"))
-	}
-
-	_, err = s.queueRerun(c.Request().Context(), target, c.Param("run"), "cli")
+	_, err := s.queueRerun(c.Request().Context(), target, c.Param("run"), "cli")
 	if err != nil {
 		return err
 	}
@@ -558,6 +534,18 @@ func (s *Server) handleHook(c *echo.Context) error {
 }
 
 // requireControls refuses a state-changing route on a read-only server.
+// controlsFirst is requireControls as route middleware, for an /api route that refuses a read-only server before it resolves the pipeline.
+func (s *Server) controlsFirst(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		err := s.requireControls()
+		if err != nil {
+			return err
+		}
+
+		return next(c)
+	}
+}
+
 func (s *Server) requireControls() error {
 	if s.runner == nil {
 		return echo.NewHTTPError(http.StatusForbidden, "this server is read-only")

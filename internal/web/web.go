@@ -33,10 +33,10 @@ import (
 // happened recently; an operator wanting the whole table has sqlite.
 const historyLimit = 200
 
-// runEventLimit bounds one run's transcript, for the page and for the diff
+// defaultRunEventLimit bounds one run's transcript, for the page and for the diff
 // that reads a prior run's steps.
 //
-// A variable rather than a constant so a test can shrink it. The branch worth
+// A Server field (runEventLimit) so a test can shrink it on its own server. The branch worth
 // proving is that the STREAM does not inherit the page's bound — a flush past
 // it once found no touched step and wrote nothing, freezing a live transcript
 // — and that branch is reached by exceeding the bound, whatever it is. At
@@ -44,9 +44,7 @@ const historyLimit = 200
 // transaction at a time, which cost more wall clock than the rest of the
 // package put together and made the test the first thing to time out when the
 // machine was busy.
-//
-//nolint:gochecknoglobals // a test seam for a bound no run reaches cheaply
-var runEventLimit = 5000
+const defaultRunEventLimit = 5000
 
 // readHeaderTimeout bounds how long a client may take to send its headers.
 // A page request and a webhook body are both small; a sender that dribbles
@@ -56,7 +54,7 @@ const readHeaderTimeout = 5 * time.Second
 // maxUploadSize bounds a `steps pipeline set`. It is the only unauthenticated write this server takes, and what it holds is buffered whole and then written into TEXT columns retention cannot reap while they are the current revision — every other free-text column here already declares a cap.
 const maxUploadSize int64 = 8 << 20
 
-// maxBodySize bounds every other request body: net/http's form parsing would otherwise buffer 10MB per anonymous POST. /api keeps maxUploadSize and a webhook delivery is bounded by the trigger that reads it.
+// maxBodySize bounds every other request body: net/http's form parsing would otherwise buffer 10MB per anonymous POST. /api keeps maxUploadSize and a webhook delivery is bounded by webhook.Receiver.ReadBody (its MaxBody, else webhook.DefaultMaxBody).
 const maxBodySize int64 = 1 << 20
 
 func hasOwnBodyLimit(c *echo.Context) bool {
@@ -184,6 +182,11 @@ type Server struct {
 	pseudo bool
 	// writeTimeout bounds one live-stream frame's write; see send. A field so a test can lower it on its own server.
 	writeTimeout time.Duration
+	// runEventLimit, liveBatch, liveIdleTimeout and liveRecheckInterval are their default consts' values; fields so a test can lower them on its own server.
+	runEventLimit       int
+	liveBatch           int
+	liveIdleTimeout     time.Duration
+	liveRecheckInterval time.Duration
 }
 
 // WithVersion is the build version the footer prints; "dev" when unset, the
@@ -374,7 +377,9 @@ type Runner interface {
 
 // New builds a server over whatever pipelines it is handed, which may be none: a daemon is configured by `steps pipeline set` and by nothing else, so empty is the ordinary starting state rather than an error.
 func New(pipelines []*Pipeline, runner Runner, opts ...Option) (*Server, error) {
-	srv := &Server{bySlug: map[string]*Pipeline{}, broken: map[string]BrokenPipeline{}, runner: runner, writeTimeout: liveWriteTimeout}
+	srv := &Server{bySlug: map[string]*Pipeline{}, broken: map[string]BrokenPipeline{}, runner: runner, writeTimeout: liveWriteTimeout,
+		runEventLimit: defaultRunEventLimit, liveBatch: defaultLiveBatch, liveIdleTimeout: defaultLiveIdleTimeout, liveRecheckInterval: defaultLiveRecheckInterval,
+	}
 
 	// Before routes(), which is where the middleware table is fixed.
 	for _, opt := range opts {
@@ -571,24 +576,25 @@ func (s *Server) routes() error {
 	// Outside the group's body limit: an upload is bounded by the daemon, as it unpacks, and the request beside it by handleAPIOneOff.
 	e.POST(oneOffPath, s.handleAPIOneOff, refuseBrowsers)
 
+	// resolvePipeline is per route, not a /pipelines/:pipeline group: a group's middleware registers catch-all routes, and GET/PUT of the pipeline itself must answer a name nobody set.
 	api := e.Group("/api", refuseBrowsers, middleware.BodyLimit(maxUploadSize))
 	api.GET("/pipelines", s.handleAPIList)
 	api.GET("/pipelines/:pipeline", s.handleAPIGet)
-	api.GET("/pipelines/:pipeline/runs", s.handleAPIRuns)
-	api.GET("/pipelines/:pipeline/runs/:run", s.handleAPIRun)
-	api.GET("/pipelines/:pipeline/runs/:run/events", s.handleAPIRunEvents)
-	api.GET("/pipelines/:pipeline/queued/:id", s.handleAPIQueued)
-	api.GET("/pipelines/:pipeline/chain", s.handleAPIChain)
+	api.GET("/pipelines/:pipeline/runs", s.handleAPIRuns, s.resolvePipeline)
+	api.GET("/pipelines/:pipeline/runs/:run", s.handleAPIRun, s.resolvePipeline)
+	api.GET("/pipelines/:pipeline/runs/:run/events", s.handleAPIRunEvents, s.resolvePipeline)
+	api.GET("/pipelines/:pipeline/queued/:id", s.handleAPIQueued, s.resolvePipeline)
+	api.GET("/pipelines/:pipeline/chain", s.handleAPIChain, s.resolvePipeline)
 	api.PUT("/pipelines/:pipeline", s.handleAPISet)
 	api.DELETE("/pipelines/:pipeline", s.handleAPIDestroy)
 	api.POST("/pipelines/:pipeline/pause", s.handleAPIPause)
 	api.POST("/pipelines/:pipeline/unpause", s.handleAPIUnpause)
 	api.POST("/pipelines/:pipeline/rename", s.handleAPIRename)
-	api.POST("/pipelines/:pipeline/jobs/:job/trigger", s.handleAPITrigger)
-	api.POST("/pipelines/:pipeline/runs/:run/rerun", s.handleAPIRerun)
-	api.POST("/pipelines/:pipeline/runs/:run/resume", s.handleAPIResume)
-	api.POST("/pipelines/:pipeline/runs/:run/abort", s.handleAPIAbortRun)
-	api.POST("/pipelines/:pipeline/jobs/:job/queued/abort", s.handleAPIAbortQueued)
+	api.POST("/pipelines/:pipeline/jobs/:job/trigger", s.handleAPITrigger, s.controlsFirst, s.resolvePipeline)
+	api.POST("/pipelines/:pipeline/runs/:run/rerun", s.handleAPIRerun, s.controlsFirst, s.resolvePipeline)
+	api.POST("/pipelines/:pipeline/runs/:run/resume", s.handleAPIResume, s.controlsFirst, s.resolvePipeline)
+	api.POST("/pipelines/:pipeline/runs/:run/abort", s.handleAPIAbortRun, s.resolvePipeline)
+	api.POST("/pipelines/:pipeline/jobs/:job/queued/abort", s.handleAPIAbortQueued, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/mcp/:server/login", s.handleAPIStartLogin)
 	api.GET("/pipelines/:pipeline/mcp/:server/login", s.handleAPILoginStatus)
 	api.POST(workerFloorPath, s.handleAPIWorkerFloor)

@@ -288,7 +288,7 @@ func (r readSource) Runs(ctx context.Context, pipeline string, q mcpread.RunQuer
 }
 
 // transcript is a run folded the way its page folds it, for the steps; node results are not read, since no tool shows one.
-func transcript(ctx context.Context, p *Pipeline, id string) (runview.Transcript, error) {
+func transcript(ctx context.Context, p *Pipeline, id string, limit int) (runview.Transcript, error) {
 	run, found, err := p.Store.FindRunRow(ctx, id)
 	if err != nil {
 		return runview.Transcript{}, fmt.Errorf("web: %w", err)
@@ -302,14 +302,14 @@ func transcript(ctx context.Context, p *Pipeline, id string) (runview.Transcript
 	folder := runview.NewFolder()
 
 	for after := int64(0); ; {
-		rows, err := p.Store.RunEvents(ctx, run.ID, after, runEventLimit)
+		rows, err := p.Store.RunEvents(ctx, run.ID, after, limit)
 		if err != nil {
 			return runview.Transcript{}, fmt.Errorf("web: %w", err)
 		}
 
 		folder.Add(rows, nil)
 
-		if len(rows) < runEventLimit {
+		if len(rows) < limit {
 			break
 		}
 
@@ -325,7 +325,7 @@ func (r readSource) Run(ctx context.Context, pipeline, id string) (mcpread.RunDe
 		return mcpread.RunDetail{}, err
 	}
 
-	view, err := transcript(ctx, p, id)
+	view, err := transcript(ctx, p, id, r.server.runEventLimit)
 	if err != nil {
 		return mcpread.RunDetail{}, err
 	}
@@ -358,7 +358,7 @@ func (r readSource) StepOutput(ctx context.Context, pipeline, run string, stepID
 		return "", err
 	}
 
-	view, err := transcript(ctx, p, run)
+	view, err := transcript(ctx, p, run, r.server.runEventLimit)
 	if err != nil {
 		return "", err
 	}

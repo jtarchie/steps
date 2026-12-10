@@ -119,10 +119,7 @@ func (s *Server) handleAbortQueued(c *echo.Context) error {
 
 // handleAPIAbortRun answers 202, not 204: the run is still unwinding through its hooks when this returns.
 func (s *Server) handleAPIAbortRun(c *echo.Context) error {
-	target := s.Lookup(c.Param("pipeline"))
-	if target == nil {
-		return s.notServed(c, c.Param("pipeline"))
-	}
+	target := pipelineOf(c)
 
 	err := s.abortRun(c.Request().Context(), target, c.Param("run"))
 	if err != nil {
@@ -133,10 +130,7 @@ func (s *Server) handleAPIAbortRun(c *echo.Context) error {
 }
 
 func (s *Server) handleAPIAbortQueued(c *echo.Context) error {
-	target := s.Lookup(c.Param("pipeline"))
-	if target == nil {
-		return s.notServed(c, c.Param("pipeline"))
-	}
+	target := pipelineOf(c)
 
 	err := s.abortQueued(c.Request().Context(), target, c.Param("job"))
 	if err != nil {

@@ -88,14 +88,12 @@ func openLiveStream(t *testing.T, server *Server) *bufio.Reader {
 	}
 }
 
-// A stream is opened once and runs as long as the job does, so the sign-out that happens in the middle is the case. Serial, for the interval it shrinks.
+// A stream is opened once and runs as long as the job does, so the sign-out that happens in the middle is the case.
 func TestARevokedSessionEndsItsLiveStream(t *testing.T) {
-	previous := liveRecheckInterval
-	liveRecheckInterval = 0
-
-	t.Cleanup(func() { liveRecheckInterval = previous })
+	t.Parallel()
 
 	server, _, accounts, session := liveRunServer(t)
+	server.liveRecheckInterval = 0
 	reader := openLiveStream(t, server)
 
 	err := accounts.RevokeSession(t.Context(), session.TokenHash)
@@ -108,10 +106,7 @@ func TestARevokedSessionEndsItsLiveStream(t *testing.T) {
 
 // A set that narrows access: mid-run takes the stream from a reader the new rule leaves out, as the door would.
 func TestANarrowedAccessRuleEndsItsLiveStream(t *testing.T) {
-	previous := liveRecheckInterval
-	liveRecheckInterval = 0
-
-	t.Cleanup(func() { liveRecheckInterval = previous })
+	t.Parallel()
 
 	roles, err := CompileRoles([]string{`admin=false`, `viewer=true`})
 	if err != nil {
@@ -119,6 +114,7 @@ func TestANarrowedAccessRuleEndsItsLiveStream(t *testing.T) {
 	}
 
 	server, pipeline, _, _ := liveRunServer(t, WithRoles(roles))
+	server.liveRecheckInterval = 0
 	reader := openLiveStream(t, server)
 
 	narrowed := *pipeline.Config()

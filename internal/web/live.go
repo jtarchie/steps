@@ -44,7 +44,7 @@ import (
 // privileged subset.
 const livePollInterval = 400 * time.Millisecond
 
-// liveIdleTimeout closes a stream that has gone quiet, so a peer that went
+// defaultLiveIdleTimeout closes a stream that has gone quiet, so a peer that went
 // away without a FIN — a closed lid — does not hold a poller on the store
 // forever. It can only fire on a run still running (a finished one is sent
 // `done` the tick it is seen), so the close is SILENT: no `done`, and hx-sse
@@ -53,31 +53,25 @@ const livePollInterval = 400 * time.Millisecond
 // — every five quiet minutes a reader lost the rows they had folded and the
 // row they were on, on a job that had done nothing wrong.
 //
-// A variable so a test can shrink it; see liveBatch.
-//
-//nolint:gochecknoglobals // a test seam; see liveBatch
-var liveIdleTimeout = 5 * time.Minute
+// A Server field (liveIdleTimeout) so a test can shrink it.
+const defaultLiveIdleTimeout = 5 * time.Minute
 
-// liveRecheckInterval is how often a stream asks again whether its reader may still watch: a stream is authorized once at the door, and a sign-out, a removed account or a narrowed access: rule would otherwise keep receiving a live run until it ends.
+// defaultLiveRecheckInterval is how often a stream asks again whether its reader may still watch: a stream is authorized once at the door, and a sign-out, a removed account or a narrowed access: rule would otherwise keep receiving a live run until it ends.
 //
-// A variable so a test can shrink it; see liveBatch.
-//
-//nolint:gochecknoglobals // a test seam; see liveBatch
-var liveRecheckInterval = 30 * time.Second
+// A Server field (liveRecheckInterval) so a test can shrink it.
+const defaultLiveRecheckInterval = 30 * time.Second
 
-// liveBatch is how many events one read of the stream takes. The stream pages
+// defaultLiveBatch is how many events one read of the stream takes. The stream pages
 // rather than reading a run whole, which is what keeps it working past
 // runEventLimit — the page's own bound, and one a delta has no reason to
 // inherit.
 //
-// A variable rather than a constant so a test can shrink it alongside
+// A Server field (liveBatch) so a test can shrink it alongside
 // runEventLimit. Both have to move together: the test for what happens past
 // the page's bound is only ALSO a test of paging while the run outruns one
 // batch, so shrinking the bound alone would quietly retire the paging
 // coverage while the test kept passing.
-//
-//nolint:gochecknoglobals // a test seam; see runEventLimit
-var liveBatch = 500
+const defaultLiveBatch = 500
 
 // handleRunEvents streams a run's events as server-sent events.
 func (s *Server) handleRunEvents(c *echo.Context) error {
@@ -125,7 +119,7 @@ func (s *Server) handleRunEvents(c *echo.Context) error {
 	ticker := time.NewTicker(livePollInterval)
 	defer ticker.Stop()
 
-	deadline := time.NewTimer(liveIdleTimeout)
+	deadline := time.NewTimer(s.liveIdleTimeout)
 	defer deadline.Stop()
 
 	lastChecked := time.Now()
@@ -142,7 +136,7 @@ func (s *Server) handleRunEvents(c *echo.Context) error {
 		// once and never reset, it would cut the stream on every job longer
 		// than the timeout — which is the case a live view exists for.
 		if after != before {
-			deadline.Reset(liveIdleTimeout)
+			deadline.Reset(s.liveIdleTimeout)
 		}
 
 		// Once the run is over and its events are all delivered, say so and
@@ -253,7 +247,7 @@ func endStream(c *echo.Context, runID string, err error) error {
 
 // waitForMore holds until the next poll, reporting whether the stream should
 // keep going. Silence long enough to trip the deadline ends it without a
-// word — see liveIdleTimeout for why a live reader is better off reconnecting
+// word — see defaultLiveIdleTimeout for why a live reader is better off reconnecting
 // than being told anything.
 //
 // A reader who may no longer watch is also ended without a word, like the idle close: their reconnect meets the door and is told why.
@@ -266,7 +260,7 @@ func (s *Server) waitForMore(c *echo.Context, tick, deadline <-chan time.Time, l
 	case <-tick:
 	}
 
-	if s.auth == nil || time.Since(*lastChecked) < liveRecheckInterval {
+	if s.auth == nil || time.Since(*lastChecked) < s.liveRecheckInterval {
 		return true
 	}
 
@@ -298,7 +292,7 @@ func (s *Server) seedFold(c *echo.Context, runID string, seq int64, folder *runF
 	ctx := c.Request().Context()
 
 	for at := int64(0); at < seq; {
-		rows, nodes, err := readBatch(ctx, pipeline.Store, runID, at, liveBatch)
+		rows, nodes, err := readBatch(ctx, pipeline.Store, runID, at, s.liveBatch)
 		if err != nil {
 			return err
 		}
@@ -384,7 +378,7 @@ func (s *Server) flushBatch(
 	// Only the nodes THIS batch names: a finished agent step's answer and
 	// trajectory live in its node, and the rest of the run's nodes are
 	// already folded in.
-	rows, nodes, err := readBatch(c.Request().Context(), pipelineOf(c).Store, run.ID, after, liveBatch)
+	rows, nodes, err := readBatch(c.Request().Context(), pipelineOf(c).Store, run.ID, after, s.liveBatch)
 	if err != nil {
 		return after, false, err
 	}
@@ -393,7 +387,7 @@ func (s *Server) flushBatch(
 		return after, false, nil
 	}
 
-	more := len(rows) == liveBatch
+	more := len(rows) == s.liveBatch
 
 	// The fold says what it touched, rather than this reading it off the rows:
 	// the two disagree for a sub-agent's turns, which name a step no row ever

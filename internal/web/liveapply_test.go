@@ -37,14 +37,16 @@ import (
 // that has already finished — and a job error that quotes a step's own,
 // which must change nothing: the step is that error's home.
 //
-// Serial, because liveBatch is a package global: every batch size is tried,
-// and one event per flush is the hardest case — every unit stands alone.
+// Every batch size is tried, and one event per flush is the hardest case — every unit stands alone.
 func TestStreamAppliedToThePageIsTheReloadedPage(t *testing.T) {
+	t.Parallel()
+
 	for _, batch := range []int{1, 2, 500} {
 		t.Run(fmt.Sprintf("batch=%d", batch), func(t *testing.T) {
-			shrinkRunEventLimit(t, 5000, batch)
+			t.Parallel()
 
 			server, pipeline := testPipeline(t)
+			server.liveBatch = batch
 			ctx := t.Context()
 			runID := fmt.Sprintf("run-apply-%d", batch)
 
@@ -239,7 +241,7 @@ func eventsAfterThePage() []store.RunEventRow {
 // flush ends on, demands the result equal what the page's own template draws
 // from the events up to there. Not every message: a flush that decides
 // nothing changed writes no message at all, and that is exactly the flush
-// that has to be checked. The stream reads pages of liveBatch from the
+// that has to be checked. The stream reads pages of batch from the
 // sequence the page was drawn at, so those are the sequences it has
 // committed to.
 func replayAtEveryFlush(
@@ -293,7 +295,7 @@ func recordedRun(t *testing.T, pipeline *Pipeline, runID string) (store.RunRow, 
 
 	ctx := t.Context()
 
-	recorded, err := pipeline.Store.RunEvents(ctx, runID, 0, runEventLimit)
+	recorded, err := pipeline.Store.RunEvents(ctx, runID, 0, defaultRunEventLimit)
 	if err != nil {
 		t.Fatalf("RunEvents: %v", err)
 	}
@@ -470,11 +472,14 @@ func transcriptOf(t *testing.T, page string) string {
 
 // TestStreamRegroupsALoopTheReaderHadLoose: a reader who opened the page mid-pass holds the first pass's rows loose; the route that makes them a loop has to retract those and send the loop, and a decision that moves a block's rollup with no row coming or going (a forward route, a tolerated try:) has to re-send the block's head.
 func TestStreamRegroupsALoopTheReaderHadLoose(t *testing.T) {
+	t.Parallel()
+
 	for _, batch := range []int{1, 500} {
 		t.Run(fmt.Sprintf("batch=%d", batch), func(t *testing.T) {
-			shrinkRunEventLimit(t, 5000, batch)
+			t.Parallel()
 
 			server, pipeline := testPipeline(t)
+			server.liveBatch = batch
 			runID := fmt.Sprintf("run-regroup-%d", batch)
 
 			err := pipeline.Store.StartRun(t.Context(), store.NewRun{ID: runID, JobName: "build", Workspace: "/tmp/ws"})

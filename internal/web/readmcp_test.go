@@ -13,11 +13,12 @@ import (
 	"github.com/jtarchie/steps/internal/store"
 )
 
-// A run past runEventLimit is read whole, as the live stream reads it: the step that failed after the 5,000th event is the one an agent most needs, and one bounded read would leave it out. Serial, because shrinkRunEventLimit lowers a package global.
+// A run past runEventLimit is read whole, as the live stream reads it: the step that failed after the 5,000th event is the one an agent most needs, and one bounded read would leave it out.
 func TestReadingARunGoesPastTheRunEventLimit(t *testing.T) {
-	shrinkRunEventLimit(t, 40, 10)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 10)
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-long", JobName: "build", Workspace: "/tmp/ws"})
@@ -25,10 +26,10 @@ func TestReadingARunGoesPastTheRunEventLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rows := make([]store.RunEventRow, 0, runEventLimit+14)
+	rows := make([]store.RunEventRow, 0, server.runEventLimit+14)
 	rows = append(rows, store.RunEventRow{Type: events.TypeStepStarted, StepIndex: 0, StepName: "chatty", StepKind: "agent", StepID: 1})
 
-	for range runEventLimit + 10 {
+	for range server.runEventLimit + 10 {
 		rows = append(rows, store.RunEventRow{Type: events.TypeAgentText, StepIndex: 0, StepName: "chatty", StepID: 1, Text: "turn"})
 	}
 

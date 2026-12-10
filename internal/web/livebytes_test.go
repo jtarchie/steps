@@ -18,6 +18,7 @@ func streamedBytes(t *testing.T, turns int) int {
 	t.Helper()
 
 	server, pipeline := testPipeline(t)
+	server.liveBatch = 1
 	ctx := t.Context()
 	runID := fmt.Sprintf("run-bytes-%d", turns)
 
@@ -47,7 +48,7 @@ func streamedBytes(t *testing.T, turns int) int {
 }
 
 func TestStreamBytesGrowLinearlyWithTurns(t *testing.T) {
-	shrinkRunEventLimit(t, 5000, 1)
+	t.Parallel()
 
 	at50, at100, at200 := streamedBytes(t, 50), streamedBytes(t, 100), streamedBytes(t, 200)
 	t.Logf("turns= 50  streamed=%9d bytes", at50)
@@ -70,6 +71,7 @@ func streamedChunkBytes(t *testing.T, chunks int) int {
 	t.Helper()
 
 	server, pipeline := testPipeline(t)
+	server.liveBatch = 1
 	ctx := t.Context()
 	runID := fmt.Sprintf("run-chunks-%d", chunks)
 
@@ -100,7 +102,7 @@ func streamedChunkBytes(t *testing.T, chunks int) int {
 
 // TestStreamBytesGrowLinearlyWithChunks is the printing step's version of the curve: an output event re-sends its whole row, so a chunk sent that way ships every chunk before it, again.
 func TestStreamBytesGrowLinearlyWithChunks(t *testing.T) {
-	shrinkRunEventLimit(t, 5000, 1)
+	t.Parallel()
 
 	at50, at100, at200 := streamedChunkBytes(t, 50), streamedChunkBytes(t, 100), streamedChunkBytes(t, 200)
 	t.Logf("chunks= 50  streamed=%9d bytes", at50)
@@ -121,6 +123,7 @@ func streamedChildBytes(t *testing.T, children int) int {
 	t.Helper()
 
 	server, pipeline := testPipeline(t)
+	server.liveBatch = 1
 	ctx := t.Context()
 	runID := fmt.Sprintf("run-children-%d", children)
 
@@ -156,7 +159,7 @@ func streamedChildBytes(t *testing.T, children int) int {
 // curve: a plan that puts its steps under one do: used to re-send the whole
 // container, every child included, on every event under it.
 func TestStreamBytesGrowLinearlyWithChildren(t *testing.T) {
-	shrinkRunEventLimit(t, 5000, 1)
+	t.Parallel()
 
 	at25, at50, at100 := streamedChildBytes(t, 25), streamedChildBytes(t, 50), streamedChildBytes(t, 100)
 	t.Logf("children= 25  streamed=%9d bytes", at25)
@@ -178,6 +181,7 @@ func turnRun(t *testing.T, kind string, turns, size int) (string, string) {
 	t.Helper()
 
 	server, pipeline := testPipeline(t)
+	server.liveBatch = 1
 	ctx := t.Context()
 	runID := fmt.Sprintf("run-%s-%d", kind, size)
 
@@ -223,7 +227,7 @@ func turnRun(t *testing.T, kind string, turns, size int) (string, string) {
 // and the stream carry a summary and a URL per turn, and a turn sixteen times
 // bigger costs them nothing.
 func TestRunPageBytesDoNotGrowWithTurnSize(t *testing.T) {
-	shrinkRunEventLimit(t, 5000, 1)
+	t.Parallel()
 
 	const turns = 50
 

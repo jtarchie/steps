@@ -31,9 +31,7 @@ func streamOf(t *testing.T, server *Server, path string) string {
 	go func() {
 		// The test's context, not Background: on the t.Fatal below this
 		// goroutine is abandoned, and under Background it keeps polling for
-		// the whole liveIdleTimeout — reading liveBatch past the t.Cleanup
-		// that restores it, which is a data race on the failure path of the
-		// very test that shrinks it.
+		// the whole idle timeout, past the end of the test that started it.
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		server.Handler().ServeHTTP(rec, req)
@@ -276,14 +274,11 @@ func TestLiveStreamShowsATimeoutCountdownForAStepStartedAfterConnecting(t *testi
 // running step before this fix, and never zeroed it back out for one that
 // stopped.
 func TestLiveStreamClearsTheCountdownOnceAStepFinishes(t *testing.T) {
-	// liveBatch shrunk to 1, not t.Parallel(): the started and finished
-	// events must land in SEPARATE flushBatch calls to exercise the
-	// set-then-clear transition at all — otherwise both fold in before
-	// attachStepDeadlines ever runs and the step's Deadline is zero (never
-	// having been set) for a reason that has nothing to do with the fix.
-	shrinkRunEventLimit(t, 5000, 1)
+	t.Parallel()
 
 	server, pipeline, sha := timeoutPipelineSHA(t)
+	// liveBatch shrunk to 1: the started and finished events must land in SEPARATE flushBatch calls to exercise the set-then-clear transition at all — otherwise both fold in before attachStepDeadlines ever runs and the step's Deadline is zero (never having been set) for a reason that has nothing to do with the fix.
+	server.liveBatch = 1
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-live-deadline-done", JobName: "review", Workspace: t.TempDir(), ConfigSHA: sha})
@@ -333,11 +328,11 @@ func TestLiveStreamClearsTheCountdownOnceAStepFinishes(t *testing.T) {
 // once it passes: the stream re-sends the row with the same rule the page
 // draws it by, so a live run does not end as a wall of open transcripts.
 func TestStreamClosesAnAgentWhenItPasses(t *testing.T) {
-	// Not parallel: each event must be its own flush, or the running state
-	// is never drawn at all.
-	shrinkRunEventLimit(t, 5000, 1)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	// Each event must be its own flush, or the running state is never drawn at all.
+	server.liveBatch = 1
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-live-open", JobName: "build", Workspace: t.TempDir()})
@@ -704,9 +699,10 @@ func TestOneMessagePerFlush(t *testing.T) {
 // transcript on a live socket, with nothing logged anywhere. The stream pages
 // instead, and folds each page into the view it already has.
 func TestStreamKeepsDrawingPastTheRunEventLimit(t *testing.T) {
-	shrinkRunEventLimit(t, 40, 10)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 10)
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-long", JobName: "build", Workspace: "/tmp/ws"})
@@ -716,11 +712,11 @@ func TestStreamKeepsDrawingPastTheRunEventLimit(t *testing.T) {
 
 	// One step, then chatter past the page's bound, then the step that has to
 	// still be drawn on the other side of it.
-	rows := make([]store.RunEventRow, 0, runEventLimit+13)
+	rows := make([]store.RunEventRow, 0, server.runEventLimit+13)
 	rows = append(rows,
 		store.RunEventRow{Type: events.TypeStepStarted, StepIndex: 0, StepName: "chatty", StepKind: "agent", StepID: 1})
 
-	for range runEventLimit + 10 {
+	for range server.runEventLimit + 10 {
 		rows = append(rows, store.RunEventRow{
 			Type: events.TypeAgentText, StepIndex: 0, StepName: "chatty", StepID: 1, Text: "turn",
 		})
@@ -753,19 +749,9 @@ func TestStreamKeepsDrawingPastTheRunEventLimit(t *testing.T) {
 // batch moves with it so the run still outruns one read of the stream, which
 // is the other thing this fixture proves; see liveBatch.
 //
-// The test that uses it gives up t.Parallel() in exchange: these are package
-// globals, and a parallel sibling reading the page would see the shrunk bounds.
-// That is a good trade, because the events were the whole cost: the test was
-// the slowest in the package by an order of magnitude and is now among the
-// fastest, and a serial test that takes 80ms costs less wall clock than a
-// parallel one that takes eight seconds.
-func shrinkRunEventLimit(t *testing.T, limit, batch int) {
-	t.Helper()
-
-	previousLimit, previousBatch := runEventLimit, liveBatch
-	runEventLimit, liveBatch = limit, batch
-
-	t.Cleanup(func() { runEventLimit, liveBatch = previousLimit, previousBatch })
+// The events were the whole cost: the test was the slowest in the package by an order of magnitude and is now among the fastest.
+func shrinkRunEventLimit(server *Server, batch int) {
+	server.runEventLimit, server.liveBatch = 40, batch
 }
 
 // TestStreamCarriesASubAgentsTurns crosses the seam between what the fold
@@ -778,13 +764,12 @@ func shrinkRunEventLimit(t *testing.T, limit, batch int) {
 // root matched, and the whole of a sub-agent conversation appeared only at
 // the closing reload.
 //
-// Serial, because shrinkRunEventLimit writes package globals: one event per
-// batch is what puts the turn in a flush of its own, which is the case the
-// bug needed.
+// One event per batch is what puts the turn in a flush of its own, which is the case the bug needed.
 func TestStreamCarriesASubAgentsTurns(t *testing.T) {
-	shrinkRunEventLimit(t, 40, 1)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 1)
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-sub", JobName: "build", Workspace: "/tmp/ws"})
@@ -819,9 +804,10 @@ func TestStreamCarriesASubAgentsTurns(t *testing.T) {
 // htmx resolves every later out-of-band swap to the first match, which leaves
 // the orphan updating and the real row frozen — forever, and in silence.
 func TestStreamRetractsARowItsContainerAdopts(t *testing.T) {
-	shrinkRunEventLimit(t, 40, 1)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 1)
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-adopt", JobName: "build", Workspace: "/tmp/ws"})
@@ -881,9 +867,10 @@ func TestStreamRefusesAnUnknownRun(t *testing.T) {
 // copy at the transcript's top level, so the page carried two rows with one
 // id and every later swap landed on the wrong one.
 func TestStreamRetractsARowItsMorphedContainerAdopts(t *testing.T) {
-	shrinkRunEventLimit(t, 40, 1)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 1)
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-morph-adopt", JobName: "build", Workspace: "/tmp/ws"})
@@ -971,17 +958,6 @@ func TestStreamSendsACarriageReturnAsTheLineItIsOnReload(t *testing.T) {
 	}
 }
 
-// shrinkIdleTimeout makes the idle deadline fire within a test. Serial, for
-// the reason shrinkRunEventLimit is.
-func shrinkIdleTimeout(t *testing.T, timeout time.Duration) {
-	t.Helper()
-
-	previous := liveIdleTimeout
-	liveIdleTimeout = timeout
-
-	t.Cleanup(func() { liveIdleTimeout = previous })
-}
-
 // TestIdleStreamClosesWithoutAWord: the idle deadline exists to shed a peer
 // that went away without a FIN, and a live reader is told nothing so that
 // hx-sse simply reconnects with its Last-Event-ID. It used to send `done`
@@ -989,9 +965,10 @@ func shrinkIdleTimeout(t *testing.T, timeout time.Duration) {
 // quiet minutes a reader lost the rows they had folded, on a job that had
 // done nothing wrong.
 func TestIdleStreamClosesWithoutAWord(t *testing.T) {
-	shrinkIdleTimeout(t, 50*time.Millisecond)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	server.liveIdleTimeout = 50 * time.Millisecond
 
 	err := pipeline.Store.StartRun(t.Context(), store.NewRun{ID: "run-quiet", JobName: "build", Workspace: "/tmp/ws"})
 	if err != nil {
@@ -1014,11 +991,12 @@ func TestIdleStreamClosesWithoutAWord(t *testing.T) {
 	}
 }
 
-// TestABusyStreamOutlivesTheIdleDeadline: the deadline bounds silence, so a run that keeps printing past it is watched to the end. Serial, for shrinkIdleTimeout.
+// TestABusyStreamOutlivesTheIdleDeadline: the deadline bounds silence, so a run that keeps printing past it is watched to the end.
 func TestABusyStreamOutlivesTheIdleDeadline(t *testing.T) {
-	shrinkIdleTimeout(t, 1500*time.Millisecond)
+	t.Parallel()
 
 	server, pipeline := testPipeline(t)
+	server.liveIdleTimeout = 1500 * time.Millisecond
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-busy", JobName: "build", Workspace: "/tmp/ws"})
@@ -1152,14 +1130,14 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 
 // TestStreamDoesNotReportAReaderWhoLeft: a closed tab cancels the request
 // context, and a store call caught mid-tick reports that as its error — which
-// endStream logged as the stream having FAILED. Nothing failed. Serial: the
-// batch is shrunk so the flush that cancels is followed by another read, and
-// the logger is the process's.
+// endStream logged as the stream having FAILED. Nothing failed. The batch is
+// shrunk so the flush that cancels is followed by another read. Serial: the
+// logger is the process's.
 func TestStreamDoesNotReportAReaderWhoLeft(t *testing.T) {
-	shrinkRunEventLimit(t, 40, 1)
 	logs := captureLogs(t)
 
 	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 1)
 	ctx := t.Context()
 
 	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-left", JobName: "build", Workspace: "/tmp/ws"})

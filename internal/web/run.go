@@ -156,7 +156,7 @@ func (s *Server) assembleRun(c *echo.Context, run store.RunRow) (runView, error)
 	pipeline := pipelineOf(c)
 	ctx := c.Request().Context()
 
-	rows, nodes, err := readBatch(ctx, pipeline.Store, run.ID, 0, runEventLimit)
+	rows, nodes, err := readBatch(ctx, pipeline.Store, run.ID, 0, s.runEventLimit)
 	if err != nil {
 		return runView{}, err
 	}
@@ -235,7 +235,7 @@ func (s *Server) attachDiff(c *echo.Context, view *runView) error {
 // reason: a hash comes off the event row, and only a step's rendered RESULT
 // needs the node.
 func (s *Server) priorSteps(c *echo.Context, run store.RunRow) (runView, error) {
-	rows, err := pipelineOf(c).Store.RunEvents(c.Request().Context(), run.ID, 0, runEventLimit)
+	rows, err := pipelineOf(c).Store.RunEvents(c.Request().Context(), run.ID, 0, s.runEventLimit)
 	if err != nil {
 		return runView{}, fmt.Errorf("web: %w", err)
 	}

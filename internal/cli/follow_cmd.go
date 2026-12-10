@@ -24,7 +24,7 @@ type RunsFollowCmd struct {
 	Target string `help:"follow the run on this steps web daemon rather than in a state file, optionally http://user:password@host" name:"target"`
 }
 
-//nolint:gochecknoglobals // a test seam: tests shrink it, the way web's liveBatch is shrunk
+//nolint:gochecknoglobals // a test seam: tests shrink it
 var (
 	// followPoll is how often the store is re-read; web's live stream polls at the same rate for the same reason — the bus only carries this process's runs.
 	followPoll = 400 * time.Millisecond

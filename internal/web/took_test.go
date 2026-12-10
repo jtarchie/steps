@@ -195,12 +195,11 @@ func TestTimedOutStepSaysHowLongTheModelHadTheLastRequest(t *testing.T) {
 // TestStreamedTurnCarriesTheDurationThePageDraws: a turn appended to a live
 // row carries the request time, and slow flag, a reload draws for it — which
 // only holds if the stream's fold times the turn, not its template.
-//
-// Serial, because shrinkIdleTimeout writes a package global.
 func TestStreamedTurnCarriesTheDurationThePageDraws(t *testing.T) {
-	shrinkIdleTimeout(t, 300*time.Millisecond)
+	t.Parallel()
 
 	server, pipeline, sha := tookPipeline(t)
+	server.liveIdleTimeout = 300 * time.Millisecond
 	ctx := t.Context()
 	t0 := time.Now().UTC().Truncate(time.Second)
 
