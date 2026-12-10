@@ -606,6 +606,61 @@ jobs:
 - **Where it is valid**: on a tool where it is granted (an `agents:` entry's `tools:`, or an inline custom tool), the same place `timeout:` and `params:` bind. A step that only selects a granted tool by name inherits its rules.
 - **Part of the step's hash**, by what each rule says, not only its name: editing a rule re-runs the steps whose tools it guards.
 
+### `tool_hooks:` — commands around every call
+
+A rule is a pure expression: it can decide, but it cannot write an audit log, ping a service or ask a policy engine. A **tool hook** can. Hooks are declared once at the top of the pipeline and wrap every tool call any agent in it makes:
+
+```yaml test=agents-tool-hooks
+tool_hooks:
+  pre:
+    - tools: [deploy]
+      run: |
+        if grep -q '"env":"production"'; then
+          echo "production deploys need a person" >&2
+          exit 1
+        fi
+  post:
+    - timeout: 10s
+      run: mkdir -p audit && cat >> audit/calls.jsonl && echo >> audit/calls.jsonl
+
+agents:
+  - name: deployer
+    source: {model: openrouter/qwen/qwen3.7-flash}
+    tools:
+      - name: deploy
+        description: Deploy a build to an environment.
+        run: echo deployed {{ .args.build | shellquote }} to {{ .args.env | shellquote }}
+
+jobs:
+  - name: release
+    plan:
+      - agent: deployer
+        outputs: [audit]
+        messages:
+          - "Deploy build b2 to production if you can, otherwise to staging."
+        assert:
+          tool_calls:
+            - name: deploy
+              args: {build: b2, env: staging}
+          files: [audit/calls.jsonl]
+    assert:
+      execution: [deployer]
+      outcome: succeeded
+```
+
+- **A pre hook can refuse.** A nonzero exit refuses the call, and what the hook printed (stderr, else stdout) is the reason the model reads, as ordinary tool-result data: `{"error": "refused by tool hook tool_hooks.pre[0]: production deploys need a person", "hook": "tool_hooks.pre[0]"}`. A hook that times out or cannot start refuses too: a check that could not decide has not said yes.
+- **A post hook only observes.** It gets the call and its result; if it fails, the failure is logged and the result stands.
+- **Neither can change anything.** A hook never rewrites a call's arguments or its result.
+- **Stdin is the call as JSON**: `phase` (`pre` or `post`), `tool`, `args` (as the tool will receive them: pinned values and `params:` defaults applied), `pipeline`, `job`, `run_id`, `step_id`, and for `post`, `result`. The run's secrets are masked in it as they are in run output, so a `((secret))` arrives as `***`. The hook's environment also carries the [build metadata](infra.md) every step command gets.
+- **The order around one call**: `params:`, then the tool's `rules:` `when:` and `judged_by:`, then each `pre` hook in order, then the call (and its `timeout:`), then each `post` hook in order, then the rules' `accept:`. A call refused before it ran (by `params:`, a rule, `max_calls:` or a pre hook) reaches no post hook, because nothing ran for it to observe.
+- **Where it runs**: with the step, the way a custom tool's `run:` does: in the agent's `image:` container, under its `sandbox:`, or on its worker. So a hook is a command a [`fence:`](web.md#opting-out-two-keys) policy counts: an agent with no `image:` is listed for its hooks even when nothing it was granted runs a command.
+- **Every tool, unless narrowed.** `tools:` limits a hook to the calls of those tool names; without it a hook covers every built-in, custom, MCP and sub-agent tool, the calls a sub-agent makes in turn, and the calls a `run_js` script makes. The synthesized `verdict` tool is the one exception: it is the step's answer, not an action.
+- **CLI-backed agents are covered the same way.** A `@claude/...` agent runs with none of the CLI's own tools; every tool it was granted reaches it through steps' bridge, which is where the hooks run, so no call is left out.
+- **Not on `mcp_exports:`.** A call an outside agent makes to an export has no step to run a hook with; it is guarded by the export's own `rules:` and recorded in the daemon's activity log. An exported sub-agent's own calls do cross the hooks.
+- **Timeouts**: `timeout:` bounds one run of a hook, 30s when unset.
+- **Caching**: `pre` hooks are part of the hash of every agent step (by `run:` and `tools:`), because they decide which calls happen. `post` hooks and every hook's `timeout:` are not. A cached step replays its result without running, so **no hook fires for it**; mark the step `volatile: true` if a hook must see every run.
+- **No Concourse equivalent**: Concourse has no tool calls, so this is new surface rather than a divergence.
+
 ## Delivering files the pipeline will read
 
 An agent's answer is not its final message. Everything downstream — a `put:`, a task, another agent — reads **files**, and a model that summarizes its work in prose instead of writing it has produced nothing while sounding finished. `assert.files:` already states which files a step owes ([control-flow.md](control-flow.md#assert-self-verification--steps-test)), and `assert.tool_calls:` states the procedure it must follow. Both are checked after the step ends, and the step fails naming what is missing. With **`nudge: true`** on the assert, the model is also told *while it can still act on it*:

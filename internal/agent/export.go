@@ -56,7 +56,7 @@ func NewExportServer(ctx context.Context, cfg *config.Config, export config.MCPE
 		return nil, fmt.Errorf("export %q: %w", export.Name, err)
 	}
 
-	tools, closers, err := buildAgentTools(ctx, cfg, withExportRules(export), "")
+	tools, closers, err := buildToolSet(ctx, cfg, withExportRules(export), "", hookSet{})
 	if err != nil {
 		return nil, fmt.Errorf("export %q: %w", export.Name, err)
 	}

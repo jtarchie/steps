@@ -45,6 +45,9 @@
         "$ref": "#/$defs/rule"
       }
     },
+    "tool_hooks": {
+      "$ref": "#/$defs/toolHooks"
+    },
     "tasks": {
       "type": "array",
       "items": {
@@ -189,6 +192,51 @@
         "judged_by": {
           "type": "string",
           "description": "An agents: entry that is shown the call and answers allow or deny. A judge that fails or answers neither refuses the call."
+        }
+      }
+    },
+    "toolHooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Commands run around every tool call an agent in this pipeline makes, sub-agents included. Each gets the call as JSON on stdin and runs where the step runs its commands. Neither phase can change a call's arguments or its result.",
+      "properties": {
+        "pre": {
+          "type": "array",
+          "description": "Run in order after the tool's rules: when:/judged_by: and before the call. A nonzero exit, a crash or a timeout refuses the call. Part of the step's hash.",
+          "items": {
+            "$ref": "#/$defs/toolHook"
+          }
+        },
+        "post": {
+          "type": "array",
+          "description": "Run in order after the call, with its result. A failure is logged and the result stands. Not hashed.",
+          "items": {
+            "$ref": "#/$defs/toolHook"
+          }
+        }
+      }
+    },
+    "toolHook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run"],
+      "properties": {
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The command, run through sh -c with the call as JSON on stdin."
+        },
+        "timeout": {
+          "type": "string",
+          "description": "How long one run may take, as a Go duration (default 30s). A pre hook that runs out of time refuses the call."
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Only the calls of these tool names; omitted is every tool."
         }
       }
     },

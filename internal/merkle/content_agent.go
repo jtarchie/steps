@@ -432,6 +432,8 @@ func AgentContentMap(cfg *config.Config, step config.Step, ri config.ResolvedInv
 
 	withMemoryContent(step, content)
 
+	withToolHooksContent(cfg, content)
+
 	if len(ri.ContextPaths) > 0 {
 		// Paths, not file contents: the files live inside the step's
 		// workspace (loadContextBlocks confines them), so their content is
@@ -479,4 +481,25 @@ func AgentContentMap(cfg *config.Config, step config.Step, ri config.ResolvedInv
 	}
 
 	return withStepModifiers(cfg, step, content)
+}
+
+// withToolHooksContent folds the pipeline's pre hooks in: a pre hook refuses calls, so a step cached before one was added made calls it would now refuse. Post hooks only observe, and every hook's timeout: is a deadline, so neither is keyed. Value-gated.
+func withToolHooksContent(cfg *config.Config, content map[string]any) {
+	if cfg == nil || cfg.ToolHooks == nil || len(cfg.ToolHooks.Pre) == 0 {
+		return
+	}
+
+	pre := make([]map[string]any, 0, len(cfg.ToolHooks.Pre))
+
+	for _, hook := range cfg.ToolHooks.Pre {
+		entry := map[string]any{"run": hook.Run}
+
+		if len(hook.Tools) > 0 {
+			entry["tools"] = config.StableStrings(hook.Tools)
+		}
+
+		pre = append(pre, entry)
+	}
+
+	content["tool_hooks"] = pre
 }

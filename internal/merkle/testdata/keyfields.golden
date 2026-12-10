@@ -360,6 +360,32 @@
     },
     "user": "User"
   },
+  "ToolHooks": {
+    "agent": "reviewer",
+    "dir": "",
+    "endpoint": "http://localhost:1234/v1/",
+    "inputs": [],
+    "max_tokens": 0,
+    "max_turns": 30,
+    "messages": [
+      "do it"
+    ],
+    "model": "qwen",
+    "outputs": [],
+    "reasoning_effort": "",
+    "system": "",
+    "temperature": null,
+    "tool_hooks": [
+      {
+        "run": "check",
+        "tools": [
+          "Pre[0].Tools[0]"
+        ]
+      }
+    ],
+    "tools": [],
+    "top_p": null
+  },
   "ToolSpec/builtin": [
     {
       "allow": [

@@ -495,6 +495,26 @@ write_file({path: "report/todo.txt", content: todos.length + " TODOs\n"});
 		},
 	},
 
+	// The pre hook refuses the production deploy, so the staging one is reached only through the refusal it printed.
+	"agents-tool-hooks": {
+		fake: func(t *testing.T) *fakeLLM {
+			t.Helper()
+
+			return newRoutedFakeLLM(t, func(req capturedRequest) turn {
+				switch {
+				case req.toolResultContains("deployed b2 to staging"):
+					return says("Deployed b2 to staging; production needs a person.")
+				case req.toolResultContains("production deploys need a person"):
+					return callsTool("deploy", map[string]any{"build": "b2", "env": "staging"})
+				case len(req.toolResults()) > 0:
+					return says("Deployed b2 to production.")
+				default:
+					return callsTool("deploy", map[string]any{"build": "b2", "env": "production"})
+				}
+			})
+		},
+	},
+
 	// Parent delegates to the sub-agent tool. The child is the request NOT
 	// offered a `summarizer` tool (only the parent's grant includes it), and
 	// the parent reports only after the child's answer arrives as its tool

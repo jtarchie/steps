@@ -207,6 +207,7 @@ const (
 	loadedInto   = "source: resolved at load into a field that IS keyed (system_file: into system:, file: into every field it supplies, an agent's description onto the grant that names it) — a Config built by hand, as here, skips the loader"
 	otherForm    = "source: not a field of this grant form (validateSubAgentToolShape and its siblings refuse it at load)"
 	undocumented = "observed: nothing says this was left out on purpose"
+	observesOnly = "source: config.ToolHooks.Post — never hashed: a post hook observes a call and cannot change it"
 	fenceOptOut  = "source: the field's own doc says never hashed — unfenced: is read by a daemon's fence: enforce at set, never by what the step does"
 )
 
@@ -436,12 +437,28 @@ func keyProbes() []keyProbe {
 
 			return TaskNodeContent(cfg, step, rt)
 		}).leaving("Hooks.OnSuccess", "Hooks.OnFailure", "Hooks.OnError", "Hooks.OnAbort", "Hooks.Ensure", "Hooks.OnPending"),
+		probeOf("ToolHooks", config.ToolHooks{Pre: []config.ToolHook{{Run: "check"}}, Post: []config.ToolHook{{Run: "log"}}}, map[string]string{
+			"Pre[0].Timeout": operational, "Post[0].Run": observesOnly, "Post[0].Timeout": observesOnly, "Post[0].Tools": observesOnly,
+		}, hookedAgentContent),
 		probeOf("Agent/as a sub-agent", config.Agent{Name: "extra", Source: source, Description: "a helper"}, with(agentSilent, map[string]string{
 			"MaxQuestions": "source: AgentContentMap keys max_questions: only for an agent that grants ask_user, and this child grants nothing",
 		}), func(a config.Agent) (any, error) {
 			return agentContent(config.Agent{Name: "reviewer", Source: source, Tools: []config.ToolSpec{{Agent: "extra"}}}, a)
 		}).choosing(agentEnums).leaving("Tools"),
 	}
+}
+
+// hookedAgentContent is an agent step's key under a pipeline declaring hooks.
+func hookedAgentContent(hooks config.ToolHooks) (any, error) {
+	step := config.Step{Agent: "reviewer", Messages: []string{"do it"}}
+	cfg := &config.Config{Agents: []config.Agent{{Name: "reviewer", Source: config.AgentSource{Model: "lmstudio/qwen"}}}, ToolHooks: &hooks}
+
+	ri, err := cfg.ResolveAgentInvocation(step)
+	if err != nil {
+		return nil, fmt.Errorf("resolving: %w", err)
+	}
+
+	return AgentContentMap(cfg, step, ri)
 }
 
 // A field that can change without the key changing is a step that will NOT be re-run when it should be: the cached result is reported green having never seen the new configuration. Every builder's comments worry about exactly this, field by field, and until now nothing held a NEW field to it — 36 mutants that stopped folding a field in all survived this package's tests.

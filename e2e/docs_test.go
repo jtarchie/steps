@@ -727,6 +727,8 @@ func docsCoverageTypes() map[string]reflect.Type {
 		"SlackReplyParams":       reflect.TypeOf(config.SlackReplyParams{}),
 		"SlackReactionParams":    reflect.TypeOf(config.SlackReactionParams{}),
 		"Rule":                   reflect.TypeOf(config.Rule{}),
+		"ToolHooks":              reflect.TypeOf(config.ToolHooks{}),
+		"ToolHook":               reflect.TypeOf(config.ToolHook{}),
 		"ParamSpec":              reflect.TypeOf(config.ParamSpec{}),
 		"TaskCache":              reflect.TypeOf(config.TaskCache{}),
 	}
@@ -841,6 +843,13 @@ func collectPipelineKeys(doc map[string]any, used map[string]map[string]bool) {
 	record(used, "Defaults", doc["defaults"])
 	record(used, "Assert", doc["assert"])
 	record(used, "Access", doc["access"])
+	record(used, "ToolHooks", doc["tool_hooks"])
+
+	if hooks, ok := doc["tool_hooks"].(map[string]any); ok {
+		for _, phase := range []string{"pre", "post"} {
+			eachOf(hooks, phase, func(entry any) { record(used, "ToolHook", entry) })
+		}
+	}
 
 	for key, typeName := range map[string]string{
 		"resource_types": "ResourceType",

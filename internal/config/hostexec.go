@@ -256,6 +256,11 @@ func (c *Config) hostTools(specs []ToolSpec, seen map[string]bool) []string {
 		}
 	}
 
+	// A hook runs where the agent's commands do, whatever the agent was granted.
+	if c.ToolHooks.Any() {
+		tools = append(tools, "tool_hooks")
+	}
+
 	return slices.Compact(tools)
 }
 

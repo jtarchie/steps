@@ -203,6 +203,8 @@ func schemaDefsByType() map[string]reflect.Type {
 		"access":               reflect.TypeOf(config.Access{}),
 		"mcpExport":            reflect.TypeOf(config.MCPExport{}),
 		"rule":                 reflect.TypeOf(config.Rule{}),
+		"toolHooks":            reflect.TypeOf(config.ToolHooks{}),
+		"toolHook":             reflect.TypeOf(config.ToolHook{}),
 		"paramSpec":            reflect.TypeOf(config.ParamSpec{}),
 		"defaults":             reflect.TypeOf(config.Defaults{}),
 		"stepMemory":           reflect.TypeOf(config.StepMemory{}),

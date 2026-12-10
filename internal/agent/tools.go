@@ -231,6 +231,11 @@ type resolvedSpec struct {
 // — validateFixAgentSubAgents — though it may include MCP tools, so cfg must
 // be non-nil whenever an MCP grant is possible).
 func buildAgentTools(ctx context.Context, cfg *config.Config, specs []config.ToolSpec, image string) (agentTools, []io.Closer, error) {
+	return buildToolSet(ctx, cfg, specs, image, hooksOf(cfg))
+}
+
+// buildToolSet is buildAgentTools with the hooks that wrap each call named, which an export's own calls go without: no step runs them.
+func buildToolSet(ctx context.Context, cfg *config.Config, specs []config.ToolSpec, image string, hooks hookSet) (agentTools, []io.Closer, error) {
 	if len(specs) == 0 {
 		specs = config.DefaultAgentToolSpecs()
 	}
@@ -263,21 +268,16 @@ func buildAgentTools(ctx context.Context, cfg *config.Config, specs []config.Too
 			err = resolved.bound(spec)
 		}
 
-		// Wrapped innermost first: timeout, then the rules, then params — the outermost, so a rule reads an argument as the tool will receive it, defaults filled and limits already held.
+		// Wrapped innermost first: timeout, then the hooks and the rules, then params — the outermost, so a rule or a hook reads an argument as the tool will receive it, defaults filled and limits already held.
 		if err == nil {
 			var judges []io.Closer
 
-			judges, err = resolved.ruled(ctx, cfg, spec)
+			judges, err = guarded(ctx, cfg, &resolved, spec, hooks)
 			closers = append(closers, judges...)
 		}
 
 		if err == nil {
 			err = resolved.limited(spec)
-		}
-
-		// A rule may run a judge agent or a command, which is no longer a read.
-		if len(spec.Rules) > 0 {
-			resolved.readOnly = false
 		}
 
 		if err == nil {
@@ -296,6 +296,15 @@ func buildAgentTools(ctx context.Context, cfg *config.Config, specs []config.Too
 	tools.decls = &genai.Tool{FunctionDeclarations: decls}
 
 	return tools, closers, nil
+}
+
+// guarded wraps every impl in its hooks, then its rules. Either may run a command or a judge agent, which is no longer a read.
+func guarded(ctx context.Context, cfg *config.Config, r *resolvedSpec, spec config.ToolSpec, hooks hookSet) ([]io.Closer, error) {
+	if r.hooked(hooks, spec) || len(spec.Rules) > 0 {
+		r.readOnly = false
+	}
+
+	return r.ruled(ctx, cfg, spec)
 }
 
 // requiredToolNames is the set of tool names in specs marked required: true.
