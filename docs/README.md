@@ -1,6 +1,6 @@
 # Documentation
 
-Read the page for what you're doing. Nothing here needs to be read in order. New to steps: the [quick start](../README.md) (install, a task, a `get:`, an agent step), then [resources.md](resources.md), [agents.md](agents.md), and [web.md](web.md) for the daemon and its UI.
+Read the page for what you're doing. Nothing here needs to be read in order. Writing a pipeline, or handing that to a coding agent: [authoring.md](authoring.md) first. New to steps: the [quick start](../README.md) (install, a task, a `get:`, an agent step), then [resources.md](resources.md), [agents.md](agents.md), and [web.md](web.md) for the daemon and its UI.
 
 **Every YAML example in these docs is a complete pipeline, extracted and executed by the test suite** (`e2e/docs_test.go`), except the `steps web --config` files in [web.md](web.md#configuration-file), which the test suite loads through the daemon's own flag parser instead. An example that needs docker, the network, a CLI, or real credentials says which one; everything else runs exactly as shown, and a doc example that stops working fails the build. Read them via `steps docs` in a terminal, `/docs` in the [web UI](web.md), or the files themselves.
 
@@ -10,6 +10,7 @@ Read the page for what you're doing. Nothing here needs to be read in order. New
 
 | Page | What it covers | Length |
 |---|---|---|
+| [authoring.md](authoring.md) | Start here: one pipeline with a get, a task, an agent and `assert:`, the `steps validate`/`steps test` loop and how to read its errors, and which page to read next | short |
 | [resources.md](resources.md) | Resources and resource types: the built-ins `git`, `cron`, the GitHub and Slack ones, the `check`/`in`/`out` contract, `version:`, `trigger:` | short |
 | [webhooks.md](webhooks.md) | `type: webhook`: deliveries as versions, the provider table, `filter:`/`id:`/`version:`, custom schemes, tunnels, `--deliver` | medium |
 | [expr.md](expr.md) | Expression resource types: `expr:`, the batched `http()`, `env()`/`file()`, when to use it instead of shell | medium |

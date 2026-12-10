@@ -111,6 +111,15 @@ var docScenarios = map[string]docScenario{
 		docker: true,
 	},
 
+	"authoring-review": {
+		fake: scripted(
+			callsTool("read_file", map[string]any{"path": "repo/NOTES.txt"}),
+			callsTool("write_file", map[string]any{"path": "report/summary.md", "content": "Widgets load from widgets.json.\n"}),
+			callsTool("verdict", map[string]any{"choice": "approve", "note": "accurate"}),
+			says("Summary written and approved."),
+		),
+	},
+
 	// The full worked pipeline (complete.md): read, write the report, approve
 	// — which routes past escalate to the put.
 	"complete-review": {

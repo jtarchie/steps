@@ -184,7 +184,7 @@ type Group struct {
 func Groups() []Group {
 	return []Group{
 		{Title: "Writing pipelines", Pages: []string{
-			"resources.md", "webhooks.md", "expr.md", "control-flow.md", "agents.md",
+			"authoring.md", "resources.md", "webhooks.md", "expr.md", "control-flow.md", "agents.md",
 			"attempts-timeout.md", "workspace.md", "infra.md",
 			"templating.md", "mcp.md", "complete.md", "fmt.md",
 		}},
