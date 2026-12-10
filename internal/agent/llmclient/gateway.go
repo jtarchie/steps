@@ -18,14 +18,26 @@ type cachingGateway struct {
 	sessionRequired bool
 	field           string
 	value           json.RawMessage
+	// splice overrides the field/value splice for a gateway whose body change depends on the request (OpenRouter's is model-dependent); spliceErr prefixes its error.
+	splice    func([]byte) []byte
+	spliceErr string
 }
 
 //nolint:gochecknoglobals // static, read-only lookup table
 var cachingGateways = []cachingGateway{
-	{"vercel", "ai-gateway.vercel.sh", "x-session-affinity", false, "providerOptions", json.RawMessage(`{"gateway":{"caching":"auto"}}`)},
-	{"requesty", "requesty.ai", "", false, "requesty", json.RawMessage(`{"auto_cache":true}`)},
+	{name: "vercel", host: "ai-gateway.vercel.sh", sessionHeader: "x-session-affinity", field: "providerOptions", value: json.RawMessage(`{"gateway":{"caching":"auto"}}`)},
+	{name: "requesty", host: "requesty.ai", field: "requesty", value: json.RawMessage(`{"auto_cache":true}`)},
 	// The only entry here whose header is REQUIRED rather than an optimization: opencode answers a request without one `400 MissingSessionID` and routes nothing, so every `opencode/` model was unusable until this row existed. No caching field — it routes to providers that cache implicitly, and its own response reports prompt_cache_hit_tokens without being asked.
-	{"opencode", "opencode.ai", "x-opencode-session", true, "", nil},
+	{name: "opencode", host: "opencode.ai", sessionHeader: "x-opencode-session", sessionRequired: true},
+}
+
+// openRouterGateway is kept out of cachingGateways: its cache_control is not safe for every model the way a row's field is, and agentHTTPClient wires it as its own openRouterTransport.
+var openRouterGateway = cachingGateway{ //nolint:gochecknoglobals // static, read-only row
+	name:          "openrouter",
+	host:          openRouterHost,
+	sessionHeader: "x-session-id",
+	splice:        withCacheControl,
+	spliceErr:     "openrouter cache_control",
 }
 
 // unrunSessionID is a session for a request made outside any job run — a
@@ -54,16 +66,19 @@ func cachingGatewayFor(baseURL string) (cachingGateway, bool) {
 	return cachingGateway{}, false
 }
 
-// gatewayTransport is openRouterTransport's analog for a cachingGateway: the same per-(run, agent) session and automatic caching, in that gateway's spelling.
+// gatewayTransport applies a cachingGateway's per-(run, agent) session header and body splice to chat completions; any other path passes through untouched.
 type gatewayTransport struct {
 	base    http.RoundTripper
 	agent   string
 	gateway cachingGateway
 }
 
-// CloseIdleConnections forwards to the wrapped transport; see openRouterTransport's.
-func (t *gatewayTransport) CloseIdleConnections() {
-	closer, ok := t.base.(interface{ CloseIdleConnections() })
+// CloseIdleConnections forwards to the wrapped transport; see closeIdle.
+func (t *gatewayTransport) CloseIdleConnections() { closeIdle(t.base) }
+
+// closeIdle lets an http.Client holding a wrapper transport still release its sockets: http.Client.CloseIdleConnections type-asserts its Transport to an interface carrying the method, so a wrapper without a forwarder silently does nothing.
+func closeIdle(base http.RoundTripper) {
+	closer, ok := base.(interface{ CloseIdleConnections() })
 	if ok {
 		closer.CloseIdleConnections()
 	}
@@ -71,10 +86,16 @@ func (t *gatewayTransport) CloseIdleConnections() {
 
 // RoundTrip implements http.RoundTripper.
 func (t *gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL == nil || !strings.HasSuffix(req.URL.Path, chatCompletionsPath) {
-		return t.base.RoundTrip(req) //nolint:wrapcheck // pass a non-chat request through verbatim
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
 	}
 
+	if req.URL == nil || !strings.HasSuffix(req.URL.Path, chatCompletionsPath) {
+		return base.RoundTrip(req) //nolint:wrapcheck // pass a non-chat request through verbatim
+	}
+
+	// RoundTrip must not modify the request it is handed, so mutate a clone that keeps the caller's context.
 	ctx := req.Context()
 	req = req.Clone(ctx)
 
@@ -89,15 +110,28 @@ func (t *gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		req.Header.Set(t.gateway.sessionHeader, sessionID)
 	}
 
-	// A gateway with no caching field wants no body change, and rewriting anyway would splice in a key named "" and re-serialize for nothing.
-	if t.gateway.field != "" {
-		err := rewriteBody(req, t.gateway.withAutoCaching)
+	splice, errPrefix := t.gateway.bodySplice()
+	if splice != nil {
+		err := rewriteBody(req, splice)
 		if err != nil {
-			return nil, fmt.Errorf("%s caching: %w", t.gateway.name, err)
+			return nil, fmt.Errorf("%s: %w", errPrefix, err)
 		}
 	}
 
-	return t.base.RoundTrip(req) //nolint:wrapcheck // surface the base transport's error verbatim, per the RoundTripper contract
+	return base.RoundTrip(req) //nolint:wrapcheck // surface the base transport's error verbatim, per the RoundTripper contract
+}
+
+// bodySplice is nil for a gateway with no body change: rewriting anyway would splice in a key named "" and re-serialize for nothing.
+func (g cachingGateway) bodySplice() (func([]byte) []byte, string) {
+	if g.splice != nil {
+		return g.splice, g.spliceErr
+	}
+
+	if g.field != "" {
+		return g.withAutoCaching, g.name + " caching"
+	}
+
+	return nil, ""
 }
 
 // withAutoCaching leaves an existing field alone rather than merging into it: steps never sends one, so one present is somebody's deliberate choice.

@@ -204,45 +204,12 @@ type openRouterTransport struct {
 	agent string
 }
 
-// CloseIdleConnections forwards to the wrapped transport, so an
-// http.Client holding this wrapper can still release its sockets.
-// http.Client.CloseIdleConnections type-asserts its Transport to an interface
-// carrying this method; without it the call silently does nothing.
-func (t *openRouterTransport) CloseIdleConnections() {
-	closer, ok := t.base.(interface{ CloseIdleConnections() })
-	if ok {
-		closer.CloseIdleConnections()
-	}
-}
+// CloseIdleConnections forwards to the wrapped transport; see closeIdle.
+func (t *openRouterTransport) CloseIdleConnections() { closeIdle(t.base) }
 
-// RoundTrip implements http.RoundTripper.
+// RoundTrip implements http.RoundTripper as gatewayTransport over openRouterGateway.
 func (t *openRouterTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-
-	if req.URL == nil || !strings.HasSuffix(req.URL.Path, chatCompletionsPath) {
-		return base.RoundTrip(req) //nolint:wrapcheck // pass a non-chat request through verbatim; callers unwrap transport errors themselves
-	}
-
-	// RoundTrip must not modify the request it is handed, so mutate a clone.
-	// The clone keeps the caller's own context — nothing here derives a new
-	// one, so cancellation and deadlines propagate unchanged.
-	ctx := req.Context()
-	req = req.Clone(ctx)
-
-	sessionID := composeSessionID(runIDFromContext(ctx), t.agent)
-	if sessionID != "" {
-		req.Header.Set("x-session-id", sessionID)
-	}
-
-	err := rewriteBody(req, withCacheControl)
-	if err != nil {
-		return nil, fmt.Errorf("openrouter cache_control: %w", err)
-	}
-
-	return base.RoundTrip(req) //nolint:wrapcheck // surface the base transport's error verbatim, per the RoundTripper contract
+	return (&gatewayTransport{base: t.base, agent: t.agent, gateway: openRouterGateway}).RoundTrip(req)
 }
 
 // rewriteBody re-wraps req's body even when splice changes nothing (reading consumed it), and resets GetBody so requestRetryTransport, beneath it, replays the rewritten bytes.

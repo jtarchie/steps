@@ -52,16 +52,8 @@ type repairTransport struct {
 	base http.RoundTripper
 }
 
-// CloseIdleConnections forwards to the wrapped transport, so an
-// http.Client holding this wrapper can still release its sockets — the same
-// type-assertion contract openRouterTransport.CloseIdleConnections
-// documents.
-func (t *repairTransport) CloseIdleConnections() {
-	closer, ok := t.base.(interface{ CloseIdleConnections() })
-	if ok {
-		closer.CloseIdleConnections()
-	}
-}
+// CloseIdleConnections forwards to the wrapped transport; see closeIdle.
+func (t *repairTransport) CloseIdleConnections() { closeIdle(t.base) }
 
 // RoundTrip implements http.RoundTripper.
 func (t *repairTransport) RoundTrip(req *http.Request) (*http.Response, error) {
