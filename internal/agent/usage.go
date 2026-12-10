@@ -54,6 +54,8 @@ type stepUsage struct {
 	served       string
 	finishReason string
 	raw          string
+	// warnedUnmetered latches warnUnmetered to once per conversation.
+	warnedUnmetered bool
 }
 
 // record folds one response's usage in and reports whether this invocation's
@@ -93,6 +95,27 @@ func (s *stepUsage) record(resp *model.LLMResponse) (exceeded bool) {
 	}
 
 	return s.countLocked(resp.UsageMetadata)
+}
+
+// warnUnmetered tells the operator, once per conversation, that a declared budget is not being enforced because the provider reports no usage to enforce it with. Not estimated, for record's reason.
+func (s *stepUsage) warnUnmetered(ctx context.Context, resp *model.LLMResponse) {
+	if s == nil || resp == nil || resp.UsageMetadata != nil {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// ponytail: Budget() is this accumulator's own ceiling; a scoped across: run with only a parent ceiling goes unwarned. Walk the parent chain in usage if that case matters.
+	budgeted := s.budget > 0 || (s.run != nil && s.run.Budget() > 0)
+	if !budgeted || s.warnedUnmetered {
+		return
+	}
+
+	s.warnedUnmetered = true
+
+	slog.WarnContext(ctx, "agent.usage_unreported", "agent", s.name,
+		"detail", "the provider reported no token usage, so this step's budget is not being enforced")
 }
 
 // recordSummary folds in a compaction summary's usage: counted and checked

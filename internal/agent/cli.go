@@ -237,12 +237,13 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 // other way to be asked twice, since the child owns its own turn loop and
 // exits when it is done.
 //
-// Two things reset at a message boundary and one deliberately does not.
+// Two things reset at a message boundary and two deliberately do not.
 //
 // Required-tool satisfaction resets, for the reason the hosted path resets it:
 // carrying it forward would let the child answer the last question without
 // calling the verdict tool again, and the step would route on a decision made
-// about something else.
+// about something else. A required tool whose max_calls: is spent is the
+// exception, as it is there (carriedSatisfaction).
 //
 // The invocation budget resets, because attempts: means "retries for this
 // ask". Pooling it across messages would leave a child that died answering the
@@ -251,6 +252,8 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 //
 // max_turns: does NOT reset: it bounds the whole conversation, exactly as it
 // does on the hosted path, and remainingTurns already tracks it per step.
+// Neither do max_calls:/max_questions: budgets, for the same reason
+// (state.callCounts).
 func runCLIMessages(
 	ctx context.Context, prepared preparedAgentStep, state *cliStepState,
 	nudges, spent, sent *int, attempts func(int) error,
@@ -266,7 +269,7 @@ func runCLIMessages(
 		if i > 0 {
 			*spent = 0
 			*nudges = 0
-			state.satisfied = map[string]bool{}
+			state.satisfied = state.carriedSatisfaction(prepared.conv.tools.maxCalls)
 		}
 
 		err := runCLIRounds(ctx, prepared, state, nudges, spent, i == len(messages)-1, attempts)
@@ -631,13 +634,14 @@ type cliStepState struct {
 	verdict      string
 	note         string
 	satisfied    map[string]bool
+	callCounts   map[string]int
 	cachedTokens int
 	costUSD      float64
 	finishReason string
 }
 
 func newCLIStepState() *cliStepState {
-	return &cliStepState{satisfied: map[string]bool{}}
+	return &cliStepState{satisfied: map[string]bool{}, callCounts: map[string]int{}}
 }
 
 // absorb folds one attempt's observations in. The model is needed only to
@@ -646,6 +650,7 @@ func (s *cliStepState) absorb(ctx context.Context, model string, run cliRunResul
 	verdict, note, satisfied, bridgeCalls := bridge.observed()
 
 	s.turns += run.turns
+	s.callCounts = bridge.spentCalls()
 	s.trajectory = append(s.trajectory, mergeCLITrajectory(run.trajectory, bridgeCalls)...)
 
 	// Accumulated like everything else here: the attempts share one
@@ -688,6 +693,20 @@ func (s *cliStepState) absorb(ctx context.Context, model string, run cliRunResul
 	for name := range satisfied {
 		s.satisfied[name] = true
 	}
+}
+
+// carriedSatisfaction is the CLI side of agentConversation.carriedSatisfaction: across a message boundary only a required tool whose max_calls: is spent stays satisfied, since requiring it again would require a call the budget refuses.
+func (s *cliStepState) carriedSatisfaction(maxCalls map[string]int) map[string]bool {
+	carried := map[string]bool{}
+
+	for name := range s.satisfied {
+		budget, capped := maxCalls[name]
+		if capped && s.callCounts[name] >= budget {
+			carried[name] = true
+		}
+	}
+
+	return carried
 }
 
 // result is what the step reports, however many attempts it took.
@@ -794,6 +813,8 @@ func runCLIAttempt(
 	if err != nil {
 		return err
 	}
+
+	bridge.seedCounts(state.callCounts)
 
 	defer func() { _ = bridge.Close(ctx) }()
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -215,5 +216,21 @@ func TestAnOperatorsHookRunsHereWithTheDaemonsEnvironment(t *testing.T) {
 
 	if got := slow(ctx, nil, toolEnv{}); got[HookKey] != "--tool-hook-pre[0]" {
 		t.Errorf("an operator's pre hook that ran out of time must refuse: %v", got)
+	}
+}
+
+// TestCappedKeepsWholeRunes: a host hook's capped output becomes the refusal reason the model reads, so a cap landing inside a multi-byte rune must back off to the rune's start rather than hand the model invalid UTF-8.
+func TestCappedKeepsWholeRunes(t *testing.T) {
+	t.Parallel()
+
+	head := strings.Repeat("a", maxHookOutputBytes-1)
+
+	got := capped(head + "€ and more")
+	if !utf8.ValidString(got) {
+		t.Fatalf("capped output is not valid UTF-8: ends %q", got[len(got)-4:])
+	}
+
+	if got != head {
+		t.Errorf("capped kept %d bytes, want the %d before the straddling rune", len(got), len(head))
 	}
 }

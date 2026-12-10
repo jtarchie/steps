@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -199,5 +200,50 @@ func TestRecordSummaryCountsAndTripsBothCeilings(t *testing.T) {
 	job := &stepUsage{name: "writer", run: usage.NewRun(100)}
 	if !job.recordSummary(response(90, 20)) {
 		t.Error("110 of a 100-token job budget did not trip the ceiling")
+	}
+}
+
+// TestABudgetWarnsOnceWhenTheProviderReportsNoUsage: a provider that omits usage leaves a declared budget unenforced, and the operator learns that once per conversation rather than never (or every turn). Serial: captureLogs swaps the process's default logger.
+func TestABudgetWarnsOnceWhenTheProviderReportsNoUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		budget   int
+		job      *usage.Run
+		metered  bool
+		warnings int
+	}{
+		{name: "agent budget", budget: 1000, warnings: 1},
+		{name: "job budget", job: usage.NewRun(1000), warnings: 1},
+		{name: "job without a budget", job: usage.NewRun(0)},
+		{name: "no budget"},
+		{name: "usage reported", budget: 1000, metered: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+
+			responses := []*model.LLMResponse{distinctShellCall(1), distinctShellCall(2), textResponse("done")}
+			if tc.metered {
+				for _, resp := range responses {
+					resp.UsageMetadata = &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 1}
+				}
+			}
+
+			conv := newTestConversation(t, "do some things", t.TempDir())
+			conv.usage = &stepUsage{name: "writer", budget: tc.budget}
+
+			ctx := context.Background()
+			if tc.job != nil {
+				ctx = usage.With(ctx, tc.job)
+			}
+
+			_, err := runAgentConversation(ctx, &fakeLLM{responses: responses}, conv)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := strings.Count(logs.String(), "agent.usage_unreported"); got != tc.warnings {
+				t.Errorf("warned %d times, want %d:\n%s", got, tc.warnings, logs)
+			}
+		})
 	}
 }

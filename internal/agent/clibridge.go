@@ -73,8 +73,8 @@ type cliBridge struct {
 	// from the mcp-config file, which is written 0600 where no host fence reads.
 	token string
 
-	// budgets bounds how many times a bridged tool may be called during this
-	// attempt; a tool absent from it is unlimited. See counts.
+	// budgets bounds how many times a bridged tool may be called during the
+	// step's conversation; a tool absent from it is unlimited. See counts.
 	budgets map[string]int
 
 	// mu guards everything below: tool calls arrive on the HTTP server's
@@ -95,6 +95,7 @@ type cliBridge struct {
 	// longer refuses it for exactly this reason). max_questions: rides the
 	// same machinery — it is denominated in a person's attention, not in tool
 	// calls, so it is enforced here rather than by the turn loop either way.
+	// Seeded from the step's earlier children (seedCounts): every retry, nudge and message resumes one conversation, and the budget is the conversation's.
 	counts map[string]int
 	// clock is read under mu, like counts: results are served concurrently.
 	clock deadlineClock
@@ -372,6 +373,22 @@ func (b *cliBridge) observed() (verdict, note string, satisfied map[string]bool,
 	defer b.mu.Unlock()
 
 	return b.verdict, b.note, maps.Clone(b.satisfied), append([]recordedToolCall(nil), b.calls...)
+}
+
+// seedCounts carries what earlier children of the same conversation spent against each budget.
+func (b *cliBridge) seedCounts(spent map[string]int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	maps.Copy(b.counts, spent)
+}
+
+// spentCalls is counts as it stands, for the step to hand the next child's bridge.
+func (b *cliBridge) spentCalls() map[string]int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return maps.Clone(b.counts)
 }
 
 // writeConfig writes the --mcp-config document pointing the CLI at this

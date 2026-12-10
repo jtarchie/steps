@@ -1348,7 +1348,7 @@ reviewer [dim=api]               1,204,551      22%      14m30s  length  <-- tru
 
 Things worth knowing:
 
-- **The numbers are the provider's own reported usage**, never an estimate. A provider that reports no usage contributes nothing — a ceiling must never trip on a number nobody reported.
+- **The numbers are the provider's own reported usage**, never an estimate. A provider that reports no usage contributes nothing — a ceiling must never trip on a number nobody reported. So a budget there is not enforced, and the step logs `agent.usage_unreported` once to say so.
 - **A breach stops the step before its next tool calls run**, so a step that has blown its ceiling does not go on to have side effects.
 - **A job breach reports the running total per step**, because a cumulative ceiling is rarely tripped by the step that cost the most.
 - **A breach classifies as `errored`, not `failed`** — an operational limit being hit, not the model producing a bad answer. `on_error` fires; no `to:` route can treat it as a decision the model made.

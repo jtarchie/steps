@@ -979,6 +979,8 @@ func (conv agentConversation) generateWithinBudget(ctx context.Context, llm mode
 		return nil, err
 	}
 
+	conv.usage.warnUnmetered(ctx, resp)
+
 	if conv.usage.record(resp) {
 		// A response that asks for no tools is the answer, and the last thing
 		// this conversation spends on: its tokens are gone whether or not the
