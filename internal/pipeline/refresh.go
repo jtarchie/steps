@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 	rsrc "github.com/jtarchie/steps/internal/resource"
@@ -78,7 +79,7 @@ func refreshOneResource(ctx context.Context, cfg *config.Config, st store.Store,
 		return
 	}
 
-	cursor, err := checkCursorFor(ctx, st, name)
+	cursor, since, err := refreshFrom(ctx, st, name)
 	if err != nil {
 		warnRefreshFailed(ctx, name, err)
 
@@ -98,7 +99,7 @@ func refreshOneResource(ctx context.Context, cfg *config.Config, st store.Store,
 
 	ctx = placedCtx
 
-	versions, err := rsrc.CheckVersions(ctx, rsrc.Call{Config: cfg, Type: *resourceType, Resource: *resource, Version: cursor, Recorded: func(ctx context.Context) ([]map[string]any, error) {
+	versions, err := rsrc.CheckVersions(ctx, rsrc.Call{Config: cfg, Type: *resourceType, Resource: *resource, Version: cursor, Since: since, Recorded: func(ctx context.Context) ([]map[string]any, error) {
 		return checkedVersions(ctx, st, name)
 	}})
 	if err != nil {
@@ -115,6 +116,32 @@ func refreshOneResource(ctx context.Context, cfg *config.Config, st store.Store,
 	if err != nil {
 		warnRefreshFailed(ctx, name, err)
 	}
+}
+
+// historyBegan is rsrc.Call.Since for a refresh: under a daemon, when the resource's configuration was filed, as the poller's own check is told, or a build's refresh would report what the poll left out. A one-off steps run is somebody asking for what is there now, and is told no beginning.
+func historyBegan(ctx context.Context, st store.Versions, name string) (time.Time, error) {
+	if !SharesWorkers(ctx) {
+		return time.Time{}, nil
+	}
+
+	since, err := st.ResourceConfiguredAt(ctx, name)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("reading when %q was configured: %w", name, err)
+	}
+
+	return since, nil
+}
+
+// refreshFrom is what a refresh's check is told: the recorded cursor, and where history began.
+func refreshFrom(ctx context.Context, st store.Versions, name string) (map[string]any, time.Time, error) {
+	cursor, err := checkCursorFor(ctx, st, name)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+
+	since, err := historyBegan(ctx, st, name)
+
+	return cursor, since, err
 }
 
 // refreshAcquires names the tag whose machine a refresh of this resource would have to acquire, when the poller makes that acquisition redundant.

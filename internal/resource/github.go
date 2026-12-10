@@ -54,7 +54,7 @@ var githubTypes = map[string]githubStages{
 	},
 	config.GitHubCommentsType: {
 		check: func(ctx context.Context, c Call) ([]map[string]any, error) {
-			return githubCommentsCheck(ctx, c.Resource.Source, c.Version, c.Recorded)
+			return githubCommentsSince(ctx, c.Resource.Source, c.Version, c.Recorded, c.Since)
 		},
 		in: githubCommentsIn,
 	},

@@ -876,12 +876,7 @@ func passedSetFor(ctx context.Context, st PollStore, job *config.Job) (map[strin
 // returned, it is the dirty bit that decides whether to enqueue. Reading it
 // once serves both.
 func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resourceName string) (obs observedResource, hasVersion bool, err error) {
-	resource, err := cfg.FindResource(resourceName)
-	if err != nil {
-		return observedResource{}, false, fmt.Errorf("trigger resource %q: %w", resourceName, err)
-	}
-
-	resourceType, err := cfg.FindResourceType(resource.Type)
+	call, err := checkCall(ctx, cfg, st, resourceName)
 	if err != nil {
 		return observedResource{}, false, fmt.Errorf("trigger resource %q: %w", resourceName, err)
 	}
@@ -900,7 +895,9 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 		return observedResource{}, false, fmt.Errorf("trigger resource %q: %w", resourceName, err)
 	}
 
-	versions, err := rsrc.CheckVersions(ctx, rsrc.Call{Config: cfg, Type: *resourceType, Resource: *resource, Version: cursor, Recorded: filedVersions(st, resourceName)})
+	call.Version = cursor
+
+	versions, err := rsrc.CheckVersions(ctx, call)
 	if err != nil {
 		return observedResource{}, false, fmt.Errorf("trigger resource %q: %w", resourceName, err)
 	}
@@ -943,6 +940,26 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 		versions:  versions,
 		coldStart: !found,
 	}, true, nil
+}
+
+// checkCall is a poll's check of the resource, less its cursor. Since is what makes it a poll's: where the resource's history began, which a one-off check is not told.
+func checkCall(ctx context.Context, cfg *config.Config, st PollStore, resourceName string) (rsrc.Call, error) {
+	resource, err := cfg.FindResource(resourceName)
+	if err != nil {
+		return rsrc.Call{}, err //nolint:wrapcheck // checkResource names the resource
+	}
+
+	resourceType, err := cfg.FindResourceType(resource.Type)
+	if err != nil {
+		return rsrc.Call{}, err //nolint:wrapcheck // checkResource names the resource
+	}
+
+	since, err := st.ResourceConfiguredAt(ctx, resourceName)
+	if err != nil {
+		return rsrc.Call{}, err //nolint:wrapcheck // checkResource names the resource
+	}
+
+	return rsrc.Call{Config: cfg, Type: *resourceType, Resource: *resource, Recorded: filedVersions(st, resourceName), Since: since}, nil
 }
 
 // unfiled is whether a check's newest version is one the store has not filed: the first ever, or one that differs from the recorded.

@@ -366,7 +366,7 @@ func TestWatchGitHubCommentsTriggerOnAuthorAndContent(t *testing.T) {
 	fake := newFakeGitHub(t)
 	fake.addPR(reviewablePR())
 
-	at := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	at := writtenSinceSet()
 
 	// A poll that finds nothing records nothing, so a cold start needs one
 	// version to be seen at all; it is built once and discarded, and every
@@ -403,7 +403,7 @@ func TestWatchGitHubCommentsBuildsACommentListedLate(t *testing.T) {
 	fake := newFakeGitHub(t)
 	fake.addPR(reviewablePR())
 
-	at := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	at := writtenSinceSet()
 
 	fake.addComment(fakeComment{ID: 99, Number: 7, Kind: "conversation", Author: "alice", Body: "/steps baseline", Updated: at})
 
@@ -571,7 +571,7 @@ func TestWatchGitHubCommentsSkipReactedSurvivesAWipe(t *testing.T) {
 	fake := newFakeGitHub(t)
 	fake.addPR(reviewablePR())
 
-	at := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	at := writtenSinceSet()
 	command := func(id int64, offset time.Duration) fakeComment {
 		return fakeComment{ID: id, Number: 7, Kind: "conversation", Author: "alice", Body: "/steps go", Updated: at.Add(offset)}
 	}

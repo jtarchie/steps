@@ -8,6 +8,8 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 49 added resource_configs.filed_at: when a resource's configuration was filed, which is where its history here begins. NULL is a row filed before then, and reads as no known beginning.
+//
 // 48 added pipelines.set_by, renamed_by and renamed_at (steps#326): who set the current configuration, and who last renamed it. NULL set_by is a pipeline set before then, shown as unknown.
 //
 // 47 added jobs and resources, the rows every job- and resource-named table now references, so a name a pipeline stops declaring takes what was recorded under it (Pruning.RetireAbsent). An older file has the names and nothing to cascade from.
@@ -118,7 +120,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 48
+const schemaVersion = 49
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -355,6 +357,8 @@ CREATE TABLE IF NOT EXISTS resource_configs (
     pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     resource_name TEXT NOT NULL,
     config_hash   TEXT NOT NULL,
+    -- When this configuration was filed: where the resource's history here begins. NULL on a row filed before schema 49.
+    filed_at      TEXT,
     PRIMARY KEY (pipeline_id, resource_name),
     FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );

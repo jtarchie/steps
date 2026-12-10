@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 )
@@ -28,6 +29,8 @@ type Call struct {
 	Dir string
 	// Recorded reads the versions already filed for the resource, for a check whose version holds what it saw when it first reported it (github-comments' sha); nil where no history is kept, and such a check then knows only its cursor.
 	Recorded func(ctx context.Context) ([]map[string]any, error)
+	// Since is where the resource's history began for a caller that polls: a check whose version holds what it saw when it first reported it (github-comments' sha) reports nothing older, since "first seen" would be now. Zero where no beginning is kept, and for a one-off check somebody asked for.
+	Since time.Time
 }
 
 // backend is one way a resource type implements its three stages.

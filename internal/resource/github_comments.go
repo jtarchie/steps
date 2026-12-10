@@ -44,6 +44,10 @@ type commentWatch struct {
 }
 
 func githubCommentsCheck(ctx context.Context, raw, cursor map[string]any, recorded func(context.Context) ([]map[string]any, error)) ([]map[string]any, error) {
+	return githubCommentsSince(ctx, raw, cursor, recorded, time.Time{})
+}
+
+func githubCommentsSince(ctx context.Context, raw, cursor map[string]any, recorded func(context.Context) ([]map[string]any, error), since time.Time) ([]map[string]any, error) {
 	watch, client, err := newCommentWatch(ctx, raw, cursor)
 	if err != nil {
 		return nil, err
@@ -57,6 +61,8 @@ func githubCommentsCheck(ctx context.Context, raw, cursor map[string]any, record
 	var versions []map[string]any
 
 	labeled := map[string]bool{}
+
+	found = slices.DeleteFunc(found, func(match commentMatch) bool { return predates(match.version, since) })
 
 	for _, match := range found {
 		wanted, err := watch.wanted(ctx, client, match, labeled)
@@ -82,6 +88,17 @@ func githubCommentsCheck(ctx context.Context, raw, cursor map[string]any, record
 	}
 
 	return versions, nil
+}
+
+// predates is a pull request comment last written at or before the resource's history began. GitHub does not say where the head was when a comment was written, so one found by a first check, or the first after the source changed, would be bound to the head as it is now: commits pushed since, built under a command given before them. It is not reported; writing the command again is. An issue comment has no head to bind.
+func predates(version map[string]any, since time.Time) bool {
+	if since.IsZero() || versionField(version, "kind") == config.GitHubCommentIssue {
+		return false
+	}
+
+	updated, err := time.Parse(time.RFC3339, versionField(version, "updated"))
+
+	return err == nil && !updated.After(since)
 }
 
 // bindHeads gives each pull request comment the commit its command is about: the pull request's head when a check first reported the comment.

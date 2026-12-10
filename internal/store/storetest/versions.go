@@ -1355,6 +1355,54 @@ func (s suite) TestResourceConfigsAreScopedToTheirPipeline(t *testing.T) {
 	}
 }
 
+// TestAResourceConfigKnowsWhenItWasFiled: where a resource's history here begins is when its configuration was first filed, and again when it changed, since that empties the history. Filing the same one again moves nothing, or every restart would move it.
+func (s suite) TestAResourceConfigKnowsWhenItWasFiled(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+
+	configuredAt := func() time.Time {
+		at, err := st.ResourceConfiguredAt(ctx, "items")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return at
+	}
+
+	if at := configuredAt(); !at.IsZero() {
+		t.Fatalf("a resource nothing filed was configured at %s, want the zero time", at)
+	}
+
+	before := time.Now().Add(-time.Second)
+
+	fileConfigs(t, st, map[string]string{"items": "a"})
+
+	first := configuredAt()
+	if first.Before(before) || first.After(time.Now().Add(time.Second)) {
+		t.Fatalf("configured at %s, want about now", first)
+	}
+
+	time.Sleep(5 * time.Millisecond)
+	fileConfigs(t, st, map[string]string{"items": "a"})
+
+	if again := configuredAt(); !again.Equal(first) {
+		t.Errorf("filing the same configuration moved it from %s to %s", first, again)
+	}
+
+	fileConfigs(t, st, map[string]string{"items": "b"})
+
+	if changed := configuredAt(); !changed.After(first) {
+		t.Errorf("a changed configuration is still dated %s, want later than %s", changed, first)
+	}
+
+	other, err := s.open(t, "other").ResourceConfiguredAt(ctx, "items")
+	if err != nil || !other.IsZero() {
+		t.Errorf("another pipeline reads this one's filing: %s, %v", other, err)
+	}
+}
+
 func fileConfigs(t *testing.T, st store.Store, configs map[string]string) []string {
 	t.Helper()
 

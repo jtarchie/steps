@@ -374,6 +374,24 @@ func (s *Store) VersionRuns(ctx context.Context, resourceName string, versions [
 	})
 }
 
+// ResourceConfiguredAt is zero for a resource nothing filed, and for a row filed before the column was kept.
+func (s *Store) ResourceConfiguredAt(ctx context.Context, resourceName string) (time.Time, error) {
+	var filedAt sql.NullTime
+
+	err := s.db.QueryRowContext(ctx,
+		`SELECT filed_at FROM resource_configs WHERE pipeline_id = $1 AND resource_name = $2`,
+		s.pipelineID, resourceName).Scan(&filedAt)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !filedAt.Valid) {
+		return time.Time{}, nil
+	}
+
+	if err != nil {
+		return time.Time{}, fmt.Errorf("could not read when %q was configured: %w", resourceName, err)
+	}
+
+	return filedAt.Time.UTC(), nil
+}
+
 // RecordResourceConfigs reads each filed hash before it writes, so it takes the pipeline lock, as every read-then-write here does.
 func (s *Store) RecordResourceConfigs(ctx context.Context, configs map[string]string) ([]string, error) {
 	var reset []string
@@ -429,8 +447,8 @@ func fileResourceConfig(ctx context.Context, tx *sql.Tx, pipelineID int64, name,
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO resource_configs (pipeline_id, resource_name, config_hash) VALUES ($1, $2, $3)
-		ON CONFLICT (pipeline_id, resource_name) DO UPDATE SET config_hash = excluded.config_hash
+		INSERT INTO resource_configs (pipeline_id, resource_name, config_hash, filed_at) VALUES ($1, $2, $3, now())
+		ON CONFLICT (pipeline_id, resource_name) DO UPDATE SET config_hash = excluded.config_hash, filed_at = excluded.filed_at
 	`, pipelineID, name, hash)
 	if err != nil {
 		return false, fmt.Errorf("could not file the configuration of %q: %w", name, err)

@@ -114,6 +114,7 @@ CREATE UNIQUE INDEX idx_questions_step
 	execStep(`ALTER TABLE pipelines ADD COLUMN set_by TEXT;
 ALTER TABLE pipelines ADD COLUMN renamed_by TEXT;
 ALTER TABLE pipelines ADD COLUMN renamed_at TEXT;`),
+	execStep(`ALTER TABLE resource_configs ADD COLUMN filed_at TEXT;`),
 }
 
 func execStep(statements string) func(ctx context.Context, tx *sql.Tx) error {

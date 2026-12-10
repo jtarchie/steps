@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/pipeline"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -25,7 +26,13 @@ func commentedPR(t *testing.T, head *atomic.Value, comments *atomic.Value) *conf
 			listed := make([]string, 0, len(ids))
 
 			for _, id := range ids {
-				listed = append(listed, fmt.Sprintf(`{"id":%d,"body":"/steps go","updated_at":"2026-11-01T00:00:0%dZ","user":{"login":"alice"},"html_url":"https://x/acme/app/pull/42#c","issue_url":"https://x/repos/acme/app/issues/42"}`, id, id))
+				// A two-digit id is a comment written long after any test files its configuration.
+				updated := fmt.Sprintf("2026-11-01T00:00:0%dZ", id)
+				if id >= 10 {
+					updated = fmt.Sprintf("2099-01-01T00:00:%dZ", id)
+				}
+
+				listed = append(listed, fmt.Sprintf(`{"id":%d,"body":"/steps go","updated_at":%q,"user":{"login":"alice"},"html_url":"https://x/acme/app/pull/42#c","issue_url":"https://x/repos/acme/app/issues/42"}`, id, updated))
 			}
 
 			_, _ = w.Write([]byte("[" + strings.Join(listed, ",") + "]"))
@@ -155,5 +162,46 @@ func TestCommentsFiledBeforeVersionsHeldACommitAreNotNews(t *testing.T) {
 
 	if got := filedCommands(t, st); got != before {
 		t.Errorf("filed %s, want %s: the versions as they were filed", got, before)
+	}
+}
+
+// TestACommandOlderThanTheResourceIsNotBuilt crosses store, poll and check: a daemon that first meets a resource, or meets it again under a changed source, finds a trusted person's old command still listed, and binding it to the head as it is NOW would build commits pushed since under an approval given before them.
+func TestACommandOlderThanTheResourceIsNotBuilt(t *testing.T) {
+	var head, comments atomic.Value
+
+	head.Store("")
+	comments.Store([]int{2, 1})
+
+	cfg := commentedPR(t, &head, &comments)
+	st := mustOpenStore(t, t.TempDir())
+	ctx := context.Background()
+
+	err := pipeline.Adopt(ctx, st, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An empty head fails any check that reads it, so passing also says no request was spent on a command that is not built.
+	for range 2 {
+		enqueued, err := pollOnce(ctx, cfg, st)
+		if err != nil || len(enqueued) != 0 {
+			t.Fatalf("commands older than the resource: enqueued %v, %v; want nothing", enqueued, err)
+		}
+	}
+
+	if got := filedCommands(t, st); got != "[]" {
+		t.Fatalf("filed %s, want nothing: an old command is bound to no commit", got)
+	}
+
+	head.Store("bbbb")
+	comments.Store([]int{11, 2, 1})
+
+	enqueued, err := pollOnce(ctx, cfg, st)
+	if err != nil || len(enqueued) != 1 {
+		t.Fatalf("a command written since: enqueued %v, %v; want [act]", enqueued, err)
+	}
+
+	if got := filedCommands(t, st); strings.Count(got, `"sha":"bbbb"`) != 1 || strings.Contains(got, `"id":"2"`) {
+		t.Errorf("filed %s, want the new command alone, at bbbb", got)
 	}
 }

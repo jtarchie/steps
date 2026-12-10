@@ -8,6 +8,8 @@ package postgres
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was DROP SCHEMA.
 //
+// 35 added resource_configs.filed_at, as sqlite's 49 did.
+//
 // 34 added pipelines.set_by, renamed_by and renamed_at, as sqlite's 48 did.
 //
 // 33 added jobs and resources and the references to them, as sqlite's 47 did.
@@ -44,7 +46,7 @@ package postgres
 // 7 added trigger_queue.run_id, the run a claimed row started, which a restart resumes.
 //
 // 6 added identity, which this driver creates only alongside the rest of the schema.
-const schemaVersion = 34
+const schemaVersion = 35
 
 // schema is the sqlite driver's schema in Postgres's own terms; the reason each
 // table and column exists is written there (internal/store/sqlite/schema.go)
@@ -197,6 +199,8 @@ CREATE TABLE IF NOT EXISTS resource_configs (
     pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     resource_name TEXT NOT NULL,
     config_hash   TEXT NOT NULL,
+    -- When this configuration was filed: where the resource's history here begins. NULL on a row filed before schema 35.
+    filed_at      TIMESTAMPTZ,
     PRIMARY KEY (pipeline_id, resource_name),
     FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );

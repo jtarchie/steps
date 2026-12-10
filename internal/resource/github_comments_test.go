@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -287,5 +288,52 @@ func TestGitHubCommentsCheckRefusesAPullRequestWithNoHead(t *testing.T) {
 	versions, err := githubCommentsCheck(context.Background(), pr.source(t), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "pull request #42 names no head commit") {
 		t.Errorf("%v, %v; want the check refused", versions, err)
+	}
+}
+
+// TestGitHubCommentsOlderThanTheResourceAreNotReported: which comments a beginning leaves out. One last written at or before it is not reported, and costs no read of a head; one edited or written since is bound as ever; an issue's comment has no head and is reported whenever it was written; and with no beginning (a one-off check somebody asked for) nothing is left out.
+func TestGitHubCommentsOlderThanTheResourceAreNotReported(t *testing.T) {
+	onIssue := strings.ReplaceAll(strings.ReplaceAll(prComment("9", "2026-11-01T00:00:00Z"), "pull/42", "issues/7"), "issues/42", "issues/7")
+	pr := &commandedPR{head: headA, comments: []string{prComment("3", "2026-11-01T00:00:02Z"), prComment("2", "2026-11-01T00:00:01Z"), prComment("1", "2026-11-01T00:00:00Z"), onIssue}}
+	source := pr.source(t)
+
+	ids := func(since string) string {
+		t.Helper()
+
+		var began time.Time
+
+		if since != "" {
+			began, _ = time.Parse(time.RFC3339, since)
+		}
+
+		versions, err := githubCommentsSince(context.Background(), source, nil, nil, began)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := make([]string, 0, len(versions))
+
+		for _, version := range versions {
+			got = append(got, versionField(version, "id"))
+		}
+
+		return strings.Join(got, ",")
+	}
+
+	for since, want := range map[string]string{
+		"":                     "1,9,2,3",
+		"2026-10-01T00:00:00Z": "1,9,2,3",
+		"2026-11-01T00:00:01Z": "9,3",
+		"2026-11-01T00:00:02Z": "9",
+	} {
+		if got := ids(since); got != want {
+			t.Errorf("history beginning %q: reported %s, want %s", since, got, want)
+		}
+	}
+
+	pr.set(func(p *commandedPR) { p.asked = nil })
+
+	if got := ids("2027-01-01T00:00:00Z"); got != "9" || slices.Contains(pr.asked, "/repos/acme/app/pulls/42") {
+		t.Errorf("reported %s after asking %v; want the issue's comment alone and no head read for a command that is not built", got, pr.asked)
 	}
 }

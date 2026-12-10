@@ -37,6 +37,11 @@ jobs:
       printf '%s:%s:%s\n' "$(cat command/comment.id)" "$number" "$(cat command/comment.kind)" >> PROCESSED
 `
 
+// writtenSinceSet dates a comment after the pipeline it commands was set: a daemon does not build a pull request command older than its resource (TestWatchGitHubCommentsLeavesACommandOlderThanTheResource), and these fixtures are added before the daemon starts.
+func writtenSinceSet() time.Time {
+	return time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+}
+
 // TestWatchGitHubCommentsLabelsNarrowToLabeledParents: a command builds only on an issue or pull request carrying every filter label, an issue's own labels counting for its comments; one refused for its parent's labels is not built when the label goes on after the cursor has passed it, because a command is an instruction given at a moment.
 func TestWatchGitHubCommentsLabelsNarrowToLabeledParents(t *testing.T) {
 	t.Parallel()
@@ -54,7 +59,7 @@ func TestWatchGitHubCommentsLabelsNarrowToLabeledParents(t *testing.T) {
 	fake.addLabeledIssue(12, "factory", "approved")
 	fake.addLabeledIssue(13, "factory")
 
-	at := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	at := writtenSinceSet()
 	command := func(id int64, number int, kind string, offset time.Duration) fakeComment {
 		return fakeComment{ID: id, Number: number, Kind: kind, Author: "alice", Body: "/factory fix", Updated: at.Add(offset)}
 	}
@@ -95,7 +100,7 @@ func TestWatchGitHubCommentsAuthorListTakesAnyOfThem(t *testing.T) {
 	fake := newFakeGitHub(t)
 	fake.addPR(reviewablePR())
 
-	at := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	at := writtenSinceSet()
 	command := func(id int64, author string, offset time.Duration) fakeComment {
 		return fakeComment{ID: id, Number: 7, Kind: "conversation", Author: author, Body: "/steps go", Updated: at.Add(offset)}
 	}
@@ -127,7 +132,7 @@ func TestWatchGitHubCommentsBuildsTheHeadTheCommandWasSeenAt(t *testing.T) {
 	seen := reviewablePR()
 	fake.addPR(seen)
 
-	at := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	at := writtenSinceSet()
 	command := func(id int64, offset time.Duration) fakeComment {
 		return fakeComment{ID: id, Number: 7, Kind: "conversation", Author: "alice", Body: "/steps go", Updated: at.Add(offset)}
 	}
@@ -193,6 +198,88 @@ jobs:
 	fake.addComment(command(503, 2*time.Second))
 	fixture.watch(t)
 	fixture.assertDid(t, "502:"+seen.SHA+":hello", "503:"+pushed+":pushed-after-the-command")
+}
+
+// TestWatchGitHubCommentsLeavesACommandOlderThanTheResource: GitHub does not say where a pull request's head was when a comment was written, so a daemon binds a command to the head its check finds. A daemon meeting the resource for the first time, or again after its source was edited, finds a trusted person's old command still listed; bound to the head as it is by then, whoever can push to the branch has their commits built under an approval given before them. Such a command is not built, and one written since is.
+func TestWatchGitHubCommentsLeavesACommandOlderThanTheResource(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeGitHub(t)
+	fake.addPR(reviewablePR())
+
+	command := func(id int64, at time.Time) fakeComment {
+		return fakeComment{ID: id, Number: 7, Kind: "conversation", Author: "alice", Body: "/steps go", Updated: at.UTC().Truncate(time.Second)}
+	}
+	push := func(sha string) {
+		fake.setPR(7, func(pr *fakePR) { pr.SHA = sha })
+	}
+
+	const pushed, pushedAgain = "bbbb234def5678abc1234def5678abc1234def56", "cccc234def5678abc1234def5678abc1234def56"
+
+	fake.addComment(command(500, time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)))
+	push(pushed)
+
+	pipeline := strings.ReplaceAll(`
+defaults:
+  preflight:
+    disabled: true
+resource_types:
+- name: constant
+  config:
+    check: echo '[{"v":"1"}]'
+    in: "true"
+resources:
+- name: command
+  type: github-comments
+  source:
+    repo: `+fakeRepo+`
+    endpoint: ENDPOINT
+    author: alice
+    body: '^/steps\s'
+    checkout: false
+- name: clock
+  type: constant
+  source: {}
+jobs:
+- name: act
+  plan:
+  - get: command
+    trigger: true
+    version: every
+  - task: record
+    inputs: [command]
+    run: echo "$(cat command/comment.id):$(cat command/pr.sha)" >> PROCESSED
+- name: tick
+  plan:
+  - get: clock
+    trigger: true
+`, "ENDPOINT", fake.URL())
+
+	fixture := newWatchFixture(t, pipeline)
+	fixture.resources = []string{"clock"}
+
+	fixture.watch(t)
+	fixture.assertDid(t)
+
+	// GitHub dates a comment to the second, so one is told from the set only a second later.
+	time.Sleep(1100 * time.Millisecond)
+	fake.addComment(command(501, time.Now()))
+	fixture.watch(t)
+	fixture.assertDid(t, "501:"+pushed)
+
+	time.Sleep(1100 * time.Millisecond)
+	push(pushedAgain)
+
+	// An edit to the source empties the resource's history, so 501 reads as never seen.
+	fixture.write(t, fixture.pipeline, strings.NewReplacer("PROCESSED", fixture.processed, `'^/steps\s'`, `'^/steps\s+go'`).Replace(pipeline))
+	fixture.served.set(t, fixture.name, fixture.pipeline)
+	fixture.watch(t)
+	fixture.assertDid(t, "501:"+pushed)
+
+	time.Sleep(1100 * time.Millisecond)
+	fake.addComment(command(502, time.Now()))
+	fixture.watch(t)
+	fixture.assertDid(t, "501:"+pushed, "502:"+pushedAgain)
 }
 
 // TestEndToEndGitHubCommentRunAgainGetsTheSameTree: a second run of the same command, after the pull request moved, checks again and still lays down the commit the command was first seen at.
