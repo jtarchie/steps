@@ -2,9 +2,12 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // frameLines cuts a fragment into the data lines one SSE message carries.
@@ -31,36 +34,60 @@ func frameLines(html string) []string {
 // writeFrame emits one HTML fragment as an unnamed SSE message, which is the
 // shape hx-sse swaps. Named messages dispatch a DOM event instead, which is
 // what `done` is for.
-func writeFrame(response http.ResponseWriter, id int64, html string) {
-	_, _ = fmt.Fprintf(response, "id: %d\n", id)
+func writeFrame(response http.ResponseWriter, timeout time.Duration, id int64, html string) error {
+	var frame strings.Builder
+
+	_, _ = fmt.Fprintf(&frame, "id: %d\n", id)
 
 	// One data: line per line of markup. SSE rejoins them with newlines, so a
 	// <pre> block arrives with its whitespace intact — the whole point of
 	// sending markup the server already escaped.
 	for _, line := range frameLines(html) {
-		_, _ = fmt.Fprintf(response, "data: %s\n", line)
+		_, _ = fmt.Fprintf(&frame, "data: %s\n", line)
 	}
 
-	_, _ = fmt.Fprint(response, "\n")
-	flush(response)
+	frame.WriteString("\n")
+
+	return send(response, timeout, frame.String())
 }
 
 // writeSSE emits one named event carrying JSON. A marshal failure is skipped
 // rather than killing the stream: one unrenderable event must not end the
 // run's live view.
-func writeSSE(response http.ResponseWriter, name string, payload any) {
+func writeSSE(response http.ResponseWriter, timeout time.Duration, name string, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return
+		return nil //nolint:nilerr // see above: skipped, not fatal
 	}
 
-	_, _ = fmt.Fprintf(response, "event: %s\ndata: %s\n\n", name, data)
-	flush(response)
+	return send(response, timeout, fmt.Sprintf("event: %s\ndata: %s\n\n", name, data))
 }
 
-// flush pushes a frame to the reader now rather than when the buffer fills, which is the whole of what makes the stream live.
+// liveWriteTimeout is a server's default bound on one frame's write. The idle and recheck timers only run BETWEEN flushes, so without it a reader who stopped reading — a frozen tab, a proxy that stopped draining — blocks the handler in Write for as long as the connection stays up, holding its poller and its fold.
+const liveWriteTimeout = time.Minute
+
+// errReaderStalled is a frame the reader did not take within the write timeout, or a connection that failed under it: the stream ends, and there is nothing of ours to report.
+var errReaderStalled = errors.New("the reader stopped taking frames")
+
+// send writes one frame and pushes it to the reader now rather than when the buffer fills, which is the whole of what makes the stream live, under a fresh write deadline.
 //
-// A dropped error rather than echo's Response.Flush, which PANICS on a writer that cannot flush: every writer this sees can, and a live view is not worth a 500 if one someday cannot.
-func flush(response http.ResponseWriter) {
-	_ = http.NewResponseController(response).Flush()
+// A writer that cannot take a deadline or a flush (a test's recorder) is written to all the same: every connection a reader holds can.
+func send(response http.ResponseWriter, timeout time.Duration, frame string) error {
+	control := http.NewResponseController(response)
+
+	err := control.SetWriteDeadline(time.Now().Add(timeout))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return fmt.Errorf("%w: %w", errReaderStalled, err)
+	}
+
+	_, err = io.WriteString(response, frame)
+	if err == nil {
+		err = control.Flush()
+	}
+
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return fmt.Errorf("%w: %w", errReaderStalled, err)
+	}
+
+	return nil
 }

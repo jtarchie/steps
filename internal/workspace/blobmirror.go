@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 )
 
 // errBlobDigestMismatch is a fetch whose mismatch was already logged as one,
@@ -62,7 +61,7 @@ func (c *stepCache) fetchOutput(ctx context.Context, out, digest string) bool {
 		return true
 	}
 
-	staged, err := stageTree(filepath.Join(c.store.dir, ".fetch"), c.backend.remove, func(tmp string) error {
+	staged, err := c.store.stage(".fetch", func(tmp string) error {
 		buildErr := c.backend.createEmpty(ctx, tmp)
 		if buildErr != nil {
 			return fmt.Errorf("staging: %w", buildErr)
@@ -76,6 +75,7 @@ func (c *stepCache) fetchOutput(ctx context.Context, out, digest string) bool {
 		got, buildErr := digestTree(tmp)
 		if buildErr != nil || got != digest {
 			slog.WarnContext(ctx, "workspace.blob_digest_mismatch", "output", out, "want", digest, "got", got, "error", buildErr)
+			c.corrupt.Store(digest, struct{}{})
 
 			return errBlobDigestMismatch
 		}
@@ -116,20 +116,26 @@ func (c *stepCache) publish(ctx context.Context, records map[string]heldRecord) 
 // putIfAbsent uploads one tree unless the store already holds its digest —
 // the whole point of content addressing is that a key never needs
 // re-uploading.
+//
+// Except a digest this process saw corrupt: its blob is present and wrong, so it is overwritten.
 func (c *stepCache) putIfAbsent(ctx context.Context, digest, dir string) error {
-	has, err := c.blobs.HasTree(ctx, digest)
-	if err != nil {
-		return fmt.Errorf("checking the blob store: %w", err)
+	if _, corrupt := c.corrupt.Load(digest); !corrupt {
+		has, err := c.blobs.HasTree(ctx, digest)
+		if err != nil {
+			return fmt.Errorf("checking the blob store: %w", err)
+		}
+
+		if has {
+			return nil
+		}
 	}
 
-	if has {
-		return nil
-	}
-
-	err = c.blobs.PutTree(ctx, digest, dir)
+	err := c.blobs.PutTree(ctx, digest, dir)
 	if err != nil {
 		return fmt.Errorf("uploading to the blob store: %w", err)
 	}
+
+	c.corrupt.Delete(digest)
 
 	return nil
 }

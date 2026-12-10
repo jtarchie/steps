@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -309,5 +310,146 @@ func TestStoreRefusesADigestThatIsAPath(t *testing.T) {
 		if pathErr == nil {
 			t.Errorf("path(%q) was accepted, want it refused", digest)
 		}
+	}
+}
+
+// TestStoreBoundReclaimsStagingASIGKILLLeft: a put or fetch killed mid-copy leaves its staging tree beside the trees, and nothing but the bound ever looks there. Only one a day old is taken: a younger one may be another process's copy on the shared default root.
+func TestStoreBoundReclaimsStagingASIGKILLLeft(t *testing.T) {
+	t.Parallel()
+
+	store, err := newTreeStore(copyBackend{}, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stale := []string{".put" + stagedMarker + "0123456789abcdef", ".fetch" + stagedMarker + "fedcba9876543210"}
+	fresh := ".put" + stagedMarker + "00000000000000aa"
+
+	plantStaging(t, filepath.Join(store.dir, fresh), time.Now().Add(-store.grace-time.Hour))
+
+	for _, name := range stale {
+		plantStaging(t, filepath.Join(store.dir, name), time.Now().Add(-abandonedStagingAge-time.Minute))
+	}
+
+	src := t.TempDir()
+
+	err = os.WriteFile(filepath.Join(src, "f"), []byte("filed"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = store.put(context.Background(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range stale {
+		if exists(filepath.Join(store.dir, name)) {
+			t.Errorf("%s: still there; want an abandoned staging tree reclaimed", name)
+		}
+	}
+
+	if !exists(filepath.Join(store.dir, fresh)) || !exists(filepath.Join(store.dir, sizesDirName)) {
+		t.Errorf("staging younger than a day kept = %v, size records kept = %v; want both left alone",
+			exists(filepath.Join(store.dir, fresh)), exists(filepath.Join(store.dir, sizesDirName)))
+	}
+}
+
+// plantStaging leaves a half-copied staging tree last touched at, as a killed put or fetch does.
+func plantStaging(t *testing.T, dir string, at time.Time) {
+	t.Helper()
+
+	err := os.MkdirAll(filepath.Join(dir, "half"), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.WriteFile(filepath.Join(dir, "half", "copied"), []byte("bytes"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = os.Chtimes(dir, at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+
+	return err == nil
+}
+
+// stallingBackend copies like copyBackend, but its first materialize backdates what it copied past any reclaim age and holds until released: a put still copying, as old as staging gets.
+type stallingBackend struct {
+	copyBackend
+
+	stalled atomic.Bool
+	copying chan string
+	release chan struct{}
+}
+
+func (b *stallingBackend) materialize(ctx context.Context, src, dst string) error {
+	err := b.copyBackend.materialize(ctx, src, dst)
+
+	if b.stalled.CompareAndSwap(false, true) {
+		old := time.Now().Add(-abandonedStagingAge - time.Hour)
+		_ = os.Chtimes(dst, old, old)
+		b.copying <- dst
+		<-b.release
+	}
+
+	return err
+}
+
+// TestStoreBoundSparesStagingStillBeingCopied: age alone cannot tell a killed copy from a slow one, so a staging tree this process is still filling is never reclaimed, however old it looks — the bound a second put runs mid-copy would otherwise delete the first put's bytes under it.
+func TestStoreBoundSparesStagingStillBeingCopied(t *testing.T) {
+	t.Parallel()
+
+	backend := &stallingBackend{copying: make(chan string), release: make(chan struct{})}
+
+	store, err := newTreeStore(backend, t.TempDir(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	source := func(content string) string {
+		src := t.TempDir()
+
+		writeErr := os.WriteFile(filepath.Join(src, "f"), []byte(content), 0o600)
+		if writeErr != nil {
+			t.Fatal(writeErr)
+		}
+
+		return src
+	}
+
+	type filed struct {
+		digest string
+		err    error
+	}
+
+	slow := make(chan filed, 1)
+
+	go func() {
+		digest, putErr := store.put(context.Background(), source("slow copy"))
+		slow <- filed{digest, putErr}
+	}()
+
+	staged := <-backend.copying
+
+	_, err = store.put(context.Background(), source("quick copy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	survived := exists(staged)
+
+	close(backend.release)
+
+	got := <-slow
+	if !survived || got.err != nil || !store.has(got.digest) {
+		t.Fatalf("staging mid-copy survived the bound = %v, the slow put = %v, filed = %v; want it spared and filed", survived, got.err, store.has(got.digest))
 	}
 }

@@ -119,6 +119,9 @@ func (s *Server) handleRunEvents(c *echo.Context) error {
 
 	response := openStream(c)
 
+	// A fresh deadline for what net/http writes after the handler returns, which no frame's covers once the stream has sat idle.
+	defer func() { _ = http.NewResponseController(response).SetWriteDeadline(time.Now().Add(s.writeTimeout)) }()
+
 	ticker := time.NewTicker(livePollInterval)
 	defer ticker.Stop()
 
@@ -150,13 +153,11 @@ func (s *Server) handleRunEvents(c *echo.Context) error {
 			// backgrounded tab whose reload is deferred still reports the
 			// outcome without the page owning a second copy of the rule.
 			finished := runMark(run)
-			writeSSE(response, "done", map[string]any{
+			return endStream(c, runID, writeSSE(response, s.writeTimeout, "done", map[string]any{
 				"status": run.Status,
 				"icon":   string(finished.Favicon()),
 				"title":  finished.TitlePrefix() + runTitle(run) + " — steps",
-			})
-
-			return nil
+			}))
 		}
 
 		if !s.waitForMore(c, ticker.C, deadline.C, &lastChecked) {
@@ -179,9 +180,7 @@ func (s *Server) handleRunEvents(c *echo.Context) error {
 			// which the page read as no outcome at all and skipped the tab
 			// mark for — on the one case where the mark is all a backgrounded
 			// tab gets.
-			writeSSE(response, "done", map[string]any{"status": "gone"})
-
-			return nil
+			return endStream(c, runID, writeSSE(response, s.writeTimeout, "done", map[string]any{"status": "gone"}))
 		}
 	}
 }
@@ -234,8 +233,16 @@ func requireRun(c *echo.Context, runID string) (store.RunRow, error) {
 // Not for a reader who left: the request context is cancelled the moment the
 // tab closes, and a store call caught mid-tick reports that as its error.
 // Nothing failed, so nothing is logged.
+//
+// Nor for a reader who stopped reading: the write deadline cut them off, which is the stream working. Logged at Info, since a reader stalled on every run is worth finding.
 func endStream(c *echo.Context, runID string, err error) error {
-	if errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || c.Request().Context().Err() != nil {
+		return nil //nolint:nilerr // a reader who left ended the stream; nothing failed
+	}
+
+	if errors.Is(err, errReaderStalled) {
+		slog.InfoContext(c.Request().Context(), "web.live.reader_stalled", "run", runID, "path", c.Request().URL.Path, "error", err)
+
 		return nil
 	}
 
@@ -450,7 +457,10 @@ func (s *Server) flushBatch(
 		return after, more, nil
 	}
 
-	writeFrame(c.Response(), after, frame.out.String())
+	err = writeFrame(c.Response(), s.writeTimeout, after, frame.out.String())
+	if err != nil {
+		return after, false, err
+	}
 
 	return after, more, nil
 }

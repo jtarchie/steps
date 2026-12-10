@@ -244,7 +244,10 @@ func FuzzWriteFrame(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, id int64, fragment string) {
 		recorder := httptest.NewRecorder()
-		writeFrame(recorder, id, fragment)
+		err := writeFrame(recorder, liveWriteTimeout, id, fragment)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		messages, leftover := sseMessages(recorder.Body.String())
 		if len(messages) != 1 || leftover {

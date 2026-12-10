@@ -1,6 +1,7 @@
 package runview
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strings"
@@ -13,6 +14,9 @@ import (
 
 // tailLines is how much of a running step's output the region shows: enough to see it move, few enough that eight parallel steps fit a screen.
 const tailLines = 6
+
+// lineCap bounds a line still waiting for its newline: a command that prints megabytes without one (a progress bar on `\b`, a minified blob) would otherwise hold all of it and re-copy it on every write. The END is kept, since what it printed last is what a terminal would be showing.
+const lineCap = 4096
 
 // Live draws a run the way buildx does. A finished step leaves one line in the terminal's own scrollback; a region at the bottom is redrawn in place with what is running now — each step's elapsed time, the last lines it printed, an agent's calls. Display only: it reads no keys, so the terminal stays the person's.
 type Live struct {
@@ -536,8 +540,20 @@ func (t *tail) write(p []byte) {
 			t.cr = true
 		default:
 			t.partial.WriteByte(b)
+
+			if t.partial.Len() >= 2*lineCap {
+				keepEnd(&t.partial)
+			}
 		}
 	}
+}
+
+// keepEnd trims b to its last lineCap bytes. Trimmed only once b reaches twice that, so the copy is amortised over lineCap writes.
+func keepEnd(b *strings.Builder) {
+	end := b.String()[b.Len()-lineCap:]
+
+	b.Reset()
+	b.WriteString(end)
 }
 
 // last is what the region shows of the tail, without the "[label] " the runner put on each line when label is the step's own name, which the row above already says.
@@ -590,6 +606,14 @@ func (w tailWriter) Write(p []byte) (int, error) {
 // scrollLoose puts the whole lines of p into scrollback, keeping a partial one until its newline arrives so the region is never redrawn onto half a line.
 func (l *Live) scrollLoose(p []byte) {
 	l.loose.Write(p)
+
+	if bytes.IndexByte(p, '\n') < 0 {
+		if l.loose.Len() >= 2*lineCap {
+			keepEnd(&l.loose)
+		}
+
+		return
+	}
 
 	text := l.loose.String()
 

@@ -181,6 +181,8 @@ type Bus struct {
 
 	sink     chan Event
 	sinkDone chan struct{}
+	// sinkDropped counts events the full sink queue refused: the first is warned about as it happens, the total when the bus closes.
+	sinkDropped atomic.Int64
 	// closed guards against publishing to a sink Close has already closed.
 	// Both are read and written under mu.
 	closed bool
@@ -267,7 +269,10 @@ func (b *Bus) fanOut(event Event) bool {
 	if b.sink != nil {
 		select {
 		case b.sink <- event:
-		default: // sink backed up: the live view still got it
+		default: // sink backed up: the live view still got it, run_events did not
+			if b.sinkDropped.Add(1) == 1 {
+				slog.Warn("events.sink_dropped", "run", event.RunID, "type", event.Type, "seq", event.Seq, "reason", "the store's writer fell a whole queue behind; run_events will be missing events")
+			}
 		}
 	}
 
@@ -353,6 +358,10 @@ func (b *Bus) Close() {
 
 	close(sink)
 	<-b.sinkDone
+
+	if dropped := b.sinkDropped.Load(); dropped > 0 {
+		slog.Warn("events.sink_dropped_total", "dropped", dropped)
+	}
 }
 
 // busKey is the context key for the bus. Unexported and of a private type,

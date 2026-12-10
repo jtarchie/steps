@@ -34,6 +34,12 @@ func (m *memBlobs) HasTree(_ context.Context, digest string) (bool, error) {
 func (m *memBlobs) PutTree(_ context.Context, digest, dir string) error {
 	m.puts++
 
+	// A put under a key replaces what the key held, as an object store's does.
+	err := os.RemoveAll(m.dir(digest))
+	if err != nil {
+		return err //nolint:wrapcheck // a test fake
+	}
+
 	return os.CopyFS(m.dir(digest), os.DirFS(dir)) //nolint:wrapcheck // a test fake
 }
 
@@ -86,10 +92,10 @@ func evictLocal(root string) error {
 	return os.RemoveAll(filepath.Join(root, storeDirName)) //nolint:wrapcheck // a test helper
 }
 
-func indexedDigest(index *memIndex, key, out string) string {
+func indexedDigest(index *memIndex, key string) string {
 	trees, _ := index.CacheEntry(context.Background(), kindStep, key)
 
-	return trees[out].Digest
+	return trees["out"].Digest
 }
 
 // mirrorRequest is the request shape the round-trip tests share.
@@ -125,7 +131,7 @@ func TestStepCacheMirrorsAndRematerializes(t *testing.T) {
 
 	key := runAndStore(t, mirroredBuild(t, root, blobs, index), req)
 
-	digest := indexedDigest(index, key, "out")
+	digest := indexedDigest(index, key)
 	if digest == "" {
 		t.Fatal("the store recorded no digest for the output")
 	}
@@ -167,7 +173,7 @@ func TestStepCacheRefusesABlobThatDigestsWrong(t *testing.T) {
 	key := runAndStore(t, mirroredBuild(t, root, blobs, index), req)
 
 	// Corrupt the mirror: same digest, different bytes.
-	digest := indexedDigest(index, key, "out")
+	digest := indexedDigest(index, key)
 
 	err := os.RemoveAll(blobs.dir(digest))
 	if err != nil {
@@ -194,6 +200,56 @@ func TestStepCacheRefusesABlobThatDigestsWrong(t *testing.T) {
 	}
 }
 
+// TestStepCacheRepublishesABlobThatDigestedWrong: a corrupt blob is still there under its digest, so the run that missed on it and re-earned the bytes must overwrite it — asked HasTree alone, it skipped the upload and every machine re-downloaded the corruption forever.
+func TestStepCacheRepublishesABlobThatDigestedWrong(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	blobs := newMemBlobs(t)
+	index := newMemIndex()
+	req := mirrorRequest()
+
+	key := runAndStore(t, mirroredBuild(t, root, blobs, index), req)
+	digest := indexedDigest(index, key)
+
+	err := os.RemoveAll(blobs.dir(digest))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blobs.plant(t, digest, "not what the digest says")
+
+	err = evictLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bw := mirroredBuild(t, root, blobs, index)
+	puts := blobs.puts
+
+	res := LookupStepCache(context.Background(), bw, req)
+	if res.Hit {
+		t.Fatal("a blob whose bytes do not match its digest was served as a hit")
+	}
+
+	produceOutput(t, bw, req, "expensive-result")
+	SaveStepCache(context.Background(), bw, res.Key, req)
+
+	if blobs.puts != puts+1 {
+		t.Fatalf("puts after re-earning the output = %d, want %d: the corrupt blob was left in place", blobs.puts, puts+1)
+	}
+
+	err = evictLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	other := mirroredBuild(t, root, blobs, index)
+	if !LookupStepCache(context.Background(), other, req).Hit {
+		t.Fatal("another machine still missed on the republished blob")
+	}
+}
+
 // TestStepCacheMissesWhenTheMirrorHasNoAnswer covers the two quiet ends: an
 // index that never heard of the key, and an index whose blob is gone. Both
 // are ordinary misses — the step runs.
@@ -208,7 +264,7 @@ func TestStepCacheMissesWhenTheMirrorHasNoAnswer(t *testing.T) {
 	key := runAndStore(t, mirroredBuild(t, root, blobs, index), req)
 
 	// The blob expired — a lifecycle rule, say — while the index row lives.
-	err := os.RemoveAll(blobs.dir(indexedDigest(index, key, "out")))
+	err := os.RemoveAll(blobs.dir(indexedDigest(index, key)))
 	if err != nil {
 		t.Fatal(err)
 	}

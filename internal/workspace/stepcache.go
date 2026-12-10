@@ -11,6 +11,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/jtarchie/steps/internal/config"
 )
@@ -112,6 +113,8 @@ type stepCache struct {
 	maxEntries int
 	// blobs is the remote mirror (blobmirror.go), nil without --artifact-store.
 	blobs BlobStore
+	// corrupt holds digests whose blob failed verification, so publish overwrites them rather than trusting HasTree.
+	corrupt sync.Map
 }
 
 // actionKey identifies this step's work over these exact bytes.

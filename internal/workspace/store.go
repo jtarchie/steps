@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,9 @@ const storeDirName = "store"
 // defaultStoreGrace is how long a tree filed or used is safe from release: another steps process sharing the root may be between filing it and indexing it, which this one cannot see.
 const defaultStoreGrace = 10 * time.Minute
 
+// abandonedStagingAge is how old a staging tree this process is not filling must be before bound reclaims it. Not the grace: pipelines beside each other share the default root, so a younger one may be another process's slow copy, and a directory's mtime moves only when its direct children change.
+const abandonedStagingAge = 24 * time.Hour
+
 var errStoreTreeGone = errors.New("the store no longer has this tree")
 
 type treeStore struct {
@@ -30,6 +34,8 @@ type treeStore struct {
 	grace   time.Duration
 	// maxBytes bounds the trees' file bytes, least recently used evicted first; zero is unbounded.
 	maxBytes int64
+	// filling holds the staging paths this store is still building or installing, which bound never reclaims however old they look.
+	filling sync.Map
 }
 
 func newTreeStore(backend treeBackend, root string, maxBytes int64) (*treeStore, error) {
@@ -70,7 +76,7 @@ func (s *treeStore) put(ctx context.Context, src string) (string, error) {
 		return "", err
 	}
 
-	staged, err := stageTree(filepath.Join(s.dir, ".put"), s.backend.remove, func(staged string) error {
+	staged, err := s.stage(".put", func(staged string) error {
 		return s.backend.materialize(ctx, src, staged)
 	})
 	if err != nil {
@@ -80,6 +86,7 @@ func (s *treeStore) put(ctx context.Context, src string) (string, error) {
 	digest, err := digestTree(staged)
 	if err != nil {
 		discardTree(staged, s.backend.remove)
+		s.filling.Delete(staged)
 
 		return "", err
 	}
@@ -89,6 +96,8 @@ func (s *treeStore) put(ctx context.Context, src string) (string, error) {
 
 // install renames a staged tree into place under digest; one already there wins, since equal digests are equal bytes.
 func (s *treeStore) install(ctx context.Context, staged, digest string) error {
+	defer s.filling.Delete(staged)
+
 	path, err := s.path(digest)
 	if err != nil {
 		discardTree(staged, s.backend.remove)
@@ -188,15 +197,19 @@ const sizesDirName = ".sizes"
 const DefaultStoreMaxBytes = 8 << 30
 
 // bound evicts least recently used trees until the store fits maxBytes, never the one just filed: an entry whose tree went is a miss, and its step runs.
+//
+// It also reclaims staging trees a SIGKILL left mid-put or mid-fetch, which no other path ever removes: never one this store is still filling, and otherwise only past abandonedStagingAge.
 func (s *treeStore) bound(ctx context.Context, filed string) {
-	if s.maxBytes <= 0 {
-		return
-	}
-
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		slog.DebugContext(ctx, "workspace.store_bound_skipped", "error", err)
 
+		return
+	}
+
+	entries = s.reclaimStaged(ctx, entries)
+
+	if s.maxBytes <= 0 {
 		return
 	}
 
@@ -237,6 +250,47 @@ func (s *treeStore) bound(ctx context.Context, filed string) {
 
 		total -= victim.bytes
 	}
+}
+
+// stage is stageTree beside the trees, with the staging path marked as filling until install (or a failure) is done with it.
+func (s *treeStore) stage(name string, build func(staged string) error) (string, error) {
+	var marked string
+
+	staged, err := stageTree(filepath.Join(s.dir, name), s.backend.remove, func(tmp string) error {
+		marked = tmp
+		s.filling.Store(tmp, struct{}{})
+
+		return build(tmp)
+	})
+	if err != nil {
+		s.filling.Delete(marked)
+	}
+
+	return staged, err
+}
+
+// reclaimStaged removes the abandoned staging trees among entries and returns the rest.
+func (s *treeStore) reclaimStaged(ctx context.Context, entries []os.DirEntry) []os.DirEntry {
+	cutoff := time.Now().Add(-abandonedStagingAge)
+
+	return slices.DeleteFunc(entries, func(entry os.DirEntry) bool {
+		if !strings.Contains(entry.Name(), stagedMarker) {
+			return false
+		}
+
+		path := filepath.Join(s.dir, entry.Name())
+		if _, filling := s.filling.Load(path); filling {
+			return true
+		}
+
+		info, err := entry.Info()
+		if err == nil && info.ModTime().Before(cutoff) {
+			slog.InfoContext(ctx, "workspace.store_staging_reclaimed", "tree", entry.Name())
+			discardTree(path, s.backend.remove)
+		}
+
+		return true
+	})
 }
 
 // evictable is what bound may take: never the tree just filed, nor one a failed run is waiting on.

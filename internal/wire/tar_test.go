@@ -579,3 +579,70 @@ func TestUnpackFetchedTreeAcceptsTypeBitsInAMode(t *testing.T) {
 		t.Fatalf("report.txt: %v, %v; want it written with its permissions", info, err)
 	}
 }
+
+// TestUnpackLeavesTheRootsModeAlone: `tar -cf - .` (a bare worker's pack) opens with a "./" entry, and its recorded mode must not be chmodded onto the unpack root — 0000 locks the caller out of its own tree, 0777 opens it to every user.
+func TestUnpackLeavesTheRootsModeAlone(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"./", ".", "a/.."} {
+		for _, mode := range []int64{0o777, 0o000} {
+			t.Run(fmt.Sprintf("%s_%o", name, mode), func(t *testing.T) {
+				t.Parallel()
+
+				root := t.TempDir()
+
+				err := os.Chmod(root, 0o750) //nolint:gosec // a directory: the mode under test, not a secret
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				err = UnpackFetchedTree(rootModeArchive(t, name, mode), root, UnpackOptions{})
+				if err != nil {
+					t.Fatalf("UnpackFetchedTree: %v", err)
+				}
+
+				info, err := os.Stat(root)
+				if err != nil || info.Mode().Perm() != 0o750 {
+					t.Fatalf("root: %v; want its own mode 0750 kept", describeMode(info, err))
+				}
+
+				got, err := os.ReadFile(filepath.Join(root, "out.txt")) //nolint:gosec // the test's own temp dir
+				if err != nil || string(got) != "ok" {
+					t.Fatalf("out.txt: %q, %v; want the rest of the tree unpacked", got, err)
+				}
+			})
+		}
+	}
+}
+
+// rootModeArchive is a directory entry naming the root with mode, then one file.
+func rootModeArchive(t *testing.T, name string, mode int64) *bytes.Buffer {
+	t.Helper()
+
+	var archive bytes.Buffer
+
+	w := tar.NewWriter(&archive)
+
+	for _, header := range []*tar.Header{
+		{Typeflag: tar.TypeDir, Name: name, Mode: mode},
+		{Typeflag: tar.TypeReg, Name: "./out.txt", Mode: 0o644, Size: 2},
+	} {
+		err := w.WriteHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, _ = w.Write([]byte("ok"))
+	_ = w.Close()
+
+	return &archive
+}
+
+func describeMode(info os.FileInfo, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+
+	return fmt.Sprintf("mode %o", info.Mode().Perm())
+}

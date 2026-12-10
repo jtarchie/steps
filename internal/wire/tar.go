@@ -494,13 +494,18 @@ func unpackTree(r io.Reader, root string, fetched bool, opts UnpackOptions) erro
 			return fmt.Errorf("unpacking %q into %q: %w", name, root, err)
 		}
 
-		if header.Typeflag == tar.TypeDir {
-			dirModes[name] = fs.FileMode(header.Mode).Perm() //nolint:gosec // a mode this codec wrote
-		}
+		recordDirMode(dirModes, header, name)
 
 		if fetched && header.Typeflag == tar.TypeSymlink {
 			links = append(links, name)
 		}
+	}
+}
+
+// recordDirMode notes a directory entry's mode for applyDirModes. Never the root's: its mode is the caller's, not the archive's, and `tar -cf - .` (a bare worker's pack) names it "./" — chmodded, 0000 would lock the caller out of the whole tree and 0777 open it to every user.
+func recordDirMode(dirModes map[string]fs.FileMode, header *tar.Header, name string) {
+	if header.Typeflag == tar.TypeDir && filepath.Clean(name) != "." {
+		dirModes[name] = fs.FileMode(header.Mode).Perm() //nolint:gosec // a mode this codec wrote
 	}
 }
 

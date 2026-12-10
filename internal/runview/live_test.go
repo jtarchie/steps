@@ -485,3 +485,38 @@ func TestLiveDoesNotExplainARoutedFailure(t *testing.T) {
 		t.Errorf("the summary prints a routed gate's output as what explains the run:\n%s", got)
 	}
 }
+
+// TestALineWithoutANewlineStaysBounded: output that never prints a newline is held as the line in progress, and 10MB of it must not be 10MB held (or re-copied on every write) — for a running step's tail and for output no step owns alike.
+func TestALineWithoutANewlineStaysBounded(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+
+	var out strings.Builder
+
+	live := liveAt(&out, &now)
+	live.Event(events.Event{Type: events.TypeStepStarted, RunID: "R", Job: "build", StepKind: "task", StepName: "unit", StepID: 1, At: now})
+
+	chunk := []byte(strings.Repeat("x", 64<<10))
+
+	for range (10 << 20) / len(chunk) {
+		_, _ = live.Stream(1, false).Write(chunk)
+		_, _ = live.Stream(0, false).Write(chunk)
+	}
+
+	_, _ = live.Stream(1, false).Write([]byte("END"))
+	_, _ = live.Stream(0, false).Write([]byte("END"))
+
+	live.mu.Lock()
+	defer live.mu.Unlock()
+
+	for name, held := range map[string]string{"tail": live.tails[1].partial.String(), "loose": live.loose.String()} {
+		if len(held) > 2*lineCap {
+			t.Errorf("%s holds %d bytes of one line; want at most %d", name, len(held), 2*lineCap)
+		}
+
+		if !strings.HasSuffix(held, "xEND") {
+			t.Errorf("%s did not keep the end of the line: ...%q", name, held[max(0, len(held)-8):])
+		}
+	}
+}

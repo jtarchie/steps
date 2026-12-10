@@ -704,3 +704,54 @@ func everyFieldSet(t *testing.T) Output {
 
 	return out
 }
+
+// TestABackedUpSinkSaysItDropped: a sink a whole buffer behind drops events from run_events (by design: the run must not stall), and that used to be silent — a transcript missing rows with nothing anywhere saying so. Not parallel: slog's default is the process's.
+func TestABackedUpSinkSaysItDropped(t *testing.T) {
+	var logged bytes.Buffer
+
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	took := make(chan struct{})
+	release := make(chan struct{})
+
+	var once sync.Once
+
+	bus := New(func(Event) {
+		once.Do(func() {
+			close(took)
+			<-release
+		})
+	})
+
+	bus.Publish(Event{Type: TypeStepStarted})
+	<-took
+
+	for range sinkBuffer {
+		bus.Publish(Event{Type: TypeStepOutputChunk})
+	}
+
+	for range 3 {
+		bus.Publish(Event{Type: TypeStepNote})
+	}
+
+	if got := bus.sinkDropped.Load(); got != 3 {
+		t.Errorf("dropped = %d, want 3", got)
+	}
+
+	close(release)
+	bus.Close()
+
+	if got := strings.Count(logged.String(), "msg=events.sink_dropped "); got != 1 {
+		t.Errorf("drop warnings = %d, want one per bus:\n%s", got, logged.String())
+	}
+
+	if !strings.Contains(logged.String(), "type="+TypeStepNote) {
+		t.Errorf("the warning does not name the event it dropped:\n%s", logged.String())
+	}
+
+	if !strings.Contains(logged.String(), "msg=events.sink_dropped_total dropped=3") {
+		t.Errorf("closing did not report how many were dropped:\n%s", logged.String())
+	}
+}
