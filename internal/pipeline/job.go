@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/agent"
-	"github.com/jtarchie/steps/internal/agent/llmclient"
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/merkle"
@@ -269,22 +268,12 @@ func failedStatus(ctx context.Context, err error) store.RunStatus {
 	return store.RunFailed
 }
 
-// withRunContext installs the per-invocation switches the runners several
-// frames down read off the context: the OpenRouter session that keeps an
-// agent's prompt cache warm, --force, load_var: scoping, and the job's
-// wall-clock ceiling.
-//
-// The session is scoped to this invocation so concurrent jobs under
-// `steps web --max-concurrent` never share a provider pin; non-OpenRouter
-// providers ignore it outright. --force has to reach the runners that keep
-// their own cache rather than consulting the chain index (across: cells).
-// A load_var: value says nothing about the next run, so it is scoped here too.
+// withRunContext installs the per-invocation switches the runners several frames down read off the context: --force, which has to reach the runners that keep their own cache rather than consulting the chain index (across: cells), load_var: scoping, since a value says nothing about the next run, and the job's wall-clock ceiling.
 func withRunContext(ctx context.Context, job *config.Job, skipCache, refresh bool) context.Context {
 	if refresh {
 		ctx = withoutStepCacheLookups(ctx)
 	}
 
-	ctx = llmclient.WithNewRun(ctx, job.Name)
 	// The instant every agent pin in this job is judged against, so a long
 	// job cannot have a fallback expire out from under its later steps.
 	ctx = agent.WithRunBoundary(ctx)

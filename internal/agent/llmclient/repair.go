@@ -30,6 +30,7 @@ package llmclient
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,13 +88,12 @@ func (t *repairTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	body, readErr := readBodyCapped(resp.Body, maxResponseBytes)
 	if readErr != nil {
-		// Repair is opportunistic and must never be the reason a request
-		// fails: pass through what was recovered (possibly partial),
-		// unrepaired. The adapter surfaces a short body as its own error.
-		resp.Body = io.NopCloser(bytes.NewReader(body))
-		resp.ContentLength = int64(len(body))
+		// Repair is opportunistic and must never be the reason a request fails, so RoundTrip still succeeds; but the bytes are replayed unrepaired and the read then fails as the original did, so generate sees a cut-off body as io.ErrUnexpectedEOF (transient, fallback: moves on) and an oversize one as errResponseTooLarge, rather than a prefix it would decode as a whole answer.
+		// The cause, not readBodyCapped's wrap of it: generate's own readBodyCapped wraps it the same way again.
+		resp.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), errReader{cmp.Or(errors.Unwrap(readErr), readErr)}))
+		resp.ContentLength = -1
 
-		return resp, nil //nolint:nilerr // deliberate: a body we couldn't fully read is passed through, not failed — see the comment above
+		return resp, nil
 	}
 
 	repaired := repairChatCompletionBody(body)
@@ -103,6 +103,10 @@ func (t *repairTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	return resp, nil
 }
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
 
 // readBodyCapped reads all of r (closing it), returning the bytes read.
 // More than limit bytes present is reported as an error alongside the first

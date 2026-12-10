@@ -2,6 +2,7 @@ package llmclient
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,42 +13,26 @@ import (
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/events"
 )
 
-func TestWithNewRun(t *testing.T) {
+// withTestRun is a context inside a fresh run, as internal/pipeline tags every job run's context.
+func withTestRun(ctx context.Context) context.Context {
+	return events.WithRunID(ctx, rand.Text()[:16])
+}
+
+// TestSessionIsTheRunID: the session a provider dashboard shows must lead back to the run that spent it, so its run part is the run's own id rather than a token minted beside it.
+func TestSessionIsTheRunID(t *testing.T) {
 	t.Parallel()
 
-	t.Run("carries the job name and a unique token", func(t *testing.T) {
-		t.Parallel()
+	_, base, captured := serveCapturing(t)
 
-		first := runIDFromContext(WithNewRun(t.Context(), "build"))
-		if !strings.HasPrefix(first, "build-") {
-			t.Errorf("got %q, want a %q prefix", first, "build-")
-		}
+	postJSON(events.WithRunID(t.Context(), "RUN7ABC"), t, clientFor("writer"), base+"/api/v1/chat/completions",
+		`{"model":"anthropic/claude-3.5-sonnet","messages":[]}`)
 
-		second := runIDFromContext(WithNewRun(t.Context(), "build"))
-		if first == second {
-			t.Errorf("two runs of the same job produced the same run id %q", first)
-		}
-	})
-
-	t.Run("a context with no run reads empty", func(t *testing.T) {
-		t.Parallel()
-
-		got := runIDFromContext(t.Context())
-		if got != "" {
-			t.Errorf("got %q, want empty", got)
-		}
-	})
-
-	t.Run("an empty job name still yields a usable run id", func(t *testing.T) {
-		t.Parallel()
-
-		got := runIDFromContext(WithNewRun(t.Context(), ""))
-		if strings.TrimPrefix(got, "-") == "" {
-			t.Errorf("got %q, want a non-empty random token", got)
-		}
-	})
+	if got := captured.session(); got != "RUN7ABC-writer" {
+		t.Errorf("session = %q, want the run id and agent %q", got, "RUN7ABC-writer")
+	}
 }
 
 // isHeaderSafeRune mirrors the unreserved set sanitizeLabel is allowed to
@@ -430,7 +415,7 @@ func TestOpenRouterSessionScope(t *testing.T) {
 		// run-wide session would let whichever agent ran first choose the
 		// model for every other agent in the job.
 		_, base, captured := serveCapturing(t)
-		ctx := WithNewRun(t.Context(), "job")
+		ctx := withTestRun(t.Context())
 		url := base + "/api/v1/chat/completions"
 		body := `{"model":"anthropic/claude-3.5-sonnet","messages":[]}`
 
@@ -451,7 +436,7 @@ func TestOpenRouterSessionScope(t *testing.T) {
 		// The revise-loop / repeated-sub-agent case: same agent, same prefix,
 		// so the pin must survive across separate calls.
 		_, base, captured := serveCapturing(t)
-		ctx := WithNewRun(t.Context(), "job")
+		ctx := withTestRun(t.Context())
 		url := base + "/api/v1/chat/completions"
 		body := `{"model":"anthropic/claude-3.5-sonnet","messages":[]}`
 
@@ -475,10 +460,10 @@ func TestOpenRouterSessionScope(t *testing.T) {
 		url := base + "/api/v1/chat/completions"
 		body := `{"model":"anthropic/claude-3.5-sonnet","messages":[]}`
 
-		postJSON(WithNewRun(t.Context(), "job"), t, clientFor("writer"), url, body)
+		postJSON(withTestRun(t.Context()), t, clientFor("writer"), url, body)
 		first := captured.session()
 
-		postJSON(WithNewRun(t.Context(), "job"), t, clientFor("writer"), url, body)
+		postJSON(withTestRun(t.Context()), t, clientFor("writer"), url, body)
 		second := captured.session()
 
 		if first == second {
@@ -508,18 +493,12 @@ func postJSON(ctx context.Context, t *testing.T, client *http.Client, url, body 
 	_, _ = io.Copy(io.Discard, resp.Body)
 }
 
-// assertSessionShape checks a captured x-session-id without pinning the random
-// run token: it must name the job the run was opened with and the agent the
-// client was built for.
-func assertSessionShape(t *testing.T, got, jobName, agentName string) {
+// assertSessionShape checks a captured session names the run and the agent the client was built for.
+func assertSessionShape(t *testing.T, got, runID, agentName string) {
 	t.Helper()
 
-	if !strings.HasPrefix(got, jobName+"-") {
-		t.Errorf("x-session-id = %q, want it to start with %q", got, jobName+"-")
-	}
-
-	if !strings.HasSuffix(got, "-"+agentName) {
-		t.Errorf("x-session-id = %q, want it to end with %q", got, "-"+agentName)
+	if want := runID + "-" + agentName; got != want {
+		t.Errorf("x-session-id = %q, want %q", got, want)
 	}
 }
 
@@ -530,7 +509,7 @@ func TestOpenRouterTransportWireMutations(t *testing.T) {
 		t.Parallel()
 
 		client, base, captured := serveCapturing(t)
-		ctx := WithNewRun(t.Context(), "job")
+		ctx := events.WithRunID(t.Context(), "job")
 
 		postJSON(ctx, t, client, base+"/api/v1/chat/completions",
 			`{"model":"anthropic/claude-3.5-sonnet","messages":[]}`)
@@ -566,7 +545,7 @@ func TestOpenRouterTransportWireMutations(t *testing.T) {
 		t.Parallel()
 
 		client, base, captured := serveCapturing(t)
-		ctx := WithNewRun(t.Context(), "job")
+		ctx := events.WithRunID(t.Context(), "job")
 
 		postJSON(ctx, t, client, base+"/api/v1/chat/completions",
 			`{"model":"openai/gpt-4o","messages":[]}`)
@@ -583,7 +562,7 @@ func TestOpenRouterTransportWireMutations(t *testing.T) {
 		t.Parallel()
 
 		client, base, captured := serveCapturing(t)
-		ctx := WithNewRun(t.Context(), "job")
+		ctx := withTestRun(t.Context())
 
 		postJSON(ctx, t, client, base+"/api/v1/models",
 			`{"model":"anthropic/claude-3.5-sonnet"}`)
@@ -606,7 +585,7 @@ func TestOpenRouterTransportRequestHandling(t *testing.T) {
 		t.Parallel()
 
 		client, base, _ := serveCapturing(t)
-		ctx := WithNewRun(t.Context(), "job")
+		ctx := withTestRun(t.Context())
 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 			base+"/api/v1/chat/completions",

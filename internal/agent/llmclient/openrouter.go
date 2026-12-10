@@ -5,8 +5,7 @@
 // history is re-sent each turn and caching is worth the most.
 //
 //  1. x-session-id header, scoped to one agent within one job run: the run
-//     token comes from the request context (see WithNewRun, set once per job
-//     run by internal/pipeline) and the agent name from the client the call
+//     id is the run's own (see runIDFromContext) and the agent name from the client the call
 //     was made through (see composeSessionID for why that split). OpenRouter
 //     pins a session to one provider instance so the prompt cache stays warm;
 //     without it, sticky routing only engages *after* a cache hit is observed,
@@ -44,13 +43,14 @@ package llmclient
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/jtarchie/steps/internal/events"
 )
 
 // maxSessionIDLen is OpenRouter's documented cap on a session identifier.
@@ -65,37 +65,12 @@ const openRouterHost = "openrouter.ai"
 // has no meaning for.
 const chatCompletionsPath = "/chat/completions"
 
-// maxLabelLen bounds each human-readable component of a session ID (the job
-// name and the agent name). Two of them plus the random run token stay well
-// inside maxSessionIDLen, so no pipeline can name its way past the cap.
+// maxLabelLen bounds each component of a session ID (the run id and the agent name), so no pipeline can name its way past maxSessionIDLen.
 const maxLabelLen = 64
 
-// runIDKey types the context value holding one job run's identifier.
-type runIDKey struct{}
-
-// WithNewRun returns a derived context identifying a fresh run of jobName,
-// which openRouterTransport combines with the calling agent's name to form the
-// x-session-id header on OpenRouter chat completions (see composeSessionID).
-//
-// internal/pipeline calls this once per job run. The run token is random, so
-// two runs of the same job — including two concurrent ones under `steps web
-// --max-concurrent` — never share a session and so never share a provider pin.
-// It rides on the context rather than the client precisely so those concurrent
-// runs stay separated while sharing everything else.
-//
-// The session is transport-level only: it never enters a step's merkle content
-// (see internal/merkle), so it cannot invalidate a cached step.
-func WithNewRun(ctx context.Context, jobName string) context.Context {
-	return context.WithValue(ctx, runIDKey{}, sanitizeLabel(jobName)+"-"+rand.Text())
-}
-
-// runIDFromContext reads back what WithNewRun stored, or "" when the context
-// carries no run (every non-pipeline caller, and every test that doesn't set
-// one).
+// runIDFromContext is the run id internal/pipeline tags each job run with, so a session in a provider's dashboard leads back to its run, and two runs (concurrent ones included) never share a provider pin; "" outside a run. Never hashed into a step, so it cannot invalidate a cached one.
 func runIDFromContext(ctx context.Context) string {
-	id, _ := ctx.Value(runIDKey{}).(string)
-
-	return id
+	return sanitizeLabel(events.RunID(ctx))
 }
 
 // sanitizeLabel reduces a free-form name to characters legal in an HTTP header
@@ -122,7 +97,7 @@ func sanitizeLabel(name string) string {
 }
 
 // composeSessionID builds the session identifier for one agent within one job
-// run: the run token plus the agent's name.
+// run: the run id plus the agent's name.
 //
 // Scoping to the agent, rather than to the whole run, is deliberate. OpenRouter
 // tracks sticky routing "per model, and per conversation", and a session is

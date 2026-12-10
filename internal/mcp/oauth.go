@@ -314,13 +314,17 @@ var sharedTokens = struct {
 // sharedTokenFor returns the process's one sharedToken for pipeline's login to server. An existing one re-reads the vault, so a `steps mcp login` done while a daemon runs takes effect on the next connect.
 func sharedTokenFor(ctx context.Context, key LoginKey, tf *TokenFile) *sharedToken {
 	sharedTokens.mu.Lock()
-	defer sharedTokens.mu.Unlock()
 
 	shared, ok := sharedTokens.byKey[key]
 	if !ok {
 		shared = &sharedToken{pipeline: key.Pipeline, server: key.Server, file: tf, saved: tf.AccessToken}
 		sharedTokens.byKey[key] = shared
+	}
 
+	// Released before shared.mu: a refresh holds that for as long as its token endpoint takes, and every other login's connect needs this one.
+	sharedTokens.mu.Unlock()
+
+	if !ok {
 		return shared
 	}
 

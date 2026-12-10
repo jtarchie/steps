@@ -393,6 +393,20 @@ func TestProbeRefusesAnImageWithoutTheFileUtilities(t *testing.T) {
 	}
 }
 
+// TestContainerListDirDoesNotFollowLinks: a link to /dev/zero or a fifo in the step's tree must not hang list_dir in either userland.
+func TestContainerListDirDoesNotFollowLinks(t *testing.T) {
+	t.Parallel()
+	testdocker.Require(t)
+
+	for _, image := range probeImages {
+		t.Run(image, func(t *testing.T) {
+			t.Parallel()
+
+			listDirWithSpecials(t, newContainerTree(t, image, t.TempDir()))
+		})
+	}
+}
+
 // TestContainerTreeStatMatchesHostTree: a stat answered from the container is the same answer os.Stat gives the host — kind, and a file's size; a directory's size is the filesystem's bookkeeping and no tool reads it — and a missing path is os.ErrNotExist on both.
 func TestContainerTreeStatMatchesHostTree(t *testing.T) {
 	t.Parallel()

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/events"
 )
 
 // serveGatewayCapturing uses agentHTTPClient's real stack for baseURL so the test crosses resolve→transport instead of hand-building the transport.
@@ -123,7 +124,7 @@ func TestGatewayTransportWireMutations(t *testing.T) {
 
 		client, base, _, body := serveGatewayCapturing(t, "https://ai-gateway.helicone.ai/v1/")
 
-		postJSON(WithNewRun(t.Context(), "job"), t, client, base+"/v1/chat/completions", `{"model":"m"}`)
+		postJSON(withTestRun(t.Context()), t, client, base+"/v1/chat/completions", `{"model":"m"}`)
 
 		if len(*body) != 1 {
 			t.Errorf("body = %v, want it sent as written", *body)
@@ -156,7 +157,7 @@ func assertGatewayStampsAChatCompletion(t *testing.T, gw gatewayWireCase) {
 
 		client, base, header, body := serveGatewayCapturing(t, gw.baseURL)
 
-		postJSON(WithNewRun(t.Context(), "job"), t, client, base+"/v1/chat/completions",
+		postJSON(events.WithRunID(t.Context(), "job"), t, client, base+"/v1/chat/completions",
 			`{"model":"openai/gpt-5","messages":[{"role":"user","content":"<transition_context>"}]}`)
 
 		if gw.sessionHeader != "" {
@@ -224,7 +225,7 @@ func assertGatewayLeavesANonChatPathAlone(t *testing.T, gw gatewayWireCase) {
 
 		client, base, header, body := serveGatewayCapturing(t, gw.baseURL)
 
-		postJSON(WithNewRun(t.Context(), "job"), t, client, base+"/v1/models", `{"model":"m"}`)
+		postJSON(withTestRun(t.Context()), t, client, base+"/v1/models", `{"model":"m"}`)
 
 		if gw.sessionHeader != "" && header.Get(gw.sessionHeader) != "" {
 			t.Error("session header was stamped on a non-chat request")

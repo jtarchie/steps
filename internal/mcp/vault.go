@@ -44,14 +44,14 @@ var installed struct {
 // UseVault installs v for this process and returns what it replaced, so a test can put it back. The tokens held from the old one are dropped with it.
 func UseVault(v Vault) Vault {
 	installed.mu.Lock()
-	defer installed.mu.Unlock()
+	previous := installed.vault
+	installed.vault = v
+	installed.mu.Unlock()
 
+	// Not nested under installed.mu: a connect reads the vault (installed.mu) on its way through the token locks, so holding both here would order them both ways.
 	sharedTokens.mu.Lock()
 	clear(sharedTokens.byKey)
 	sharedTokens.mu.Unlock()
-
-	previous := installed.vault
-	installed.vault = v
 
 	return previous
 }

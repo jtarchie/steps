@@ -3,6 +3,7 @@ package tree
 // The parts of the container path that can be checked without a container.
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/steps/internal/shell"
 )
@@ -263,4 +265,71 @@ func TestContainerOpenRangeScriptReturnsExactlyTheRange(t *testing.T) {
 	if err != nil || string(got) != "one\ntwo\nthree\n" {
 		t.Errorf("OpenRange(through 3) = %q, %v; want the first three lines", got, err)
 	}
+}
+
+// TestContainerListDirScriptDoesNotFollowLinks runs list_dir's script under this machine's sh, the same answer the host side gives from lstat.
+func TestContainerListDirScriptDoesNotFollowLinks(t *testing.T) {
+	t.Parallel()
+
+	_, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skip("no mkfifo to build the directory with")
+	}
+
+	dir := t.TempDir()
+
+	runner, err := shell.NewRunner(shell.RunnerSpec{Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	contained := Container{Runner: runner, dir: dir, Lost: &Lost{}}
+	got := listDirWithSpecials(t, contained)
+
+	want, err := Host{Dir: dir}.ListDir(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A directory's size is the filesystem's bookkeeping, which no tool reads.
+	for i := range want {
+		if want[i].IsDir {
+			want[i].Size = 0
+		}
+	}
+
+	if !slices.Equal(got, want) {
+		t.Errorf("container ListDir = %+v, host ListDir = %+v", got, want)
+	}
+}
+
+// listDirWithSpecials lays a link to /dev/zero, a fifo, a link to a directory, a file and a directory into the tree's root from inside it, and lists it. Following either of the first two never returns, so a deadline stands guard; its length is a hang detector, not a timing claim.
+func listDirWithSpecials(t *testing.T, contained Container) []Entry {
+	t.Helper()
+
+	_, code, err := contained.run(t.Context(), "cd "+shQuote(contained.dir)+" && ln -s /dev/zero z && mkfifo pipe && mkdir sub && ln -s sub dirlink && printf abc > f")
+	if err != nil || code != 0 {
+		t.Fatalf("building the directory: exit %d, %v", code, err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+
+	got, err := contained.ListDir(ctx, contained.dir)
+	if err != nil {
+		t.Fatalf("ListDir: %v", err)
+	}
+
+	want := []Entry{{Name: "dirlink", Size: 3}, {Name: "f", Size: 3}, {Name: "pipe"}, {Name: "sub", IsDir: true}, {Name: "z", Size: int64(len("/dev/zero"))}}
+	if len(got) != len(want) {
+		t.Fatalf("ListDir = %+v, want %+v", got, want)
+	}
+
+	for i := range want {
+		if got[i].Name != want[i].Name || got[i].IsDir != want[i].IsDir || (!want[i].IsDir && got[i].Size != want[i].Size) {
+			t.Errorf("entry %d = %+v, want %+v (a link listed as itself, not what it points at)", i, got[i], want[i])
+		}
+	}
+
+	return got
 }

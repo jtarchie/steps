@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -208,4 +210,124 @@ func TestOAuthConnectPicksUpALoginDoneMeanwhile(t *testing.T) {
 	}
 
 	refreshAndCheck(t, second, "access-relogin")
+}
+
+// TestOAuthSlowRefreshStallsOnlyItsOwnLogin: a refresh holds its login's lock for as long as the token endpoint takes (up to refreshBound), and a second connect to that login waits on it; a connect for a different login must not wait behind either.
+func TestOAuthSlowRefreshStallsOnlyItsOwnLogin(t *testing.T) {
+	// Not t.Parallel(): uses t.Setenv.
+	useConfigDir(t)
+
+	entered, release := make(chan struct{}), make(chan struct{})
+
+	var enteredOnce sync.Once
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		enteredOnce.Do(func() { close(entered) })
+		<-release
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "access-a", "refresh_token": "refresh-a", "token_type": "Bearer", "expires_in": 3600})
+	}))
+	t.Cleanup(slow.Close)
+
+	loginA := config.MCPServer{Name: "slow", Endpoint: "https://slow.example/mcp", Auth: config.MCPServerAuth{Type: "oauth"}}
+	saveExpiredLogin(t, loginA, slow.URL)
+
+	loginB := config.MCPServer{Name: "fast", Endpoint: "https://fast.example/mcp", Auth: config.MCPServerAuth{Type: "oauth"}}
+	saveValidLogin(t, loginB)
+
+	var (
+		wg            sync.WaitGroup
+		releaseOnce   sync.Once
+		refreshErr    error
+		secondConnErr error
+	)
+
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() { unblock(); wg.Wait() })
+
+	wg.Go(func() {
+		source, err := oauthTokenSource(context.Background(), testPipeline, loginA)
+		if err == nil {
+			_, err = source.Token()
+		}
+
+		refreshErr = err
+	})
+
+	<-entered
+
+	wg.Go(func() {
+		_, secondConnErr = oauthTokenSource(context.Background(), testPipeline, loginA)
+	})
+
+	for lockedInSharedTokenFor() != 1 {
+		runtime.Gosched()
+	}
+
+	bDone := make(chan error, 1)
+
+	wg.Go(func() {
+		_, err := oauthTokenSource(context.Background(), testPipeline, loginB)
+		bDone <- err
+	})
+
+	for {
+		select {
+		case err := <-bDone:
+			if err != nil {
+				t.Fatalf("connect for login B: %v", err)
+			}
+		default:
+			if lockedInSharedTokenFor() >= 2 {
+				t.Fatal("a connect for login B waited behind login A's refresh")
+			}
+
+			runtime.Gosched()
+
+			continue
+		}
+
+		break
+	}
+
+	unblock()
+	wg.Wait()
+
+	if refreshErr != nil || secondConnErr != nil {
+		t.Fatalf("login A: refresh %v, second connect %v", refreshErr, secondConnErr)
+	}
+}
+
+// lockedInSharedTokenFor counts goroutines parked on a mutex inside sharedTokenFor; the stack is the only place "is waiting on a lock" can be observed without a sleep.
+func lockedInSharedTokenFor() int {
+	buf := make([]byte, 1<<20)
+	n := 0
+
+	for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "SemacquireMutex") && strings.Contains(g, "mcp.sharedTokenFor(") {
+			n++
+		}
+	}
+
+	return n
+}
+
+func saveValidLogin(t *testing.T, srv config.MCPServer) {
+	t.Helper()
+
+	path, err := TokenPath(testPipeline, srv.Name)
+	if err != nil {
+		t.Fatalf("TokenPath: %v", err)
+	}
+
+	tf := &TokenFile{ //nolint:gosec // G101: fixture tokens
+		Endpoint: srv.Endpoint, ClientID: "client-id", TokenURL: "http://127.0.0.1:0/unused",
+		AccessToken: "access-b", RefreshToken: "refresh-b", Expiry: time.Now().Add(time.Hour),
+	}
+
+	err = tf.Save(path)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
 }

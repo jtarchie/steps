@@ -134,14 +134,20 @@ linters:
             - "!**/e2e/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/cli"
+            - "github.com/jtarchie/steps/internal/cli$"
             # outcome is a stdlib-only leaf supplying the vocabulary main
             # needs at the process boundary: which exit code an error earns
             # (outcome.ExitCode). Classifying a failure as "the pipeline said
             # no" vs "the pipeline could not run" is the same distinction
             # pipeline already uses for hook dispatch, so main consumes it
             # rather than keeping a second, drifting copy.
-            - "github.com/jtarchie/steps/internal/outcome"
+            - "github.com/jtarchie/steps/internal/outcome$"
+        # docs embeds the reference pages and extracts their fences, and is stdlib-only: rendering lives in the consumer (internal/web's goldmark), so the corpus every e2e test reads stays a leaf.
+        Docs:
+          files:
+            - "**/docs/**"
+          allow:
+            - "$gostd"
         # internal/cli is the CLI itself: parse flags, wire up
         # config/store/workspace, and hand off to internal/pipeline. It must
         # not reach past internal/pipeline into the packages pipeline itself
@@ -155,20 +161,20 @@ linters:
             - "github.com/lmittmann/tint"
             # x/sys reads the terminal size for the live progress display.
             - "golang.org/x/sys/unix"
-            - "github.com/jtarchie/steps/docs"
+            - "github.com/jtarchie/steps/docs$"
             - "go.yaml.in/yaml/v4"
             # goleak is test-only: goleak_test.go's TestMain fails a package's
             # tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/actor"
-            - "github.com/jtarchie/steps/internal/pipeline"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/actor$"
+            - "github.com/jtarchie/steps/internal/pipeline$"
             # blobstore is provider setup, like workspace below: the CLI parses
             # --artifact-store, builds the S3 client, and hands it into the
             # workspace's injected interfaces — the one place the SDK is
             # allowed to meet the step cache, so workspace never imports it.
-            - "github.com/jtarchie/steps/internal/blobstore"
+            - "github.com/jtarchie/steps/internal/blobstore$"
             # internal/mcp is a setup/tooling dependency here, not an
             # execution-path one: `steps mcp login`/`steps mcp tools` are
             # standalone auth bootstrap/discovery commands with no
@@ -177,47 +183,47 @@ linters:
             # than through pipeline. It is NOT a precedent for the CLI reaching
             # into resource/agent territory, which pipeline.RunJob still
             # exclusively orchestrates.
-            - "github.com/jtarchie/steps/internal/mcp"
+            - "github.com/jtarchie/steps/internal/mcp$"
             # mcpstatus: `steps mcp list` draws the same cells the web UI's mcp tab does.
-            - "github.com/jtarchie/steps/internal/mcpstatus"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/mcpstatus$"
+            - "github.com/jtarchie/steps/internal/store$"
             # cli is where a driver is CHOSEN: it turns the state flag into an
             # open sqlite or postgres database (db.go) and hands the
             # store.Store down. Nothing below it names a driver.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
-            - "github.com/jtarchie/steps/internal/store/postgres"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
+            - "github.com/jtarchie/steps/internal/store/postgres$"
             # sealbox: cli reads the encryption key from the environment and seals mcp logins before they reach the store.
-            - "github.com/jtarchie/steps/internal/sealbox"
-            - "github.com/jtarchie/steps/internal/trigger"
+            - "github.com/jtarchie/steps/internal/sealbox$"
+            - "github.com/jtarchie/steps/internal/trigger$"
             # web is the UI front end: the CLI constructs it and hands it
             # loaded pipelines, exactly as it does trigger.Watch. events is the
             # leaf both need in order to wire a bus to a store sink.
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/runview"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/runview$"
             # scheduler is the daemon's queue drain: the CLI builds the
             # LocalRunner and hands it to web as its Runner.
-            - "github.com/jtarchie/steps/internal/scheduler"
+            - "github.com/jtarchie/steps/internal/scheduler$"
             # secret: cli parses the config file's secret: section and hands the resolver down.
-            - "github.com/jtarchie/steps/internal/secret"
-            - "github.com/jtarchie/steps/internal/web"
-            - "github.com/jtarchie/steps/internal/workspace"
+            - "github.com/jtarchie/steps/internal/secret$"
+            - "github.com/jtarchie/steps/internal/web$"
+            - "github.com/jtarchie/steps/internal/workspace$"
             # outcome: `steps runs follow` exits as the run it followed did, so
             # it classifies that run's status with the error `steps run` would
             # have returned. A stdlib-only leaf main already imports.
-            - "github.com/jtarchie/steps/internal/outcome"
+            - "github.com/jtarchie/steps/internal/outcome$"
             # telemetry is where the OpenTelemetry SDK is installed and the one
             # package that imports it: the CLI starts it, and hands its HTTP and
             # log wrappers to web and the daemon client.
-            - "github.com/jtarchie/steps/internal/telemetry"
+            - "github.com/jtarchie/steps/internal/telemetry$"
             # shell owns the processes steps starts and cli owns its signals: a
             # second ^C kills every child session (shell.KillAll), and steps web
             # ignores the terminal stop signals its children inherit
             # (shell.IgnoreTerminalStops). Process lifecycle, not execution:
             # running a command still goes through pipeline.
-            - "github.com/jtarchie/steps/internal/shell"
+            - "github.com/jtarchie/steps/internal/shell$"
             # wire and compress: `steps run --target --input` packs a folder as the tree codec every other transfer uses, and the daemon unpacks it under the codec's bounds.
-            - "github.com/jtarchie/steps/internal/wire"
-            - "github.com/jtarchie/steps/internal/compress"
+            - "github.com/jtarchie/steps/internal/wire$"
+            - "github.com/jtarchie/steps/internal/compress$"
         # telemetry installs the OpenTelemetry SDK from the OTEL_* environment.
         # Only internal/cli imports it, so the SDK never becomes an edge of the
         # execution packages: they reach the global provider through the
@@ -235,7 +241,7 @@ linters:
             - "github.com/labstack/echo-otel/v5"
             - "github.com/labstack/echo/v5"
             # events is the leaf whose Tracer hook this package implements, which is how a step's span reaches the work it does without pipeline importing the SDK.
-            - "github.com/jtarchie/steps/internal/events"
+            - "github.com/jtarchie/steps/internal/events$"
             # goleak is test-only: a provider's batch processor is a goroutine until Shutdown.
             - "go.uber.org/goleak"
         # e2e is the end-to-end suite: nothing but _test.go files, driving the
@@ -249,31 +255,30 @@ linters:
             - "**/e2e/**"
           allow:
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/cli"
-            - "github.com/alecthomas/kong"
-            - "github.com/jtarchie/steps/docs"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/pipeline"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/cli$"
+            - "github.com/jtarchie/steps/docs$"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/pipeline$"
+            - "github.com/jtarchie/steps/internal/store$"
             # the suite reads state databases back to check what a run
             # recorded, so it opens the driver the CLI it drives would have.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
-            - "github.com/jtarchie/steps/internal/store/postgres"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
+            - "github.com/jtarchie/steps/internal/store/postgres$"
             # testpostgres is test-only: e2e_postgres_test.go starts the server a --db postgres:// run is pointed at, the way the driver's own tests do.
-            - "github.com/jtarchie/steps/internal/testpostgres"
+            - "github.com/jtarchie/steps/internal/testpostgres$"
             # go-containerregistry is fixture machinery here: an in-process registry, and images to push to it.
             - "github.com/google/go-containerregistry"
             # dockerapi is test-only: the docker+ssh:// worker test finds the daemon's socket.
-            - "github.com/jtarchie/steps/internal/dockerapi"
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/web"
+            - "github.com/jtarchie/steps/internal/dockerapi$"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/web$"
             # outcome.ExitCode is the exit status main would give an error, which
             # is what a test of a command's exit status asserts.
-            - "github.com/jtarchie/steps/internal/outcome"
+            - "github.com/jtarchie/steps/internal/outcome$"
             # schema_test.go holds the webhook provider enum to this table.
-            - "github.com/jtarchie/steps/internal/webhook"
+            - "github.com/jtarchie/steps/internal/webhook$"
             # schema_test.go validates every shipped example against
             # steps.schema.json (the published editor schema) and asserts its
             # step properties still match config.Step's yaml tags. The schema
@@ -288,13 +293,8 @@ linters:
             # a fake OTLP collector decodes what the CLI exports, to check the trace that crossed the wire.
             - "go.opentelemetry.io/proto/otlp"
             - "google.golang.org/protobuf/proto"
-            # wire: the eviction e2e impersonates a reclaimed worker at the
-            # frame level, the same way the venue package's own helper-process
-            # variants do. The shipped code still reaches workers only through
-            # internal/pipeline.
-            - "github.com/jtarchie/steps/internal/wire"
             # testsshd is test-only: the sshd a docker+ssh:// worker mapping is pointed at.
-            - "github.com/jtarchie/steps/internal/testsshd"
+            - "github.com/jtarchie/steps/internal/testsshd$"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
             # go/ast, go/parser and go/token are test-only and stay that way:
             # captureguard_test.go reads every _test.go in the module to hold
@@ -333,7 +333,7 @@ linters:
             - "go.opentelemetry.io/otel"
             - "go.uber.org/goleak"
             # Test-only: the volume round trip through an ssh streamlocal forward, the docker+ssh:// data plane.
-            - "github.com/jtarchie/steps/internal/testsshd"
+            - "github.com/jtarchie/steps/internal/testsshd$"
         # shell runs a step's commands, on the host or in a container. Its
         # only internal edges are two leaves: dockerapi, the engine client
         # container execution is built on, and events, for notes and the
@@ -343,12 +343,12 @@ linters:
             - "**/internal/shell/**"
           allow:
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             - "$gostd"
             # events: a step's machinery tells the run what it did (a note), and writes human-facing bytes where the renderer says (Stdout/Stderr).
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/dockerapi"
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/dockerapi$"
+            - "github.com/jtarchie/steps/internal/redact$"
             # The linux host sandbox (sandbox_linux.go): pure Go, so releases stay CGO_ENABLED=0.
             - "github.com/landlock-lsm/go-landlock"
         Template:
@@ -413,8 +413,8 @@ linters:
             - "**/internal/mcpstatus/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/redact$"
         # secret runs a deployment's secret source commands; shell only for Start (session + group kill), template for the path, expr for when:/missing:.
         Secret:
           files:
@@ -423,8 +423,8 @@ linters:
             - "$gostd"
             - "github.com/expr-lang/expr"
             - "go.yaml.in/yaml/v4"
-            - "github.com/jtarchie/steps/internal/shell"
-            - "github.com/jtarchie/steps/internal/template"
+            - "github.com/jtarchie/steps/internal/shell$"
+            - "github.com/jtarchie/steps/internal/template$"
             - "go.uber.org/goleak"
         # sealbox encrypts what the state database keeps secret; a leaf, so the key never has a reason to travel further than cli.
         Sealbox:
@@ -433,7 +433,7 @@ linters:
           allow:
             - "$gostd"
             # its own external test package
-            - "github.com/jtarchie/steps/internal/sealbox"
+            - "github.com/jtarchie/steps/internal/sealbox$"
         # runview folds recorded run events into the step tree a reader sees,
         # and holds the bus observers that draw a run (Plain, Live, Log).
         # Shared by both front ends (web, and the terminal in cli) so the two
@@ -445,8 +445,8 @@ linters:
             - "**/internal/runview/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/store$"
         # mcpread is the daemon's read-only MCP server: the tools, their
         # paging and caps, and nothing about who may read what — that is a
         # Source internal/web implements, so the access rules stay in one
@@ -457,7 +457,7 @@ linters:
             - "**/internal/mcpread/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/runview"
+            - "github.com/jtarchie/steps/internal/runview$"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
             # goleak is test-only: goleak_test.go's TestMain.
             - "go.uber.org/goleak"
@@ -509,7 +509,7 @@ linters:
             - "**/internal/store/storetest/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/store$"
         # store/sqlite is the sqlite driver: the only package here that holds a
         # sqlite connection, the way dockerapi is the only one that holds an
         # engine client. It owns its schema and its SQL end to end rather than
@@ -520,10 +520,10 @@ linters:
           allow:
             - "$gostd"
             - "modernc.org/sqlite"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/store$"
             # storetest is test-only: conformance_test.go runs the shared suite
             # against this driver.
-            - "github.com/jtarchie/steps/internal/store/storetest"
+            - "github.com/jtarchie/steps/internal/store/storetest$"
             # goleak is test-only: goleak_test.go's TestMain fails a package's
             # tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
@@ -535,12 +535,12 @@ linters:
           allow:
             - "$gostd"
             - "github.com/jackc/pgx/v5"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/store$"
             # storetest is test-only: conformance_test.go runs the shared suite
             # against this driver.
-            - "github.com/jtarchie/steps/internal/store/storetest"
+            - "github.com/jtarchie/steps/internal/store/storetest$"
             # testpostgres is test-only: TestMain starts the server the suite runs against.
-            - "github.com/jtarchie/steps/internal/testpostgres"
+            - "github.com/jtarchie/steps/internal/testpostgres$"
             # goleak is test-only: TestMain fails the package's tests if any
             # leaves a pool's goroutine running.
             - "go.uber.org/goleak"
@@ -601,24 +601,23 @@ linters:
             - "**/internal/resource/**"
           allow:
             # redact: a failed stage's error is masked of the run's secrets where it is born.
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/redact$"
             - "$gostd"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/exprlang"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/exprlang$"
             # goleak is test-only: http() fans out over goroutines here too.
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/mcp"
-            - "github.com/jtarchie/steps/internal/shell"
-            - "github.com/jtarchie/steps/internal/template"
-            - "github.com/jtarchie/steps/internal/webhook"
+            - "github.com/jtarchie/steps/internal/mcp$"
+            - "github.com/jtarchie/steps/internal/shell$"
+            - "github.com/jtarchie/steps/internal/template$"
+            - "github.com/jtarchie/steps/internal/webhook$"
             # The crontab parser behind the built-in cron type: parsing only,
             # no scheduler — a poll is what wakes a check here.
             - "github.com/robfig/cron/v3"
             # The registry client behind the built-in registry-image type, the one Concourse's resource uses. Never its authn.DefaultKeychain: the login is the resource's.
             - "github.com/google/go-containerregistry"
-            - "github.com/Masterminds/semver/v3"
             # The SigV4 signer behind the built-in s3 type: signing only, never the S3 service client.
             - "github.com/aws/aws-sdk-go-v2/aws"
             # The ambient credential chain, read only for an s3 source that sets enable_aws_creds_provider.
@@ -640,10 +639,10 @@ linters:
             - "!**/internal/venue/iapdial/**"
           allow:
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             - "$gostd"
             # events: a step's machinery tells the run what it did (a note), and writes human-facing bytes where the renderer says (Stdout/Stderr).
-            - "github.com/jtarchie/steps/internal/events"
+            - "github.com/jtarchie/steps/internal/events$"
             # The SSH client: the whole remote contract is sshd, plus a docker daemon behind it for a docker+ worker. Pure Go, which keeps CGO_ENABLED=0 true.
             - "golang.org/x/crypto/ssh"
             - "golang.org/x/crypto/ssh/agent"
@@ -653,19 +652,19 @@ linters:
             # same reason.
             - "github.com/kevinburke/ssh_config"
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/shell"
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/shell$"
+            - "github.com/jtarchie/steps/internal/redact$"
             # wire's tar codec is what a tree crosses to a worker in.
-            - "github.com/jtarchie/steps/internal/wire"
+            - "github.com/jtarchie/steps/internal/wire$"
             # ssmdial is the aws:// transport, and the SSM control plane it is
             # driven from: start a session, run the install that admits this process's ssh key. Both pure Go.
-            - "github.com/jtarchie/steps/internal/venue/ssmdial"
+            - "github.com/jtarchie/steps/internal/venue/ssmdial$"
             - "github.com/aws/aws-sdk-go-v2"
             # iapdial is the gcp:// tunnel, and these two are its control
             # plane: the generated Compute Engine REST client (instances,
             # metadata, guest attributes) and the ADC credential chain that
             # signs for both it and the relay. Pure Go, like the AWS pair.
-            - "github.com/jtarchie/steps/internal/venue/iapdial"
+            - "github.com/jtarchie/steps/internal/venue/iapdial$"
             - "google.golang.org/api"
             - "golang.org/x/oauth2"
             # godo is TEST-only: the do:// fake serves its types, an independent reading of the wire that do.go's hand-written ones are held to. Production speaks the four droplet calls over net/http with the oauth2 static token source above.
@@ -676,10 +675,10 @@ linters:
             # reading ErrorCode() rather than matching on message text.
             - "github.com/aws/smithy-go"
             # A docker+ worker's daemon, driven through the engine API, and the digest its busybox computes.
-            - "github.com/jtarchie/steps/internal/dockerapi"
-            - "github.com/jtarchie/steps/internal/treedigest"
+            - "github.com/jtarchie/steps/internal/dockerapi$"
+            - "github.com/jtarchie/steps/internal/treedigest$"
             # testsshd is test-only: the in-process sshd the ssh venues are tested against.
-            - "github.com/jtarchie/steps/internal/testsshd"
+            - "github.com/jtarchie/steps/internal/testsshd$"
         # wire is the tar codec a tree crosses a venue in, and the step cache's blobs are packed with. A stdlib-only leaf on purpose: it decides what a tree's bytes are, so it must not drift by acquiring a dependency.
         Wire:
           files:
@@ -692,18 +691,18 @@ linters:
             - "**/internal/testsshd/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/testsshd"
+            - "github.com/jtarchie/steps/internal/testsshd$"
             - "golang.org/x/crypto/ssh"
             - "go.uber.org/goleak"
             # dockerapi for the streamlocal test's socket, found the way a docker CLI finds it.
-            - "github.com/jtarchie/steps/internal/dockerapi"
+            - "github.com/jtarchie/steps/internal/dockerapi$"
         # testdocker is a test fixture other packages' tests import, so it is a package rather than a _test.go file.
         TestDocker:
           files:
             - "**/internal/testdocker/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/dockerapi"
+            - "github.com/jtarchie/steps/internal/dockerapi$"
         # testpostgres is a test fixture other packages' tests import, so it is a package rather than a _test.go file.
         TestPostgres:
           files:
@@ -719,9 +718,9 @@ linters:
             - "**/internal/treedigest/**"
           allow:
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/treedigest"
+            - "github.com/jtarchie/steps/internal/treedigest$"
         # blobstore is the content-addressed artifact store on S3: trees by
         # digest, packed as compress over wire's tar, reaching S3 as SigV4-signed HTTP — GET/PUT by key,
         # never a mounted filesystem. It holds bytes only; which digest means
@@ -736,8 +735,8 @@ linters:
             - "github.com/aws/aws-sdk-go-v2"
             - "github.com/aws/smithy-go"
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/compress"
-            - "github.com/jtarchie/steps/internal/wire"
+            - "github.com/jtarchie/steps/internal/compress$"
+            - "github.com/jtarchie/steps/internal/wire$"
         # ssmdial is a PORT of the AWS SSM session data-channel protocol, not
         # a dependency: the protocol has no published specification, and no
         # community Go client is mature or library-shaped enough to import
@@ -780,12 +779,12 @@ linters:
           allow:
             - "$gostd"
             - "golang.org/x/sys/unix"
-            - "github.com/jtarchie/steps/internal/config"
+            - "github.com/jtarchie/steps/internal/config$"
             # treedigest: an artifact here is named exactly as a worker names the tree it holds, so a step's input digests alike wherever it lives.
-            - "github.com/jtarchie/steps/internal/treedigest"
+            - "github.com/jtarchie/steps/internal/treedigest$"
             # wire and compress are reached from tests only: the tests proving each codec preserves a tree's digest sit next to the step cache that reads it.
-            - "github.com/jtarchie/steps/internal/wire"
-            - "github.com/jtarchie/steps/internal/compress"
+            - "github.com/jtarchie/steps/internal/wire$"
+            - "github.com/jtarchie/steps/internal/compress$"
         # mcp is the shared MCP client layer (internal/agent's tool source and
         # internal/resource's mcp: backend both build on it), sitting at the
         # same tier as resource/workspace: depends on config, nothing
@@ -796,7 +795,7 @@ linters:
           allow:
             - "$gostd"
             # events: a step's machinery tells the run what it did (a note), and writes human-facing bytes where the renderer says (Stdout/Stderr).
-            - "github.com/jtarchie/steps/internal/events"
+            - "github.com/jtarchie/steps/internal/events$"
             - "github.com/modelcontextprotocol/go-sdk/auth"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
             - "github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -808,16 +807,16 @@ linters:
             # goleak is test-only: stdio_test.go's TestMain fails this
             # package's tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/config"
+            - "github.com/jtarchie/steps/internal/config$"
             # shell is imported only for HostEnv: a stdio (command:) mcp
             # server is a host-executed subprocess and must see exactly the
             # same filtered environment every other host-executed command
             # does, rather than a second, drifting copy. shell is a
             # stdlib-only leaf, so this adds no cycle — the same edge
             # internal/resource already has.
-            - "github.com/jtarchie/steps/internal/shell"
+            - "github.com/jtarchie/steps/internal/shell$"
             # redact: a stdio server's argv is logged under the same masking as every other command.
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/redact$"
         # merkle plans/hashes steps from config alone. Get versions are
         # resolved through merkle.VersionResolver, which the caller satisfies
         # with *resource.Cache, so plan time and run time still resolve the
@@ -828,10 +827,10 @@ linters:
             - "**/internal/merkle/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/config"
+            - "github.com/jtarchie/steps/internal/config$"
             # test-only (MerkleResourceTestOnly): planner tests resolve gets
             # by running real check commands through a nil *resource.Cache.
-            - "github.com/jtarchie/steps/internal/resource"
+            - "github.com/jtarchie/steps/internal/resource$"
         MerkleResourceTestOnly:
           files:
             - "**/internal/merkle/**"
@@ -852,12 +851,12 @@ linters:
             - "!**/internal/agent/llmclient/**"
           allow:
             # redact: a tool result is scrubbed of the run's secrets before the model sees it.
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/redact$"
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/agent/llmclient"
-            - "github.com/jtarchie/steps/internal/agent/tree"
+            - "github.com/jtarchie/steps/internal/agent/llmclient$"
+            - "github.com/jtarchie/steps/internal/agent/tree$"
             # goja interprets a run_js script: pure Go, and with no host bindings but the step's own tools.
             - "github.com/dop251/goja"
             # regexp2 is goja's backtracking matcher: named only to bound a match a script makes (runJSMatchTimeout).
@@ -873,24 +872,24 @@ linters:
             # goleak is test-only: goleak_test.go's TestMain fails this
             # package's tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/actor"
-            - "github.com/jtarchie/steps/internal/events"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/actor$"
+            - "github.com/jtarchie/steps/internal/events$"
             # exprlang for a rule's when:/accept: — pure expressions over one call, which is all it is asked to evaluate here.
-            - "github.com/jtarchie/steps/internal/exprlang"
-            - "github.com/jtarchie/steps/internal/mcp"
-            - "github.com/jtarchie/steps/internal/outcome"
-            - "github.com/jtarchie/steps/internal/retry"
-            - "github.com/jtarchie/steps/internal/shell"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/exprlang$"
+            - "github.com/jtarchie/steps/internal/mcp$"
+            - "github.com/jtarchie/steps/internal/outcome$"
+            - "github.com/jtarchie/steps/internal/retry$"
+            - "github.com/jtarchie/steps/internal/shell$"
+            - "github.com/jtarchie/steps/internal/store$"
             # store/sqlite is test-only here: a test needs a concrete driver
             # to open a database with. Production code in this package takes
             # the store.Store it was handed — internal/cli is the only package
             # that chooses one.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
-            - "github.com/jtarchie/steps/internal/template"
-            - "github.com/jtarchie/steps/internal/usage"
-            - "github.com/jtarchie/steps/internal/workspace"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
+            - "github.com/jtarchie/steps/internal/template$"
+            - "github.com/jtarchie/steps/internal/usage$"
+            - "github.com/jtarchie/steps/internal/workspace$"
         # agent/llmclient is the provider layer: building a model.LLM for a
         # resolved agent and the HTTP transports under it (retry, tool-call
         # repair, OpenRouter's caching levers), plus which source of a
@@ -909,9 +908,9 @@ linters:
             # The OpenTelemetry API, never the SDK: a model call's GenAI span and token metrics, and otelhttp tracing each attempt under its turn.
             - "go.opentelemetry.io/otel"
             - "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/outcome"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/outcome$"
             # goleak is test-only: TestMain fails the package's tests on a leaked goroutine.
             - "go.uber.org/goleak"
         # agent/tree is how the file tools reach the step's directory — this
@@ -924,10 +923,10 @@ linters:
             - "**/internal/agent/tree/**"
           allow:
             - "$gostd"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/shell"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/shell$"
             # testdocker is test-only: the container half runs against real images.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             # goleak is test-only: TestMain fails the package's tests on a leaked goroutine.
             - "go.uber.org/goleak"
         # pipeline is the top-level orchestrator: it composes every other
@@ -937,45 +936,43 @@ linters:
             - "**/internal/pipeline/**"
           allow:
             # secret: a run memoizes the daemon's lookups and a step resolves its secrets: map through it.
-            - "github.com/jtarchie/steps/internal/secret"
+            - "github.com/jtarchie/steps/internal/secret$"
             # mcp: only to install the run's lookup for a server's secret-backed token (mcp.WithTokenLookup), beside the model key's and a resource's; agent and resource, both already here, are what connect.
-            - "github.com/jtarchie/steps/internal/mcp"
+            - "github.com/jtarchie/steps/internal/mcp$"
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
-            - "github.com/jtarchie/steps/internal/testdocker"
+            - "github.com/jtarchie/steps/internal/testdocker$"
             # venue is the tier ABOVE shell: shell decides host vs container,
             # venue decides this machine vs a worker and hands back to shell
             # when the answer is here. pipeline is what turns a step's tags:
             # into a machine, so it constructs runners through venue rather
             # than shell — the one import that moves, and the only place that
             # mapping is known.
-            - "github.com/jtarchie/steps/internal/venue"
+            - "github.com/jtarchie/steps/internal/venue$"
             - "$gostd"
             # goleak is test-only: TestMain fails the package's tests on a leaked goroutine.
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/agent"
-            # llmclient for one call: a job run's provider session (WithNewRun), which is the client layer's and not a conversation's.
-            - "github.com/jtarchie/steps/internal/agent/llmclient"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/actor"
-            - "github.com/jtarchie/steps/internal/events"
+            - "github.com/jtarchie/steps/internal/agent$"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/actor$"
+            - "github.com/jtarchie/steps/internal/events$"
             # exprlang to compile a rule's expressions when a pipeline is validated or set, which config cannot do.
-            - "github.com/jtarchie/steps/internal/exprlang"
+            - "github.com/jtarchie/steps/internal/exprlang$"
             # test-only (PipelineRunviewTestOnly): a test draws a run the way a terminal caller would.
-            - "github.com/jtarchie/steps/internal/runview"
-            - "github.com/jtarchie/steps/internal/merkle"
-            - "github.com/jtarchie/steps/internal/outcome"
-            - "github.com/jtarchie/steps/internal/resource"
-            - "github.com/jtarchie/steps/internal/retry"
-            - "github.com/jtarchie/steps/internal/redact"
-            - "github.com/jtarchie/steps/internal/shell"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/runview$"
+            - "github.com/jtarchie/steps/internal/merkle$"
+            - "github.com/jtarchie/steps/internal/outcome$"
+            - "github.com/jtarchie/steps/internal/resource$"
+            - "github.com/jtarchie/steps/internal/retry$"
+            - "github.com/jtarchie/steps/internal/redact$"
+            - "github.com/jtarchie/steps/internal/shell$"
+            - "github.com/jtarchie/steps/internal/store$"
             # store/sqlite is test-only here: a test needs a concrete driver
             # to open a database with. Production code in this package takes
             # the store.Store it was handed — internal/cli is the only package
             # that chooses one.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
-            - "github.com/jtarchie/steps/internal/usage"
-            - "github.com/jtarchie/steps/internal/workspace"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
+            - "github.com/jtarchie/steps/internal/usage$"
+            - "github.com/jtarchie/steps/internal/workspace$"
         PipelineRunviewTestOnly:
           files:
             - "**/internal/pipeline/**"
@@ -996,24 +993,24 @@ linters:
             # goleak is test-only: goleak_test.go's TestMain fails this
             # package's tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/actor"
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/pipeline"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/actor$"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/pipeline$"
+            - "github.com/jtarchie/steps/internal/store$"
             # store/sqlite is test-only here: a test needs a concrete driver
             # to open a database with. Production code in this package takes
             # the store.Store it was handed — internal/cli is the only package
             # that chooses one.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
-            - "github.com/jtarchie/steps/internal/workspace"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
+            - "github.com/jtarchie/steps/internal/workspace$"
         # trigger polls get/trigger:true resources and enqueues what they affect for the scheduler to drain — the cross-job counterpart to pipeline's single-job orchestration.
         Trigger:
           files:
             - "**/internal/trigger/**"
           allow:
             # redact: a recorded check failure is scrubbed of the poll's secrets.
-            - "github.com/jtarchie/steps/internal/redact"
+            - "github.com/jtarchie/steps/internal/redact$"
             - "$gostd"
             # go-sdk/mcp is test-only here (mcp_test.go builds a fake MCP
             # server to prove the trigger loop needs no changes for an
@@ -1023,21 +1020,21 @@ linters:
             # goleak is test-only: goleak_test.go's TestMain fails this
             # package's tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/actor"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/actor$"
             # events carries a line's identity: poll and webhook lines add the
             # revision and resource they concern (events.WithLogAttrs).
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/pipeline"
-            - "github.com/jtarchie/steps/internal/resource"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/pipeline$"
+            - "github.com/jtarchie/steps/internal/resource$"
+            - "github.com/jtarchie/steps/internal/store$"
             # store/sqlite is test-only here: a test needs a concrete driver
             # to open a database with. Production code in this package takes
             # the store.Store it was handed — internal/cli is the only package
             # that chooses one.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
-            - "github.com/jtarchie/steps/internal/webhook"
-            - "github.com/jtarchie/steps/internal/workspace"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
+            - "github.com/jtarchie/steps/internal/webhook$"
+            - "github.com/jtarchie/steps/internal/workspace$"
         # web serves the UI. It reaches execution only through web.Runner,
         # which internal/scheduler implements — never into pipeline or
         # agent/resource/merkle directly, which is what keeps the UI a second
@@ -1088,35 +1085,32 @@ linters:
             # lexer.
             - "github.com/alecthomas/chroma/v3"
             - "github.com/alecthomas/chroma/v3/lexers"
-            - "github.com/alecthomas/chroma/v3/formatters/html"
             # terminal-to-html draws process output's colour codes as classes app.css maps onto the palette (termout.go).
             - "github.com/jtarchie/terminal-to-html/v3"
-            - "github.com/jtarchie/steps/docs"
-            - "github.com/jtarchie/steps/internal/config"
-            - "github.com/jtarchie/steps/internal/actor"
-            - "github.com/jtarchie/steps/internal/events"
-            - "github.com/jtarchie/steps/internal/runview"
+            - "github.com/jtarchie/steps/docs$"
+            - "github.com/jtarchie/steps/internal/config$"
+            - "github.com/jtarchie/steps/internal/actor$"
+            - "github.com/jtarchie/steps/internal/events$"
+            - "github.com/jtarchie/steps/internal/runview$"
             # mcpread is the read-only MCP server web mounts at /mcp, answering its tools through a Source web implements as the person the request is from.
-            - "github.com/jtarchie/steps/internal/mcpread"
+            - "github.com/jtarchie/steps/internal/mcpread$"
             # mcpstatus: the mcp tab draws the same cells `steps mcp list` does.
-            - "github.com/jtarchie/steps/internal/mcpstatus"
-            # the go-sdk is test-only here: a page test connects a real MCP client to /mcp.
-            - "github.com/modelcontextprotocol/go-sdk/mcp"
+            - "github.com/jtarchie/steps/internal/mcpstatus$"
             # scheduler for its Pipeline handle, which web.Pipeline embeds and
             # web.Runner's methods take; the drain itself is reached only
             # through that interface.
-            - "github.com/jtarchie/steps/internal/scheduler"
-            - "github.com/jtarchie/steps/internal/store"
+            - "github.com/jtarchie/steps/internal/scheduler$"
+            - "github.com/jtarchie/steps/internal/store$"
             # store/sqlite is test-only here: a test needs a concrete driver
             # to open a database with. Production code in this package takes
             # the store.Store it was handed — internal/cli is the only package
             # that chooses one.
-            - "github.com/jtarchie/steps/internal/store/sqlite"
+            - "github.com/jtarchie/steps/internal/store/sqlite$"
             # pipeline and workspace are test-only (WebExecutionTestOnly): a
             # page test that needs a run the real drain produced builds a
             # LocalRunner over a real workspace provider.
-            - "github.com/jtarchie/steps/internal/pipeline"
-            - "github.com/jtarchie/steps/internal/workspace"
+            - "github.com/jtarchie/steps/internal/pipeline$"
+            - "github.com/jtarchie/steps/internal/workspace$"
         WebExecutionTestOnly:
           files:
             - "**/internal/web/**"

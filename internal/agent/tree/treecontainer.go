@@ -221,9 +221,9 @@ func chunkQuoted(content string) []string {
 	return append(out, shQuote(content[start:]))
 }
 
-// ListDir emits one tab-separated row per entry. find does the walking so a name with spaces survives, and the type comes from a test rather than from parsing ls, whose long format is not the same program to program.
+// ListDir emits one tab-separated row per entry. find does the walking so a name with spaces survives, and the type comes from a test rather than from parsing ls, whose long format is not the same program to program. A link is listed as itself, sized by its target's length, as the host's lstat does, and only a regular file is read for its size: following a link to /dev/zero, or opening a fifo, never returns.
 func (c Container) ListDir(ctx context.Context, p string) ([]Entry, error) {
-	script := fmt.Sprintf(`p=%s; [ -d "$p" ] || exit 1; find "$p" -maxdepth 1 -mindepth 1 -exec sh -c 'for e do if [ -d "$e" ]; then printf "d\t0\t%%s\n" "$e"; else printf "f\t%%s\t%%s\n" "$(wc -c < "$e" 2>/dev/null || echo 0)" "$e"; fi; done' sh {} +`, shQuote(p))
+	script := fmt.Sprintf(`p=%s; [ -d "$p" ] || exit 1; find "$p" -maxdepth 1 -mindepth 1 -exec sh -c 'for e do if [ -L "$e" ]; then t=$(readlink "$e"); printf "f\t%%s\t%%s\n" "${#t}" "$e"; elif [ -d "$e" ]; then printf "d\t0\t%%s\n" "$e"; elif [ -f "$e" ]; then printf "f\t%%s\t%%s\n" "$(wc -c < "$e" 2>/dev/null || echo 0)" "$e"; else printf "f\t0\t%%s\n" "$e"; fi; done' sh {} +`, shQuote(p))
 
 	out, code, err := c.read(ctx, script)
 	if err != nil {
