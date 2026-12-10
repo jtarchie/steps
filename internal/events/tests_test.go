@@ -42,8 +42,12 @@ func TestEncodeTestsFitsTheColumnThatKeepsIt(t *testing.T) {
 	}
 
 	got, ok := DecodeTests(encoded)
-	if !ok || got.Failed != 312 || got.Tests != 30000 || len(got.Failures) == 0 || len(got.Failures) == MaxTestFailures {
-		t.Errorf("decoded ok=%v failed=%d tests=%d kept=%d; want the totals whole and the list shortened to fit", ok, got.Failed, got.Tests, len(got.Failures))
+	if !ok || got.Failed != 312 || got.Tests != 30000 || len(got.Failures) != MaxTestFailures {
+		t.Fatalf("decoded ok=%v failed=%d tests=%d kept=%d; want the totals whole and every case kept", ok, got.Failed, got.Tests, len(got.Failures))
+	}
+
+	if message := got.Failures[0].Message; message == "" || len(message) >= MaxTestMessageBytes {
+		t.Errorf("the message is %d bytes; want it shortened to make room, not dropped", len(message))
 	}
 
 	if small := EncodeTests(TestSummary{Tests: 2, Failed: 1, Failures: []TestCase{{Name: "a<b"}}}); !strings.Contains(small, `"a<b"`) {

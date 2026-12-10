@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -334,5 +335,26 @@ func TestSanitizeXMLKeepsValidUTF8(t *testing.T) {
 	got := sanitizeXML([]byte("a\x1b[1;31mb\x1b]0;t\x07c\xfe\x00\td\r\n"))
 	if !utf8.Valid(got) || string(got) != "ab0;tc�\td\r\n" {
 		t.Errorf("sanitizeXML = %q", got)
+	}
+}
+
+// brokenShell answers every command as an image with no sh would: nothing printed, a nonzero exit.
+type brokenShell struct{}
+
+func (brokenShell) Exec(context.Context, shell.Command) (shell.Result, error) {
+	return shell.Result{Code: 127, Stderr: "sh: not found"}, nil
+}
+
+func (b brokenShell) WithLabel(string) shell.Runner { return b }
+
+func (brokenShell) Close() error { return nil }
+
+// TestFetchReportsSaysAReadThatCouldNotRun: a read that exited nonzero printed no trailer, and without the exit check that read as reports over the size bound.
+func TestFetchReportsSaysAReadThatCouldNotRun(t *testing.T) {
+	t.Parallel()
+
+	_, problems, err := fetchReports(t.Context(), brokenShell{}, []string{"reports/*.xml"})
+	if err == nil || !strings.Contains(err.Error(), "exited 127") || len(problems) != 0 {
+		t.Errorf("err=%v problems=%v; want the exit named and no size complaint", err, problems)
 	}
 }

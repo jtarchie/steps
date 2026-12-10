@@ -18,6 +18,7 @@ const (
 	MaxTestFailures     = 20
 	MaxTestMessageBytes = 2048
 	maxTestNameBytes    = 512
+	minTestMessageBytes = 128
 	// Below store.MaxEventTextBytes, which cuts the column blindly: a cut JSON document decodes to nothing.
 	maxTestSummaryBytes = 60 << 10
 )
@@ -68,6 +69,7 @@ func TestsNote(ctx context.Context, summary TestSummary) {
 // EncodeTests is summary as a tests note carries it, cleaned and shortened from the tail until it fits the column that stores it.
 func EncodeTests(summary TestSummary) string {
 	summary = cleanTests(summary)
+	limit := MaxTestMessageBytes
 
 	for {
 		var out bytes.Buffer
@@ -84,8 +86,32 @@ func EncodeTests(summary TestSummary) string {
 			return strings.TrimSpace(out.String())
 		}
 
+		// Messages give way before cases do: the names are the answer to "which test", and a shortened message still says why.
+		if limit > minTestMessageBytes {
+			limit /= 2
+
+			for i := range summary.Failures {
+				summary.Failures[i].Message = cutRunes(summary.Failures[i].Message, limit)
+			}
+
+			continue
+		}
+
 		summary.Failures = summary.Failures[:len(summary.Failures)-1]
 	}
+}
+
+// cutRunes is text cut to at most limit bytes on a rune boundary.
+func cutRunes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+
+	return text[:limit]
 }
 
 // DecodeTests reads what EncodeTests wrote; anything unreadable is no summary, since it is shown and never acted on.

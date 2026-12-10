@@ -167,11 +167,13 @@ func executeTask(
 		// are only whole once the step is finished with it.
 		defer notePlacement(ctx, runner)
 
+		clearReports := betweenAttempts(runner, step.TestReports)
+
 		runErr := retryWithTimeout(ctx, step.Attempts, rt.Timeout, func(attempt, total int) {
 			events.AttemptNote(ctx, fmt.Sprintf("task: %s (attempt %d/%d)", executedStepName(step), attempt, total), attempt, total)
 			slog.InfoContext(ctx, "job.task.attempt", "task", executedStepName(step), "attempt", attempt, "total_attempts", total)
 		}, func(attemptCtx context.Context) error {
-			clearTestReports(attemptCtx, runner, step.TestReports)
+			clearReports(attemptCtx)
 
 			err := runTaskCommand(attemptCtx, cfg, runner, rt, space.Dir(), st)
 

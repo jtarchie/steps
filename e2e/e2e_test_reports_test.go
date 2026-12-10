@@ -351,13 +351,40 @@ func TestAnOverCapReportIsBoundedAndSurvivesAReload(t *testing.T) {
 		t.Errorf("the head does not carry the true totals: %q", head)
 	}
 
-	// Fewer than twenty when every case is this large: the list is shortened until the record fits its column, and the line counts what was kept.
+	// Twenty even when every case is this large: messages are shortened before a case is dropped.
 	listed := strings.Count(block, "<details>")
-	if listed == 0 || listed > 20 {
-		t.Errorf("%d failing cases listed, want some and at most 20", listed)
+	if listed != 20 {
+		t.Errorf("%d failing cases listed, want 20", listed)
 	}
 
 	if !strings.Contains(block, fmt.Sprintf("%d of 25 failures shown", listed)) {
 		t.Errorf("the cap is not said:\n%s", visibleText(block))
+	}
+}
+
+// TestAReportAlreadyThereIsReadOnTheFirstAttempt: nothing is cleared before the first attempt, which is also what a restarted steps re-enters to rejoin a command that has already written its reports.
+func TestAReportAlreadyThereIsReadOnTheFirstAttempt(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := pipelinePath(t, dir)
+	writeE2EPipeline(t, path, `jobs:
+  - name: build
+    plan:
+      - task: earlier
+        outputs: [reports]
+        run: echo '<testsuite><testcase name="kept"><failure message="was here"/></testcase></testsuite>' > reports/a.xml
+      - task: unit
+        inputs: [reports]
+        test_reports: [reports/*.xml]
+        run: exit 1
+`)
+
+	if stepsRun(t, []string{"run", path, "--job", "build"}) == nil {
+		t.Fatal("a step that exited 1 passed")
+	}
+
+	if head := stepHead(t, runPageOf(t, path), "unit"); !strings.Contains(head, "1 of 1 test failed") {
+		t.Errorf("the report that was there before the command ran was not read: %q", head)
 	}
 }

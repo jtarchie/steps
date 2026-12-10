@@ -54,6 +54,17 @@ func clearTestReports(ctx context.Context, runner shell.Runner, globs []string) 
 	}
 }
 
+// betweenAttempts clears the reports before every attempt but the first: its tree is new, and a restarted steps re-enters there to rejoin a command that may already have written its reports.
+func betweenAttempts(runner shell.Runner, globs []string) func(context.Context) {
+	attempts := 0
+
+	return func(ctx context.Context) {
+		if attempts++; attempts > 1 {
+			clearTestReports(ctx, runner, globs)
+		}
+	}
+}
+
 // readTestReports reads the reports a finished command wrote and says what they hold on the step. Never an error: a report describes the step's work and never decides its verdict.
 func readTestReports(ctx context.Context, runner shell.Runner, globs []string, runErr error) {
 	if len(globs) == 0 || !reportsReadable(ctx, runErr) {
@@ -99,6 +110,11 @@ func fetchReports(ctx context.Context, runner shell.Runner, globs []string) ([]r
 	res, err := runner.WithLabel("").Exec(shell.ReadOnly(ctx), shell.Command{Script: reportScript(globs, token), Capture: true, Limit: maxReportBytes, ExitAsData: true})
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w", err)
+	}
+
+	// Before the trailer is missed for size: a script that could not run (no sh or head in the image) prints no trailer either.
+	if res.Code != 0 {
+		return nil, nil, fmt.Errorf("the read exited %d: %s", res.Code, strings.TrimSpace(res.Stderr))
 	}
 
 	var problems []string
