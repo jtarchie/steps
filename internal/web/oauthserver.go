@@ -486,12 +486,14 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 func (s *Server) refresh(c *echo.Context) error {
 	ctx := c.Request().Context()
 
-	token, found, err := s.sessions.FindToken(ctx, tokenDigest(c.FormValue("refresh_token")))
+	refresh := c.FormValue("refresh_token")
+
+	token, found, err := s.sessions.FindToken(ctx, s.digest(refresh))
 	if err != nil {
 		return echoError(err)
 	}
 
-	if !found || token.Kind != store.TokenRefresh || token.Grant.ClientID != c.FormValue("client_id") {
+	if !found || !mintedFor(refresh, actor.Parse(token.Grant.Actor)) || token.Kind != store.TokenRefresh || token.Grant.ClientID != c.FormValue("client_id") {
 		return oauthError(c, http.StatusBadRequest, "invalid_grant", "unknown, used or expired refresh token")
 	}
 
@@ -536,11 +538,12 @@ func (s *Server) stillAllowed(ctx context.Context, grant store.Grant) bool {
 
 func (s *Server) issuePair(c *echo.Context, grant store.Grant) error {
 	ctx := c.Request().Context()
-	access, refresh, now := randomToken(), randomToken(), time.Now()
+	who := actor.Parse(grant.Actor)
+	access, refresh, now := mintToken(who), mintToken(who), time.Now()
 
 	for _, token := range []store.OAuthToken{
-		{TokenHash: tokenDigest(access), Kind: store.TokenAccess, Grant: grant, CreatedAt: now, ExpiresAt: now.Add(accessTokenTTL)},
-		{TokenHash: tokenDigest(refresh), Kind: store.TokenRefresh, Grant: grant, CreatedAt: now, ExpiresAt: now.Add(refreshTokenTTL)},
+		{TokenHash: s.digest(access), Kind: store.TokenAccess, Grant: grant, CreatedAt: now, ExpiresAt: now.Add(accessTokenTTL)},
+		{TokenHash: s.digest(refresh), Kind: store.TokenRefresh, Grant: grant, CreatedAt: now, ExpiresAt: now.Add(refreshTokenTTL)},
 	} {
 		err := s.sessions.IssueToken(ctx, token)
 		if err != nil {

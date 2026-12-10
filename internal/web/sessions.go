@@ -6,7 +6,6 @@ package web
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -40,6 +39,39 @@ func tokenDigest(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// mintToken is a new session or grant token for who. A local account's names the account after the dot, which is how digest knows whose credential to fold in.
+func mintToken(who actor.Actor) string {
+	if who.IsLocal() {
+		return randomToken() + "." + base64.RawURLEncoding.EncodeToString([]byte(who.ID))
+	}
+
+	return randomToken()
+}
+
+// tokenAccount is the local account a token says it was minted for.
+func tokenAccount(token string) (string, bool) {
+	_, suffix, found := strings.Cut(token, ".")
+	name, err := base64.RawURLEncoding.DecodeString(suffix)
+
+	return string(name), found && err == nil
+}
+
+// digest is what a token is stored under. A local account's folds in the credential the daemon holds for it NOW, so a token minted under a password since rotated finds nothing: a session row keeps no credential to compare, and knowing the name was all that was ever asked.
+func (s *Server) digest(token string) string {
+	if name, local := tokenAccount(token); local {
+		return tokenDigest(token + "\x00" + string(s.auth.credential(name)))
+	}
+
+	return tokenDigest(token)
+}
+
+// mintedFor is whether token has the shape mintToken gives who. A local account's must name it, or a row stored before tokens were bound to a credential would still sign it in.
+func mintedFor(token string, who actor.Actor) bool {
+	name, local := tokenAccount(token)
+
+	return who.IsLocal() == local && (!local || name == who.ID)
+}
+
 // sessionActor is who the request's session cookie signs in as, if it names a live session.
 func (s *Server) sessionActor(c *echo.Context) (actor.Actor, bool) {
 	if s.sessions == nil {
@@ -51,7 +83,7 @@ func (s *Server) sessionActor(c *echo.Context) (actor.Actor, bool) {
 		return actor.Actor{}, false
 	}
 
-	session, found, err := s.sessions.FindSession(c.Request().Context(), tokenDigest(cookie.Value))
+	session, found, err := s.sessions.FindSession(c.Request().Context(), s.digest(cookie.Value))
 	if err != nil {
 		slog.ErrorContext(c.Request().Context(), "web.session_unreadable", "error", err)
 
@@ -59,7 +91,7 @@ func (s *Server) sessionActor(c *echo.Context) (actor.Actor, bool) {
 	}
 
 	who := actor.Parse(session.Actor)
-	if !found || !s.signsIn(who) {
+	if !found || !mintedFor(cookie.Value, who) || !s.signsIn(who) {
 		return actor.Actor{}, false
 	}
 
@@ -130,13 +162,10 @@ func (s *Server) handleLogin(c *echo.Context) error {
 
 // startSession signs the browser in as who, whichever way they proved it.
 func (s *Server) startSession(c *echo.Context, who actor.Actor) error {
-	raw := make([]byte, 32)
-	_, _ = rand.Read(raw)
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	now := time.Now()
+	token, now := mintToken(who), time.Now()
 
 	err := s.sessions.CreateSession(c.Request().Context(), store.Session{
-		TokenHash: tokenDigest(token),
+		TokenHash: s.digest(token),
 		Actor:     who.String(),
 		CreatedAt: now,
 		ExpiresAt: now.Add(sessionTTL),
@@ -155,7 +184,7 @@ func (s *Server) startSession(c *echo.Context, who actor.Actor) error {
 func (s *Server) handleLogout(c *echo.Context) error {
 	cookie, err := c.Request().Cookie(sessionCookie)
 	if err == nil && cookie.Value != "" {
-		err = s.sessions.RevokeSession(context.WithoutCancel(c.Request().Context()), tokenDigest(cookie.Value))
+		err = s.sessions.RevokeSession(context.WithoutCancel(c.Request().Context()), s.digest(cookie.Value))
 		if err != nil {
 			return echoError(err)
 		}

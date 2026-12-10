@@ -90,8 +90,8 @@ func (s *Server) bearerToken(c *echo.Context) (store.OAuthToken, bool) {
 		return store.OAuthToken{}, false
 	}
 
-	token, live, err := s.sessions.FindToken(c.Request().Context(), tokenDigest(raw))
-	if err != nil || !live || token.Kind != store.TokenAccess {
+	token, live, err := s.sessions.FindToken(c.Request().Context(), s.digest(raw))
+	if err != nil || !live || token.Kind != store.TokenAccess || !mintedFor(raw, actor.Parse(token.Grant.Actor)) {
 		return store.OAuthToken{}, false
 	}
 

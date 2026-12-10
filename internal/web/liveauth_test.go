@@ -34,7 +34,7 @@ func liveRunServer(t *testing.T, opts ...Option) (*Server, *Pipeline, store.Acco
 		t.Fatalf("New: %v", err)
 	}
 
-	session := sessionFor("alex")
+	session := sessionFor(server, "alex")
 
 	err = accounts.CreateSession(t.Context(), session)
 	if err != nil {
@@ -65,7 +65,7 @@ func openLiveStream(t *testing.T, server *Server) *bufio.Reader {
 		t.Fatal(err)
 	}
 
-	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: "alex", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: tokenOf(server, "alex"), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -112,7 +113,7 @@ func TestRepeatedReadsAreOneEntry(t *testing.T) {
 }
 
 // readTokenFor issues an access and a refresh token under a read grant, as a consent would have.
-func readTokenFor(t *testing.T, accounts store.Accounts, who string) (string, string) {
+func readTokenFor(t *testing.T, server *Server, accounts store.Accounts, who string) (string, string) {
 	t.Helper()
 
 	client := "client-" + who
@@ -123,10 +124,12 @@ func readTokenFor(t *testing.T, accounts store.Accounts, who string) (string, st
 	}
 
 	grant := store.Grant{Kind: store.GrantRead, ClientID: client, Actor: "local:" + who}
+	suffix := "." + base64.RawURLEncoding.EncodeToString([]byte(who))
+	access, refresh := "access-"+who+suffix, "refresh-"+who+suffix
 
 	for _, token := range []store.OAuthToken{
-		{TokenHash: tokenDigest("access-" + who), Kind: store.TokenAccess, Grant: grant, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)},
-		{TokenHash: tokenDigest("refresh-" + who), Kind: store.TokenRefresh, Grant: grant, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)},
+		{TokenHash: server.digest(access), Kind: store.TokenAccess, Grant: grant, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)},
+		{TokenHash: server.digest(refresh), Kind: store.TokenRefresh, Grant: grant, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)},
 	} {
 		err := accounts.IssueToken(t.Context(), token)
 		if err != nil {
@@ -134,7 +137,7 @@ func readTokenFor(t *testing.T, accounts store.Accounts, who string) (string, st
 		}
 	}
 
-	return "access-" + who, "refresh-" + who
+	return access, refresh
 }
 
 func readCall(t *testing.T, server *Server, token string) *httptest.ResponseRecorder {
@@ -171,8 +174,8 @@ func TestReadAccessIsAskedOnEveryCallAndRefresh(t *testing.T) {
 
 	server, accounts := exportServer(t, WithRoles(roles))
 
-	bobAccess, bobRefresh := readTokenFor(t, accounts, "bob")
-	carolAccess, carolRefresh := readTokenFor(t, accounts, "carol")
+	bobAccess, bobRefresh := readTokenFor(t, server, accounts, "bob")
+	carolAccess, carolRefresh := readTokenFor(t, server, accounts, "carol")
 
 	if rec := readCall(t, server, bobAccess); rec.Code != http.StatusOK {
 		t.Errorf("bob's read = %d %s", rec.Code, rec.Body.String())
@@ -202,8 +205,8 @@ func TestMCPAccessIsAskedOnEveryCall(t *testing.T) {
 
 	server, accounts := exportServer(t, WithMCPAccess(rule))
 
-	alex, _ := readTokenFor(t, accounts, "alex")
-	bob, bobRefresh := readTokenFor(t, accounts, "bob")
+	alex, _ := readTokenFor(t, server, accounts, "alex")
+	bob, bobRefresh := readTokenFor(t, server, accounts, "bob")
 
 	if rec := readCall(t, server, alex); rec.Code != http.StatusOK {
 		t.Errorf("alex's read = %d", rec.Code)

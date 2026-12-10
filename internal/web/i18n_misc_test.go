@@ -40,7 +40,7 @@ func pseudoServe(t *testing.T, server *Server, target, as string) string {
 	req.Header.Set("Accept-Language", pseudoTag)
 
 	if as != "" {
-		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: as, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: tokenOf(server, as), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	}
 
 	rec := httptest.NewRecorder()

@@ -31,7 +31,7 @@ func TestOnlyAnAdminDisconnectsSomebodyElse(t *testing.T) {
 
 	form := url.Values{"client": {clientInputOf(t, mine)}, "actor": {"local:alex"}, "pipeline": {"ops"}, "export": {"support"}}.Encode()
 
-	err = accounts.CreateSession(t.Context(), sessionFor("carol"))
+	err = accounts.CreateSession(t.Context(), sessionFor(server, "carol"))
 	if err != nil {
 		t.Fatal(err)
 	}

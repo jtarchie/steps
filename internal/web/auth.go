@@ -123,6 +123,19 @@ func (a *basicAuth) knows(name string) bool {
 	return known
 }
 
+// credential is what name signs in with, as the daemon holds it: the secret a token minted for the account is bound to (Server.digest). Nil for a name it does not hold.
+func (a *basicAuth) credential(name string) []byte {
+	if a == nil {
+		return nil
+	}
+
+	if a.plain != nil && a.plain.name == name {
+		return []byte(a.plain.password)
+	}
+
+	return a.users[name]
+}
+
 func (s *Server) authFor() *basicAuth {
 	if s.auth == nil {
 		s.auth = &basicAuth{users: map[string][]byte{}}

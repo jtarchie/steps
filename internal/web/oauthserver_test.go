@@ -77,7 +77,7 @@ func exportServer(t *testing.T, extra ...Option) (*Server, store.Accounts) {
 	}
 
 	for _, who := range []string{"alex", "bob"} {
-		err := accounts.CreateSession(t.Context(), sessionFor(who))
+		err := accounts.CreateSession(t.Context(), sessionFor(server, who))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func serve(t *testing.T, server *Server, method, target, body, as string) *httpt
 	}
 
 	if as != "" {
-		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: as, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: tokenOf(server, as), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	}
 
 	rec := httptest.NewRecorder()
@@ -170,7 +170,7 @@ func TestAnAgentConnectsOnlyAfterConsent(t *testing.T) {
 	}
 
 	pair := exchange(t, server, url.Values{"grant_type": {"authorization_code"}, "code": {to.Query().Get("code")}, "client_id": {client}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
-	assertGrant(t, accounts, pair["access_token"], store.Grant{Kind: store.GrantExport, ClientID: client, Actor: "local:alex", Pipeline: "ops", Export: "support"})
+	assertGrant(t, server, accounts, pair["access_token"], store.Grant{Kind: store.GrantExport, ClientID: client, Actor: "local:alex", Pipeline: "ops", Export: "support"})
 
 	refreshRotates(t, server, client, pair["refresh_token"])
 }
@@ -190,10 +190,10 @@ func refreshRotates(t *testing.T, server *Server, client, refresh string) {
 	}
 }
 
-func assertGrant(t *testing.T, accounts store.Accounts, access string, want store.Grant) {
+func assertGrant(t *testing.T, server *Server, accounts store.Accounts, access string, want store.Grant) {
 	t.Helper()
 
-	token, found, err := accounts.FindToken(t.Context(), tokenDigest(access))
+	token, found, err := accounts.FindToken(t.Context(), server.digest(access))
 	if err != nil || !found || token.Grant != want {
 		t.Fatalf("the access token's grant = %+v, %v, %v; want %+v", token, found, err, want)
 	}
@@ -375,15 +375,24 @@ func TestARefreshAsksAgain(t *testing.T) {
 		t.Fatalf("a refresh after access ended = %d %s, want refused", rec.Code, rec.Body.String())
 	}
 
-	_, found, err := accounts.FindToken(t.Context(), tokenDigest(pair["access_token"]))
+	_, found, err := accounts.FindToken(t.Context(), server.digest(pair["access_token"]))
 	if err != nil || found {
 		t.Errorf("the grant's access token still works after access ended (%v, %v)", found, err)
 	}
 }
 
 // sessionFor is a signed-in local account whose cookie is its own name.
-func sessionFor(who string) store.Session {
-	return store.Session{TokenHash: tokenDigest(who), Actor: "local:" + who, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+// tokenOf is the token a test names by its bare name: bound to the account, as mintToken would, when the server holds one of that name.
+func tokenOf(server *Server, name string) string {
+	if server.auth.knows(name) {
+		return name + "." + base64.RawURLEncoding.EncodeToString([]byte(name))
+	}
+
+	return name
+}
+
+func sessionFor(server *Server, who string) store.Session {
+	return store.Session{TokenHash: server.digest(tokenOf(server, who)), Actor: "local:" + who, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
 }
 
 // TestPendingAuthIsSafeFromItsFirstUse: the first consent creates the map a concurrent answer reads, so the read has to be under the same lock — which only -race can see.

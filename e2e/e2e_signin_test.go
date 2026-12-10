@@ -43,6 +43,39 @@ func TestABrowserSignsInAndOut(t *testing.T) {
 	}
 }
 
+// A session is good for the password it was started under: a daemon restarted with the account's password rotated must turn the old cookie away, or rotating would cut nobody off. The same hash on a restart keeps it.
+func TestASessionEndsWhenItsPasswordIsRotated(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	state := filepath.Join(dir, "daemon.db")
+	before := "alex:" + hashed(t, "a")
+
+	served := startWeb(t, "--db", state, "--local-user", before)
+
+	_, _, cookies := signIn(t, served.addr, "/")
+	if code, _, _ := browse(t, served.addr, http.MethodGet, "/", "", cookies); code != http.StatusOK {
+		t.Fatalf("the signed-in page = %d", code)
+	}
+
+	served.stop(t)
+
+	served = startWeb(t, "--db", state, "--local-user", before)
+
+	if code, _, _ := browse(t, served.addr, http.MethodGet, "/", "", cookies); code != http.StatusOK {
+		t.Fatalf("a restart with the same password ended the session (%d)", code)
+	}
+
+	served.stop(t)
+
+	served = startWeb(t, "--db", state, "--local-user", "alex:"+hashed(t, "rotated"))
+	defer served.stopIfRunning(t)
+
+	if code, location, _ := browse(t, served.addr, http.MethodGet, "/", "", cookies); code != http.StatusSeeOther || !strings.HasPrefix(location, "/login") {
+		t.Errorf("a cookie from before the password was rotated = %d to %q, want sent to sign in", code, location)
+	}
+}
+
 func signingInTakesYouBack(t *testing.T, addr, page string) {
 	t.Helper()
 

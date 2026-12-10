@@ -35,7 +35,7 @@ Each account is a name and a **bcrypt hash** — the daemon never holds the pass
 
 Everyone signs in the same way — the browser prompts, the CLI carries `name:password@` in `--target` — and what each one does is recorded under their own name: a run they trigger says `by alex (local)` ([web.md](web.md#the-transcript)). The `--basic-auth-*` pair still works, and is one more account beside these.
 
-bcrypt is slow on purpose (tens of milliseconds a check) and a browser sends credentials on every request, so a pair that checked out is remembered for a minute. A changed file reaches a running daemon only on restart, and an account removed from it then ends: its browser sessions and its agents' connections stop working.
+bcrypt is slow on purpose (tens of milliseconds a check) and a browser sends credentials on every request, so a pair that checked out is remembered for a minute. A changed file reaches a running daemon only on restart, and an account removed from it then ends: its browser sessions and its agents' connections stop working. A changed password ends them the same way: a session or an agent's token is good only for the password (or hash) it was issued under, so rotating one cuts off whatever the old one signed in.
 
 **Unset is open access**, which is what every local workflow is. `steps web` on a routable address with no credentials logs a warning once at startup (`web.no_auth`) naming `--local-user` (or the `--basic-auth-*` pair) and `--allowed-host`; it does not refuse, because an operator who has put the daemon behind a tunnel or a reverse proxy has already answered the question.
 
