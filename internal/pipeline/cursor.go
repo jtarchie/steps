@@ -346,7 +346,7 @@ func (c *versionCursor) take(
 	// which is every `steps run` against a resource no poll has recorded.
 	// Without that the cursor could not advance past it and the fan-out would
 	// repeat on the next run.
-	order, err := st.RecordVersionOrder(detached, resourceName, key)
+	order, err := st.RecordVersionOrder(detached, resourceName, key, 0)
 	if err != nil {
 		slog.WarnContext(ctx, "job.cursor_unrecorded", "job", jobName, "resource", resourceName, "error", err)
 

@@ -189,8 +189,8 @@ func sortedNames(names []string) []string {
 // recordPutVersion files a put's version under the resource it publishes to —
 // never its step name, which nothing reads (#273). A plan put and a hook put
 // share it so the two cannot pick different names again.
-func recordPutVersion(ctx context.Context, st store.Versions, step config.Step, version map[string]any, facts []events.Fact) {
-	recordPutOrder(ctx, st, step.PutResourceName(), version)
+func recordPutVersion(ctx context.Context, st store.Versions, step config.Step, version map[string]any, facts []events.Fact, limit int) {
+	recordPutOrder(ctx, st, step.PutResourceName(), version, limit)
 	recordBuildVersion(ctx, step.PutResourceName(), version)
 	keepFacts(ctx, st, step.PutResourceName(), version, facts)
 }
@@ -198,13 +198,13 @@ func recordPutVersion(ctx context.Context, st store.Versions, step config.Step, 
 // recordPutOrder fixes a put's version in the resource's history when the put
 // runs, so its order follows publish time rather than the random order the
 // build-end recording would give. It is not a green claim.
-func recordPutOrder(ctx context.Context, st store.Versions, resource string, version map[string]any) {
+func recordPutOrder(ctx context.Context, st store.Versions, resource string, version map[string]any, limit int) {
 	encoded, ok := versionRecordable(ctx, resource, version)
 	if !ok {
 		return
 	}
 
-	_, err := st.RecordVersionOrder(context.WithoutCancel(ctx), resource, encoded)
+	_, err := st.RecordVersionOrder(context.WithoutCancel(ctx), resource, encoded, limit)
 	if err != nil {
 		slog.WarnContext(ctx, "job.put_order_unrecorded", "resource", resource, "error", err)
 	}

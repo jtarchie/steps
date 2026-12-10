@@ -45,9 +45,11 @@ func (s *Store) RequestApprovalFor(ctx context.Context, runID, stepKey, jobName,
 			return err //nolint:wrapcheck // wrapped below
 		}
 
+		// Not filtered by status, for the sqlite driver's reason: DecideApproval takes no pipeline lock, so a decision can commit between the insert and this read.
 		return tx.QueryRowContext(ctx, `
 			SELECT id FROM approvals
-			WHERE pipeline_id = $1 AND run_id = $2 AND step_key = $3 AND status IN ('pending', 'approved')
+			WHERE pipeline_id = $1 AND run_id = $2 AND step_key = $3
+			ORDER BY id DESC LIMIT 1
 		`, s.pipelineID, runID, clean(stepKey)).Scan(&id)
 	})
 	if err != nil {

@@ -180,8 +180,12 @@ func (s *Store) VersionOrders(ctx context.Context, resourceName string) (map[sto
 }
 
 // RecordVersionOrder files a version if it is not already known and returns
-// the order it sits at.
-func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, versionJSON store.VersionKey) (int64, error) {
+// the order it sits at, pruning as the sqlite driver's does.
+func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, versionJSON store.VersionKey, limit int) (int64, error) {
+	if limit < 0 {
+		limit = store.DefaultResourceVersionCap
+	}
+
 	var order int64
 
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -190,10 +194,34 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 			return err
 		}
 
-		return tx.QueryRowContext(ctx,
+		err = tx.QueryRowContext(ctx,
 			`SELECT check_order FROM resource_versions
 			 WHERE pipeline_id = $1 AND resource_name = $2 AND version_json = $3`,
 			s.pipelineID, resourceName, versionJSON).Scan(&order)
+		if err != nil || limit == 0 {
+			return err //nolint:wrapcheck // wrapped below
+		}
+
+		_, err = tx.ExecContext(ctx, `
+			DELETE FROM resource_versions rv
+			WHERE rv.pipeline_id = $1 AND rv.resource_name = $2 AND NOT rv.from_check AND rv.version_json <> $3
+			  AND rv.check_order NOT IN (
+			      SELECT check_order FROM resource_versions
+			      WHERE pipeline_id = $1 AND resource_name = $2
+			      ORDER BY check_order DESC
+			      LIMIT $4
+			  )
+			  AND NOT EXISTS (
+			      SELECT 1 FROM job_versions jv
+			      WHERE jv.pipeline_id = rv.pipeline_id AND jv.resource_name = rv.resource_name AND jv.version_json = rv.version_json
+			  )
+			  AND NOT EXISTS (
+			      SELECT 1 FROM run_inputs i JOIN runs r ON r.id = i.run_id
+			      WHERE r.pipeline_id = rv.pipeline_id AND i.resource_name = rv.resource_name AND i.version_json = rv.version_json
+			  )
+		`, s.pipelineID, resourceName, versionJSON, limit)
+
+		return err //nolint:wrapcheck // wrapped below
 	})
 	if err != nil {
 		return 0, fmt.Errorf("could not record version for %q: %w", resourceName, err)

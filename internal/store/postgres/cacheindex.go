@@ -42,6 +42,10 @@ func scanCachedTree(rows *sql.Rows) (namedTree, error) {
 
 // RecordCacheEntry takes classCache: its prune reads which entries survive before deleting the rest, and the index is shared by every pipeline, so the pipeline lock would not serialize two of them.
 func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key string, trees map[string]store.CachedTree, keep int) ([]string, error) {
+	if keep <= 0 {
+		return nil, fmt.Errorf("could not record cache entry: keep %d would evict every entry", keep)
+	}
+
 	var gone []string
 
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {

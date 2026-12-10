@@ -399,7 +399,7 @@ func (s *Store) RunsUsingNode(ctx context.Context, hash string, limit int) ([]st
 		FROM runs r
 		WHERE r.pipeline_id = ?
 		  AND r.id IN (SELECT DISTINCT run_id FROM run_events WHERE hash = ?)
-		ORDER BY r.started_at DESC
+		ORDER BY r.started_at DESC, r.rowid DESC
 		LIMIT ?
 	`, []any{s.pipelineID, hash, rowLimit(limit)}, scanRunRowFrom)
 }

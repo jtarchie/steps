@@ -236,6 +236,23 @@ func (s *Store) QueuedWithoutInputs(ctx context.Context, jobName string) (bool, 
 	return claimed, nil
 }
 
+// QueueActive implements store.Queue.
+func (s *Store) QueueActive(ctx context.Context, jobName string) (bool, error) {
+	var active bool
+
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM trigger_queue
+			WHERE pipeline_id = $1 AND ($2 = '' OR job_name = $2) AND status IN ('pending', 'running')
+		)
+	`, s.pipelineID, jobName).Scan(&active)
+	if err != nil {
+		return false, fmt.Errorf("could not read the queue: %w", err)
+	}
+
+	return active, nil
+}
+
 // AbortQueuedRow keeps the row, as AbortQueuedJob does.
 func (s *Store) AbortQueuedRow(ctx context.Context, jobName string, id int64) (store.ClaimedJob, bool, error) {
 	var (

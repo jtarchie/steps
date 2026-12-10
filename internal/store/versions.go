@@ -19,7 +19,8 @@ type Versions interface {
 	RecordVersions(ctx context.Context, resourceName string, versions []map[string]any, limit int) (int, error)
 	ResourceVersionsJSON(ctx context.Context, resourceName string) ([]VersionKey, error)
 	VersionOrders(ctx context.Context, resourceName string) (map[VersionKey]int64, error)
-	RecordVersionOrder(ctx context.Context, resourceName string, version VersionKey) (int64, error)
+	// RecordVersionOrder files a version no check reported (a put's, or one a job resolved itself) if it is not already known, and answers its order. With a limit it then prunes the run-filed versions beyond the newest limit, as RecordVersions prunes a check's, except the one just filed and any a passed: record or a recorded run input still names. Check-filed rows are RecordVersions' to prune, since only it knows the window a check still reports. Zero means no prune; negative is DefaultResourceVersionCap.
+	RecordVersionOrder(ctx context.Context, resourceName string, version VersionKey, limit int) (int64, error)
 	GreenVersions(ctx context.Context, resourceName string, upstreamJobs []string) ([]map[string]any, error)
 	RecordCheckedVersion(ctx context.Context, resourceName string, version VersionKey) error
 	// CompareAndSetCheckedVersion moves the checked version to next only if it is still expected — or, with expectedFound false, still absent — reporting whether it moved. It is how a poll advances a resource something else may have advanced since the poll read it.

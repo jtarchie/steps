@@ -1100,3 +1100,48 @@ func assertNewestQueueStatus(t *testing.T, st store.Store, want store.QueueStatu
 		t.Errorf("queue row status = %q, want %q", rows[0].Status, want)
 	}
 }
+
+// TestQueueActiveIsAPendingOrRunningRow: a one-off's reaper asks whether anything is left to run; a finished or aborted row is not.
+func (s suite) TestQueueActiveIsAPendingOrRunningRow(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+	other := s.open(t, "other")
+
+	assertActive := func(handle store.Store, job string, want bool, when string) {
+		t.Helper()
+
+		got, err := handle.QueueActive(ctx, job)
+		if err != nil || got != want {
+			t.Fatalf("%s: QueueActive(%q) = %v, %v; want %v", when, job, got, err, want)
+		}
+	}
+
+	assertActive(st, "", false, "an empty queue")
+
+	mustEnqueueJob(t, st, "build", "trigger")
+	assertActive(st, "", true, "a pending row")
+	assertActive(st, "build", true, "a pending row of the job")
+	assertActive(st, "deploy", false, "another job")
+	assertActive(other, "", false, "another pipeline")
+
+	id, _ := mustClaimJob(t, st, "build")
+	assertActive(st, "build", true, "a running row")
+
+	err := st.CompleteJob(ctx, id, store.QueueSucceeded, nil)
+	if err != nil {
+		t.Fatalf("CompleteJob: %v", err)
+	}
+
+	assertActive(st, "", false, "every row finished")
+
+	mustEnqueueJob(t, st, "late", "trigger")
+
+	_, err = st.AbortQueuedJob(ctx, "late")
+	if err != nil {
+		t.Fatalf("AbortQueuedJob: %v", err)
+	}
+
+	assertActive(st, "", false, "an aborted row")
+}

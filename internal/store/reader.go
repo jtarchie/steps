@@ -31,6 +31,8 @@ type Reader interface {
 	// Activity is the log of what people did, newest first, across every
 	// pipeline — including ones since destroyed, by the name they had.
 	Activity(ctx context.Context, filter ActivityFilter) ([]ActivityEntry, error)
+	// ActivityTally is how many entries Activity(filter) would answer, and the newest of them (ok false when none), without reading them all: filter.Limit bounds the count as it bounds the listing, so a caller wanting "N or more" asks for one past N.
+	ActivityTally(ctx context.Context, filter ActivityFilter) (count int, newest ActivityEntry, ok bool, err error)
 	// Close releases the connection, unless this Reader borrowed one from a
 	// Store — in which case closing is the Store's to do.
 	Close() error

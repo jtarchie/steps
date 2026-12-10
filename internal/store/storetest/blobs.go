@@ -116,6 +116,33 @@ func (s suite) TestOnlyATreeNoEntryNamesIsReleased(t *testing.T) {
 	}
 }
 
+// TestCacheEntryRefusesANonPositiveKeep: a keep of zero would evict every entry and release every tree, so it is refused before anything is written.
+func (s suite) TestCacheEntryRefusesANonPositiveKeep(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+	kept := map[string]store.CachedTree{"out": {Digest: "d1"}}
+
+	_, err := st.RecordCacheEntry(ctx, store.CacheStep, "kept", kept, 10)
+	if err != nil {
+		t.Fatalf("RecordCacheEntry: %v", err)
+	}
+
+	for _, keep := range []int{0, -1} {
+		key := fmt.Sprintf("refused-%d", keep)
+
+		released, err := st.RecordCacheEntry(ctx, store.CacheStep, key, map[string]store.CachedTree{"out": {Digest: "d2"}}, keep)
+		if err == nil || len(released) != 0 {
+			t.Errorf("RecordCacheEntry(keep %d) = %v, %v; want refused, releasing nothing", keep, released, err)
+		}
+
+		assertCacheEntry(t, st, store.CacheStep, key, map[string]store.CachedTree{})
+	}
+
+	assertCacheEntry(t, st, store.CacheStep, "kept", kept)
+}
+
 func assertCacheEntry(t *testing.T, st store.Store, kind store.CacheKind, key string, want map[string]store.CachedTree) {
 	t.Helper()
 

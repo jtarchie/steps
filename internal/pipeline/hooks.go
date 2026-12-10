@@ -241,7 +241,7 @@ func runHookPut(ctx context.Context, scope hookScope, step config.Step) error {
 	recordPlacement(ctx, scope.stepRunner, placed, 0, placedStep{name: step.Put, slot: scope.label, node: ""})
 
 	if err == nil {
-		recordPutVersion(ctx, scope.st, step, result, facts)
+		recordPutVersion(ctx, scope.st, step, result, facts, scope.cfg.VersionHistoryLimit())
 	}
 
 	return err

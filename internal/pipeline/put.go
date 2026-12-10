@@ -90,7 +90,7 @@ func runPutStep(ctx context.Context, r stepRunner, i int, step config.Step, pare
 		return res, err
 	}
 
-	recordPutVersion(ctx, r.st, step, result, facts)
+	recordPutVersion(ctx, r.st, step, result, facts, r.cfg.VersionHistoryLimit())
 	recordPut(ctx, r.st, step, putRecorded, result)
 
 	return res, nil

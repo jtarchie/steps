@@ -42,6 +42,10 @@ func scanCachedTree(rows *sql.Rows) (namedTree, error) {
 
 // RecordCacheEntry implements store.Blobs.
 func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key string, trees map[string]store.CachedTree, keep int) ([]string, error) {
+	if keep <= 0 {
+		return nil, fmt.Errorf("could not record cache entry: keep %d would evict every entry", keep)
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("could not record cache entry: %w", err)
@@ -65,17 +69,13 @@ func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key 
 		return nil, fmt.Errorf("could not record cache entry: %w", err)
 	}
 
-	for name, tree := range trees {
-		_, err = tx.ExecContext(ctx,
-			`INSERT INTO cache_entry_trees (kind, key, name, tree_name, digest, holder) VALUES (?, ?, ?, ?, ?, ?)`,
-			string(kind), key, name, tree.Name, tree.Digest, tree.Holder)
-		if err != nil {
-			return nil, fmt.Errorf("could not record cache entry: %w", err)
-		}
+	err = insertCacheTrees(ctx, tx, kind, key, trees)
+	if err != nil {
+		return nil, err
 	}
 
 	_, err = tx.ExecContext(ctx, `DELETE FROM cache_entries WHERE kind = ? AND key NOT IN (
-		SELECT key FROM cache_entries WHERE kind = ? ORDER BY used_at DESC LIMIT ?)`, string(kind), string(kind), keep)
+		SELECT key FROM cache_entries WHERE kind = ? ORDER BY used_at DESC, key LIMIT ?)`, string(kind), string(kind), keep)
 	if err != nil {
 		return nil, fmt.Errorf("could not prune the cache index: %w", err)
 	}
@@ -91,6 +91,19 @@ func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key 
 	}
 
 	return released(before, after), nil
+}
+
+func insertCacheTrees(ctx context.Context, tx *sql.Tx, kind store.CacheKind, key string, trees map[string]store.CachedTree) error {
+	for name, tree := range trees {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO cache_entry_trees (kind, key, name, tree_name, digest, holder) VALUES (?, ?, ?, ?, ?, ?)`,
+			string(kind), key, name, tree.Name, tree.Digest, tree.Holder)
+		if err != nil {
+			return fmt.Errorf("could not record cache entry: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // localTrees is every digest an entry names in this machine's store; the index is bounded by count, so reading all of it is cheap.

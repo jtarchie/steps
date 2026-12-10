@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -210,7 +211,14 @@ func (s suite) TestRecordPassedVersionsRecordsAWholeBuild(t *testing.T) {
 		t.Fatalf("RecordPassedVersions(nil): %v", err)
 	}
 
+	_, err = st.RecordVersions(ctx, "repo", []map[string]any{{"ref": "z"}}, 0)
+	if err != nil {
+		t.Fatalf("RecordVersions: %v", err)
+	}
+
 	err = st.RecordPassedVersions(ctx, []store.Pass{
+		{JobName: "unit", Resource: "repo", Version: `{"ref":"a"}`, BuildID: "b0"},
+		{JobName: "unit", Resource: "repo", Version: `{"ref":"z"}`, BuildID: "b1"},
 		{JobName: "unit", Resource: "repo", Version: `{"ref":"a"}`, BuildID: "b1"},
 		{JobName: "unit", Resource: "repo", Version: `{"ref":"b"}`, BuildID: "b1"},
 		{JobName: "unit", Resource: "image", Version: `{"digest":"c"}`, BuildID: "b1"},
@@ -220,8 +228,8 @@ func (s suite) TestRecordPassedVersionsRecordsAWholeBuild(t *testing.T) {
 	}
 
 	passed, err := st.PassedVersions(ctx, "unit", 0)
-	if err != nil || len(passed) != 3 {
-		t.Fatalf("PassedVersions = %+v, %v; want all 3", passed, err)
+	if err != nil || len(passed) != 4 {
+		t.Fatalf("PassedVersions = %+v, %v; want all 4, a pass named twice once", passed, err)
 	}
 
 	together, err := st.HasPassedVersionSet(ctx, "unit", map[string]store.VersionKey{"repo": `{"ref":"b"}`, "image": `{"digest":"c"}`})
@@ -229,9 +237,17 @@ func (s suite) TestRecordPassedVersionsRecordsAWholeBuild(t *testing.T) {
 		t.Errorf("HasPassedVersionSet = %v, %v; want the build's versions green together", together, err)
 	}
 
-	history, err := st.VersionOrders(ctx, "repo")
-	if err != nil || len(history) != 2 {
-		t.Errorf("repo history = %v, %v; want both versions the build used", history, err)
+	// A known version keeps its order, new ones follow in the order the build named them, each resource on its own sequence.
+	assertVersionOrders(t, st, "repo", map[store.VersionKey]int64{`{"ref":"z"}`: 1, `{"ref":"a"}`: 2, `{"ref":"b"}`: 3})
+	assertVersionOrders(t, st, "image", map[store.VersionKey]int64{`{"digest":"c"}`: 1})
+}
+
+func assertVersionOrders(t *testing.T, st store.Store, resource string, want map[store.VersionKey]int64) {
+	t.Helper()
+
+	got, err := st.VersionOrders(ctxFor(t), resource)
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("VersionOrders(%s) = %v, %v; want %v", resource, got, err, want)
 	}
 }
 
@@ -383,6 +399,120 @@ func recordN(t *testing.T, st store.Store, resource string, names ...string) {
 	}
 }
 
+// TestRecordVersionOrderCapsWhatOnlyPutsFile: a resource nothing checks grows only through its puts, so the put path carries version_history: too, but never past a version a passed: record or a run's inputs still name.
+func (s suite) TestRecordVersionOrderCapsWhatOnlyPutsFile(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+
+	seedRuns(t, st, "deploy", "r1")
+
+	putN(t, st, "pushed", 3, "1")
+
+	err := st.RecordPassedVersions(ctx, []store.Pass{{JobName: "ship", Resource: "pushed", Version: nKey(t, "1"), BuildID: "b1"}})
+	if err != nil {
+		t.Fatalf("RecordPassedVersions: %v", err)
+	}
+
+	putN(t, st, "pushed", 3, "2")
+
+	err = st.RecordRunInput(ctx, "r1", store.RunInput{Input: "pushed", Resource: "pushed", Version: nKey(t, "2")})
+	if err != nil {
+		t.Fatalf("RecordRunInput: %v", err)
+	}
+
+	putN(t, st, "pushed", 3, "3", "4", "5", "6", "7", "8")
+
+	if got, want := heldN(t, st, "pushed"), []string{"1", "2", "6", "7", "8"}; !slices.Equal(got, want) {
+		t.Errorf("after eight puts capped at 3, history holds %v, want %v: the newest three and the two still named", got, want)
+	}
+
+	passed, err := st.PassedVersions(ctx, "ship", 0)
+	if err != nil || len(passed) != 1 {
+		t.Errorf("PassedVersions(ship) = %+v, %v; want the green record the prune kept", passed, err)
+	}
+}
+
+// TestRecordVersionOrderKeepsTheVersionInHand: a re-put of an old version under a cap answers the order it already has, which must still name a row.
+func (s suite) TestRecordVersionOrderKeepsTheVersionInHand(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+
+	putN(t, st, "raised", 0, "1", "2", "3", "4", "5")
+
+	order, err := st.RecordVersionOrder(ctxFor(t), "raised", nKey(t, "1"), 3)
+	if err != nil || order != 1 {
+		t.Errorf("re-putting the oldest version answered order %d, %v; want 1", order, err)
+	}
+
+	if got, want := heldN(t, st, "raised"), []string{"1", "3", "4", "5"}; !slices.Equal(got, want) {
+		t.Errorf("a re-put under a new cap left %v, want %v", got, want)
+	}
+}
+
+// TestRecordVersionOrderLeavesACheckedWindowAlone: only RecordVersions knows which versions a check still reports, so a capped put prunes none of them.
+func (s suite) TestRecordVersionOrderLeavesACheckedWindowAlone(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+
+	recordN(t, st, "checked", "1", "2", "3", "4", "5")
+	putN(t, st, "checked", 2, "6")
+
+	if got, want := heldN(t, st, "checked"), []string{"1", "2", "3", "4", "5", "6"}; !slices.Equal(got, want) {
+		t.Errorf("a capped put over a checked window left %v, want %v", got, want)
+	}
+}
+
+func nKey(t *testing.T, name string) store.VersionKey {
+	t.Helper()
+
+	version, err := store.EncodeVersion(map[string]any{"n": name})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return version
+}
+
+func putN(t *testing.T, st store.Store, resource string, limit int, names ...string) {
+	t.Helper()
+
+	for _, name := range names {
+		_, err := st.RecordVersionOrder(ctxFor(t), resource, nKey(t, name), limit)
+		if err != nil {
+			t.Fatalf("RecordVersionOrder(%s, %s): %v", resource, name, err)
+		}
+	}
+}
+
+// heldN names every version filed for resource, sorted, run-filed ones included.
+func heldN(t *testing.T, st store.Store, resource string) []string {
+	t.Helper()
+
+	orders, err := st.VersionOrders(ctxFor(t), resource)
+	if err != nil {
+		t.Fatalf("VersionOrders(%s): %v", resource, err)
+	}
+
+	names := make([]string, 0, len(orders))
+
+	for version := range orders {
+		decoded, err := store.DecodeVersion(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		names = append(names, fmt.Sprint(decoded["n"]))
+	}
+
+	slices.Sort(names)
+
+	return names
+}
+
 // TestRecordVersionOrderAnswersWithTheOrderFiled: a cursor advances to the order this returns, so a zero for a version just filed reads as "consumed nothing" and the same version is built again.
 func (s suite) TestRecordVersionOrderAnswersWithTheOrderFiled(t *testing.T) {
 	t.Parallel()
@@ -398,7 +528,7 @@ func (s suite) TestRecordVersionOrderAnswersWithTheOrderFiled(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		got, err := st.RecordVersionOrder(ctx, "items", version)
+		got, err := st.RecordVersionOrder(ctx, "items", version, 0)
 		if err != nil {
 			t.Fatalf("RecordVersionOrder(%s): %v", name, err)
 		}
@@ -605,7 +735,7 @@ func (s suite) TestUsingAVersionIsNotTheSameAsCheckingForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = st.RecordVersionOrder(ctx, "items", version)
+	_, err = st.RecordVersionOrder(ctx, "items", version, 0)
 	if err != nil {
 		t.Fatalf("filing a version nothing had checked: %v", err)
 	}
@@ -731,7 +861,7 @@ func (s suite) TestCheckReDiscoveryReMintsARunFiledOrder(t *testing.T) {
 	// A manual run files v10 before any check has seen the resource.
 	v10 := mustEncode(t, map[string]any{"n": "10"})
 
-	_, err := st.RecordVersionOrder(ctx, "items", v10)
+	_, err := st.RecordVersionOrder(ctx, "items", v10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

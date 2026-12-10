@@ -44,9 +44,12 @@ func (s suite) TestActivityIsNewestFirstAndFilters(t *testing.T) {
 		{store.ActivityFilter{Since: time.Now().Add(-time.Hour)}, 3},
 		{store.ActivityFilter{Before: all[0].ID}, 2},
 	} {
-		if got := readActivity(t, app, tc.filter); len(got) != tc.want {
+		got := readActivity(t, app, tc.filter)
+		if len(got) != tc.want {
 			t.Errorf("Activity(%+v) = %d entries, want %d", tc.filter, len(got), tc.want)
 		}
+
+		assertTallyMatches(t, app, tc.filter, got)
 	}
 }
 
@@ -100,6 +103,16 @@ func (s suite) TestActivityFollowsARename(t *testing.T) {
 
 	if got := readActivity(t, app, store.ActivityFilter{Pipeline: "after"}); len(got) != 1 {
 		t.Fatalf("Activity(after) = %+v; want the entry recorded before the rename", got)
+	}
+}
+
+// assertTallyMatches holds ActivityTally to the listing it counts.
+func assertTallyMatches(t *testing.T, st store.Store, filter store.ActivityFilter, listed []store.ActivityEntry) {
+	t.Helper()
+
+	count, newest, ok, err := st.Reader().ActivityTally(ctxFor(t), filter)
+	if err != nil || count != len(listed) || ok != (len(listed) > 0) || (ok && newest != listed[0]) {
+		t.Errorf("ActivityTally(%+v) = %d, %+v, %v, %v; want %d and the newest of %+v", filter, count, newest, ok, err, len(listed), listed)
 	}
 }
 

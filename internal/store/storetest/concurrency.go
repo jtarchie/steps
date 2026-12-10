@@ -128,7 +128,7 @@ func (s suite) TestConcurrentVersionsGetDistinctOrder(t *testing.T) {
 		case 0:
 			_, err = st.RecordVersions(ctx, "repo", []map[string]any{versions[i]}, 0)
 		case 1:
-			_, err = st.RecordVersionOrder(ctx, "repo", encoded[i])
+			_, err = st.RecordVersionOrder(ctx, "repo", encoded[i], 0)
 		default:
 			err = st.RecordPassedVersion(ctx, store.Pass{JobName: "build", Resource: "repo", Version: encoded[i], BuildID: "b1"})
 		}

@@ -64,7 +64,7 @@ func TestAVersionAtTheSizeCapIsRecorded(t *testing.T) {
 // refusingVersions fails every write the build-end bookkeeping makes.
 type refusingVersions struct{ store.Store }
 
-func (refusingVersions) RecordVersionOrder(context.Context, string, store.VersionKey) (int64, error) {
+func (refusingVersions) RecordVersionOrder(context.Context, string, store.VersionKey, int) (int64, error) {
 	return 0, os.ErrPermission
 }
 
@@ -87,7 +87,7 @@ func TestALostVersionWriteIsWarned(t *testing.T) {
 	ctx, versions := withBuildVersions(t.Context())
 	version := map[string]any{"ref": "abc"}
 
-	recordPutOrder(ctx, refusingVersions{}, "image", version)
+	recordPutOrder(ctx, refusingVersions{}, "image", version, 0)
 	recordResolvedVersion(ctx, refusingVersions{}, &config.Config{}, "image", version, false)
 	recordBuildVersion(ctx, "image", version)
 	recordPassedVersions(ctx, refusingVersions{}, "build", "run-1", versions)

@@ -170,25 +170,53 @@ func (s *Store) RecordPassedVersions(ctx context.Context, passes []store.Pass) e
 		return nil
 	}
 
-	err := s.write(ctx, func(tx *sql.Tx) error {
-		for _, pass := range passes {
-			err := ensureVersion(ctx, tx, s.pipelineID, pass.Resource, pass.Version)
-			if err != nil {
-				return err
-			}
+	jobs := make([]string, len(passes))
+	resources := make([]string, len(passes))
+	versions := make([]string, len(passes))
+	builds := make([]string, len(passes))
 
-			_, err = tx.ExecContext(ctx, `
-				INSERT INTO job_versions (pipeline_id, job_name, resource_name, version_json, recorded_at, build_id)
-				VALUES ($1, $2, $3, $4, $5, $6)
-				ON CONFLICT (pipeline_id, job_name, resource_name, version_json)
-				DO UPDATE SET build_id = excluded.build_id, recorded_at = excluded.recorded_at
-			`, s.pipelineID, pass.JobName, pass.Resource, pass.Version, now(), pass.BuildID)
-			if err != nil {
-				return err //nolint:wrapcheck // wrapped below with the job
-			}
+	for i, pass := range passes {
+		jobs[i], resources[i], versions[i], builds[i] = pass.JobName, pass.Resource, string(pass.Version), pass.BuildID
+	}
+
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		// ensureVersion for the whole batch: each unknown version takes its resource's next order, in the order the build named them.
+		_, err := tx.ExecContext(ctx, `
+			WITH named AS (
+			    SELECT resource, version, MIN(position) AS position
+			    FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS p(resource, version, position)
+			    GROUP BY resource, version
+			), fresh AS (
+			    SELECT resource, version, position FROM named
+			    WHERE NOT EXISTS (
+			        SELECT 1 FROM resource_versions rv
+			        WHERE rv.pipeline_id = $1 AND rv.resource_name = named.resource AND rv.version_json = named.version
+			    )
+			)
+			INSERT INTO resource_versions (pipeline_id, resource_name, version_json, check_order, from_check)
+			SELECT $1::bigint, resource, version,
+			       (SELECT COALESCE(MAX(check_order), 0) FROM resource_versions
+			        WHERE pipeline_id = $1 AND resource_name = fresh.resource)
+			       + ROW_NUMBER() OVER (PARTITION BY resource ORDER BY position),
+			       FALSE
+			FROM fresh
+			ON CONFLICT (pipeline_id, resource_name, version_json) DO NOTHING
+		`, s.pipelineID, resources, versions)
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped below with the job
 		}
 
-		return nil
+		// DISTINCT ON keeps the last of a pass named twice, as one upsert after another did; Postgres refuses to update one row twice in a statement.
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO job_versions (pipeline_id, job_name, resource_name, version_json, recorded_at, build_id)
+			SELECT DISTINCT ON (job, resource, version) $1::bigint, job, resource, version, $6::timestamptz, build
+			FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) WITH ORDINALITY AS p(job, resource, version, build, position)
+			ORDER BY job, resource, version, position DESC
+			ON CONFLICT (pipeline_id, job_name, resource_name, version_json)
+			DO UPDATE SET build_id = excluded.build_id, recorded_at = excluded.recorded_at
+		`, s.pipelineID, jobs, resources, versions, builds, now())
+
+		return err //nolint:wrapcheck // wrapped below with the job
 	})
 	if err != nil {
 		return fmt.Errorf("could not record a passed version for job %q: %w", passes[0].JobName, err)

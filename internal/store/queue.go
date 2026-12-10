@@ -43,6 +43,8 @@ type Queue interface {
 	FindQueueRow(ctx context.Context, id int64) (QueueRow, bool, error)
 	// QueuedWithoutInputs reports whether a queued or claimed row of the job has yet to record the versions its build was created with (RecordRunInput): Concourse's pending build before it adopts its inputs, which a trigger must not make a second of. Queued counts too, because the claim that turns a queued row into a running one can land between a trigger's judgement and its enqueue, which then dedups against nothing.
 	QueuedWithoutInputs(ctx context.Context, jobName string) (bool, error)
+	// QueueActive reports whether a row is pending or running, of jobName or of any job when it is empty: one EXISTS, where reading the queue and scanning it bounds the answer by however many rows were read.
+	QueueActive(ctx context.Context, jobName string) (bool, error)
 	// SyncJobLimits replaces both admission mirrors from one configuration, in
 	// one transaction. A job in neither map has no serial group and is
 	// admitted one at a time: a missing row means the job left the pipeline

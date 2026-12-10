@@ -252,8 +252,12 @@ func (s *Store) VersionOrders(ctx context.Context, resourceName string) (map[sto
 
 // RecordVersionOrder files a version if it is not already known and returns
 // the order it sits at, so a caller that resolved its own versions can
-// advance a cursor over them.
-func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, versionJSON store.VersionKey) (int64, error) {
+// advance a cursor over them. A limit prunes as store.Versions says.
+func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, versionJSON store.VersionKey, limit int) (int64, error) {
+	if limit < 0 {
+		limit = store.DefaultResourceVersionCap
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("could not record version for %q: %w", resourceName, err)
@@ -276,12 +280,48 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 		return 0, fmt.Errorf("could not read version order for %q: %w", resourceName, err)
 	}
 
+	if limit > 0 {
+		err = pruneRunFiledVersions(ctx, tx, s.pipelineID, resourceName, limit, versionJSON)
+		if err != nil {
+			return 0, err
+		}
+	}
+
 	err = tx.Commit()
 	if err != nil {
 		return 0, fmt.Errorf("could not record version for %q: %w", resourceName, err)
 	}
 
 	return order, nil
+}
+
+// pruneRunFiledVersions is RecordVersionOrder's cap. A version a passed: record names would take that record with it by cascade, and one a run's inputs name is what --resume and a rerun build again, so both stay until their own retention lets them go.
+func pruneRunFiledVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, limit int, kept store.VersionKey) error {
+	_, err := tx.ExecContext(ctx, `
+		DELETE FROM resource_versions
+		WHERE pipeline_id = ? AND resource_name = ? AND from_check = 0 AND version_json != ?
+		  AND check_order NOT IN (
+		      SELECT check_order FROM resource_versions
+		      WHERE pipeline_id = ? AND resource_name = ?
+		      ORDER BY check_order DESC
+		      LIMIT ?
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM job_versions jv
+		      WHERE jv.pipeline_id = resource_versions.pipeline_id AND jv.resource_name = resource_versions.resource_name
+		        AND jv.version_json = resource_versions.version_json
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM run_inputs i JOIN runs r ON r.id = i.run_id
+		      WHERE r.pipeline_id = resource_versions.pipeline_id AND i.resource_name = resource_versions.resource_name
+		        AND i.version_json = resource_versions.version_json
+		  )
+	`, pipelineID, resourceName, kept, pipelineID, resourceName, limit)
+	if err != nil {
+		return fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
+	}
+
+	return nil
 }
 
 // RecordVersionMetadata keeps what a resource said about a version, filing
