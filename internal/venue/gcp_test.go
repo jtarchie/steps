@@ -667,6 +667,27 @@ func TestGCPHostKeyPinBypassesGuestAttributes(t *testing.T) {
 	}
 }
 
+// A pin of the ed25519 key connects to an instance that also has an ECDSA key, which x/crypto would otherwise negotiate and the pin could never match.
+func TestGCPHostKeyPinOfEd25519DialsAnInstanceWithSeveralKeys(t *testing.T) {
+	shrinkGCPWaits(t)
+
+	sshd := newGCPSSHDRejectingFirst(t, 0, addECDSAHostKey)
+	fake := &fakeGCE{attributesDisabled: true}
+	seamGCP(t, fake, sshd)
+
+	worker, err := ParseWorker("gcp://worker-1?project=test-project&zone=us-central1-a&hostkey=" + url.QueryEscape(ssh.FingerprintSHA256(sshd.HostKey)))
+	if err != nil {
+		t.Fatalf("ParseWorker: %v", err)
+	}
+
+	client, err := gcpSSHClient(context.Background(), worker)
+	if err != nil {
+		t.Fatalf("dialing with a pin of the instance's ed25519 key: %v", err)
+	}
+
+	_ = client.Close()
+}
+
 // TestGCPWrongHostKeyIsRefused pins the verification itself: a machine
 // offering a key the instance never attested is not connected to.
 func TestGCPWrongHostKeyIsRefused(t *testing.T) {

@@ -276,7 +276,25 @@ func gcpSSHClient(ctx context.Context, worker Worker) (*ssh.Client, error) {
 		Timeout:           dialTimeout,
 	}
 
-	return gcpConnect(ctx, api, worker, project, zone, config)
+	if worker.HostKey == "" {
+		return gcpConnect(ctx, api, worker, project, zone, config)
+	}
+
+	pin := newPinNegotiation(worker.HostKey)
+
+	for {
+		pin.apply(config)
+
+		client, err := gcpConnect(ctx, api, worker, project, zone, config)
+		if err == nil {
+			return client, nil
+		}
+
+		retry, err := pin.next(err)
+		if !retry {
+			return nil, err
+		}
+	}
 }
 
 // gcpConnect opens the tunnel and completes the SSH handshake, retrying an
@@ -488,8 +506,7 @@ var errNoHostKeys = errors.New("the instance published no SSH host keys in guest
 // that deletes a launched machine — when the truth is "not yet".
 func gcpHostKeys(ctx context.Context, api gceAPI, worker Worker, project, zone string) (ssh.HostKeyCallback, []string, error) {
 	if worker.HostKey != "" {
-		// A fingerprint names no algorithm, so a pin cannot narrow the
-		// negotiation the way an attestation can.
+		// The dial walks a pin through the server's key types itself: see pinNegotiation.
 		return pinnedHostKey(worker.HostKey), nil, nil
 	}
 

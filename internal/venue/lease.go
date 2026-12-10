@@ -468,7 +468,7 @@ type Leases struct {
 
 // lease is a mutex rather than a sync.Once because a release has to WAIT for an acquisition in flight: a Once orders completion only against callers of Do, so a release reading its fields would race, and a live instance's release closure could be dropped while it bills.
 type lease struct {
-	mu       sync.Mutex
+	mu       slotLock
 	acquired bool
 	// err sticks for the scopes that saw it, since the second answer is the first one again; an entry with no machine is forgotten when its last user leaves, so the next one tries again.
 	worker  Worker
@@ -479,7 +479,11 @@ type lease struct {
 }
 
 func (l *lease) resolve(ctx context.Context, worker Worker, acquirer Acquirer) (Worker, error) {
-	l.mu.Lock()
+	// A scope sharing the entry waits out another's acquisition, up to acquireTimeout, and an abort has to reach it before that.
+	err := l.mu.lockContext(ctx)
+	if err != nil {
+		return Worker{}, fmt.Errorf("worker %s: waiting for another user's acquisition of the machine: %w", worker.URL, err)
+	}
 	defer l.mu.Unlock()
 
 	if l.acquired {
@@ -506,6 +510,31 @@ func (l *lease) resolve(ctx context.Context, worker Worker, acquirer Acquirer) (
 	l.stuck.Store(err != nil)
 
 	return machine, err
+}
+
+// slotLock is a mutex a waiter can leave with its context: a one-slot channel, made on first use so a zero lease is ready.
+type slotLock struct {
+	once sync.Once
+	slot chan struct{}
+}
+
+func (s *slotLock) ready() chan struct{} {
+	s.once.Do(func() { s.slot = make(chan struct{}, 1) })
+
+	return s.slot
+}
+
+func (s *slotLock) Lock() { s.ready() <- struct{}{} }
+
+func (s *slotLock) Unlock() { <-s.ready() }
+
+func (s *slotLock) lockContext(ctx context.Context) error {
+	select {
+	case s.ready() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err() //nolint:wrapcheck // the caller names what it was waiting for
+	}
 }
 
 // give waits for any acquisition in flight, so a machine that arrives late is still released rather than stranded.

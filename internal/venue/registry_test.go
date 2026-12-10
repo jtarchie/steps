@@ -1276,3 +1276,125 @@ func TestReusedWarmIsForgottenWhenAParkedMachineIsAbandoned(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 }
+
+// A scope waiting on another's acquisition of the machine they share leaves when its own context ends, rather than holding an abort for up to acquireTimeout; the acquisition it left still lands, and is still given back.
+func TestRegistryWaiterLeavesAnotherScopesAcquisitionWithItsContext(t *testing.T) {
+	t.Parallel()
+
+	inFlight, proceed, given := make(chan struct{}), make(chan struct{}), make(chan struct{})
+
+	var calls atomic.Int32
+
+	registry := NewRegistryWith(func(_ context.Context, worker Worker) (Worker, func(context.Context) error, error) {
+		calls.Add(1)
+		close(inFlight)
+		<-proceed
+
+		return worker.asStatic("i-1"), func(context.Context) error {
+			close(given)
+
+			return nil
+		}, nil
+	})
+
+	workers := boxWorker(t, "aws://launch/lt-0def4567890abcde?idle=0")
+	first := registry.Leases(workers)
+	second := registry.Leases(workers)
+
+	resolved := make(chan error, 1)
+
+	go func() {
+		_, err := first.Resolve(context.Background(), "box")
+		resolved <- err
+	}()
+
+	within(t, "the first scope's acquisition started", inFlight)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	left := make(chan error, 1)
+
+	go func() {
+		_, err := second.Resolve(ctx, "box")
+		left <- err
+	}()
+
+	cancel()
+
+	err := within(t, "the second scope left with its context", left)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the second scope's resolve: %v, want its own cancellation", err)
+	}
+
+	close(proceed)
+
+	err = within(t, "the first scope resolved", resolved)
+	if err != nil {
+		t.Fatalf("the first scope's resolve: %v", err)
+	}
+
+	mustRelease(t, second)
+	mustRelease(t, first)
+	within(t, "the machine was given back", given)
+
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d acquisitions, want the one the first scope started", n)
+	}
+}
+
+// A give-back is the one waiter that must not leave with its context: a Close whose context is already done still waits out an acquisition in flight, so the machine it lands is released rather than left billing.
+func TestRegistryCloseWithADoneContextStillReleasesALateMachine(t *testing.T) {
+	t.Parallel()
+
+	inFlight, proceed, given := make(chan struct{}), make(chan struct{}), make(chan struct{})
+
+	registry := NewRegistryWith(func(_ context.Context, worker Worker) (Worker, func(context.Context) error, error) {
+		close(inFlight)
+		<-proceed
+
+		return worker.asStatic("i-1"), func(context.Context) error {
+			close(given)
+
+			return nil
+		}, nil
+	})
+
+	leases := registry.Leases(boxWorker(t, "aws://launch/lt-0def4567890abcde?idle=0"))
+	resolved := make(chan error, 1)
+
+	go func() {
+		_, err := leases.Resolve(context.Background(), "box")
+		resolved <- err
+	}()
+
+	within(t, "the acquisition started", inFlight)
+
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	closed := make(chan error, 1)
+
+	go func() { closed <- registry.Close(done) }()
+
+	eventually(t, "Close's give-back waiting on the acquisition", func() bool {
+		buf := make([]byte, 1<<20)
+
+		for _, stack := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			if strings.Contains(stack, "[chan send") && strings.Contains(stack, "venue.(*lease).give(") {
+				return true
+			}
+		}
+
+		return false
+	})
+	close(proceed)
+	within(t, "the late machine was given back", given)
+	err := within(t, "the scope resolved", resolved)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	err = within(t, "Close returned", closed)
+	if err != nil {
+		t.Errorf("Close: %v", err)
+	}
+}

@@ -54,6 +54,8 @@ type fakeEC2 struct {
 	endState ec2types.InstanceStateName
 	// fleetEmpty is the shape of an exhausted spot pool: CreateFleet returns no instance.
 	fleetEmpty bool
+	// missing is an id EC2 has never heard of: every describe answers InvalidInstanceID.NotFound.
+	missing bool
 	// alreadyRunning is a parked instance somebody else started before steps asked for it.
 	alreadyRunning bool
 	// stopDelay is a slow StopInstances, set before the fake is shared.
@@ -203,6 +205,10 @@ func (f *fakeEC2) DescribeInstances(_ context.Context, in *ec2.DescribeInstances
 	f.probes++
 	f.describes++
 
+	if f.missing {
+		return nil, &smithy.GenericAPIError{Code: "InvalidInstanceID.NotFound", Message: "The instance ID does not exist"}
+	}
+
 	// A machine still on its way down answers "stopping" however it is asked,
 	// and a start does not change that — which is the whole reason the parked
 	// rung has to wait the stop out before starting. Counted from the very
@@ -216,12 +222,8 @@ func (f *fakeEC2) DescribeInstances(_ context.Context, in *ec2.DescribeInstances
 	// settled. Not counted against the scripts below — those say what happens
 	// after the start, and a probe that precedes it must not consume a step.
 	// Per instance, so one test's three parked workers are three machines at rest rather than one that a single start woke.
-	if len(f.fleets) == 0 && !slices.ContainsFunc(in.InstanceIds, func(id string) bool { return slices.Contains(f.started, id) }) {
-		if f.alreadyRunning {
-			return f.withOwnTags(describeOne(ec2types.InstanceStateNameRunning)), nil
-		}
-
-		return describeOne(ec2types.InstanceStateNameStopped), nil
+	if out := f.atRest(in.InstanceIds); out != nil {
+		return out, nil
 	}
 
 	if f.describes <= f.notFoundBefore {
@@ -245,6 +247,19 @@ func (f *fakeEC2) DescribeInstances(_ context.Context, in *ec2.DescribeInstances
 	}
 
 	return f.withOwnTags(describeOne(state)), nil
+}
+
+// atRest is the describe of a parked machine nothing has acted on yet, nil once something has; the caller holds f.mu.
+func (f *fakeEC2) atRest(ids []string) *ec2.DescribeInstancesOutput {
+	if len(f.fleets) > 0 || slices.ContainsFunc(ids, func(id string) bool { return slices.Contains(f.started, id) }) {
+		return nil
+	}
+
+	if f.alreadyRunning {
+		return f.withOwnTags(describeOne(ec2types.InstanceStateNameRunning))
+	}
+
+	return describeOne(ec2types.InstanceStateNameStopped)
 }
 
 // search answers a tag-filtered describe from what lost answers launched.
@@ -1583,5 +1598,82 @@ func TestLaunchSendsOneClientTokenPerAttempt(t *testing.T) {
 
 	if tokens[0] == tokens[2] {
 		t.Errorf("tokens = %v, want two launches to send different tokens", tokens)
+	}
+}
+
+// An operator's mistyped aws://stopped/ id fails on the first describe, naming the id, rather than polling the whole acquireTimeout as if it were EC2 lag.
+func TestParkedRungRefusesAnInstanceEC2DoesNotKnow(t *testing.T) {
+	fake := &fakeEC2{missing: true}
+	seamEC2(t, fake)
+
+	worker, err := ParseWorker("aws://stopped/i-0deadbeef0000000?idle=0")
+	if err != nil {
+		t.Fatalf("ParseWorker: %v", err)
+	}
+
+	_, _, err = acquire(context.Background(), worker)
+	if err == nil {
+		t.Fatal("an instance EC2 does not know was acquired")
+	}
+
+	if !errors.Is(err, ErrWorker) || !strings.Contains(err.Error(), "i-0deadbeef0000000") {
+		t.Errorf("error = %v, want a worker error naming the instance", err)
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if fake.probes != 1 || len(fake.started) != 0 || len(fake.calls) != 0 {
+		t.Errorf("probes = %d, started = %v, calls = %v; want one describe and nothing else", fake.probes, fake.started, fake.calls)
+	}
+}
+
+// The daemon terminal is slog only, so a machine EC2 bills for has to be named there and not only in the run transcript: the launch token before CreateFleet, the instance id once known, and the instance a parked start is about to start. Under the step's context, so the run's own attrs ride along.
+func TestEC2AcquisitionsAreLogged(t *testing.T) {
+	var logged bytes.Buffer
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(events.LogHandler(slog.NewTextHandler(&logged, nil))))
+
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	fake := &fakeEC2{}
+	seamEC2(t, fake)
+
+	ctx := events.WithLogAttrs(context.Background(), "run", "run-42")
+
+	for _, raw := range []string{"aws://stopped/i-0abc123def456789?idle=0", "aws://launch/lt-0def4567890abcde"} {
+		worker, err := ParseWorker(raw)
+		if err != nil {
+			t.Fatalf("ParseWorker(%q): %v", raw, err)
+		}
+
+		_, release, err := acquire(ctx, worker)
+		if err != nil {
+			t.Fatalf("acquire(%q): %v", raw, err)
+		}
+
+		if release != nil {
+			_ = release(context.Background())
+		}
+	}
+
+	fake.mu.Lock()
+	token := aws.ToString(fake.fleets[0].ClientToken)
+	fake.mu.Unlock()
+
+	lines := strings.Split(logged.String(), "\n")
+
+	for _, want := range [][]string{
+		{"msg=worker.launching", "launch_token=" + token, "run=run-42"},
+		{"msg=worker.launched", "instance=i-0faced0123456789", "launch_token=" + token, "run=run-42"},
+		{"msg=worker.starting", "instance=i-0abc123def456789", "run=run-42"},
+	} {
+		found := slices.ContainsFunc(lines, func(line string) bool {
+			return !slices.ContainsFunc(want, func(part string) bool { return !strings.Contains(line, part) })
+		})
+		if !found {
+			t.Errorf("no log line with %v in:\n%s", want, logged.String())
+		}
 	}
 }

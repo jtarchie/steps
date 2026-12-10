@@ -3,12 +3,25 @@ package venue
 // Verifying a machine that has never been seen before.
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
 	"github.com/jtarchie/steps/internal/shell"
+	"github.com/jtarchie/steps/internal/testsshd"
 )
 
 // TestWorkerHostKeyPinIsDialable is the case known_hosts cannot serve: a
@@ -118,4 +131,117 @@ func pinnedRunner(t *testing.T, mapping, cwd string) shell.Runner {
 	t.Cleanup(func() { _ = runner.Close() })
 
 	return runner
+}
+
+// severalKeysSSHD is a stock sshd's shape: an ed25519 host key AND an ECDSA one, which x/crypto prefers, so a client that leaves the negotiation to its defaults is handed the ECDSA key whatever it was told to expect.
+func severalKeysSSHD(t *testing.T) (*testSSHD, ssh.PublicKey) {
+	t.Helper()
+
+	hostSigner, hostPub, _ := testsshd.GenerateKey(t)
+	_, clientPub, clientPriv := testsshd.GenerateKey(t)
+
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generating an ECDSA host key: %v", err)
+	}
+
+	ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaKey)
+	if err != nil {
+		t.Fatalf("building an ECDSA signer: %v", err)
+	}
+
+	config := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if !bytes.Equal(key.Marshal(), clientPub.Marshal()) {
+				return nil, errors.New("unknown key")
+			}
+
+			return &ssh.Permissions{}, nil
+		},
+	}
+	config.AddHostKey(hostSigner)
+	config.AddHostKey(ecdsaSigner)
+
+	server := testsshd.NewWithConfig(t, config, hostPub)
+
+	block, err := ssh.MarshalPrivateKey(clientPriv, "")
+	if err != nil {
+		t.Fatalf("marshalling the client key: %v", err)
+	}
+
+	server.Identity = filepath.Join(t.TempDir(), "id_ed25519")
+	mustWriteFile(t, server.Identity, pem.EncodeToMemory(block))
+
+	return server, ecdsaSigner.PublicKey()
+}
+
+func mustWriteFile(t *testing.T, path string, content []byte) {
+	t.Helper()
+
+	err := os.WriteFile(path, content, 0o600)
+	if err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+// A pin taken from the ed25519 key, the one ssh-keyscan and cloud consoles most often show, has to connect to a machine that also has an ECDSA key.
+func TestWorkerPinOfTheEd25519KeyDialsAMachineWithSeveral(t *testing.T) {
+	t.Parallel()
+
+	server, _ := severalKeysSSHD(t)
+
+	err := shell.Run(context.Background(), pinnedRunner(t, server.URLWithHostKeyPin(t), t.TempDir()), "true")
+	if err != nil {
+		t.Fatalf("a pin of the machine's own ed25519 key was refused: %v", err)
+	}
+}
+
+// The other order: a pin of a key the first attempt does not ask for is still found.
+func TestWorkerPinOfTheECDSAKeyDialsAMachineWithSeveral(t *testing.T) {
+	t.Parallel()
+
+	server, ecdsaPub := severalKeysSSHD(t)
+
+	err := shell.Run(context.Background(), pinnedRunner(t, server.URLWithPin(t, ssh.FingerprintSHA256(ecdsaPub)), t.TempDir()), "true")
+	if err != nil {
+		t.Fatalf("a pin of the machine's own ECDSA key was refused: %v", err)
+	}
+}
+
+// Walking the key types must not turn a wrong pin into anything but a mismatch: not a negotiation failure, and never a connection.
+func TestWorkerWrongPinAgainstSeveralKeysIsAMismatch(t *testing.T) {
+	t.Parallel()
+
+	server, _ := severalKeysSSHD(t)
+
+	err := shell.Run(context.Background(), pinnedRunner(t, server.URLWithPin(t, "SHA256:"+strings.Repeat("A", 43)), t.TempDir()), "true")
+	if err == nil {
+		t.Fatal("a machine none of whose keys match the pin ran the command")
+	}
+
+	if !strings.Contains(err.Error(), errHostKeyMismatch.Error()) || strings.Contains(err.Error(), "no common algorithm") {
+		t.Errorf("error = %v, want the pin mismatch named", err)
+	}
+}
+
+// A known_hosts file holding only the machine's ed25519 line, which is what a modern ssh records, has to connect to a machine that also has an ECDSA key.
+func TestWorkerKnownHostsOfTheEd25519KeyDialsAMachineWithSeveral(t *testing.T) {
+	t.Parallel()
+
+	server, _ := severalKeysSSHD(t)
+
+	host, port, err := net.SplitHostPort(server.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	mustWriteFile(t, knownHosts, []byte(knownhosts.Line([]string{"[" + host + "]:" + port}, server.HostKey)+"\n"))
+
+	mapping := fmt.Sprintf("ssh://%s/%s?identity=%s&known_hosts=%s&ssh_config=none", server.Addr(), server.Root, server.Identity, knownHosts)
+
+	err = shell.Run(context.Background(), pinnedRunner(t, mapping, t.TempDir()), "true")
+	if err != nil {
+		t.Fatalf("a known_hosts entry for the machine's ed25519 key was refused: %v", err)
+	}
 }

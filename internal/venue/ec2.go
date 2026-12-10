@@ -106,6 +106,8 @@ func startParked(ctx context.Context, api ec2API, worker Worker) (Worker, func(c
 	tagged := tagEC2(ctx, api, worker, worker.Instance)
 	park := parkEC2(api, worker, worker.Instance, tagged)
 
+	slog.InfoContext(ctx, "worker.starting", "worker", worker.URL, "instance", worker.Instance)
+
 	_, err = api.StartInstances(ctx, &ec2.StartInstancesInput{InstanceIds: []string{worker.Instance}})
 	if err != nil {
 		if refused(err) {
@@ -306,6 +308,9 @@ func launchInstance(ctx context.Context, api ec2API, worker Worker) (Worker, fun
 	token := launchToken(labels)
 	labels[labelLaunch] = token
 
+	// The token is the steps-launch tag a lost answer's machine carries, so this line is how an operator finds one.
+	slog.InfoContext(ctx, "worker.launching", "worker", worker.URL, "template", worker.Template, "launch_token", token)
+
 	if owner := ownerOf(ctx); owner != "" {
 		labels[labelOwner] = stamp(owner, RungLaunch, time.Now())
 	}
@@ -333,6 +338,8 @@ func launchInstance(ctx context.Context, api ec2API, worker Worker) (Worker, fun
 	if instance == "" {
 		return Worker{}, nil, fmt.Errorf("%w %q: %s", errNoCapacity, worker.URL, fleetErrors(out))
 	}
+
+	slog.InfoContext(ctx, "worker.launched", "worker", worker.URL, "instance", instance, "launch_token", token)
 
 	if ctx.Err() != nil {
 		slog.WarnContext(ctx, "venue.launch_abandoned", "instance", instance, "worker", worker.URL, "error", ctx.Err())
@@ -614,8 +621,13 @@ func awaitParkComplete(ctx context.Context, api ec2API, worker Worker) (ec2types
 
 	err := pollUntil(ctx, acquireTimeout, acquirePoll, func(ctx context.Context) (bool, error) {
 		out, err := api.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{worker.Instance}})
+		if notYetVisible(err) {
+			// Final, not lag: the id is the operator's, of an instance that existed before this run, and EC2's not-yet-visible window follows only a create.
+			return false, fmt.Errorf("%w %q: EC2 knows no instance %s — check the id, and that the credentials and region are the ones it lives in: %w", ErrWorker, worker.URL, worker.Instance, err)
+		}
+
 		if err != nil {
-			return false, waitOutInvisible(worker, worker.Instance, err)
+			return false, fmt.Errorf("waiting for %s for %q: %w", worker.Instance, worker.URL, err)
 		}
 
 		state = instanceState(out)
@@ -662,8 +674,9 @@ func arrivedOrDead(state ec2types.InstanceStateName, worker Worker, instance str
 // instance exists for a few seconds. Tolerated for the whole acquireTimeout
 // rather than only until the instance is first seen — every id that reaches
 // here came from EC2 itself, CreateFleet's answer or one StartInstances
-// already accepted, so lag is the only thing this can be and a guard against
-// a bad id would be one no test could reach.
+// already accepted, so lag is the only thing this can be. An operator's id
+// never reaches here: awaitParkComplete describes it first and reads
+// NotFound as final.
 func waitOutInvisible(worker Worker, instance string, cause error) error {
 	if !notYetVisible(cause) {
 		return fmt.Errorf("waiting for %s for %q: %w", instance, worker.URL, cause)
@@ -676,8 +689,8 @@ func waitOutInvisible(worker Worker, instance string, cause error) error {
 //
 // By error CODE, never by message text: the message names the id and is
 // phrased for a human, while the code is the contract. An instance that truly
-// does not exist reports the same thing, which is why the caller only
-// tolerates this before it has ever seen the instance.
+// does not exist reports the same thing, which is why only an id EC2 itself
+// just handed out is waited on.
 func notYetVisible(err error) bool {
 	var apiErr smithy.APIError
 

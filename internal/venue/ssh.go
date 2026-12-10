@@ -9,11 +9,14 @@ package venue
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +55,29 @@ func sshClientFor(ctx context.Context, worker Worker) (*ssh.Client, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", settings.address)
+	if settings.hostKey == "" {
+		return sshDial(ctx, settings.address, config)
+	}
+
+	pin := newPinNegotiation(settings.hostKey)
+
+	for {
+		pin.apply(config)
+
+		client, err := sshDial(ctx, settings.address, config)
+		if err == nil {
+			return client, nil
+		}
+
+		retry, err := pin.next(err)
+		if !retry {
+			return nil, err
+		}
+	}
+}
+
+func sshDial(ctx context.Context, address string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("dialing: %w", err)
 	}
@@ -60,7 +85,7 @@ func sshClientFor(ctx context.Context, worker Worker) (*ssh.Client, error) {
 	// The handshake takes no context, and a tunnel gone silent accepts the TCP connect and then answers nothing.
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 
-	sshConn, channels, requests, err := ssh.NewClientConn(conn, settings.address, config)
+	sshConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
 
 	stop()
 
@@ -71,6 +96,66 @@ func sshClientFor(ctx context.Context, worker Worker) (*ssh.Client, error) {
 	}
 
 	return ssh.NewClient(sshConn, channels, requests), nil
+}
+
+// pinNegotiation walks a ?hostkey= pin through the key types a server offers. A fingerprint names no algorithm, and x/crypto prefers ECDSA and RSA over ed25519, so a server holding several keys would otherwise always answer with one the pin was never taken from.
+type pinNegotiation struct {
+	want       string
+	algorithms []string
+	offered    ssh.PublicKey
+	mismatch   error
+}
+
+func newPinNegotiation(want string) *pinNegotiation {
+	return &pinNegotiation{want: want, algorithms: pinAlgorithms()}
+}
+
+// pinAlgorithms is every plain host key algorithm x/crypto supports, ed25519 first since it is what a fingerprint is most often taken from; certificates are left out because a pin is the fingerprint of a plain key.
+func pinAlgorithms() []string {
+	algorithms := slices.DeleteFunc(ssh.SupportedAlgorithms().HostKeys, func(algorithm string) bool {
+		return strings.Contains(algorithm, "-cert") || algorithm == ssh.KeyAlgoED25519
+	})
+
+	return append([]string{ssh.KeyAlgoED25519}, algorithms...)
+}
+
+// apply readies config for the next attempt.
+func (p *pinNegotiation) apply(config *ssh.ClientConfig) {
+	check := pinnedHostKey(p.want)
+
+	config.HostKeyAlgorithms = p.algorithms
+	config.HostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		err := check(hostname, remote, key)
+		if err != nil {
+			p.offered = key
+		}
+
+		return err
+	}
+}
+
+// next drops the key type a mismatch was offered and says whether another type is left to try. A server out of types it would offer ends on the first mismatch, the answer the operator needs, rather than on the negotiation failure that follows it.
+func (p *pinNegotiation) next(err error) (bool, error) {
+	var negotiation *ssh.AlgorithmNegotiationError
+
+	switch {
+	case errors.Is(err, errHostKeyMismatch) && p.offered != nil:
+		if p.mismatch == nil {
+			p.mismatch = err
+		}
+
+		offered := hostKeyAlgorithms(p.offered)
+		p.offered = nil
+		p.algorithms = slices.DeleteFunc(slices.Clone(p.algorithms), func(algorithm string) bool {
+			return slices.Contains(offered, algorithm)
+		})
+
+		return len(p.algorithms) > 0, p.mismatch
+	case p.mismatch != nil && errors.As(err, &negotiation) && negotiation.What == "host key":
+		return false, p.mismatch
+	default:
+		return false, err
+	}
 }
 
 // sshConfig assembles credentials and host-key verification for a worker.
@@ -86,11 +171,39 @@ func sshConfig(ctx context.Context, settings connection) (*ssh.ClientConfig, err
 	}
 
 	return &ssh.ClientConfig{
-		User:            settings.user,
-		Auth:            auths,
-		HostKeyCallback: hostKeys,
-		Timeout:         dialTimeout,
+		User:              settings.user,
+		Auth:              auths,
+		HostKeyCallback:   hostKeys,
+		HostKeyAlgorithms: knownHostAlgorithms(hostKeys, settings.address),
+		Timeout:           dialTimeout,
 	}, nil
+}
+
+// knownHostAlgorithms puts the key types known_hosts holds for address ahead of the others, as OpenSSH does: x/crypto prefers ECDSA and RSA over ed25519, so a file recording only a host's ed25519 key fails against an sshd that also has the others. Reordered rather than narrowed, because a @cert-authority line's key is in the same answer and cannot be told apart, and certificates stay first as they are by default. Nil, the default order, when the host is unknown and the dial refuses anyway.
+func knownHostAlgorithms(callback ssh.HostKeyCallback, address string) []string {
+	known := knownHostKeys(callback, address)
+	if len(known) == 0 {
+		return nil
+	}
+
+	supported := ssh.SupportedAlgorithms().HostKeys
+	ordered := slices.DeleteFunc(slices.Clone(supported), func(algorithm string) bool { return !strings.Contains(algorithm, "-cert") })
+
+	for _, key := range known {
+		for _, algorithm := range hostKeyAlgorithms(key) {
+			if slices.Contains(supported, algorithm) && !slices.Contains(ordered, algorithm) {
+				ordered = append(ordered, algorithm)
+			}
+		}
+	}
+
+	for _, algorithm := range supported {
+		if !slices.Contains(ordered, algorithm) {
+			ordered = append(ordered, algorithm)
+		}
+	}
+
+	return ordered
 }
 
 // authMethods offers a named identity first, then whatever an agent holds.
@@ -237,6 +350,32 @@ func hostKeyCallback(settings connection) (ssh.HostKeyCallback, error) {
 	}
 
 	return callback, nil
+}
+
+// knownHostKeys asks callback what it holds for address by offering a key it cannot hold: the mismatch answer lists every recorded key.
+func knownHostKeys(callback ssh.HostKeyCallback, address string) []ssh.PublicKey {
+	_, probe, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil
+	}
+
+	signer, err := ssh.NewSignerFromKey(probe)
+	if err != nil {
+		return nil
+	}
+
+	var keyErr *knownhosts.KeyError
+	// The remote address is consulted only when the hostname is empty, and it never is here.
+	if !errors.As(callback(address, &net.TCPAddr{}, signer.PublicKey()), &keyErr) {
+		return nil
+	}
+
+	keys := make([]ssh.PublicKey, 0, len(keyErr.Want))
+	for _, want := range keyErr.Want {
+		keys = append(keys, want.Key)
+	}
+
+	return keys
 }
 
 // existingFiles drops the names that are not there.
