@@ -406,7 +406,11 @@ func TestChannelAcknowledgesWhatItReceives(t *testing.T) {
 
 	readAtLeast(t, channel, len("ping"))
 
-	// The handshake request and the echoed data both had to be acknowledged.
+	// The handshake request and the echoed data both had to be acknowledged. The data's acknowledgement is written after the bytes are handed to the reader, so it is waited for, not read at once.
+	for deadline := time.Now().Add(10 * time.Second); len(agent.Acked()) < 2 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+
 	if len(agent.Acked()) < 2 {
 		t.Errorf("the client acknowledged %d messages, want at least the handshake and the data", len(agent.Acked()))
 	}
