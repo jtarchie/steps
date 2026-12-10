@@ -1196,7 +1196,7 @@ pre.log { margin: 8px 0 0; font-family: var(--mono); }
 
 /* ---- rendered agent prose ----
  *
- * Models write markdown, and prose.go renders it (see that file for what the
+ * Models write markdown, and markup/prose.go renders it (see that file for what the
  * renderer refuses to do with model-authored text). Everything here is about
  * keeping a document subordinate to the page it is quoted into: an agent's
  * heading levels are its own business, but on this page they are all
@@ -1794,7 +1794,7 @@ table.mcp-exports td { white-space: nowrap; }
 }
 .rohint .sep { margin: 0 8px; color: var(--line); }
 
-/* hl:begin — code highlighting, generated from docs.go's docsCodeStyle by TestCodeClassesFollowTheStyle; paste the block it prints */
+/* hl:begin — code highlighting, generated from markup's codeStyle by TestCodeClassesFollowTheStyle; paste the block it prints */
 pre.hl { color: var(--fg); background: var(--panel); }
 .hl-c { color: var(--dim); font-style: italic; }
 .hl-gd { color: var(--red); }

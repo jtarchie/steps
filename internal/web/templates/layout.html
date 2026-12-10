@@ -241,7 +241,7 @@
 {{define "msgvalue"}}<details class="jsonbox msg"{{with .Src}} hx-get="{{.}}" hx-trigger="toggle[this.open]" hx-target="#{{$.Target}}" hx-swap="innerHTML"{{end}}><summary>{{with .Who}}<span class="visually-hidden">{{.}}: </span>{{end}}<span class="msgfirst">{{.First}}</span><span class="msgsize"> · {{.Summary}}</span></summary>{{if .Src}}<pre class="json" id="{{.Target}}"><a href="{{.Src}}">{{t "json.open"}}</a></pre>{{else}}<pre class="json">{{.HTML}}</pre>{{end}}</details>{{end}}
 
 {{/* An agent's recorded response, rendered as the markdown models actually
-     write. See prose.go for what the renderer refuses to do with it. */}}
+     write. See markup/prose.go for what the renderer refuses to do with it. */}}
 {{/* What a get's or put's resource said about its version. Untrusted resource output: escaped as text, and only an http or https address (Fact.Link) becomes a link. */}}
 {{define "facts"}}<dl class="facts">{{range .}}<div><dt>{{.Name}}</dt><dd>{{with .Link}}<a href="{{.}}" rel="nofollow noopener noreferrer">{{.}}</a>{{else}}{{.Value}}{{end}}</dd></div>{{end}}</dl>{{end}}
 

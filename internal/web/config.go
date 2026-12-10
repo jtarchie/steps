@@ -19,12 +19,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alecthomas/chroma/v3"
-	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/labstack/echo/v5"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/runview"
+	"github.com/jtarchie/steps/internal/web/markup"
 )
 
 // handleConfig renders one recorded configuration.
@@ -144,7 +143,7 @@ func (l configLinker) anchor(ref config.SourceRef) string {
 
 // highlightConfig colors a pipeline with the lexer and palette every other code block on this site uses, each named entry and each step wrapped in a block carrying its anchor, and each name that refers to one made a link. It adds tags and nothing else: the text of the page stays the recorded source.
 //
-// Chroma directly, NOT through the markdown renderer. Wrapping the source in
+// markup.Tokens directly, NOT through the markdown renderer. Wrapping the source in
 // a synthetic ```yaml fence looked like reuse and was a corruption bug: a line
 // in the file that is itself ``` at three spaces of indent or fewer — which a
 // block scalar at two spaces produces, and agent prompts are full of — CLOSES
@@ -159,7 +158,7 @@ func highlightConfig(source string, links configLinker) (result template.HTML) {
 		}
 	}()
 
-	tokens, err := chroma.Coalesce(lexers.Get("yaml")).Tokenise(source)
+	tokens, err := markup.Tokens("yaml", source)
 	if err != nil {
 		//nolint:gosec // G203: escaped, no markup added
 		return template.HTML(template.HTMLEscapeString(source))
@@ -167,11 +166,9 @@ func highlightConfig(source string, links configLinker) (result template.HTML) {
 
 	writer := newConfigWriter(config.MapSource(source), links)
 
-	for token := range tokens {
-		class := styledClass(docsCodeStyle, token.Type)
-
+	for class, value := range tokens {
 		// A token is cut at each newline because a block is whole lines and a block scalar is one token many lines long.
-		for piece := range strings.SplitAfterSeq(token.Value, "\n") {
+		for piece := range strings.SplitAfterSeq(value, "\n") {
 			writer.write(class, piece)
 		}
 	}

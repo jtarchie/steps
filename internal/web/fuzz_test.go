@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jtarchie/steps/internal/web/markup"
 )
 
 // browserScheme is the scheme a browser would act on for an href, per the WHATWG URL parser: leading and trailing C0 controls and spaces stripped, tabs and newlines removed anywhere, then an ASCII-alpha-led run before a colon. "" means relative.
@@ -51,18 +53,18 @@ func FuzzSafeURL(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, destination string) {
-		got := safeURL(destination)
+		got := markup.SafeURL(destination)
 		if got == "" {
 			return
 		}
 
 		if got != strings.TrimSpace(destination) {
-			t.Fatalf("safeURL(%q) = %q, which rewrote the link rather than keeping or dropping it", destination, got)
+			t.Fatalf("markup.SafeURL(%q) = %q, which rewrote the link rather than keeping or dropping it", destination, got)
 		}
 
 		// The href goes out HTML-escaped and a browser unescapes it, so the browser sees got exactly.
 		if scheme := browserScheme(html.UnescapeString(html.EscapeString(got))); !slices.Contains(linkableSchemes, scheme) {
-			t.Fatalf("safeURL(%q) kept %q, which a browser reads as a %s: link", destination, got, scheme)
+			t.Fatalf("markup.SafeURL(%q) kept %q, which a browser reads as a %s: link", destination, got, scheme)
 		}
 	})
 }

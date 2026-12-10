@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/jtarchie/steps/internal/web/markup"
 )
 
 // TestEntryPointsAreEmptyForEmptyInput matches highlightCode's own "" for ""
@@ -91,7 +91,7 @@ func TestAMessageIsHighlightedAsWhatItWasDetectedAs(t *testing.T) {
 // the one detection renderModelText must NOT act on. An answer with a fenced
 // block, or a heading beside a list or a table, detects as markdown — and
 // that is the shape of nearly every answer an agent ends on, so colouring it
-// would show a reader the source of a review where prose.go exists to show
+// would show a reader the source of a review where markup/prose.go exists to show
 // the review.
 func TestModelTextRendersWhatAModelWroteForAReader(t *testing.T) {
 	t.Parallel()
@@ -249,7 +249,7 @@ func TestDetectLanguageTruncatedJSON(t *testing.T) {
 }
 
 // TestEveryDetectedLanguageResolvesToALexer catches a typo in the rule
-// table before it ships: a lang string that lexers.Get cannot resolve
+// table before it ships: a lang string that markup.Lexes rejects
 // silently degrades to plain text, which is the exact failure mode
 // detection exists to avoid.
 func TestEveryDetectedLanguageResolvesToALexer(t *testing.T) {
@@ -264,7 +264,7 @@ func TestEveryDetectedLanguageResolvesToALexer(t *testing.T) {
 
 		seen[rule.lang] = true
 
-		if lexers.Get(rule.lang) == nil {
+		if !markup.Lexes(rule.lang) {
 			t.Errorf("rule lang %q resolves to no chroma lexer", rule.lang)
 		}
 	}

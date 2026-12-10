@@ -27,7 +27,7 @@ package web
 //   - every token carries a class, so the stylesheet owns the palette and it
 //     agrees with app.css's :root instead of with a stock chroma theme.
 //
-// Chroma still owns FENCED CODE (docs.go's style, reused by prose blocks
+// Chroma still owns FENCED CODE (markup's style, reused by prose blocks
 // below) — a different job: that is source text in an arbitrary language,
 // this is one known data shape whose nesting the renderer must understand in
 // order to unescape it.

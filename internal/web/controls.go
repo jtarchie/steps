@@ -15,6 +15,7 @@ import (
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/scheduler"
 	"github.com/jtarchie/steps/internal/store"
+	"github.com/jtarchie/steps/internal/web/markup"
 	"github.com/labstack/echo/v5"
 )
 
@@ -514,7 +515,7 @@ func (s *Server) allPaused(ctx context.Context) bool {
 // "//" is a URL with a host (browsers read //evil.tld as absolute) and so is one starting "/\", since a browser folds that backslash to a slash before it reads the authority — which is how a redirect to a page's own referrer becomes a redirect off it.
 func returnTo(c *echo.Context, fallback string) string {
 	to := c.FormValue("return")
-	if isLocalPath(to) {
+	if markup.IsLocalPath(to) {
 		return to
 	}
 

@@ -12,7 +12,7 @@ import (
 // the test returns.
 //
 // One third-party exception, and it is bounded rather than leaked: chroma's
-// lexers (prose.go, for the fenced code inside an agent's response) match with
+// lexers (reached through markup, for every highlighted payload) match with
 // regexp2, whose match-timeout support runs a shared background clock. Read
 // fastclock.go in regexp2 v2.13.1: runClock loops only while `current <=
 // clockEnd` and then clears `running` and returns, and every match extends

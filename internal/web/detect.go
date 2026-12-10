@@ -112,7 +112,7 @@ const highlightLimit = 64 << 10
 // highlightMessage renders a system or user message: coloured when
 // detection is decisive, otherwise run through the markdown lexer so it
 // stays literal — never re-rendered, since this is text that was SENT to a
-// model, not written by one for a reader (see prose.go's file comment for
+// model, not written by one for a reader (see markup/prose.go's file comment for
 // why that distinction is the rendering boundary).
 func highlightMessage(text string) template.HTML {
 	if strings.TrimSpace(text) == "" {
@@ -251,7 +251,7 @@ func highlightNote(text string) template.HTML {
 //
 // A markdown detection is the one answer that argues for RENDERING rather
 // than colouring: it fires on a fenced block or a heading beside a list,
-// which is what an agent's answer looks like — the exact text prose.go
+// which is what an agent's answer looks like — the exact text markup/prose.go
 // exists to render, and showing it coloured would show a reader the source
 // of a review instead of the review.
 func renderModelText(text string) template.HTML {
@@ -268,7 +268,7 @@ func renderModelText(text string) template.HTML {
 // highlightBlock is highlighted markup a PROSE context can hold. Its callers
 // drop it into "prosebody"'s <div class="md">, which carries no white-space
 // rule of its own — bare, a highlighted diff arrives as one run-on line —
-// so it takes the same block writeCodeBlock gives a fenced ```diff, minus
+// so it takes the same block markup.Prose's writeCodeBlock gives a fenced ```diff, minus
 // the language label: detection is a guess, and every other label on these
 // rows is a fact.
 func highlightBlock(text, lang string) template.HTML {

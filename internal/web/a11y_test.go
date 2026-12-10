@@ -8,6 +8,7 @@ import (
 	"github.com/jtarchie/steps/docs"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/store"
+	"github.com/jtarchie/steps/internal/web/markup"
 )
 
 // TestEveryPageOffersASkipToItsContent: the status bar and the action bar sit before every page's content, so a keyboard reader tabbed through a dozen controls to reach it (WCAG 2.4.1). The skip link must be the FIRST thing focusable, its target must take focus, and the bar must be a <header> landmark so a screen reader's landmark list names it rather than leaving it loose outside every region.
@@ -47,7 +48,7 @@ func TestDocsTablesNameEveryColumn(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		out, err := renderDocsMarkdown(body)
+		out, err := markup.Docs(body)
 		if err != nil {
 			t.Fatal(err)
 		}

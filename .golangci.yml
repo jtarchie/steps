@@ -142,7 +142,7 @@ linters:
             # pipeline already uses for hook dispatch, so main consumes it
             # rather than keeping a second, drifting copy.
             - "github.com/jtarchie/steps/internal/outcome$"
-        # docs embeds the reference pages and extracts their fences, and is stdlib-only: rendering lives in the consumer (internal/web's goldmark), so the corpus every e2e test reads stays a leaf.
+        # docs embeds the reference pages and extracts their fences, and is stdlib-only: rendering lives in the consumer (internal/web/markup's goldmark), so the corpus every e2e test reads stays a leaf.
         Docs:
           files:
             - "**/docs/**"
@@ -1042,6 +1042,7 @@ linters:
         Web:
           files:
             - "**/internal/web/**"
+            - "!**/internal/web/markup/**"
           allow:
             - "$gostd"
             # goleak is test-only: goleak_test.go's TestMain fails this
@@ -1063,30 +1064,8 @@ linters:
             - "github.com/markbates/goth"
             - "github.com/markbates/goth/providers/github"
             - "github.com/markbates/goth/providers/google"
-            # goldmark renders the embedded docs package at /docs,
-            # server-side. docs itself stays a render-free leaf.
-            - "github.com/yuin/goldmark/v2/ast"
-            - "github.com/yuin/goldmark/v2/extension"
-            - "github.com/yuin/goldmark/v2/parser"
-            - "github.com/yuin/goldmark/v2/renderer/html"
-            # renderer/text/util are goldmark's own extension points, needed
-            # by the SECOND converter (prose.go) that renders model-authored
-            # prose: an AST transformer that makes images inert, and node
-            # renderers for links and fenced code. The docs converter uses
-            # renderer only, for its fence highlighter.
-            - "github.com/yuin/goldmark/v2/renderer"
-            - "github.com/yuin/goldmark/v2/text"
-            - "github.com/yuin/goldmark/v2/util"
-            # chroma highlights fenced code in the "steps" style, built from
-            # the UI's own palette, on the docs pages and in the fenced
-            # blocks inside an agent's recorded response (prose.go). JSON is
-            # NOT chroma's there: internal/web renders that itself, because
-            # unescaping a document nested in a string needs a parser, not a
-            # lexer.
-            - "github.com/alecthomas/chroma/v3"
-            - "github.com/alecthomas/chroma/v3/lexers"
-            # terminal-to-html draws process output's colour codes as classes app.css maps onto the palette (termout.go).
-            - "github.com/jtarchie/terminal-to-html/v3"
+            # markup owns every third-party HTML renderer (goldmark, chroma, terminal-to-html), so untrusted content reaches HTML through one package.
+            - "github.com/jtarchie/steps/internal/web/markup$"
             - "github.com/jtarchie/steps/docs$"
             - "github.com/jtarchie/steps/internal/config$"
             - "github.com/jtarchie/steps/internal/actor$"
@@ -1111,6 +1090,38 @@ linters:
             # LocalRunner over a real workspace provider.
             - "github.com/jtarchie/steps/internal/pipeline$"
             - "github.com/jtarchie/steps/internal/workspace$"
+        # markup owns every third-party HTML renderer the UI uses, so content a model, a program or a pull request wrote has one HTML boundary. It imports nothing of this module but the docs corpus (for docs.Slug), and web is its one consumer.
+        Markup:
+          files:
+            - "**/internal/web/markup/**"
+          allow:
+            - "$gostd"
+            - "go.uber.org/goleak"
+            # goldmark renders the embedded docs package at /docs,
+            # server-side. docs itself stays a render-free leaf.
+            - "github.com/yuin/goldmark/v2/ast"
+            - "github.com/yuin/goldmark/v2/extension"
+            - "github.com/yuin/goldmark/v2/parser"
+            - "github.com/yuin/goldmark/v2/renderer/html"
+            # renderer/text/util are goldmark's own extension points, needed
+            # by the SECOND converter (prose.go) that renders model-authored
+            # prose: an AST transformer that makes images inert, and node
+            # renderers for links and fenced code. The docs converter uses
+            # renderer only, for its fence highlighter.
+            - "github.com/yuin/goldmark/v2/renderer"
+            - "github.com/yuin/goldmark/v2/text"
+            - "github.com/yuin/goldmark/v2/util"
+            # chroma highlights fenced code in the "steps" style, built from
+            # the UI's own palette, on the docs pages and in the fenced
+            # blocks inside an agent's recorded response (prose.go). JSON is
+            # NOT chroma's there: web renders that itself (NewProse takes its highlighter), because
+            # unescaping a document nested in a string needs a parser, not a
+            # lexer.
+            - "github.com/alecthomas/chroma/v3"
+            - "github.com/alecthomas/chroma/v3/lexers"
+            # terminal-to-html draws process output's colour codes as classes app.css maps onto the palette (terminal.go; web.outputPre decides when).
+            - "github.com/jtarchie/terminal-to-html/v3"
+            - "github.com/jtarchie/steps/docs$"
         WebExecutionTestOnly:
           files:
             - "**/internal/web/**"

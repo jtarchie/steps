@@ -1,4 +1,4 @@
-package web
+package markup
 
 import "testing"
 
@@ -15,8 +15,8 @@ func TestProseLinksNeverLeaveTheSiteByAPathSpelling(t *testing.T) {
 		"/\n/evil.example":  "",
 		"https://ok.test/a": "https://ok.test/a",
 	} {
-		if got := safeURL(destination); got != want {
-			t.Errorf("safeURL(%q) = %q, want %q", destination, got, want)
+		if got := SafeURL(destination); got != want {
+			t.Errorf("SafeURL(%q) = %q, want %q", destination, got, want)
 		}
 	}
 }

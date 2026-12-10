@@ -162,9 +162,9 @@ func closeOf(t *testing.T, body string, open int, name string) int {
 // apart legitimately disagree about "4s ago", and that is not staleness.
 var timeText = regexp.MustCompile(`<time[^>]*>[^<]*</time>`)
 
-// markup strips tags, which is how a line with nothing a reader can read is
+// tagsAndSpace strips tags, which is how a line with nothing a reader can read is
 // told from one carrying a fact.
-var markup = regexp.MustCompile(`(?s)<[^>]*>|\s+`)
+var tagsAndSpace = regexp.MustCompile(`(?s)<[^>]*>|\s+`)
 
 func TestNothingThatChangesLivesOutsideALiveRegion(t *testing.T) {
 	t.Parallel()
@@ -409,7 +409,7 @@ func assertChangesAreLive(t *testing.T, path, before, after string) {
 		start := at
 		at += len(line) + 1
 
-		if markup.ReplaceAllString(line, "") == "" {
+		if tagsAndSpace.ReplaceAllString(line, "") == "" {
 			continue
 		}
 
