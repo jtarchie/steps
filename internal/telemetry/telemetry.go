@@ -168,8 +168,52 @@ func tag(signal string, err error) error {
 type tracesExporter struct{ sdktrace.SpanExporter }
 
 func (e tracesExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
-	return tag("traces", e.SpanExporter.ExportSpans(ctx, spans))
+	masked := make([]sdktrace.ReadOnlySpan, len(spans))
+	for i, span := range spans {
+		masked[i] = withoutQueryValues(span)
+	}
+
+	return tag("traces", e.SpanExporter.ExportSpans(ctx, masked))
 }
+
+// withoutQueryValues masks url.full's query values at export because otelhttp sets url.full after the span starts, so no SpanProcessor.OnStart sees it, and OnEnd's span is read-only; otelhttp itself redacts only AWS and GCS signature parameters, and a query string is where API tokens ride.
+func withoutQueryValues(span sdktrace.ReadOnlySpan) sdktrace.ReadOnlySpan {
+	attrs := span.Attributes()
+
+	for i, attr := range attrs {
+		if attr.Key != "url.full" {
+			continue
+		}
+
+		before, query, ok := strings.Cut(attr.Value.AsString(), "?")
+		if !ok {
+			return span
+		}
+
+		// Split by hand: url.Values would reorder the keys and refuse a malformed query.
+		pairs := strings.Split(query, "&")
+		for j, pair := range pairs {
+			if key, _, ok := strings.Cut(pair, "="); ok {
+				pairs[j] = key + "=REDACTED"
+			}
+		}
+
+		masked := slices.Clone(attrs)
+		masked[i] = attribute.String(string(attr.Key), before+"?"+strings.Join(pairs, "&"))
+
+		return maskedSpan{ReadOnlySpan: span, attrs: masked}
+	}
+
+	return span
+}
+
+type maskedSpan struct {
+	sdktrace.ReadOnlySpan
+
+	attrs []attribute.KeyValue
+}
+
+func (s maskedSpan) Attributes() []attribute.KeyValue { return s.attrs }
 
 type metricsExporter struct{ sdkmetric.Exporter }
 

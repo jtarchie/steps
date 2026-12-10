@@ -566,3 +566,28 @@ func TestRetryDelayHonorsWhatTheServerSaid(t *testing.T) {
 		t.Errorf("an unreadable Retry-After waited %s, want the 4s backoff of attempt 2", got)
 	}
 }
+
+// A URL that fails to parse is still a URL whose query carries a token: *url.Error repeats it whole, so no path may hand that error on verbatim.
+func TestHTTPAnUnparsableURLKeepsItsQueryOutOfTheError(t *testing.T) {
+	t.Parallel()
+
+	// The URL comes from source: because expr's own error quotes the expression text.
+	input := Input{Source: map[string]any{"url": "https://h/%zz?t=SECRET"}}
+
+	for name, call := range map[string]string{
+		"build":    `http({url: source.url}) | map(({a: "b"}))`,
+		"query":    `http({url: source.url, query: {a: "b"}}) | map(({a: "b"}))`,
+		"tolerate": `http([{url: source.url}], {tolerate_errors: true}) | map(({e: string(#.error)}))`,
+	} {
+		versions, err := RunCheck(context.Background(), call, input)
+
+		text := fmt.Sprint(err, versions)
+		if !strings.Contains(text, "%zz") {
+			t.Errorf("%s: %s, want the error to say what is wrong with the URL", name, text)
+		}
+
+		if strings.Contains(text, "SECRET") {
+			t.Errorf("%s: %s, want the query kept out", name, text)
+		}
+	}
+}

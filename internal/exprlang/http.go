@@ -210,7 +210,7 @@ func applyQuery(spec *requestSpec, query any, index int) error {
 
 	parsed, err := url.Parse(spec.url)
 	if err != nil {
-		return fmt.Errorf("http(): request %d url %q: %w", index, spec.url, err)
+		return fmt.Errorf("http(): request %d url %q: %w", index, withoutQuery(spec.url), withoutURL(err))
 	}
 
 	values := parsed.Query()
@@ -553,7 +553,7 @@ func doOnce(ctx context.Context, request requestSpec, options httpOptions) (map[
 
 	req, err := http.NewRequestWithContext(attemptCtx, request.method, request.url, body)
 	if err != nil {
-		return nil, fmt.Errorf("building request: %w", err)
+		return nil, fmt.Errorf("building request: %w", withoutURL(err))
 	}
 
 	for key, value := range options.headers {
@@ -568,13 +568,7 @@ func doOnce(ctx context.Context, request requestSpec, options httpOptions) (map[
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		// *url.Error repeats the full URL, query included, which is where tokens ride
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -657,6 +651,16 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	}
 
 	return nil
+}
+
+// withoutURL drops a *url.Error's wrapper, which repeats the full URL, query included, which is where tokens ride; the caller names the request itself.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+
+	return err
 }
 
 // withoutQuery is for error text: a query string is where tokens ride.

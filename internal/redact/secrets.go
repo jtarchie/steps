@@ -2,7 +2,9 @@ package redact
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +39,11 @@ func (s *Secrets) Add(value string) {
 		}
 	}
 
+	// Text often carries a value encoded rather than raw: a tool result through json.Marshal, a presigned URL's & as &, a value substituted into a query string.
+	for _, candidate := range candidates {
+		candidates = append(candidates, jsonSpelling(candidate, false), jsonSpelling(candidate, true), url.QueryEscape(candidate))
+	}
+
 	for _, candidate := range candidates {
 		if candidate != "" && !slices.Contains(s.values, candidate) {
 			s.values = append(s.values, candidate)
@@ -45,6 +52,21 @@ func (s *Secrets) Add(value string) {
 
 	// Longest first, so a whole value is masked before one of its own lines could leave the rest of it showing.
 	slices.SortFunc(s.values, func(a, b string) int { return len(b) - len(a) })
+}
+
+// jsonSpelling is text as JSON spells it inside a string, without the quotes; escapeHTML is json.Marshal's default of & for & < >.
+func jsonSpelling(text string, escapeHTML bool) string {
+	var spelled strings.Builder
+
+	encoder := json.NewEncoder(&spelled)
+	encoder.SetEscapeHTML(escapeHTML)
+
+	err := encoder.Encode(text)
+	if err != nil {
+		return text
+	}
+
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(spelled.String(), "\n"), `"`), `"`)
 }
 
 // Empty is whether there is nothing to mask, so a caller can skip copying through a scrubber.

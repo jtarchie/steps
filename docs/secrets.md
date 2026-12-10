@@ -343,7 +343,9 @@ into no environment at all:
 with `***` in the step's recorded output, in the live stream the browser shows,
 in the output an `assert:` checks or a `fix:` agent is shown, in every tool
 result an agent's model is sent, and in a failed check's recorded error. A value printed in two pieces is still caught, and each line of a
-multi-line value (a PEM key) is masked on its own. A value shorter than 8 bytes
+multi-line value (a PEM key) is masked on its own. So is the value as JSON
+escapes it (a tool result, `&` as `&`) and as a URL query escapes it; any
+other transformation (base64, a truncated value) is not recognized. A value shorter than 8 bytes
 is masked too, with a warning in the daemon's log, since it may also mask
 ordinary text.
 

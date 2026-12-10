@@ -1,7 +1,9 @@
 package redact
 
 import (
+	"encoding/json"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -131,5 +133,43 @@ func BenchmarkScrubberWriteWithALongSecret(b *testing.B) {
 
 	for b.Loop() {
 		_, _ = scrubber.Write(line)
+	}
+}
+
+// A value reaches text in more spellings than its own: json.Marshal escapes quotes, backslashes and (by default) & < >, and a URL query escapes most punctuation.
+func TestSecretsMaskAValueInItsEncodedSpellings(t *testing.T) {
+	t.Parallel()
+
+	for name, value := range map[string]string{
+		"punctuation": `a&b"c\d<e>f`,
+		"presigned":   "https://bucket.s3.amazonaws.com/k?X-Amz-Credential=AKIA%2F1&X-Amz-Signature=deadbeef",
+	} {
+		secrets := &Secrets{}
+		secrets.Add(value)
+
+		html, err := json.Marshal(map[string]string{"v": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var plain strings.Builder
+
+		encoder := json.NewEncoder(&plain)
+		encoder.SetEscapeHTML(false)
+
+		err = encoder.Encode(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for text, want := range map[string]string{
+			string(html):                    `{"v":"***"}`,
+			plain.String():                  "\"***\"\n",
+			"u?v=" + url.QueryEscape(value): "u?v=***",
+		} {
+			if got := secrets.String(text); got != want {
+				t.Errorf("%s: String(%q) = %q, want %q", name, text, got, want)
+			}
+		}
 	}
 }

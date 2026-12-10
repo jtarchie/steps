@@ -40,6 +40,23 @@ func TestMCPServerRendersItsOwnRow(t *testing.T) {
 	}
 }
 
+// Vendor docs put the token in the query as often as in userinfo; the page every daemon viewer reads shows the parameter names, never the values.
+//
+//nolint:gosec // G101: fake credentials, the input under test
+func TestTargetMasksQueryValues(t *testing.T) {
+	t.Parallel()
+
+	http := config.MCPServer{Endpoint: "https://u:pw@x/mcp?api_key=s3cr3t&v=2"}
+	if got, want := Target(http), "https://u:***@x/mcp?api_key=***&v=***"; got != want {
+		t.Errorf("Target(http) = %q, want %q", got, want)
+	}
+
+	stdio := config.MCPServer{Command: "npx", Args: []string{"mcp-remote", "https://x/sse?token=s3cr3t"}}
+	if got, want := Target(stdio), "npx mcp-remote https://x/sse?token=***"; got != want {
+		t.Errorf("Target(stdio) = %q, want %q", got, want)
+	}
+}
+
 // The cell that says what breaks while a server is disconnected, and the one that says nothing does.
 //
 //nolint:gosec // G101: APIKeyEnv is the NAME of a variable, which is the whole point — the value is never in the YAML and never here

@@ -18,10 +18,10 @@ func Transport(s config.MCPServer) string {
 	return "http"
 }
 
-// Target renders what the server actually is, for a reader: the endpoint for HTTP, the argv (plus any pinned working directory) for stdio. URL credentials are masked, because argv pasted from vendor docs carries tokens as userinfo and this string is drawn on a page every viewer of the daemon can read; nothing spawns from it.
+// Target renders what the server actually is, for a reader: the endpoint for HTTP, the argv (plus any pinned working directory) for stdio. URL credentials and query values are masked, because argv pasted from vendor docs carries tokens as userinfo and this string is drawn on a page every viewer of the daemon can read; nothing spawns from it.
 func Target(s config.MCPServer) string {
 	if !s.IsStdio() {
-		return redact.Command(s.Endpoint)
+		return redact.QueryValues(redact.Command(s.Endpoint))
 	}
 
 	target := strings.Join(append([]string{s.Command}, s.Args...), " ")
@@ -33,7 +33,7 @@ func Target(s config.MCPServer) string {
 		target += fmt.Sprintf(" (image: %s)", s.Image)
 	}
 
-	return redact.Command(target)
+	return redact.QueryValues(redact.Command(target))
 }
 
 // AuthLabel names the auth type and, for bearer, the environment variable the credential is read from — the thing to go check when it is the credential that is missing. Never the value.
