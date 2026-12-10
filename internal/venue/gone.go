@@ -40,6 +40,20 @@ func (s *plusSession) evictionOf(ctx context.Context, err error, up bool) error 
 	return asEvictionOf(err, reason, reclaimed)
 }
 
+// evictionOfData is evictionOf for a command run under ExitAsData, whose signalled exit comes back as data with no error to classify. Nil leaves the data standing; like the error path, only the machine's own reclaim notice speaks for a command that exited.
+func (s *plusSession) evictionOfData(ctx context.Context, cmd shell.Command, res shell.Result) error {
+	if !cmd.ExitAsData || res.Code == 0 {
+		return nil
+	}
+
+	err := s.evictionOf(ctx, &shell.ExitError{Command: cmd.Script, Venue: s.worker.String(), Code: res.Code}, true)
+	if !errors.Is(err, ErrEvicted) {
+		return nil
+	}
+
+	return err
+}
+
 // goneAway asks the worker's cloud whether its instance is being taken away, waiting out a status that has not caught up with the drop yet. Anything but the cloud's clear word is no, so a blip on a healthy machine stays the error it was.
 func goneAway(ctx context.Context, worker Worker) (string, bool) {
 	ask := goneAsk(worker)

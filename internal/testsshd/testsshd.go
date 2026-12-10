@@ -341,9 +341,49 @@ func (s *Server) runExec(channel ssh.Channel, command string) {
 			status = 127
 			_, _ = io.WriteString(channel.Stderr(), err.Error())
 		}
+
+		// RFC 4254 §6.10: a signalled command reports exit-signal and no exit-status, as sshd does; os/exec's -1 sent as a status is a number no client reads as a signal.
+		if waitStatus, ok := exitStatusOf(exitErr); ok && waitStatus.Signaled() {
+			_, _ = channel.SendRequest("exit-signal", false, ssh.Marshal(struct {
+				Signal     string
+				CoreDumped bool
+				Error      string
+				Lang       string
+			}{Signal: signalName(waitStatus.Signal()), CoreDumped: waitStatus.CoreDump()}))
+
+			return
+		}
 	}
 
 	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(status)}))
+}
+
+func exitStatusOf(exitErr *exec.ExitError) (syscall.WaitStatus, bool) {
+	if exitErr == nil {
+		return 0, false
+	}
+
+	waitStatus, ok := exitErr.Sys().(syscall.WaitStatus)
+
+	return waitStatus, ok
+}
+
+// signalName is the RFC 4254 spelling: the name without its SIG prefix.
+func signalName(signal syscall.Signal) string {
+	names := map[syscall.Signal]string{
+		syscall.SIGABRT: "ABRT", syscall.SIGALRM: "ALRM", syscall.SIGFPE: "FPE", syscall.SIGHUP: "HUP",
+		syscall.SIGILL: "ILL", syscall.SIGINT: "INT", syscall.SIGKILL: "KILL", syscall.SIGPIPE: "PIPE",
+		syscall.SIGQUIT: "QUIT", syscall.SIGSEGV: "SEGV", syscall.SIGTERM: "TERM", syscall.SIGUSR1: "USR1",
+		syscall.SIGUSR2: "USR2",
+	}
+
+	name, ok := names[signal]
+	if !ok {
+		// OpenSSH's spelling for a signal the RFC does not name.
+		return "SIG@openssh.com"
+	}
+
+	return name
 }
 
 // sessionEnv is what sshd gives a session: the login basics, never the server process's own environment — inheriting the test process's would hand every command whatever the test set, and a venue that dropped a step's env: would pass here. TMPDIR stays so a worker's default root is still the harness's temp dir; DOCKER_HOST stays because it is this fake machine's own daemon, as /var/run/docker.sock is a real one's.

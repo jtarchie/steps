@@ -163,6 +163,9 @@ func (r plusRunner) Exec(ctx context.Context, cmd shell.Command) (shell.Result, 
 
 		return runErr //nolint:wrapcheck // shell's error is the step's
 	})
+	if err == nil {
+		err = r.s.evictionOfData(ctx, cmd, res)
+	}
 
 	return res, err
 }
