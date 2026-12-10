@@ -6,8 +6,8 @@ package config
 // It answers "what runs outside an image:", not "what is safe": a sandbox:
 // fences a host command and is still a host command, and a tagged step runs
 // on its worker's host. The places it finds are every one a pipeline can name:
-// a task's run:, an agent's tools (and its sub-agents', which share its
-// container), a shell resource type's check/in/out, a github-* get that
+// a task's run:, an agent's tools (and those of every agent it hands work to:
+// a sub-agent, a rule's judge, an ask_user responder), a shell resource type's check/in/out, a github-* get that
 // clones with git, and a stdio MCP server's command. The rest of steps'
 // built-ins (expr:, cron, webhook, the other github-* uses, a Concourse
 // resource image) run inside this process or an image already.
@@ -129,20 +129,7 @@ func githubClonesWithGit(kind string, source map[string]any) bool {
 func (c *Config) hostStep(label string, step *Step) []HostCommand {
 	switch kind, _ := step.Kind(); kind {
 	case StepKindTask:
-		task, err := c.ResolveTask(*step)
-		if err != nil || task.Image != "" {
-			return nil
-		}
-
-		why := "run: runs on the host; set image:"
-		if task.Fix != nil {
-			why = "run: and its fix: agent's commands run on the host; set image:"
-		}
-
-		return []HostCommand{{
-			Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Why: why + sandboxed(task.Sandbox), Sandboxed: task.Sandbox,
-			Entity: entity(EntityTask, step.Task), Reason: c.taskReason(*step),
-		}}
+		return c.hostTask(label, step)
 	case StepKindAgent:
 		invocation, err := c.ResolveAgentInvocation(*step)
 		if err != nil {
@@ -150,16 +137,80 @@ func (c *Config) hostStep(label string, step *Step) []HostCommand {
 		}
 
 		return c.hostAgent(fmt.Sprintf("agent %q in %s", step.Agent, label), invocation, c.agentReason(*step, invocation.AgentName))
-	case StepKindGet, StepKindPut, StepKindTry, StepKindInParallel, StepKindRace, StepKindEnsemble, StepKindLoadVar, StepKindApproval, StepKindAsk, StepKindDo:
+	case StepKindEnsemble:
+		// As pipeline.runEnsembleJudge runs it: an agent step of its own, the entry alone.
+		judge := step.Ensemble.JudgeAgent()
+
+		invocation, err := c.ResolveAgentInvocation(Step{Agent: judge})
+		if judge == "" || err != nil {
+			return nil
+		}
+
+		return c.hostAgent(fmt.Sprintf("ensemble judge %q in %s", judge, label), invocation, c.agentReason(Step{}, judge))
+	case StepKindGet, StepKindPut, StepKindTry, StepKindInParallel, StepKindRace, StepKindLoadVar, StepKindApproval, StepKindAsk, StepKindDo:
 	}
 
 	return nil
 }
 
+// hostTask is a task whose run: is on the host, or whose fix: agent hands work to an agent that is: the fix agent's own tools run where the task does, and a judge or responder of its does not.
+func (c *Config) hostTask(label string, step *Step) []HostCommand {
+	task, err := c.ResolveTask(*step)
+	if err != nil {
+		return nil
+	}
+
+	var (
+		delegates []string
+		loose     bool
+	)
+
+	if task.Fix != nil {
+		// As agent.RunFix resolves it: the fix: agent's grant under the fix's own selection.
+		invocation, err := c.ResolveAgentInvocation(Step{Agent: task.Fix.Agent, Tools: task.Fix.Tools})
+		if err == nil {
+			delegates, loose = c.hostDelegates(invocation.ToolSpecs, map[string]bool{task.Fix.Agent: true})
+		}
+	}
+
+	host := HostCommand{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Entity: entity(EntityTask, step.Task), Reason: c.taskReason(*step)}
+
+	if task.Image != "" {
+		if len(delegates) == 0 {
+			return nil
+		}
+
+		host.Why, host.Sandboxed = delegateWhy("its fix: agent", delegates, !loose), !loose
+
+		return []HostCommand{host}
+	}
+
+	host.Why = "run: runs on the host; set image:"
+	if task.Fix != nil {
+		host.Why = "run: and its fix: agent's commands run on the host; set image:"
+	}
+
+	host.Sandboxed = task.Sandbox && !loose
+	host.Why += sandboxed(host.Sandboxed)
+
+	return []HostCommand{host}
+}
+
 // hostAgent is an agent whose tools touch the host's files or run a command there, named at where.
 func (c *Config) hostAgent(where string, invocation ResolvedInvocation, reason string) []HostCommand {
+	// A host delegate builds its own runner from its own entry, so this agent's image: or sandbox: does not reach it.
+	delegates, loose := c.hostDelegates(invocation.ToolSpecs, map[string]bool{invocation.AgentName: true})
+
+	host := HostCommand{Name: invocation.AgentName, Where: where, Entity: entity(EntityAgent, invocation.AgentName), Reason: reason}
+
 	if invocation.Image != "" {
-		return nil
+		if len(delegates) == 0 {
+			return nil
+		}
+
+		host.Why, host.Sandboxed = delegateWhy("it", delegates, !loose), !loose
+
+		return []HostCommand{host}
 	}
 
 	tools := c.hostTools(invocation.ToolSpecs, map[string]bool{invocation.AgentName: true})
@@ -167,18 +218,18 @@ func (c *Config) hostAgent(where string, invocation ResolvedInvocation, reason s
 		return nil
 	}
 
-	// A host sub-agent builds its own runner from its own entry, so this agent's fence does not reach it.
-	fenced := invocation.Sandbox && !c.unfencedSubAgent(invocation.ToolSpecs, map[string]bool{invocation.AgentName: true})
+	host.Sandboxed = invocation.Sandbox && !loose
+	host.Why = fmt.Sprintf("its tools run on the host (%s); set image: on the agent", strings.Join(tools, ", ")) + sandboxed(host.Sandboxed)
 
-	return []HostCommand{{
-		Name: invocation.AgentName, Where: where,
-		Why:       fmt.Sprintf("its tools run on the host (%s); set image: on the agent", strings.Join(tools, ", ")) + sandboxed(fenced),
-		Sandboxed: fenced,
-		Entity:    entity(EntityAgent, invocation.AgentName), Reason: reason,
-	}}
+	return []HostCommand{host}
 }
 
-// hostTools names the tools in specs that touch the host's files or run a command there, following each sub-agent, which runs where its parent does. No grant is the default file tools.
+// delegateWhy is why a thing in a container is listed all the same: who hands work to agents that run on the host.
+func delegateWhy(who string, delegates []string, fenced bool) string {
+	return fmt.Sprintf("%s hands work to an agent whose tools run on the host (%s), outside this image:; set image: on that agent", who, strings.Join(delegates, ", ")) + sandboxed(fenced)
+}
+
+// hostTools names the tools in specs that touch the host's files or run a command there, following each agent a grant hands work to (delegates): one with an image: runs where its caller does. No grant is the default file tools.
 func (c *Config) hostTools(specs []ToolSpec, seen map[string]bool) []string {
 	if len(specs) == 0 {
 		specs = DefaultAgentToolSpecs()
@@ -187,18 +238,20 @@ func (c *Config) hostTools(specs []ToolSpec, seen map[string]bool) []string {
 	var tools []string
 
 	for _, spec := range specs {
-		if spec.Agent != "" && !seen[spec.Agent] {
-			seen[spec.Agent] = true
-
-			sub, err := c.FindAgent(spec.Agent)
-			if err == nil && len(c.hostTools(sub.Tools, seen)) > 0 {
-				tools = append(tools, "sub-agent "+spec.Agent)
+		for _, name := range c.delegates(spec) {
+			sub, err := c.FindAgent(name)
+			if seen[name] || err != nil {
+				continue
 			}
 
-			continue
+			seen[name] = true
+
+			if len(c.hostTools(sub.Tools, seen)) > 0 {
+				tools = append(tools, delegateRole(spec, name)+" "+name)
+			}
 		}
 
-		if spec.Run != "" || (spec.Builtin != "" && ReachesTree([]ToolSpec{spec})) {
+		if runsOnHost(spec) {
 			tools = append(tools, ToolSpecName(spec))
 		}
 	}
@@ -206,30 +259,49 @@ func (c *Config) hostTools(specs []ToolSpec, seen map[string]bool) []string {
 	return slices.Compact(tools)
 }
 
-// unfencedSubAgent reports a sub-agent reachable from specs that runs host tools under no sandbox: of its own.
-func (c *Config) unfencedSubAgent(specs []ToolSpec, seen map[string]bool) bool {
+// runsOnHost is a grant that is itself a host tool: a custom run:, or a builtin that reaches the tree.
+func runsOnHost(spec ToolSpec) bool {
+	return spec.Agent == "" && (spec.Run != "" || (spec.Builtin != "" && ReachesTree([]ToolSpec{spec})))
+}
+
+// delegateRole is what name is to the grant that reaches it.
+func delegateRole(spec ToolSpec, name string) string {
+	switch name {
+	case spec.Agent:
+		return "sub-agent"
+	case spec.AnsweredBy:
+		return "responder"
+	}
+
+	return "judge"
+}
+
+// hostDelegates names every agent reachable from specs (delegates) that has no image: and runs host tools, so it builds a host runner of its own (agent.preparedSubAgent.run); loose is whether one of them has no sandbox: either.
+func (c *Config) hostDelegates(specs []ToolSpec, seen map[string]bool) (names []string, loose bool) {
 	for _, spec := range specs {
-		if spec.Agent == "" || seen[spec.Agent] {
-			continue
-		}
+		for _, name := range c.delegates(spec) {
+			if seen[name] {
+				continue
+			}
 
-		seen[spec.Agent] = true
+			seen[name] = true
 
-		sub, err := c.FindAgent(spec.Agent)
-		if err != nil || sub.Image != "" {
-			continue
-		}
+			sub, err := c.FindAgent(name)
+			if err != nil {
+				continue
+			}
 
-		if !sub.Sandbox && len(c.hostTools(sub.Tools, map[string]bool{spec.Agent: true})) > 0 {
-			return true
-		}
+			if sub.Image == "" && len(c.hostTools(sub.Tools, map[string]bool{name: true})) > 0 {
+				names = append(names, delegateRole(spec, name)+" "+name)
+				loose = loose || !sub.Sandbox
+			}
 
-		if c.unfencedSubAgent(sub.Tools, seen) {
-			return true
+			below, belowLoose := c.hostDelegates(sub.Tools, seen)
+			names, loose = append(names, below...), loose || belowLoose
 		}
 	}
 
-	return false
+	return names, loose
 }
 
 // sandboxed says so of a fenced host command, which is fenced and still on the host.

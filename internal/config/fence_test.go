@@ -595,3 +595,128 @@ jobs:
 		t.Errorf("unfenced = %q, want %q", got, want)
 	}
 }
+
+// A judge, an ask_user responder and an ensemble's judge are agents with runners of their own: one with host tools and no image: runs on this machine whatever fences the thing that named it.
+func TestUnfencedFollowsEveryAgentRoleToTheHost(t *testing.T) {
+	t.Parallel()
+
+	const head = `
+rules:
+- name: sane
+  judged_by: shell
+
+agents:
+- name: shell
+  source: {model: openai/gpt-4o-mini}
+  tools: [run_shell]
+SANDBOX
+- name: voter
+  source: {model: openai/gpt-4o-mini}
+  image: alpine:3
+  tools: [read_file]
+`
+
+	const judged = `
+  tools:
+  - {name: deploy, description: Deploy., rules: [sane], run: echo deployed}
+`
+
+	const asks = `
+  tools:
+  - {builtin: ask_user, answered_by: shell, default: go}
+`
+
+	lead := func(fence, tools string) string {
+		return "- name: lead\n  source: {model: openai/gpt-4o-mini}\n  " + fence + tools
+	}
+
+	const leadStep = "\njobs:\n- name: build\n  plan: [{agent: lead}]\n"
+
+	const fixStep = "\njobs:\n- name: build\n  plan:\n  - {task: compile, image: alpine:3, run: make, fix: {agent: lead}}\n"
+
+	export := func(exportRules, toolRules string) string {
+		return "\nmcp_exports:\n- name: helpers\n  access: \"true\"\n  image: alpine:3\n" + exportRules +
+			"  tools:\n  - {name: status, description: Status., " + toolRules + "run: echo fine}\n" +
+			"\njobs:\n- name: build\n  plan: [{task: compile, image: alpine:3, run: make}]\n"
+	}
+
+	for _, tc := range []struct{ name, body, where string }{
+		{"a rule's judge under a container agent", lead("image: alpine:3", judged) + leadStep, `agent "lead" in job "build" step 0`},
+		{"a rule's judge under a sandboxed agent", lead("sandbox: true", judged) + leadStep, `agent "lead" in job "build" step 0`},
+		{"an ask_user responder under a container agent", lead("image: alpine:3", asks) + leadStep, `agent "lead" in job "build" step 0`},
+		{"an ask_user responder under a sandboxed agent", lead("sandbox: true", asks) + leadStep, `agent "lead" in job "build" step 0`},
+		{"a fix agent's judge", lead("", judged) + fixStep, `task "compile" in job "build" step 0`},
+		{"a fix agent's responder", lead("", asks) + fixStep, `task "compile" in job "build" step 0`},
+		{"an export's judge", export("  rules: [sane]\n", ""), `mcp_exports "helpers"`},
+		{"an exported tool's judge", export("", "rules: [sane], "), `mcp_exports "helpers"`},
+		{"an ensemble's judge", `
+jobs:
+- name: build
+  plan:
+  - ensemble:
+      verdicts: [approve, reject]
+      decide: shell
+      agents:
+      - {agent: voter, messages: ["Vote."]}
+      - {agent: voter, messages: ["Vote again."]}
+`, `ensemble judge "shell" in job "build" step 0`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parse := func(sandbox string) []HostCommand {
+				cfg, err := Parse([]byte(strings.Replace(head, "SANDBOX\n", sandbox, 1)+tc.body), "fence", nil)
+				if err != nil {
+					t.Fatalf("parse: %v", err)
+				}
+
+				return cfg.Unfenced(true)
+			}
+
+			unfenced := parse("")
+			if len(unfenced) != 1 || !strings.HasPrefix(unfenced[0].Where, tc.where) || !strings.Contains(unfenced[0].Why, "shell") {
+				t.Fatalf("unfenced = %+v, want one entry at %s naming shell", unfenced, tc.where)
+			}
+
+			if fenced := parse("  sandbox: true\n"); len(fenced) != 0 {
+				t.Errorf("shell asks for sandbox: true, which fences it, yet %+v is listed", fenced)
+			}
+		})
+	}
+}
+
+// An ensemble's judge is a step of its own, so a privileged container it asks for is the host's privileges like any agent step's.
+func TestUnfencedNamesAnEnsembleJudgeInAPrivilegedContainer(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Parse([]byte(`
+agents:
+- name: judge
+  source: {model: openai/gpt-4o-mini}
+  image: alpine:3
+  privileged: true
+  tools: [run_shell]
+- name: voter
+  source: {model: openai/gpt-4o-mini}
+  image: alpine:3
+  tools: [read_file]
+
+jobs:
+- name: build
+  plan:
+  - ensemble:
+      verdicts: [approve, reject]
+      decide: judge
+      agents:
+      - {agent: voter, messages: ["Vote."]}
+      - {agent: voter, messages: ["Vote again."]}
+`), "fence", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	unfenced := cfg.Unfenced(true)
+	if len(unfenced) != 1 || !strings.HasPrefix(unfenced[0].Where, `ensemble judge "judge"`) || unfenced[0].Why != privilegedWhy {
+		t.Errorf("unfenced = %+v, want the privileged judge", unfenced)
+	}
+}

@@ -1250,8 +1250,11 @@ host (the built-in `git` type does, until a `resource_types:` entry of its
 name gives it an `image:`), a `github-prs`/`github-comments` resource with
 `checkout: git` and no such image, every stdio `mcp_servers:` entry without `image:` (one that runs `docker` itself included), an
 `mcp_exports:` entry whose custom `run:` tools or exported agents have no
-`image:`, an agent whose sub-agent runs host tools under no `sandbox:` of its
-own (a step's `sandbox: true` does not reach it), a `when:` guard on a step
+`image:`, an agent, `fix:` agent or export that hands work to an agent running
+host tools under no `image:` or `sandbox:` of its own (a sub-agent, a rule's
+`judged_by:` judge or an `ask_user` `answered_by:` responder: the caller's
+`image:` or `sandbox: true` does not reach it), an `ensemble:` whose
+`decide: <agent>` judge runs host tools, a `when:` guard on a step
 with no host command of its own (a block, `approval:`, `load_var:`, an agent
 whose tools touch nothing, a `put:` of a built-in type), which runs on this
 machine unless a block around it, or the block itself, says
@@ -1381,10 +1384,13 @@ jobs:
 - **A rename drops off the allowlist.** A renamed task, agent, resource type,
   server, export, job or pipeline (`steps pipeline rename` included) no longer
   matches its entry, and is refused until the operator allows the new name.
-- **An agent with a sub-agent** that runs host tools under no `sandbox:` of its
-  own is listed under the agent, whatever fences the agent: its `unfenced:` and
-  its entity are the agent's, since a block's or step's `sandbox: true` does not
-  reach the sub-agent.
+- **An agent that hands work to another** (a sub-agent, a rule's `judged_by:`
+  judge, an `ask_user` `answered_by:` responder) that runs host tools under no
+  `image:` or `sandbox:` of its own is listed under the agent, whatever fences
+  the agent: its `unfenced:` and its entity are the agent's, since an `image:`
+  or a block's or step's `sandbox: true` does not reach the other agent. A
+  task's `fix:` agent is listed under the task and an export's judge under the
+  export the same way; an `ensemble:` judge is listed as itself.
 - **Never hashed**: adding or editing a reason re-runs nothing.
 
 ## Flags

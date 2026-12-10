@@ -213,6 +213,57 @@ func TestFenceEnforceRefusesUnlessBothKeysOptOut(t *testing.T) {
 	}
 }
 
+// enforce follows a rule's judge: it is an agent with a runner of its own, so a host run_shell there is on the daemon's machine whatever image: holds the agent it judges.
+func TestFenceEnforceRefusesAHostJudgeBehindAContainerAgent(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	config := filepath.Join(dir, "steps.yml")
+	path := filepath.Join(dir, "app.yml")
+
+	writeConfigFile(t, config, "web:\n  fence: enforce\n")
+
+	served := startWeb(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	defer served.stop(t)
+
+	pipeline := func(judgeFence string) string {
+		return `
+rules:
+- name: sane
+  judged_by: shell
+
+agents:
+- name: shell
+  source: { model: openai/test-model, api_key_env: STEPS_TEST_AGENT_API_KEY }
+` + judgeFence + `  tools: [run_shell]
+- name: lead
+  source: { model: openai/test-model, api_key_env: STEPS_TEST_AGENT_API_KEY }
+  image: alpine:3
+  tools:
+  - {name: deploy, description: Deploy., rules: [sane], run: echo deployed}
+
+jobs:
+- name: build
+  plan:
+  - agent: lead
+`
+	}
+
+	writePipelineFile(t, path, pipeline(""))
+
+	err := stepsRun(t, []string{"pipeline", "set", "-p", "app", "-c", path, "-n", "--target", served.target()})
+	if err == nil || !strings.Contains(err.Error(), "fence: enforce") || !strings.Contains(err.Error(), "judge shell") {
+		t.Fatalf("enforce accepted an agent whose judge runs run_shell on the host: %v", err)
+	}
+
+	writePipelineFile(t, path, pipeline("  image: alpine:3\n"))
+
+	err = stepsRun(t, []string{"pipeline", "set", "-p", "app", "-c", path, "-n", "--target", served.target()})
+	if err != nil {
+		t.Fatalf("enforce refused a judge in a container: %v", err)
+	}
+}
+
 // A refusal names what is missing: the pipeline's unfenced:, or the daemon's allow-unfenced: entry by its entity.
 func TestFenceEnforceNamesTheMissingKey(t *testing.T) {
 	t.Parallel()

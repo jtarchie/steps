@@ -145,6 +145,16 @@ func (c *Config) reachedBy(spec ToolSpec) []string {
 	return next
 }
 
+// delegates is every agent one tool grant hands work to, each run by agent.buildSubAgentTool under its own entry: its sub-agent, the judges of its rules, its ask_user responder.
+func (c *Config) delegates(spec ToolSpec) []string {
+	next := c.reachedBy(spec)
+	if spec.AnsweredBy != "" {
+		next = append(next, spec.AnsweredBy)
+	}
+
+	return next
+}
+
 // checkJudgeIsNotJudged refuses a judge whose own tools are held to a judge. Every call the judge made would wait on another judge, and a cycle of them would wait forever.
 func (c *Config) checkJudgeIsNotJudged(judge *Agent) error {
 	for _, spec := range judge.Tools {

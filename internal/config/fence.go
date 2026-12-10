@@ -178,11 +178,22 @@ func (c *Config) privilegedStep(label string, step *Step) []HostCommand {
 			return []HostCommand{{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Why: why, Entity: entity(EntityTask, step.Task), Reason: c.taskReason(*step)}}
 		}
 	case StepKindAgent:
-		invocation, err := c.ResolveAgentInvocation(*step)
-		if why := hostReach(invocation.Privileged, invocation.Network); err == nil && invocation.Image != "" && why != "" {
-			return []HostCommand{{Name: step.Agent, Where: fmt.Sprintf("agent %q in %s", step.Agent, label), Why: why, Entity: entity(EntityAgent, step.Agent), Reason: c.agentReason(*step, step.Agent)}}
+		return c.privilegedAgent(fmt.Sprintf("agent %q in %s", step.Agent, label), *step)
+	case StepKindEnsemble:
+		if judge := step.Ensemble.JudgeAgent(); judge != "" {
+			return c.privilegedAgent(fmt.Sprintf("ensemble judge %q in %s", judge, label), Step{Agent: judge})
 		}
-	case StepKindGet, StepKindPut, StepKindTry, StepKindInParallel, StepKindRace, StepKindEnsemble, StepKindLoadVar, StepKindApproval, StepKindAsk, StepKindDo:
+	case StepKindGet, StepKindPut, StepKindTry, StepKindInParallel, StepKindRace, StepKindLoadVar, StepKindApproval, StepKindAsk, StepKindDo:
+	}
+
+	return nil
+}
+
+// privilegedAgent lists step's agent at where when the container it resolves to reaches the host.
+func (c *Config) privilegedAgent(where string, step Step) []HostCommand {
+	invocation, err := c.ResolveAgentInvocation(step)
+	if why := hostReach(invocation.Privileged, invocation.Network); err == nil && invocation.Image != "" && why != "" {
+		return []HostCommand{{Name: step.Agent, Where: where, Why: why, Entity: entity(EntityAgent, step.Agent), Reason: c.agentReason(step, step.Agent)}}
 	}
 
 	return nil
@@ -206,6 +217,17 @@ func (c *Config) hostExports() []HostCommand {
 				self.Why = hostReach(export.Privileged, export.Network)
 				found = append(found, self)
 			}
+		}
+
+		rules := slices.Clone(export.Rules)
+		for _, spec := range export.Tools {
+			rules = append(rules, spec.Rules...)
+		}
+
+		// Listed once: an export whose own commands are already unfenced has nothing left for a judge to add.
+		if judges, loose := c.hostDelegates([]ToolSpec{{Rules: rules}}, map[string]bool{}); len(judges) > 0 && self.Why == "" {
+			self.Why, self.Sandboxed = delegateWhy("a judge of its rules", judges, !loose), !loose
+			found = append(found, self)
 		}
 
 		for _, spec := range export.Tools {
@@ -356,8 +378,8 @@ func (c *Config) grantsScript(specs []ToolSpec, seen map[string]bool) bool {
 			return true
 		}
 
-		for _, name := range append(c.reachedBy(spec), spec.AnsweredBy) {
-			if name == "" || seen[name] {
+		for _, name := range c.delegates(spec) {
+			if seen[name] {
 				continue
 			}
 
