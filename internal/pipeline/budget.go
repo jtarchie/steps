@@ -75,7 +75,7 @@ func newBlockBudget(
 		return ctx, newIdleBlockBudget()
 	}
 
-	scoped := usage.NewScopedRun(job)
+	scoped := usage.NewBoundedScopedRun(job)
 
 	budget := &blockBudget{
 		usage: scoped, ceiling: ceiling,

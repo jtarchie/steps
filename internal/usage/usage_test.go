@@ -61,6 +61,7 @@ func TestRunBoundedWalksTheParentChain(t *testing.T) {
 		{name: "none", run: NewRun(0)},
 		{name: "scoped under a ceiling", run: NewScopedRun(NewScopedRun(NewRun(1))), want: true},
 		{name: "scoped under none", run: NewScopedRun(NewRun(0))},
+		{name: "under a bounded scope with no job ceiling", run: NewScopedRun(NewBoundedScopedRun(NewRun(0))), want: true},
 	} {
 		if got := tc.run.Bounded(); got != tc.want {
 			t.Errorf("%s: Bounded() = %v, want %v", tc.name, got, tc.want)

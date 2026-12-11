@@ -100,6 +100,16 @@ func newTestBlockBudget(t *testing.T, ceiling, reserve int) (*blockBudget, *usag
 	return budget, usage.From(cellCtx)
 }
 
+// TestBlockBudgetCellsAreBounded: a cell's accumulator must say it is bounded when only the block has a ceiling, or an agent whose provider reports no usage never warns that the block budget is unenforced.
+func TestBlockBudgetCellsAreBounded(t *testing.T) {
+	t.Parallel()
+
+	_, cells := newTestBlockBudget(t, 1000, 0)
+	if !cells.Bounded() {
+		t.Error("cell accumulator under a budgeted block with an unbudgeted job: Bounded() = false, want true")
+	}
+}
+
 // TestBlockBudgetReservesOnAdmit is the case a spent()-only ceiling could
 // never bind: nothing has finished, so nothing has reported, and without a
 // reservation every cell is admitted against a total of ~0.

@@ -108,6 +108,8 @@ type Run struct {
 	// can measure what ITS OWN steps spent, while every one of them still
 	// counts toward the job total exactly once.
 	parent *Run
+	// bounded says something outside this accumulator enforces a ceiling on its steps — an across: block's budget, admitted by the pipeline rather than tripped by Add.
+	bounded bool
 }
 
 // NewRun returns an accumulator with an optional job-level token ceiling
@@ -141,6 +143,11 @@ func NewResumedRun(budgetTokens, prior int) *Run {
 // chain, so a scoped child can never be a way around it.
 func NewScopedRun(parent *Run) *Run {
 	return &Run{parent: parent}
+}
+
+// NewBoundedScopedRun is NewScopedRun for a scope whose own ceiling is enforced by its owner, so Bounded reports true for its steps even when the job has no budget.
+func NewBoundedScopedRun(parent *Run) *Run {
+	return &Run{parent: parent, bounded: true}
 }
 
 // Prior is what earlier attempts of this run spent, 0 for a fresh run.
@@ -207,7 +214,7 @@ func (u *Run) WouldExceed(pending int) bool {
 // Bounded reports whether this accumulator or any it forwards to has a ceiling: a scoped accumulator's Budget is 0 even when the job's binds it.
 func (u *Run) Bounded() bool {
 	u.mu.Lock()
-	own := u.budget > 0
+	own := u.budget > 0 || u.bounded
 	parent := u.parent
 	u.mu.Unlock()
 

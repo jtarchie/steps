@@ -36,16 +36,23 @@ func TestUnreportedSummaryUsageWarns(t *testing.T) {
 	}
 }
 
-// TestUnreportedUsageInAcrossCellWarnsUnderAJobBudget: a cell's only ceiling is the job's, reached through the across block's scoped accumulator, and it is just as unenforced as a step's own when the provider reports nothing.
-func TestUnreportedUsageInAcrossCellWarnsUnderAJobBudget(t *testing.T) {
+// TestUnreportedUsageInAcrossCellWarns: a cell's ceiling is the job's or the across block's, reached through the block's scoped accumulator, and either is just as unenforced as a step's own when the provider reports nothing.
+func TestUnreportedUsageInAcrossCellWarns(t *testing.T) {
 	t.Parallel()
+
+	const (
+		jobBudget    = "  budget:\n    tokens: 100000\n"
+		acrossBudget = "    budget:\n      tokens: 100000\n"
+	)
 
 	for _, tc := range []struct {
 		name   string
+		job    string
 		across string
 	}{
-		{name: "across without a budget"},
-		{name: "across with its own budget", across: "    budget:\n      tokens: 100000\n"},
+		{name: "job budget, across without one", job: jobBudget},
+		{name: "job budget, across with its own", job: jobBudget, across: acrossBudget},
+		{name: "no job budget, across with its own", across: acrossBudget},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -64,17 +71,15 @@ agents:
 
 jobs:
 - name: fan
-  budget:
-    tokens: 100000
-  plan:
+%[2]s  plan:
   - across:
     - var: item
       values: [a]
-%[2]s    agent: reviewer
+%[3]s    agent: reviewer
     inputs: []
     messages:
       - "\"Review {{ .vars.item }}\""
-`, fake.URL+"/v1/", tc.across))
+`, fake.URL+"/v1/", tc.job, tc.across))
 
 			logs := captureStderr(t)
 
