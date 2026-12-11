@@ -120,6 +120,24 @@ jobs:
 ```
 
 - **The exit code is the whole contract.** A nonzero exit is a legitimate *false* (`grep -q` matching nothing, `test -f` on a missing file) and never a failure. Only a runner-level error — the command couldn't even be started (bad cwd, bad image, dead docker daemon) — fails the step. Note a shell "command not found" is exit 127, i.e. a false guard, not an error.
+- **A guard runs where its step runs, and one with nowhere of its own runs fenced.** A task's or agent's guard runs in its `image:` or `sandbox:`. A guard on a step that runs no command of its own — a block, `load_var:`, `approval:`, or a `put:` of a type with no `image:` (the built-in Slack, GitHub and Linear types, an `expr:` type) — runs under the [host sandbox](infra.md#host-sandbox-sandbox), exactly as `sandbox: true` would fence it: it may write only its own directory and may not read the operator's credential files, and reads elsewhere and the network are as `sandbox: true` leaves them. On a machine with no OS sandbox it runs plainly, and a daemon's [fence](web.md#fencing-commands-fence) lists it. `sandbox: false` on a block keeps the guards inside it, its own included, on the host, where the fence lists them; a guard that needs more than its inputs belongs in a task.
+
+```yaml
+jobs:
+  - name: fenced-guard
+    plan:
+      - do:                       # a block runs no command of its own,
+          - task: never           # so its guard runs in the host sandbox
+            run: echo ran
+        when: touch ../escaped    # refused: the guard may write only its own directory
+      - task: after
+        run: echo after
+    assert:
+      execution: [after]          # the refused write read as a false guard
+      outcome: succeeded
+```
+
+- **A false guard that printed something says what.** The skipped step's row reads `when: guard was false · it printed: <its first line>`, stderr first, masked like any step output and cut to one short line, so a write the sandbox refused (`Operation not permitted`) does not pass for a quiet false.
 - **A guard-skipped step skips only itself; the plan continues.** This is different from a cache hit, which stops the whole remaining chain.
 - A skipped step fires no hooks and records no cache node, `job_run`, or execution-log entry — the same contract as a cached skip. That's what lets `assert.execution` prove a step was skipped.
 - The guard runs under the step's own resolved image and container settings (`user:`, `network:`, `privileged:`, `container_limits:`; a put's come from its resource type), over the same inputs the step itself would get — including ones it inherits from a `tasks:` entry, an `input_mapping:` rename, and a put's `inputs: all` — but closed without capturing outputs, so a guard can never publish artifacts. A guard that reads a file has to declare the artifact holding it, exactly as the step does. A block runs no command of its own, so its guard sees nothing — except a `do:`, which may declare `inputs:` for exactly this: they stage files for its `when:` and nothing else (the steps inside still declare their own), and are refused on a `do:` with no `when:` ([templating.md](templating.md#a-guarded-capture) has the example).

@@ -121,6 +121,35 @@ func (d *daemon) unfenced(name string, cfg *config.Config) []string {
 	return lines
 }
 
+// stale is each allow-unfenced: entry for name that nothing in cfg runs outside the fence under on this machine: an opt-out a steps upgrade or an edit made unnecessary, which would otherwise sit in both files excusing nothing until it quietly excused something new. Only under enforce, the one policy that reads the list, and only ever a warning: a restored pipeline is never broken over it.
+func (p fencePolicy) stale(name string, cfg *config.Config) []string {
+	if p.mode != fenceEnforce {
+		return nil
+	}
+
+	used := map[string]bool{}
+	for _, host := range cfg.Unfenced(shell.SandboxAvailable() == nil) {
+		used[host.Entity] = true
+	}
+
+	var lines []string
+
+	for _, entity := range p.allow[name] {
+		if !used[entity] {
+			lines = append(lines, fmt.Sprintf("allow-unfenced: names %q for %s, and nothing in %s runs outside the fence under it; remove it here and its unfenced: from the pipeline", entity, name, name))
+		}
+	}
+
+	return lines
+}
+
+// sayStale prints stale's lines, one warning each.
+func sayStale(out io.Writer, lines []string) {
+	for _, line := range lines {
+		sayf(out, "warning: %s\n", line)
+	}
+}
+
 // optedOut is whether every line the policy lists is an exception both keys allowed rather than a warning: true under enforce, which refuses the rest.
 func (p fencePolicy) optedOut() bool { return p.mode == fenceEnforce }
 

@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/workspace"
 )
@@ -73,7 +75,7 @@ func TestEvaluateStepGuard(t *testing.T) {
 			// simply absent.
 			step := config.Step{Task: "t", Run: "true", Inputs: config.Inputs("facts"), When: tc.when}
 
-			got, err := evaluateStepGuard(context.Background(), cfg, step, bw)
+			got, _, err := evaluateStepGuard(context.Background(), cfg, step, bw)
 			if err != nil {
 				t.Fatalf("evaluateStepGuard: unexpected error %v", err)
 			}
@@ -101,7 +103,7 @@ func TestEvaluateStepGuardReadsAnUnproducedInputAsAbsent(t *testing.T) {
 		When:   &config.WhenSpec{Run: "test -s answer/reply.md"},
 	}
 
-	got, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
+	got, _, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
 	if err != nil {
 		t.Fatalf("an input the build never produced is a false guard, not an error: %v", err)
 	}
@@ -163,7 +165,7 @@ func TestEvaluateStepGuardSeesTheViewTheStepGets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := evaluateStepGuard(context.Background(), cfg, tc.step, bw)
+			got, _, err := evaluateStepGuard(context.Background(), cfg, tc.step, bw)
 			if err != nil {
 				t.Fatalf("evaluateStepGuard: %v", err)
 			}
@@ -187,7 +189,7 @@ func TestEvaluateStepGuardCommandNotFound(t *testing.T) {
 
 	step := config.Step{Task: "t", Run: "true", When: &config.WhenSpec{Run: "definitely-not-a-real-command-xyz"}}
 
-	got, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
+	got, _, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
 	if err != nil {
 		t.Fatalf("a 127 exit is a false guard, not an error: %v", err)
 	}
@@ -208,7 +210,7 @@ func TestEvaluateStepGuardUnresolvableStep(t *testing.T) {
 	// task: with no run: resolves against cfg.Tasks, which is empty here.
 	step := config.Step{Task: "missing", When: &config.WhenSpec{Run: "true"}}
 
-	_, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
+	_, _, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
 	if err == nil {
 		t.Error("expected an error for an unresolvable task reference")
 	}
@@ -298,5 +300,69 @@ func assertCarriesIsolation(t *testing.T, name string, spec shell.RunnerSpec, li
 
 	if !slices.Equal(spec.ExtraHosts, []string{"h.test:10.0.0.1"}) {
 		t.Errorf("%s: ExtraHosts = %q, want the entry's h.test:10.0.0.1", name, spec.ExtraHosts)
+	}
+}
+
+// A guard under the default fence (config.fenceGuards) runs in the host sandbox: the same write a bare guard makes outside its directory is refused, and the refusal is what the skipped row quotes.
+func TestEvaluateStepGuardDefaultFence(t *testing.T) {
+	t.Parallel()
+
+	err := shell.SandboxAvailable()
+	if err != nil {
+		t.Skipf("no OS sandbox here: %v", err)
+	}
+
+	bw, _ := guardTestBuild(t)
+	outside := filepath.Join(t.TempDir(), "escaped")
+
+	guard := func(fenced bool) (bool, string) {
+		t.Helper()
+
+		step := config.Step{
+			Do:           []config.Step{{Task: "t", Run: "true"}},
+			When:         &config.WhenSpec{Run: "touch " + outside},
+			GuardSandbox: fenced,
+		}
+
+		got, said, err := evaluateStepGuard(context.Background(), &config.Config{}, step, bw)
+		if err != nil {
+			t.Fatalf("evaluateStepGuard: %v", err)
+		}
+
+		return got, said
+	}
+
+	if got, said := guard(true); got || !strings.Contains(said, "Operation not permitted") {
+		t.Errorf("fenced guard wrote outside its directory: ran = %v, printed %q", got, said)
+	}
+
+	_, err = os.Stat(outside)
+	if err == nil {
+		t.Fatal("the fenced guard's write landed")
+	}
+
+	if got, _ := guard(false); !got {
+		t.Error("the same guard unfenced could not write, so the fenced case proves nothing")
+	}
+}
+
+func TestGuardSaid(t *testing.T) {
+	t.Parallel()
+
+	secrets := &redact.Secrets{}
+	secrets.Add("hunter2-secret-value")
+
+	long := strings.Repeat("x", guardPrintedMax+20)
+
+	for _, tc := range []struct{ stderr, stdout, want string }{
+		{"", "", ""},
+		{"\n  \n", "out line\n", "out line"},
+		{"touch: x: Operation not permitted\nmore\n", "ignored", "touch: x: Operation not permitted"},
+		{"token hunter2-secret-value here", "", "token *** here"},
+		{long, "", strings.Repeat("x", guardPrintedMax) + "…"},
+	} {
+		if got := guardSaid(secrets, tc.stderr, tc.stdout); got != tc.want {
+			t.Errorf("guardSaid(%q, %q) = %q, want %q", tc.stderr, tc.stdout, got, tc.want)
+		}
 	}
 }

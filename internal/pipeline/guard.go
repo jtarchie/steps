@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/redact"
@@ -13,7 +14,8 @@ import (
 )
 
 // evaluateStepGuard runs a step's when: guard and reports whether the step
-// should run. A step with no guard always runs.
+// should run, and the first line it printed (redacted, short) for a skipped
+// row to show. A step with no guard always runs.
 //
 // The contract is the exit code and nothing else: 0 runs the step, nonzero
 // skips it. A nonzero exit is a legitimate "false" — `grep -q` finding no
@@ -32,21 +34,23 @@ import (
 // respect: an input the build never produced is absent here rather than an
 // error. That is the whole point of a guard downstream of another guard —
 // see GuardSpace's own doc for why the leniency stops there.
-func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step, bw workspace.BuildWorkspace) (bool, error) {
+func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step, bw workspace.BuildWorkspace) (bool, string, error) {
 	if !step.Guarded() {
-		return true, nil
+		return true, "", nil
 	}
 
 	spec, view, err := resolveStepRuntime(cfg, step)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
+
+	spec.Sandbox = spec.Sandbox || defaultGuardFence(step, spec)
 
 	label := executedStepName(step) + "-when"
 
 	space, err := bw.GuardSpace(ctx, label, view.inputs, view.mapping, view.all)
 	if err != nil {
-		return false, fmt.Errorf("workspace: %w", err)
+		return false, "", fmt.Errorf("workspace: %w", err)
 	}
 	defer workspace.CloseSpace(space, label)
 
@@ -94,7 +98,7 @@ func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step
 		return worker, nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("guard command %q could not run: %w", redact.Command(step.When.Run), err)
+		return false, "", fmt.Errorf("guard command %q could not run: %w", redact.Command(step.When.Run), err)
 	}
 
 	// RunCaptureFull reports even a signal-killed process (e.g. from a
@@ -103,7 +107,7 @@ func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step
 	// true/false answer the guard never actually got to give.
 	cancelErr := shell.CanceledError(ctx)
 	if cancelErr != nil {
-		return false, fmt.Errorf("guard command %q: %w", redact.Command(step.When.Run), cancelErr)
+		return false, "", fmt.Errorf("guard command %q: %w", redact.Command(step.When.Run), cancelErr)
 	}
 
 	slog.DebugContext(ctx, "step.when",
@@ -114,7 +118,36 @@ func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step
 		"stderr", redact.Command(stderr),
 	)
 
-	return exitCode == 0, nil
+	return exitCode == 0, guardSaid(redact.SecretsFrom(ctx), stderr, stdout), nil
+}
+
+// defaultGuardFence is config.fenceGuards' default at run time: a guard with nowhere of its own runs sandboxed here, and plainly where it runs in an image, on a worker, or on a machine with no OS sandbox, where the fence lists it instead — never the error an explicit sandbox: true is there.
+func defaultGuardFence(step config.Step, spec shell.RunnerSpec) bool {
+	return step.GuardSandbox && spec.Image == "" && spec.ContainerImage == "" && placementTag(step) == "" && shell.SandboxAvailable() == nil
+}
+
+// guardPrintedMax bounds what a skipped row quotes: one line, enough for an error.
+const guardPrintedMax = 160
+
+// guardSaid is the first non-blank line a guard printed, stderr first, masked and then cut to guardPrintedMax — masked first, so the cut cannot leave half a secret that no longer matches: a guard the sandbox refused says so there ("Operation not permitted") rather than reading as a quiet false.
+func guardSaid(secrets *redact.Secrets, stderr, stdout string) string {
+	for _, text := range []string{stderr, stdout} {
+		for line := range strings.Lines(text) {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+
+			line = redact.Command(secrets.String(line))
+			if runes := []rune(line); len(runes) > guardPrintedMax {
+				line = string(runes[:guardPrintedMax]) + "…"
+			}
+
+			return line
+		}
+	}
+
+	return ""
 }
 
 // guardInputs is the read half of the view a guard runs in, resolved the same

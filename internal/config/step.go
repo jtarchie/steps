@@ -324,8 +324,10 @@ type Step struct {
 	// the task/agent asked for it, matching how every other execution setting
 	// inherits. Invalid on get/put steps, for the reason Image is.
 	Privileged bool `yaml:"privileged,omitempty"`
-	// Sandbox, on a task or agent step, fences its host commands as Task.Sandbox does, and is the only spelling an inline run: has. True-only: it can add the fence over an entry that did not ask, never remove one an entry did, so a pointer tells an explicit false (refused at load) from absent.
+	// Sandbox, on a task or agent step, fences its host commands as Task.Sandbox does, and is the only spelling an inline run: has. True-only there: it can add the fence over an entry that did not ask, never remove one an entry did, so a pointer tells an explicit false (refused at load) from absent. On a block, false is the one opt-out: it keeps the when: guards inside it, its own included, out of the default fence (GuardSandbox), and reaches nothing else.
 	Sandbox *bool `yaml:"sandbox,omitempty"`
+	// GuardSandbox is COMPUTED at load (never written in YAML): this step's when: guard has nowhere of its own to run (a put of a type with no image:, a block, load_var:, approval:, ask:, an agent with no host tools), so it runs under the host sandbox where this machine has one, and on the host where it does not. See fenceGuards; read by the guard's runtime and the fence lists alike.
+	GuardSandbox bool `yaml:"-"`
 	// Unfenced, on a task or agent step, is fence: enforce's pipeline key for it as on the entry, and the only spelling an inline run: has; on any other step it covers the step's own when: guard (unfenced.go). Never hashed: a daemon's acceptance reads it, and nothing the step does.
 	Unfenced *string `yaml:"unfenced,omitempty"`
 	// Limits, on a task or agent step, overrides the referenced task's/agent's

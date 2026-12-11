@@ -34,7 +34,7 @@ func (s Step) Sandboxed() bool {
 	return s.Sandbox != nil && *s.Sandbox
 }
 
-// validateStepSandbox holds the step's spelling to what it can mean: true on a task or agent step, whose commands it fences, or on a block, whose guard and contents it fences (fenceBlocks). False would read as unfencing the entry or the block's contents, which a step cannot do; a get or put runs its type's commands, which the type fences, and a load_var or approval has none.
+// validateStepSandbox holds the step's spelling to what it can mean: true on a task or agent step, whose commands it fences, or on a block, whose guard and contents it fences (fenceBlocks). False only on a block, where it keeps the guards inside out of the default fence (fenceGuards); on a task or agent it would read as unfencing the entry, which a step cannot do. A get or put runs its type's commands, which the type fences, and a load_var or approval has none.
 func (c *Config) validateStepSandbox() error {
 	err := c.rejectOnGetAndPut("sandbox", func(s *Step) bool { return s.Sandbox != nil })
 	if err != nil {
@@ -47,11 +47,13 @@ func (c *Config) validateStepSandbox() error {
 				return nil
 			}
 
-			if !*step.Sandbox {
-				return fmt.Errorf("%s: sandbox: false on a step cannot unfence anything — a step's sandbox: only adds the fence; drop it", label)
+			kind, _ := step.Kind()
+
+			if !*step.Sandbox && !blockKind(kind) {
+				return fmt.Errorf("%s: sandbox: false on a task or agent cannot unfence it — a step's sandbox: only adds the fence; false belongs on a block, where it keeps the when: guards inside on the host", label)
 			}
 
-			switch kind, _ := step.Kind(); kind {
+			switch kind {
 			case StepKindTask, StepKindAgent, StepKindTry, StepKindInParallel, StepKindRace, StepKindEnsemble, StepKindDo:
 				return nil
 			case StepKindGet, StepKindPut, StepKindLoadVar, StepKindApproval, StepKindAsk:
@@ -65,6 +67,93 @@ func (c *Config) validateStepSandbox() error {
 	}
 
 	return nil
+}
+
+// blockKind is a step that runs no command of its own, only its guard and what it holds.
+func blockKind(kind StepKind) bool {
+	switch kind {
+	case StepKindTry, StepKindInParallel, StepKindRace, StepKindEnsemble, StepKindDo:
+		return true
+	case StepKindTask, StepKindAgent, StepKindGet, StepKindPut, StepKindLoadVar, StepKindApproval, StepKindAsk:
+	}
+
+	return false
+}
+
+// fenceGuards stamps GuardSandbox on every when: guard that has nowhere of its own to run, after fenceBlocks, so a block's sandbox: true has already reached what it holds. A block's sandbox: false keeps it off that block's guard and everything inside; a placed step is left as it is, as fenceBlocks leaves it.
+func (c *Config) fenceGuards() {
+	for _, job := range c.Jobs {
+		_ = walkJob(job, false, handDownGuardOptOut, func(_ string, step *Step, optedOut bool) error {
+			if step.Guarded() && !optedOut && !optsOutOfGuardFence(*step) && !placedAnywhere(*step) && c.guardRunsBare(*step) {
+				step.GuardSandbox = true
+			}
+
+			return nil
+		})
+	}
+}
+
+// placedAnywhere is whether the step, or the step a try: wraps, names a worker: where its guard goes too (pipeline.placementTag), so the fence there is placement's, not this machine's.
+func placedAnywhere(step Step) bool {
+	for {
+		if len(step.Tags) > 0 {
+			return true
+		}
+
+		if step.Try == nil {
+			return false
+		}
+
+		step = *step.Try
+	}
+}
+
+// optsOutOfGuardFence is a block's own sandbox: false.
+func optsOutOfGuardFence(step Step) bool {
+	return step.Sandbox != nil && !*step.Sandbox
+}
+
+// handDownGuardOptOut: a block's sandbox: false reaches its children and its hooks.
+func handDownGuardOptOut(_ string, step *Step, optedOut bool) (bool, bool) {
+	optedOut = optedOut || optsOutOfGuardFence(*step)
+
+	return optedOut, optedOut
+}
+
+// guardRunsBare is whether step's guard would run on this machine under no image: and no sandbox: — the guards hostGuard lists, less a task's, which shares the task's own fence.
+func (c *Config) guardRunsBare(step Step) bool {
+	step = step.Unwrap()
+
+	switch kind, _ := step.Kind(); kind {
+	case StepKindTask, StepKindGet:
+		return false
+	case StepKindAgent:
+		return c.agentGuardRunsBare(step)
+	case StepKindPut:
+		return c.putGuardRunsBare(step)
+	case StepKindTry, StepKindInParallel, StepKindRace, StepKindEnsemble, StepKindDo, StepKindLoadVar, StepKindApproval, StepKindAsk:
+	}
+
+	return !step.Sandboxed()
+}
+
+// agentGuardRunsBare: an agent's guard runs under its invocation, which fences nothing when it has no image:, no sandbox: and no host tools (an agent with host tools is listed itself).
+func (c *Config) agentGuardRunsBare(step Step) bool {
+	invocation, err := c.ResolveAgentInvocation(step)
+
+	return err == nil && invocation.Image == "" && !invocation.Sandbox && len(c.hostStep("", &step)) == 0
+}
+
+// putGuardRunsBare: a put's guard runs under its resource type (hostPutGuard), bare when the type has no image: and no sandbox:.
+func (c *Config) putGuardRunsBare(step Step) bool {
+	resource, err := c.FindResource(step.PutResourceName())
+	if err != nil {
+		return false
+	}
+
+	rt, err := c.FindResourceType(resource.Type)
+
+	return err == nil && rt != nil && rt.Image == "" && !rt.Sandbox && !step.Sandboxed()
 }
 
 // entrySandbox is whether a task step's tasks: entry asked for the fence; an inline run: has no entry.

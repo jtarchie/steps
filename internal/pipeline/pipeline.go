@@ -89,6 +89,18 @@ type stepResult struct {
 	note    string
 	// stepID is the display-tree id the step ran under, for a caller that says something about it after it returned (a tolerated try:).
 	stepID int64
+	// guardSaid is the first line a false when: guard printed, for the skipped row (skipText).
+	guardSaid string
+}
+
+// skipText is what a skipped row says: why it did not run, and for a false guard that printed something, what it printed — the one sign a guard the sandbox refused was not simply false.
+func (r stepResult) skipText() string {
+	reason := skipReason(r.disposition)
+	if r.disposition == stepGuardSkipped && r.guardSaid != "" {
+		reason += " · it printed: " + r.guardSaid
+	}
+
+	return reason
 }
 
 // ran is the ordinary outcome: the step executed and produced hash.

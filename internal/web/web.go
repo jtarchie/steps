@@ -361,6 +361,8 @@ type SetResult struct {
 	Unfenced []string `json:"unfenced,omitempty"`
 	// UnfencedOptedOut is a policy of enforce, under which each of Unfenced is an exception both keys allowed rather than a warning.
 	UnfencedOptedOut bool `json:"unfenced_opted_out,omitempty"`
+	// StaleOptOuts is each allow-unfenced: entry for this pipeline that nothing runs outside the fence under any more: a warning, never a refusal.
+	StaleOptOuts []string `json:"stale_opt_outs,omitempty"`
 }
 
 // ErrRevisionMoved is a compare-and-set the daemon refused: the configuration moved between the sender's diff and its set.

@@ -871,7 +871,8 @@ jobs:
       outcome: succeeded
 ```
 
-- **Add only.** It fences what runs here and nothing else: a step inside that runs in an `image:`, or is placed on a worker (`tags:`), is left as it is, because the fence could not hold there. A `sandbox: false` inside cannot take the fence away; like any `sandbox: false` on a step, it is a load error.
+- **Add only.** It fences what runs here and nothing else: a step inside that runs in an `image:`, or is placed on a worker (`tags:`), is left as it is, because the fence could not hold there. A `sandbox: false` inside cannot take the fence away.
+- **For guards it is already the default.** A guard with nowhere of its own to run (a block's, a `load_var:`'s, a `put:`'s whose type has no `image:`) runs fenced without it ([control-flow.md](control-flow.md#conditional-steps-when)); `sandbox: true` on a block matters for the tasks and agents it holds. The one `sandbox: false` steps accepts is on a block, and it does only the reverse: it keeps the guards inside that block on the host. On a task or agent step it is a load error.
 - **Refused on a block with its own `tags:`**, as on a placed step.
 - A `get` or `put` inside still runs its type's commands under the type's own fence; only a `put`'s `when:` guard, which runs here when its type has no `image:`, takes the block's.
 - A delegated sub-agent still runs under its own entry's sandbox, as with a step's.

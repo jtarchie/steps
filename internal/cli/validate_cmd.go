@@ -169,6 +169,7 @@ func (v *ValidateCmd) fenceReport(out io.Writer, name string, cfg *config.Config
 	}
 
 	sayUnfenced(out, lines, policy.optedOut())
+	sayStale(out, policy.stale(name, cfg))
 
 	return nil
 }

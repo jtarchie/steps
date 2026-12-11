@@ -37,6 +37,9 @@ func (c *Config) Unfenced(sandboxHere bool) []HostCommand {
 			}
 
 			host.Why = "sandbox: true is a fence only where the OS sandbox exists (darwin, or linux with Landlock ABI 3+), and this machine has none; set image:"
+			if host.GuardDefault {
+				host.Why = guardWhy + ", because this machine has no OS sandbox to run it under (darwin, or linux with Landlock ABI 3+); move the check into a task with an image:"
+			}
 		}
 
 		found = append(found, host)
@@ -55,14 +58,23 @@ func (c *Config) Unfenced(sandboxHere bool) []HostCommand {
 
 const guardWhy = "its when: command runs on the host"
 
-// hostGuards is every when: guard that runs on the host where nothing else names the place: one runs where its step would (pipeline.resolveStepRuntime), so a host task is already listed, and a step with no command of its own runs its guard on the host with no fence at all.
+// hostGuards is every when: guard that runs on the host where nothing else names the place: one runs where its step would (pipeline.resolveStepRuntime), so a host task is already listed, and a step with no command of its own runs its guard on the host, under the default fence (fenceGuards) unless a block's sandbox: false keeps it off.
 func (c *Config) hostGuards() []HostCommand {
 	var found []HostCommand
 
 	for _, job := range c.Jobs {
 		_ = job.visitSteps(func(label string, step *Step) error {
-			if step.Guarded() {
-				found = append(found, c.hostGuard(label, job.Name, *step)...)
+			if !step.Guarded() {
+				return nil
+			}
+
+			for _, host := range c.hostGuard(label, job.Name, *step) {
+				// The default fence (fenceGuards): counted wherever an explicit sandbox: true would be.
+				if step.GuardSandbox {
+					host.Sandboxed, host.GuardDefault = true, true
+				}
+
+				found = append(found, host)
 			}
 
 			return nil

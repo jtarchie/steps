@@ -353,6 +353,7 @@ func keyProbes() []keyProbe {
 		"Parallelism":  "source: config.Step.Parallelism — desugared at load into across:, which AcrossPlanContent keys; a Step built by hand skips the loader",
 		"Line":         "source: yaml:\"-\" — the source line the loader stamps for error messages",
 		"NoteRequired": "source: yaml:\"-\" — computed at load for an agent sender's verdict note; a task sends none",
+		"GuardSandbox": "source: config.fenceGuards — computed at load, never for a task (whose guard shares its fence), and only ever on a guarded step, which UncacheableReason never reuses",
 		"OutputSubdir": "source: yaml:\"-\" — computed at across: expansion from the coordinates the cell's keyed Label already carries",
 	}
 

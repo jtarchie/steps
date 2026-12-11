@@ -1328,9 +1328,9 @@ host tools under no `image:` or `sandbox:` of its own (a sub-agent, a rule's
 `image:` or `sandbox: true` does not reach it), an `ensemble:` whose
 `decide: <agent>` judge runs host tools, a `when:` guard on a step
 with no host command of its own (a block, `approval:`, `load_var:`, an agent
-whose tools touch nothing, a `put:` of a built-in type), which runs on this
-machine unless a block around it, or the block itself, says
-[`sandbox: true`](infra.md#on-a-block), a CLI agent with `settings: project`, whose repository hooks run
+whose tools touch nothing, a `put:` of a built-in type) where it cannot run
+[fenced by default](control-flow.md#conditional-steps-when) — on a machine
+with no OS sandbox, or inside a block that says `sandbox: false` — a CLI agent with `settings: project`, whose repository hooks run
 on this machine whatever fences its tools, and an agent, in whatever role it runs, that can reach [`run_js`](agents.md#run_js), whose script
 is interpreted in the daemon's own process with no memory bound.
 
@@ -1369,6 +1369,18 @@ pipeline vouching for itself, and an allowlist alone would hide why. The
 config file is the privilege boundary (owner-only, never read from a
 repository), and `allow-unfenced:` can only be set there, never as a flag.
 
+An entry that nothing needs any more — the pipeline changed, or a steps
+release fenced what it excused, as the [default guard fence](control-flow.md#conditional-steps-when)
+did for put guards — is a warning at `steps pipeline set` and `steps validate`,
+never a refusal:
+
+```
+warning: allow-unfenced: names "resource_type slack-reply" for review, and nothing in review runs outside the fence under it; remove it here and its unfenced: from the pipeline
+```
+
+Left in place, it would sit in both files excusing nothing, until it quietly
+excused something new.
+
 Each entity is a kind and a name. `warn` and `enforce` print it in brackets at
 the end of every listed line, so copy it from there:
 
@@ -1379,7 +1391,7 @@ the end of every listed line, so copy it from there:
 | `resource_type <name>` | the `resource_types:` entry; for a built-in such as `git`, an entry of its name with only `unfenced:` (it stays the built-in) |
 | `mcp_server <name>` | the `mcp_servers:` entry |
 | `mcp_export <name>` | the `mcp_exports:` entry, for its custom `run:` tools |
-| `guard <job>` | the step whose `when:` guard has nothing else to run under (a block, `get`, `load_var:`, `approval:`) |
+| `guard <job>` | the step whose `when:` guard runs on the host (a block, `load_var:`, `approval:`) because a block around it says `sandbox: false`, or because this machine has no OS sandbox |
 
 ```yaml
 tasks:
@@ -1396,7 +1408,8 @@ jobs:
         run: echo tagged
       - do:
           - task: notify
-        unfenced: the release lock lives on this machine  # covers this block's guard
+        sandbox: false                                     # keeps this block's guard on the host,
+        unfenced: the release lock lives on this machine  # and this says why
         when: test -d .
     assert:
       execution: [notify, tag, notify]
