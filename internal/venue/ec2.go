@@ -299,38 +299,34 @@ func launchInstance(ctx context.Context, api ec2API, worker Worker) (Worker, fun
 	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: launching from template %s (%s=%s)",
 		worker.URL, worker.Template, labelWorker, labels[labelWorker]))
 
-	token := launchToken(labels)
-	labels[labelLaunch] = token
-
-	// The token is the steps-launch tag a lost answer's machine carries, so this line is how an operator finds one.
-	slog.InfoContext(ctx, "worker.launching", "worker", worker.URL, "template", worker.Template, "launch_token", token)
-
 	if owner := ownerOf(ctx); owner != "" {
 		labels[labelOwner] = stamp(owner, RungLaunch, time.Now())
 	}
 
-	request := fleetRequest(worker, labels)
-	request.ClientToken = aws.String(token)
-
-	// Not the caller's context: cancelled once AWS has accepted, the SDK
-	// returns an error and no instance id, leaving a billing machine nothing
-	// can name. Bounded instead, and the caller checked once the id is known.
-	fleetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acquireTimeout)
-	defer cancel()
-
-	out, err := api.CreateFleet(fleetCtx, request)
+	instance, token, reason, err := requestFleet(ctx, api, worker, labels)
 	if err != nil {
-		if !refused(err) {
-			//nolint:contextcheck // as cleanupAfterFailure: the caller's context may be the problem
-			terminateLostLaunch(api, worker, token)
-		}
-
-		return Worker{}, nil, fmt.Errorf("launching a worker for %q: %w", worker.URL, err)
+		return Worker{}, nil, err
 	}
 
-	instance := firstFleetInstance(out)
+	// A second request, because an instant fleet never substitutes on-demand for a spot target: measured, the one-request shape failed as capacity=spot does. Only after an ANSWER with no instance: a lost answer may have launched one.
+	if instance == "" && worker.Capacity == CapacitySpotThenOD && ctx.Err() == nil {
+		events.Note(ctx, events.NoteWarn, fmt.Sprintf("worker %s: spot had none (%s), launching on-demand", worker.URL, reason))
+
+		onDemand := worker
+		onDemand.Capacity = CapacityOnDemand
+
+		var odReason string
+
+		instance, token, odReason, err = requestFleet(ctx, api, onDemand, labels)
+		if err != nil {
+			return Worker{}, nil, err
+		}
+
+		reason = "spot: " + reason + "; on-demand: " + odReason
+	}
+
 	if instance == "" {
-		return Worker{}, nil, fmt.Errorf("%w %q: %s", errNoCapacity, worker.URL, fleetErrors(out))
+		return Worker{}, nil, fmt.Errorf("%w %q: %s", errNoCapacity, worker.URL, reason)
 	}
 
 	slog.InfoContext(ctx, "worker.launched", "worker", worker.URL, "instance", instance, "launch_token", token)
@@ -362,6 +358,39 @@ func launchInstance(ctx context.Context, api ec2API, worker Worker) (Worker, fun
 	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: launched %s", worker.URL, instance))
 
 	return worker.asStatic(instance), release, nil
+}
+
+// requestFleet sends one fleet request under its own token, and answers the
+// instance or EC2's reason there is none. An error is a request AWS refused or
+// one whose answer was lost, the second already searched for and terminated.
+func requestFleet(ctx context.Context, api ec2API, worker Worker, labels map[string]string) (string, string, string, error) {
+	// A token per request: one reused with other parameters is IdempotentParameterMismatch.
+	token := launchToken(labels)
+	labels[labelLaunch] = token
+
+	// The token is the steps-launch tag a lost answer's machine carries, so this line is how an operator finds one.
+	slog.InfoContext(ctx, "worker.launching", "worker", worker.URL, "template", worker.Template, "capacity", worker.Capacity, "launch_token", token)
+
+	request := fleetRequest(worker, labels)
+	request.ClientToken = aws.String(token)
+
+	// Not the caller's context: cancelled once AWS has accepted, the SDK
+	// returns an error and no instance id, leaving a billing machine nothing
+	// can name. Bounded instead, and the caller checked once the id is known.
+	fleetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acquireTimeout)
+	defer cancel()
+
+	out, err := api.CreateFleet(fleetCtx, request)
+	if err != nil {
+		if !refused(err) {
+			//nolint:contextcheck // as cleanupAfterFailure: the caller's context may be the problem
+			terminateLostLaunch(api, worker, token)
+		}
+
+		return "", token, "", fmt.Errorf("launching a worker for %q: %w", worker.URL, err)
+	}
+
+	return firstFleetInstance(out), token, fleetErrors(out), nil
 }
 
 // launchToken is CreateFleet's idempotency key: one per launch, so the SDK's
@@ -478,10 +507,10 @@ func terminateEC2(api ec2API, instance string) func(context.Context) error {
 
 // fleetRequest asks for exactly one instance from the worker's template.
 //
-// CreateFleet in `instant` mode rather than RunInstances, because it is the
-// only call that can ask for spot with an on-demand fallback and instance
-// type diversification in ONE request — which is what makes a spot worker
-// something a job can rely on rather than a gamble.
+// CreateFleet in `instant` mode rather than RunInstances, because it answers
+// in one call with an instance or EC2's reason there is none, and is the call
+// that can diversify instance types. It does not fall back from spot to
+// on-demand: that is launchInstance's second request.
 //
 // The labels ride IN the request, never a CreateTags after it: a separate call
 // leaves a window where a crash strands an untagged, billing machine — the
@@ -528,14 +557,10 @@ func fleetRequest(worker Worker, labels map[string]string) *ec2.CreateFleetInput
 		request.TargetCapacitySpecification.SpotTargetCapacity = aws.Int32(1)
 		request.SpotOptions = spot
 	case CapacitySpotThenOD:
-		// Spot preferred, on-demand rather than nothing: the fallback is what
-		// this rung means by asking for spot at all.
+		// The spot half only: launchInstance asks again as on-demand when this answers with nothing.
 		request.TargetCapacitySpecification.DefaultTargetCapacityType = ec2types.DefaultTargetCapacityTypeSpot
 		request.TargetCapacitySpecification.SpotTargetCapacity = aws.Int32(1)
 		request.SpotOptions = spot
-		request.OnDemandOptions = &ec2types.OnDemandOptionsRequest{
-			AllocationStrategy: ec2types.FleetOnDemandAllocationStrategyLowestPrice,
-		}
 	}
 
 	return request

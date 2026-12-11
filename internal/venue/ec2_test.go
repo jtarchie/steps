@@ -54,6 +54,8 @@ type fakeEC2 struct {
 	endState ec2types.InstanceStateName
 	// fleetEmpty is the shape of an exhausted spot pool: CreateFleet returns no instance.
 	fleetEmpty bool
+	// spotEmpty empties only a request whose target is spot: the pool has none, on-demand does.
+	spotEmpty bool
 	// missing is an id EC2 has never heard of: every describe answers InvalidInstanceID.NotFound.
 	missing bool
 	// alreadyRunning is a parked instance somebody else started before steps asked for it.
@@ -330,7 +332,9 @@ func (f *fakeEC2) CreateFleet(ctx context.Context, in *ec2.CreateFleetInput, _ .
 		return nil, f.fleetLostAnswer
 	}
 
-	if f.fleetEmpty {
+	spotAsked := in.TargetCapacitySpecification.DefaultTargetCapacityType == ec2types.DefaultTargetCapacityTypeSpot
+
+	if f.fleetEmpty || (f.spotEmpty && spotAsked) {
 		return &ec2.CreateFleetOutput{
 			Errors: []ec2types.CreateFleetError{{ErrorMessage: aws.String("InsufficientInstanceCapacity")}},
 		}, nil
@@ -527,25 +531,147 @@ func TestLeaseLaunchesAndTerminates(t *testing.T) {
 		t.Errorf("stopped = %v, want a launched instance terminated rather than parked", fake.stopped)
 	}
 
-	assertSpotWithFallback(t, fake.fleets[0])
+	assertOneSpotRequest(t, fake.fleets)
 }
 
-// assertSpotWithFallback pins the request shape that makes a spot worker
-// something a job can rely on: spot preferred, on-demand rather than nothing,
-// both asked for in one call.
-func assertSpotWithFallback(t *testing.T, request *ec2.CreateFleetInput) {
+// assertOneSpotRequest pins what spot-then-od sends while spot answers: one request, for spot.
+func assertOneSpotRequest(t *testing.T, fleets []*ec2.CreateFleetInput) {
 	t.Helper()
 
-	if request.TargetCapacitySpecification.DefaultTargetCapacityType != ec2types.DefaultTargetCapacityTypeSpot {
-		t.Errorf("capacity type = %v, want spot", request.TargetCapacitySpecification.DefaultTargetCapacityType)
+	if len(fleets) != 1 {
+		t.Fatalf("CreateFleet was asked %d times, want once when spot answers", len(fleets))
 	}
 
-	if request.OnDemandOptions == nil {
-		t.Error("spot-then-od asked for no on-demand fallback")
+	request := fleets[0]
+
+	if request.TargetCapacitySpecification.DefaultTargetCapacityType != ec2types.DefaultTargetCapacityTypeSpot {
+		t.Errorf("capacity type = %v, want spot first", request.TargetCapacitySpecification.DefaultTargetCapacityType)
 	}
 
 	if request.SpotOptions.AllocationStrategy != ec2types.SpotAllocationStrategyPriceCapacityOptimized {
 		t.Errorf("allocation strategy = %v, want price-capacity-optimized", request.SpotOptions.AllocationStrategy)
+	}
+}
+
+// fleetTag reads one tag off a fleet request.
+func fleetTag(request *ec2.CreateFleetInput, key string) string {
+	for _, spec := range request.TagSpecifications {
+		for _, tag := range spec.Tags {
+			if aws.ToString(tag.Key) == key {
+				return aws.ToString(tag.Value)
+			}
+		}
+	}
+
+	return ""
+}
+
+// TestSpotThenODFallsBackToOnDemand is the fallback itself: an instant fleet
+// never substitutes on-demand for a spot target, so an empty spot answer has
+// to be followed by a second, on-demand request. Measured against real EC2,
+// where the one-request shape failed exactly as capacity=spot does.
+func TestSpotThenODFallsBackToOnDemand(t *testing.T) {
+	fake := &fakeEC2{spotEmpty: true}
+	seamEC2(t, fake)
+
+	worker, err := ParseWorker("aws://launch/lt-0def4567890abcde?capacity=spot-then-od")
+	if err != nil {
+		t.Fatalf("ParseWorker: %v", err)
+	}
+
+	var notes bytes.Buffer
+
+	ctx := events.WithOutput(context.Background(), events.Output{Stdout: &notes})
+
+	leases := NewLeases(map[string]Worker{"burst": worker})
+
+	resolved, err := leases.Resolve(ctx, "burst")
+	if err != nil {
+		t.Fatalf("Resolve: %v, want the on-demand machine", err)
+	}
+
+	if resolved.Instance != "i-0faced0123456789" {
+		t.Errorf("resolved instance = %q, want the launched one", resolved.Instance)
+	}
+
+	_ = leases.ReleaseAll(context.Background())
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	assertOnDemandAfterSpot(t, fake.fleets)
+
+	if want := "spot had none (InsufficientInstanceCapacity), launching on-demand"; !strings.Contains(notes.String(), want) {
+		t.Errorf("notes = %q, want %q: why the run pays on-demand", notes.String(), want)
+	}
+}
+
+// assertOnDemandAfterSpot pins the fallback's two requests: spot, then one on-demand instance under a token of its own.
+func assertOnDemandAfterSpot(t *testing.T, fleets []*ec2.CreateFleetInput) {
+	t.Helper()
+
+	if len(fleets) != 2 {
+		t.Fatalf("CreateFleet was asked %d times, want spot and then on-demand", len(fleets))
+	}
+
+	second := fleets[1].TargetCapacitySpecification
+
+	if second.DefaultTargetCapacityType != ec2types.DefaultTargetCapacityTypeOnDemand || aws.ToInt32(second.OnDemandTargetCapacity) != 1 {
+		t.Errorf("second request = %+v, want one on-demand instance", second)
+	}
+
+	first, again := aws.ToString(fleets[0].ClientToken), aws.ToString(fleets[1].ClientToken)
+
+	// A reused token with different parameters is IdempotentParameterMismatch.
+	if again == "" || again == first {
+		t.Errorf("tokens = %q then %q, want a fresh one for the on-demand request", first, again)
+	}
+
+	if tag := fleetTag(fleets[1], labelLaunch); tag != again {
+		t.Errorf("%s tag = %q, want the on-demand request's own token %q", labelLaunch, tag, again)
+	}
+}
+
+// TestSpotThenODReportsBothRefusals pins that on-demand refusing too is still no capacity, with each pool's reason.
+func TestSpotThenODReportsBothRefusals(t *testing.T) {
+	fake := &fakeEC2{fleetEmpty: true}
+	seamEC2(t, fake)
+
+	worker, err := ParseWorker("aws://launch/lt-0def4567890abcde?capacity=spot-then-od")
+	if err != nil {
+		t.Fatalf("ParseWorker: %v", err)
+	}
+
+	_, err = NewLeases(map[string]Worker{"burst": worker}).Resolve(context.Background(), "burst")
+	if !errors.Is(err, errNoCapacity) {
+		t.Fatalf("Resolve = %v, want errNoCapacity", err)
+	}
+
+	if !strings.Contains(err.Error(), "spot: InsufficientInstanceCapacity") || !strings.Contains(err.Error(), "on-demand: InsufficientInstanceCapacity") {
+		t.Errorf("error = %v, want both pools' accounts", err)
+	}
+}
+
+// TestSpotThenODDoesNotFallBackOnALostAnswer pins that an answer that never came is not an empty pool: a machine may exist, and a second request could make two.
+func TestSpotThenODDoesNotFallBackOnALostAnswer(t *testing.T) {
+	fake := &fakeEC2{fleetLostAnswer: errors.New("connection reset")}
+	seamEC2(t, fake)
+
+	worker, err := ParseWorker("aws://launch/lt-0def4567890abcde?capacity=spot-then-od")
+	if err != nil {
+		t.Fatalf("ParseWorker: %v", err)
+	}
+
+	_, err = NewLeases(map[string]Worker{"burst": worker}).Resolve(context.Background(), "burst")
+	if err == nil {
+		t.Fatal("a lost answer was accepted")
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if len(fake.fleets) != 1 {
+		t.Errorf("CreateFleet was asked %d times, want no second request after a lost answer", len(fake.fleets))
 	}
 }
 
@@ -569,6 +695,13 @@ func TestLeaseReportsAnExhaustedPool(t *testing.T) {
 
 	if !strings.Contains(err.Error(), "InsufficientInstanceCapacity") {
 		t.Errorf("error = %v, want EC2's own account of the refusal", err)
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if len(fake.fleets) != 1 {
+		t.Errorf("CreateFleet was asked %d times, want capacity=spot to stay spot only", len(fake.fleets))
 	}
 }
 

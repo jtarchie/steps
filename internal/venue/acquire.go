@@ -33,8 +33,8 @@ type Capacity string
 const (
 	// CapacitySpot asks for spot only, and fails when there is none.
 	CapacitySpot Capacity = "spot"
-	// CapacitySpotThenOD asks for spot and falls back to on-demand in the
-	// same call, so a job runs rather than failing on a busy pool.
+	// CapacitySpotThenOD asks for spot and, when that answers with no
+	// instance, asks again for on-demand, so a job runs rather than failing on a busy pool.
 	CapacitySpotThenOD Capacity = "spot-then-od"
 	// CapacityOnDemand asks for on-demand only.
 	CapacityOnDemand Capacity = "od"
