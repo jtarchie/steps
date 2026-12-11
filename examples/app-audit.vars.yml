@@ -9,6 +9,7 @@ target_description: a Go CLI that runs Concourse-style pipelines with LLM agent 
 
 # The build, run in repo/ and leaving its artifacts in ../bin/.
 build_command: CGO_ENABLED=0 go build -trimpath -o ../bin/steps .
+build_env: []
 
 # The live phase. Empty boot_command means a source-only audit; empty health_url means no HTTP probing.
 boot_command: ./bin/steps web --listen 127.0.0.1:8088
@@ -30,9 +31,15 @@ tools_repository: ghcr.io/you/audit-tools
 tools_platform: linux/amd64
 registry_username: you
 
-# Where runs land: a directory on the daemon's machine. For a bucket: archive archive-r2 and output_root https://<endpoint>/<bucket>/<prefix>.
-archive: archive-dir
+# Where runs land: a directory on the daemon's machine. For a bucket: archive_type audit-archive-r2, output_root https://<endpoint>/<bucket>/<prefix>, and archive_secrets {R2_ACCESS_KEY_ID: ((op:r2_access_key_id)), R2_SECRET_ACCESS_KEY: ((op:r2_secret_access_key))}.
+archive_type: audit-archive
+archive_secrets: {}
 output_root: /var/lib/steps/audits/steps
 
 # The Slack user the DM goes to.
 slack_user: U0000000000
+
+# Credentials from the daemon's environment. From a secret source instead: github_env [] and github_secrets {GH_TOKEN: ((op:gh_token))}, likewise ghcr_secrets. Unquoted: a list or map here lands as that structure.
+github_env: [GH_TOKEN]
+github_secrets: {}
+ghcr_secrets: {}

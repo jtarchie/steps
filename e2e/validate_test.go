@@ -140,6 +140,11 @@ func TestValidateAppAuditExample(t *testing.T) {
 	// Serial, for TestValidateFactoryExample's reason.
 	writeFakeClaude(t, "")
 
+	// The vars file takes its credentials from the environment, and validate checks each named one is set.
+	for _, key := range []string{"GH_TOKEN", "GHCR_TOKEN", "SLACK_BOT_TOKEN"} {
+		t.Setenv(key, "test-token-not-used-for-any-call")
+	}
+
 	path := repoFile("examples", "app-audit.yml")
 
 	// No schema pass over the file as written: its container limits, matrix widths and timeout are ((vars)), which are strings to the schema until validate substitutes them.

@@ -9,11 +9,11 @@
 #   steps run      examples/app-audit.yml --vars-file my-target.yml --job build-tools   (once, and after an image change)
 #   steps run      examples/app-audit.yml --vars-file my-target.yml --job audit
 #
-# Nothing about a target is in this file: the vars file names it. examples/app-audit.vars.yml is a filled-in one
-# to copy. Credentials come from a secret source named `op` (docs/secrets.md): gh_token, ghcr_token and, for a
-# bucket archive, r2_access_key_id and r2_secret_access_key. A var cannot carry a secrets: map (substitution is
-# textual, and a value that changes the YAML's structure is refused), so with a token in the daemon's environment
-# instead, replace that resource's `secrets:` map with `env: [GH_TOKEN]`.
+# Nothing about a target or a machine is in this file: the vars file names both, down to where each credential
+# comes from, so one daemon hands GH_TOKEN over from its environment and another from a secret source. The *_env and
+# *_secrets vars are UNQUOTED YAML lists and maps in the vars file (github_env: [GH_TOKEN], not "[GH_TOKEN]"):
+# steps lands a vars file's list or map as that structure, and refuses a string that would turn into one
+# (docs/templating.md). examples/app-audit.vars.yml is a filled-in vars file to copy.
 #
 # Manual only: nothing triggers it, so a run is a decision to spend one.
 #
@@ -29,6 +29,7 @@
 #   tools_repo_uri      git URL of the repository holding the tools image's Dockerfile and the target's own scripts
 #   tools_repo_branch   its branch
 #   target_dir          that repository's directory of the target's own scripts, e.g. targets/myapp (build.sh, boot.sh...)
+#   build_env           list of env var names the build gets (its private-registry credentials); no probe gets any
 #   build_command       shell command, run in repo/, that builds into ../bin/; may rewrite repo/ (scrub); runs in tools-image
 #   boot_command        shell command to start the app (empty = source-only)
 #   health_url          URL to poll until the app answers (empty = no HTTP)
@@ -45,8 +46,12 @@
 #   tools_repository    where build-tools pushes it, e.g. ghcr.io/you/audit-tools
 #   registry_username   the registry login that goes with GHCR_TOKEN
 #   tools_platform      linux/arm64, linux/amd64, or both comma-separated
-#   archive             archive-dir (the daemon machine's disk) or archive-r2 (a bucket, from a container)
-#   output_root         where runs land, as run-<N>/ under it: an absolute path (archive-dir) or https://<endpoint>/<bucket>/<prefix> (archive-r2)
+#   output_root         where runs land, as run-<N>/ under it: an absolute path (archive_type audit-archive) or https://<endpoint>/<bucket>/<prefix> (audit-archive-r2)
+#   archive_type        audit-archive (the daemon machine's disk) or audit-archive-r2 (a bucket, from a container)
+#   archive_secrets     map of the bucket's key: {} for a directory, else R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY onto references
+#   github_env          list of env var names for GH_TOKEN: [GH_TOKEN] when the daemon's environment holds it, else []
+#   github_secrets      map of secret names for GH_TOKEN: {} with github_env, else {GH_TOKEN: ((op:gh_token))}
+#   ghcr_secrets        map of secret names for GHCR_TOKEN: {} when the daemon's environment supplies it, else {GHCR_TOKEN: ((op:ghcr_token))}
 #   slack_user          your Slack user id (U...), where the DM goes
 #
 # The target's own notes: if the build leaves ../bin/TARGET.md, every probe agent reads it first: how to boot, which
@@ -93,7 +98,7 @@
 # ─── Needs on PATH ────────────────────────────────────────────────────────
 #
 # git, claude, docker. SLACK_BOT_TOKEN with chat:write for the DM.
-# gh_token and ghcr_token in the `op` secret source.
+# GH_TOKEN and GHCR_TOKEN from wherever the vars file says.
 #
 # LOCAL ONLY: @claude/opus is an orchestrator subprocess authed from this
 # user's own credentials. The daemon's machine needs claude logged in.
@@ -115,7 +120,7 @@
 # No settings: on any agent: nothing from the target's .claude/ loads.
 
 resource_types:
-  # Two types behind one contract, so the plan never knows which: a directory here, or a bucket prefix (root https://<endpoint>/<bucket>/<prefix>); a version is the run count plus context.md's digest, so a new run or new notes is a new get; a run's directory takes several puts (raw results as the run goes, the report last) and is finished once it holds REPORT.md, which the put then refuses to overwrite.
+  # Picked per machine by ((archive_type)) behind one contract, so the plan never knows which: a directory here, or a bucket prefix (root https://<endpoint>/<bucket>/<prefix>); a version is the run count plus context.md's digest, so a new run or new notes is a new get; a run's directory takes several puts (raw results as the run goes, the report last) and is finished once it holds REPORT.md, which the put then refuses to overwrite.
   - name: audit-archive
     # Opted out of a daemon's fence: enforce (the other key: allow-unfenced: in the daemon's config): it writes runs into a directory on the daemon's machine.
     unfenced: the archive is a directory on the daemon's machine
@@ -226,8 +231,8 @@ resources:
   # Upstream is now a workflow dispatcher defaulting to unit-review; recon is told below to run the six-phase audit this pipeline's steps implement. New version: edit the get's ref, not this.
   - name: skill
     type: git
-    secrets:
-      GH_TOKEN: ((op:gh_token))
+    env: ((github_env))
+    secrets: ((github_secrets))
     source:
       uri: https://github.com/cloudflare/security-audit-skill
       branch: main
@@ -238,25 +243,18 @@ resources:
   # A local clone path works only where git runs on the daemon's own machine: under fence: enforce that takes a `git` resource_types entry with `unfenced:`, and a daemon whose default-tag places the get in a container cannot see the path at all.
   - name: repo
     type: git
-    secrets:
-      GH_TOKEN: ((op:gh_token))
+    env: ((github_env))
+    secrets: ((github_secrets))
     source:
       uri: ((repo_uri))
       branch: ((repo_branch))
       fetch: ((repo_fetch))
       token_env: GH_TOKEN
 
-  # A directory or a bucket: both are declared and ((archive)) names the one the plan uses, because a var can pick a resource by name but cannot add or drop a secrets: map. The other is used by no job, so nothing checks it and its secrets are never asked for.
-  - name: archive-dir
-    type: audit-archive
-    source:
-      root: ((output_root))
-
-  - name: archive-r2
-    type: audit-archive-r2
-    secrets:
-      R2_ACCESS_KEY_ID: ((op:r2_access_key_id))
-      R2_SECRET_ACCESS_KEY: ((op:r2_secret_access_key))
+  # A directory or a bucket per machine; its credential map is a var for the reason github_secrets is.
+  - name: archive
+    type: ((archive_type))
+    secrets: ((archive_secrets))
     source:
       root: ((output_root))
 
@@ -273,8 +271,8 @@ resources:
   # with "no versions available" and the job errored. Push the commit first.
   - name: src
     type: git
-    secrets:
-      GH_TOKEN: ((op:gh_token))
+    env: ((github_env))
+    secrets: ((github_secrets))
     source:
       uri: ((tools_repo_uri))
       branch: ((tools_repo_branch))
@@ -285,8 +283,7 @@ resources:
   # The audit job's get: tools-image depends on the build-tools job's put.
   - name: tools-image
     type: registry-image
-    secrets:
-      GHCR_TOKEN: ((op:ghcr_token))
+    secrets: ((ghcr_secrets))
     source:
       repository: ((tools_repository))
       username: ((registry_username))
@@ -841,18 +838,18 @@ jobs:
 
       # Earlier operator notes, so this run has deployment context.
       - get: store
-        resource: ((archive))
+        resource: archive
       - task: prior
 
       # ── build the target ────────────────────────────────────────────────
       # Runs in the tools-image, the same one every probe runs in, so a bundle or a database the build made is
       # the one a probe boots. Network on: dependency fetch (bundle, yarn, go mod) is part of building and only
       # probing is fenced. repo is an OUTPUT because a build may scrub it (of committed
-      # secrets, say): the agents then read the scrubbed copy. A build that needs a private-registry credential names it here,
-      # in an `env:` list or a `secrets:` map; no probe gets any.
+      # secrets, say): the agents then read the scrubbed copy. `env:` names the build's credentials; no probe gets any.
       - task: build
         image: tools-image
         user: ((probe_user))
+        env: ((build_env))
         timeout: 90m
         container_limits: {cpu: ((probe_cpu)), memory: ((probe_memory))}
         inputs: [repo, src]
@@ -1255,7 +1252,7 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"hunt"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: hunt, $(wc -c < archive/files/raw/hunt.tar.gz | tr -d ' ') bytes for run-$n"
             - put: archive-sweep
-              resource: ((archive))
+              resource: archive
               inputs: [archive]
 
       # A run once went green after an expired claude login killed 13 of 39 sweep workers and 9 of 10 spot-checks, because try: cannot tell a cell that never ran from one that found nothing. Placed after the stash so a tripped gate still leaves the survivors' results in the archive.
@@ -1542,7 +1539,7 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"hunt"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: hunt, $(wc -c < archive/files/raw/hunt.tar.gz | tr -d ' ') bytes for run-$n"
             - put: archive-round
-              resource: ((archive))
+              resource: archive
               inputs: [archive]
 
       # A consumed failure is the route back. max_visits is one past fold's cap, a backstop that should never fire.
@@ -1689,7 +1686,7 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"verified"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: verified, $(wc -c < archive/files/raw/verified.tar.gz | tr -d ' ') bytes for run-$n"
             - put: archive-verified
-              resource: ((archive))
+              resource: archive
               inputs: [archive]
 
       # ── phase 5: the structured record ──────────────────────────────────
@@ -1987,7 +1984,6 @@ jobs:
         volatile: true
 
       - put: archive
-        resource: ((archive))
         inputs: [archive]
 
       # After the archive, so the DM never points at a directory that isn't there.
