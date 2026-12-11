@@ -41,7 +41,17 @@ func (s *Secrets) Add(value string) {
 
 	// Text often carries a value encoded rather than raw: a tool result through json.Marshal, a presigned URL's & as &, a value substituted into a query string.
 	for _, candidate := range candidates {
-		candidates = append(candidates, jsonSpelling(candidate, false), jsonSpelling(candidate, true), url.QueryEscape(candidate))
+		candidates = append(candidates, url.QueryEscape(candidate))
+
+		// JSON inside a JSON string (a tool result marshalled into a record) escapes the escapes again; a spelling equal to the raw value has nothing to escape twice.
+		for _, escapeHTML := range []bool{false, true} {
+			once := jsonSpelling(candidate, escapeHTML)
+			candidates = append(candidates, once)
+
+			if once != candidate {
+				candidates = append(candidates, jsonSpelling(once, false), jsonSpelling(once, true))
+			}
+		}
 	}
 
 	for _, candidate := range candidates {

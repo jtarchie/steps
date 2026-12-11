@@ -173,3 +173,35 @@ func TestSecretsMaskAValueInItsEncodedSpellings(t *testing.T) {
 		}
 	}
 }
+
+// JSON inside a JSON string escapes the value's own escapes again, so neither the raw nor the once-escaped spelling appears in the text.
+func TestSecretsMaskAValueEncodedTwice(t *testing.T) {
+	t.Parallel()
+
+	value := `pa"ss\wo&rd-0f9a`
+
+	secrets := &Secrets{}
+	secrets.Add(value)
+
+	for _, escapeHTML := range []bool{false, true} {
+		inner, err := json.Marshal(map[string]string{"token": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var outer strings.Builder
+
+		encoder := json.NewEncoder(&outer)
+		encoder.SetEscapeHTML(escapeHTML)
+
+		err = encoder.Encode(map[string]string{"result": string(inner)})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := `{"result":"{\"token\":\"***\"}"}` + "\n"
+		if got := secrets.String(outer.String()); got != want {
+			t.Errorf("escapeHTML=%v: String(%q) = %q, want %q", escapeHTML, outer.String(), got, want)
+		}
+	}
+}
