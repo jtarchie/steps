@@ -115,10 +115,6 @@
 # No settings: on any agent: nothing from the target's .claude/ loads.
 
 resource_types:
-  # The built-in git, opted out of a daemon's fence: enforce (the other key is allow-unfenced: in the daemon's config). repo_uri may be a clone on the daemon's machine, which no container can see, and the entry is pipeline-wide. Inert on a daemon that does not enforce.
-  - name: git
-    unfenced: repo_uri may be a clone on the daemon's machine, which no container can see
-
   # Two types behind one contract, so the plan never knows which: a directory here, or a bucket prefix (root https://<endpoint>/<bucket>/<prefix>); a version is the run count plus context.md's digest, so a new run or new notes is a new get; a run's directory takes several puts (raw results as the run goes, the report last) and is finished once it holds REPORT.md, which the put then refuses to overwrite.
   - name: audit-archive
     # Opted out of a daemon's fence: enforce (the other key: allow-unfenced: in the daemon's config): it writes runs into a directory on the daemon's machine.
@@ -239,6 +235,7 @@ resources:
 
   # The target repo. fetch: true refreshes origin's branch in the local clone
   # first, so the audit names a commit anyone can check out.
+  # A local clone path works only where git runs on the daemon's own machine: under fence: enforce that takes a `git` resource_types entry with `unfenced:`, and a daemon whose default-tag places the get in a container cannot see the path at all.
   - name: repo
     type: git
     secrets:
