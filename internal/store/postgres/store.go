@@ -58,6 +58,7 @@ type Store struct {
 	description string
 	pipeline    string
 	pipelineID  int64
+	held        atomic.Pointer[[]store.HeldPin]
 }
 
 // OpenStore connects, creates this driver's schema on first sight, and scopes

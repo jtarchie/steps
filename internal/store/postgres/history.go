@@ -40,7 +40,7 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 			return nil
 		}
 
-		return pruneVersions(ctx, tx, s.pipelineID, resourceName, limit, encoded)
+		return pruneVersions(ctx, tx, s.pipelineID, resourceName, limit, encoded, s.heldPins())
 	})
 	if err != nil {
 		return 0, fmt.Errorf("could not record versions for %q: %w", resourceName, err)
@@ -99,12 +99,14 @@ func insertNewVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resour
 	return int(changed), nil
 }
 
-// pruneVersions drops the oldest versions beyond the cap, never one a queued pin names (pinnedVersions), never one at or
+// pruneVersions drops the oldest versions beyond the cap, never one a pin names (pinnedVersions) or a kept run's inputs name (a rerun builds exactly those, and run_history: bounds them), never one at or
 // above the lowest order the check just reported — the floor is a subquery,
 // so it is one statement under the lock rather than two. Every caller has
 // just filed the report, so the COALESCE's arm is never reached.
-func pruneVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, limit int, reported []store.VersionKey) error {
-	pinned, err := pinnedVersions(ctx, tx, pipelineID, resourceName)
+func pruneVersions(
+	ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, limit int, reported []store.VersionKey, held []store.HeldPin,
+) error {
+	pinned, err := pinnedVersions(ctx, tx, pipelineID, resourceName, held)
 	if err != nil {
 		return err
 	}
@@ -122,6 +124,10 @@ func pruneVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceNa
 		      ORDER BY check_order DESC
 		      LIMIT $4
 		  )
+		  AND NOT EXISTS (
+		      SELECT 1 FROM run_inputs i JOIN runs r ON r.id = i.run_id
+		      WHERE r.pipeline_id = $1 AND i.resource_name = $2 AND i.version_json = resource_versions.version_json
+		  )
 		  AND NOT version_json = ANY($5::text[])
 	`, pipelineID, resourceName, textArray(reported), limit, textArray(pinned))
 	if err != nil {
@@ -131,17 +137,17 @@ func pruneVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceNa
 	return nil
 }
 
-// pinnedVersions is what a prune of resourceName must spare for a queued trigger pinned by fields: claimed rows too, since a claimed run records its inputs only once it resolves them. Matched in Go so it agrees with the get's own matching, which no SQL json operator does for numbers.
-func pinnedVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string) ([]store.VersionKey, error) {
+// pinnedVersions is what a prune of resourceName must spare for a pin: a queued trigger's, claimed rows too since a claimed run records its inputs only once it resolves them, and one the handle holds (HoldPins). Matched in Go so it agrees with the get's own matching, which no SQL json operator does for numbers.
+func pinnedVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, held []store.HeldPin) ([]store.VersionKey, error) {
 	pins, err := collect(ctx, tx, "queued pins",
 		`SELECT pin FROM trigger_queue WHERE pipeline_id = $1 AND pin IS NOT NULL AND status IN ('pending', 'running')`,
 		[]any{pipelineID}, scanString[string])
-	if err != nil || len(pins) == 0 {
+	if err != nil || len(pins) == 0 && len(held) == 0 {
 		return nil, err
 	}
 
 	versions, err := collect(ctx, tx, "versions of "+resourceName,
-		`SELECT version_json FROM resource_versions WHERE pipeline_id = $1 AND resource_name = $2`,
+		`SELECT version_json FROM resource_versions WHERE pipeline_id = $1 AND resource_name = $2 ORDER BY check_order`,
 		[]any{pipelineID, resourceName}, scanString[store.VersionKey])
 	if err != nil {
 		return nil, err
@@ -152,7 +158,23 @@ func pinnedVersions(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceN
 		return nil, fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
 	}
 
-	return pinned, nil
+	kept, err := store.HeldVersions(versions, held, resourceName)
+	if err != nil {
+		return nil, fmt.Errorf("could not prune versions for %q: %w", resourceName, err)
+	}
+
+	return append(pinned, kept...), nil
+}
+
+// HoldPins is store.Versions'; atomic because a daemon's set replaces them under a poll that is pruning.
+func (s *Store) HoldPins(pins []store.HeldPin) { s.held.Store(&pins) }
+
+func (s *Store) heldPins() []store.HeldPin {
+	if held := s.held.Load(); held != nil {
+		return *held
+	}
+
+	return nil
 }
 
 // ResourceVersionsJSON returns the versions a CHECK has reported for a
@@ -213,7 +235,7 @@ func (s *Store) RecordVersionOrder(ctx context.Context, resourceName string, ver
 			return err //nolint:wrapcheck // wrapped below
 		}
 
-		pinned, err := pinnedVersions(ctx, tx, s.pipelineID, resourceName)
+		pinned, err := pinnedVersions(ctx, tx, s.pipelineID, resourceName, s.heldPins())
 		if err != nil {
 			return err
 		}

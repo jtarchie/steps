@@ -183,6 +183,50 @@ func TestAnEmptyQueueTakesNoPipelineLock(t *testing.T) {
 	}
 }
 
+// TestAPinWaitsForThePruneItRacesWith: a prune reads the queued pins and then deletes, two statements under READ COMMITTED, so a pin enqueued between them would name a version the prune goes on to delete. The prune holds the pipeline lock, so the enqueue takes it too: held here as a prune would, the enqueue must wait rather than land.
+func TestAPinWaitsForThePruneItRacesWith(t *testing.T) {
+	t.Parallel()
+
+	rawURL := newDatabase(t)
+	st := openStore(t, rawURL, "p")
+	db := rawDB(t, rawURL)
+
+	holder, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = holder.Rollback() })
+
+	_, err = holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock($1, $2::int)`, classPipeline, st.pipelineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	enqueued := make(chan error, 1)
+
+	go func() {
+		_, err := st.EnqueuePinnedJob(context.Background(), "deploy", "test", `{"n":"1"}`, "")
+		enqueued <- err
+	}()
+
+	select {
+	case err = <-enqueued:
+		t.Fatalf("EnqueuePinnedJob returned (%v) while a prune held the pipeline lock: its pin could land between the prune's read and its delete", err)
+	case <-lockWaiters(t, db, 1):
+	}
+
+	err = holder.Rollback()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = <-enqueued
+	if err != nil {
+		t.Fatalf("EnqueuePinnedJob: %v", err)
+	}
+}
+
 // TestTheLockHolderCannotIdleForever: a client that vanishes mid-write
 // leaves its backend holding the pipeline lock until the server notices the
 // dead peer — hours, by TCP keepalive — so the transaction bounds its own

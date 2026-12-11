@@ -559,6 +559,7 @@ func (d *daemon) replace(existing *servedPipeline, cfg *config.Config, provider 
 	}
 
 	existing.target.SetConfig(cfg)
+	existing.target.Store.HoldPins(pipeline.HeldPins(cfg, d.runner.Pinned()))
 	existing.checks.Set()
 	existing.target.SetPath(from)
 	existing.target.SetUnfenced(d.unfenced(existing.target.Slug, cfg), d.fence.optedOut())
@@ -576,6 +577,8 @@ func (d *daemon) start(
 	// Rooted in the daemon's lifetime rather than the request's: a set is over in milliseconds and what it starts has to outlive it.
 	loopCtx, cancel := context.WithCancel(d.base)
 	loopCtx = events.WithLogAttrs(loopCtx, "pipeline", name)
+
+	st.HoldPins(pipeline.HeldPins(cfg, d.runner.Pinned()))
 
 	bus := events.New(pipeline.StoreSink(st))
 	// A daemon's runs are read in the browser, so its terminal gets them as debug log lines; RunJob prints only on a bus it attached itself, and this one is ours.

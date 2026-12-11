@@ -56,6 +56,7 @@ type Store struct {
 	pipelineID int64
 	// skipsCompaction marks an OpenExisting handle: it still writes (approve, answer, release), but its Close must not compact or checkpoint the file under a live daemon's write lock, nor touch a file whose write bit is off when it only read.
 	skipsCompaction bool
+	held            atomic.Pointer[[]store.HeldPin]
 }
 
 // OpenStore opens (creating if necessary) the sqlite database at path, applies

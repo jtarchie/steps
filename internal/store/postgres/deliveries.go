@@ -54,7 +54,7 @@ func (s *Store) RecordDelivery(ctx context.Context, resourceName string, deliver
 
 		recorded = true
 
-		return pruneAfterDelivery(ctx, tx, s.pipelineID, resourceName, encoded, limit)
+		return pruneAfterDelivery(ctx, tx, s.pipelineID, resourceName, encoded, limit, s.heldPins())
 	})
 	if err != nil {
 		return false, fmt.Errorf("could not record a delivery to %q: %w", resourceName, err)
@@ -77,14 +77,16 @@ func (s *Store) dispatchDelivery(ctx context.Context, tx *sql.Tx, resourceName s
 }
 
 // pruneAfterDelivery is RecordVersions' cap, with the delivery as the whole
-// report, sparing a version a queued pin names.
-func pruneAfterDelivery(ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, encoded store.VersionKey, limit int) error {
+// report, sparing a version a pin names.
+func pruneAfterDelivery(
+	ctx context.Context, tx *sql.Tx, pipelineID int64, resourceName string, encoded store.VersionKey, limit int, held []store.HeldPin,
+) error {
 	limit, bounded := store.VersionCap(limit)
 	if !bounded {
 		return nil
 	}
 
-	return pruneVersions(ctx, tx, pipelineID, resourceName, limit, []store.VersionKey{encoded})
+	return pruneVersions(ctx, tx, pipelineID, resourceName, limit, []store.VersionKey{encoded}, held)
 }
 
 // Delivery reads back the payload recorded with a version.

@@ -130,6 +130,46 @@ func PinnedVersions(versions []VersionKey, pins []string) ([]VersionKey, error) 
 	return pinned, nil
 }
 
+// HeldPin is a pin no queue row records — a get's version: in the pipeline, or a process's --pin — that every prune spares while the handle holds it (Versions.HoldPins). An empty Resource applies it to every resource whose versions carry its fields, as a --pin does.
+type HeldPin struct {
+	Resource string
+	Fields   map[string]string
+}
+
+// HeldVersions is, for each pin held for resource, the newest of versions (oldest first) it names: the one the get it pins selects (resource.SelectVersion), so a standing partial pin such as --pin branch=main keeps one version rather than holding the cap open for good.
+func HeldVersions(versions []VersionKey, pins []HeldPin, resource string) ([]VersionKey, error) {
+	var (
+		decoded []map[string]any
+		held    []VersionKey
+	)
+
+	for _, pin := range pins {
+		if pin.Resource != "" && pin.Resource != resource {
+			continue
+		}
+
+		if decoded == nil {
+			var err error
+
+			decoded, err = DecodeVersions(versions)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		for i := len(decoded) - 1; i >= 0; i-- {
+			//nolint:nilaway // decoded is DecodeVersions(versions), one entry per version, and i is under its len
+			if matchesFields(decoded[i], pin.Fields) {
+				held = append(held, versions[i]) //nolint:nilaway // decoded has one entry per version, so i is under len(versions)
+
+				break
+			}
+		}
+	}
+
+	return held, nil
+}
+
 func matchesFields(version map[string]any, pin map[string]string) bool {
 	for key, want := range pin {
 		got, ok := version[key]

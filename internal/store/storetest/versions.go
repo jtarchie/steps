@@ -476,6 +476,98 @@ func (s suite) TestALivePinOutlivesTheCap(t *testing.T) {
 	assertBothHeld(t, st, "once the pin is done", []string{"5", "6"})
 }
 
+// TestAHeldPinOutlivesTheCap: a pin no queue row records — a get's version: in the pipeline, or a process's --pin — keeps what it names through both caps while it is held, scoped to its resource when it names one, and lets it go once it is not.
+func (s suite) TestAHeldPinOutlivesTheCap(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+
+	st.HoldPins([]store.HeldPin{
+		{Resource: "checked", Fields: map[string]string{"n": "1"}},
+		{Resource: "elsewhere", Fields: map[string]string{"n": "2"}},
+		{Fields: map[string]string{"n": "3"}},
+	})
+
+	recordWithCap(t, st, "checked", 2, "1", "2", "3", "4", "5", "6")
+	putN(t, st, "pushed", 2, "1", "2", "3", "4", "5", "6")
+
+	if got, want := heldN(t, st, "checked"), []string{"1", "3", "5", "6"}; !slices.Equal(got, want) {
+		t.Errorf("checked history under held pins = %v, want %v", got, want)
+	}
+
+	if got, want := heldN(t, st, "pushed"), []string{"3", "5", "6"}; !slices.Equal(got, want) {
+		t.Errorf("pushed history under held pins = %v, want %v: only the pin naming no resource is pushed's", got, want)
+	}
+
+	recordWithCap(t, st, "elsewhere", 1, "1", "2", "3", "4")
+
+	if got, want := heldN(t, st, "elsewhere"), []string{"2", "3", "4"}; !slices.Equal(got, want) {
+		t.Errorf("elsewhere history under held pins = %v, want %v", got, want)
+	}
+
+	// A partial pin holds the newest version it matches by discovery order, which is not the order of the versions' text.
+	st.HoldPins([]store.HeldPin{{Resource: "branches", Fields: map[string]string{"b": "main"}}})
+
+	for _, version := range []map[string]any{{"b": "main", "n": "2"}, {"b": "main", "n": "1"}, {"b": "dev", "n": "11"}} {
+		_, err := st.RecordVersions(ctxFor(t), "branches", []map[string]any{version}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got, want := heldN(t, st, "branches"), []string{"1", "11"}; !slices.Equal(got, want) {
+		t.Errorf("branches history under a partial pin = %v, want %v: the newest main by discovery, and the newest", got, want)
+	}
+
+	st.HoldPins(nil)
+
+	recordWithCap(t, st, "checked", 2, "7")
+
+	if got, want := heldN(t, st, "checked"), []string{"6", "7"}; !slices.Equal(got, want) {
+		t.Errorf("checked history once nothing is held = %v, want %v", got, want)
+	}
+}
+
+// TestARetainedRunsInputsOutliveTheCheckCap: a rerun builds exactly what its run was created with, so a version a run still kept under run_history: names as an input outlives version_history: — and goes once that run is reaped.
+func (s suite) TestARetainedRunsInputsOutliveTheCheckCap(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+
+	seedRuns(t, st, "deploy", "r1")
+	recordWithCap(t, st, "checked", 2, "1")
+
+	err := st.RecordRunInput(ctx, "r1", store.RunInput{Input: "checked", Resource: "checked", Version: nKey(t, "1")})
+	if err != nil {
+		t.Fatalf("RecordRunInput: %v", err)
+	}
+
+	recordWithCap(t, st, "checked", 2, "2", "3", "4")
+
+	if got, want := heldN(t, st, "checked"), []string{"1", "3", "4"}; !slices.Equal(got, want) {
+		t.Errorf("checked history while r1 is kept = %v, want %v", got, want)
+	}
+
+	seedRuns(t, st, "deploy", "r2")
+
+	err = st.FinishRun(ctx, "r1", store.RunSucceeded)
+	if err != nil {
+		t.Fatalf("FinishRun: %v", err)
+	}
+
+	err = st.Prune(ctx, store.Retention{JobName: "deploy", Runs: 1}, "r2")
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+
+	recordWithCap(t, st, "checked", 2, "5")
+
+	if got, want := heldN(t, st, "checked"), []string{"4", "5"}; !slices.Equal(got, want) {
+		t.Errorf("checked history once r1 is reaped = %v, want %v", got, want)
+	}
+}
+
 func assertBothHeld(t *testing.T, st store.Store, when string, want []string) {
 	t.Helper()
 

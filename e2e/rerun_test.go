@@ -119,7 +119,7 @@ jobs:
 	}
 }
 
-// TestARerunIsRefusedWhenItsVersionIsGone: Concourse aborts the rerun with "chosen version of input X not available" rather than choose another; so does this, before anything runs.
+// TestARerunIsRefusedWhenItsVersionIsGone: Concourse aborts the rerun with "chosen version of input X not available" rather than choose another; so does this, before anything runs. version_history: keeps a kept run's inputs, so the version goes the other way history is emptied: the resource's source changed.
 func TestARerunIsRefusedWhenItsVersionIsGone(t *testing.T) {
 	t.Parallel()
 
@@ -128,10 +128,8 @@ func TestARerunIsRefusedWhenItsVersionIsGone(t *testing.T) {
 	versions := filepath.Join(dir, "versions.json")
 	writePipelineFile(t, versions, `[{"n":"1"}]`)
 
-	path := writePipeline(t, dir, fmt.Sprintf(`
-defaults:
-  version_history: 1
-
+	pipeline := func(source string) string {
+		return writePipeline(t, dir, fmt.Sprintf(`
 resource_types:
 - name: counter
   config:
@@ -141,7 +139,7 @@ resource_types:
 resources:
 - name: ticks
   type: counter
-  source: {}
+  source: %[2]s
 
 jobs:
 - name: build
@@ -149,13 +147,17 @@ jobs:
   - get: ticks
   - task: note
     run: "true"
-`, versions))
+`, versions, source))
+	}
+
+	path := pipeline("{}")
 
 	mustRun(t, "run", path, "--job", "build")
 	first := latestRunID(t, path)
 
-	// The check no longer returns 1, and a history of one keeps only 2.
+	// A moved source starts the resource's history over, and its check no longer returns 1.
 	writePipelineFile(t, versions, `[{"n":"2"}]`)
+	pipeline("{moved: true}")
 	mustRun(t, "run", path, "--job", "build")
 
 	err := stepsRun(t, []string{"run", path, "--rerun", first})

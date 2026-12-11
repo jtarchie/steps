@@ -248,6 +248,7 @@ func (r *RunCmd) runHere(streams Streams) error {
 	ctx = pipeline.WithSecrets(ctx, resolver)
 
 	r.HistoryFlags.Apply(cfg)
+	st.HoldPins(pipeline.HeldPins(cfg, r.Pin))
 
 	ctx, opts, err := r.prepare(ctx, r.ExecFlags, cfg, st)
 	if err != nil {

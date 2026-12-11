@@ -369,8 +369,8 @@ jobs:
 }
 
 // TestResumeRefusesABuildWhoseVersionIsGone: a resume rebuilds the build
-// against the versions it was created with, so a version version_history:
-// has since pruned leaves it with nothing to rebuild. Concourse aborts the
+// against the versions it was created with, so a version its resource's
+// history no longer holds (its source moved) leaves it with nothing to rebuild. Concourse aborts the
 // rerun ("chosen version of input X not available") rather than choose
 // another; so does this, naming the version, and it runs nothing.
 func TestResumeRefusesABuildWhoseVersionIsGone(t *testing.T) {
@@ -401,8 +401,8 @@ func TestResumeRefusesABuildWhoseVersionIsGone(t *testing.T) {
 	assertLineCount(t, ran, 2)
 	assertLineCount(t, published, 1)
 
-	// The refresh at the start of the resume records "three" and "four" and,
-	// capped at two, prunes "two" — the failed run's version.
+	// version_history: keeps a kept run's inputs, so "two" goes the other way history is emptied: the source moved, and the check reports only "three" and "four".
+	writePipelineFile(t, path, strings.Replace(fanOutPipeline(versions, ran, published, flag, "defaults:\n  version_history: 2"), "type: counter\n  source: {}", "type: counter\n  source: {moved: true}", 1))
 	writePipelineFile(t, versions, `[{"n":"three"},{"n":"four"}]`)
 	writePipelineFile(t, flag, "")
 

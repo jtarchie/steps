@@ -92,13 +92,16 @@ func (s *Store) EnqueueResumeJob(ctx context.Context, jobName, reason, runID, by
 func (s *Store) EnqueuePinnedJob(ctx context.Context, jobName, reason, pin, by string) (int64, error) {
 	var id int64
 
-	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO trigger_queue (pipeline_id, job_name, reason, requested_by, manual, pin, status, enqueued_at)
-		VALUES ($1, $2, $3, $6, TRUE, $4, 'pending', $5)
-		ON CONFLICT (pipeline_id, job_name, pin) WHERE status = 'pending' AND pin IS NOT NULL AND run_id IS NULL
-		DO UPDATE SET manual = TRUE
-		RETURNING id
-	`, s.pipelineID, jobName, clean(reason), clean(pin), now(), clean(by)).Scan(&id)
+	// Under the pipeline lock a prune holds from reading the queued pins to deleting, or a pin landing between the two names a version already gone.
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `
+			INSERT INTO trigger_queue (pipeline_id, job_name, reason, requested_by, manual, pin, status, enqueued_at)
+			VALUES ($1, $2, $3, $6, TRUE, $4, 'pending', $5)
+			ON CONFLICT (pipeline_id, job_name, pin) WHERE status = 'pending' AND pin IS NOT NULL AND run_id IS NULL
+			DO UPDATE SET manual = TRUE
+			RETURNING id
+		`, s.pipelineID, jobName, clean(reason), clean(pin), now(), clean(by)).Scan(&id)
+	})
 	if err != nil {
 		return 0, fmt.Errorf("could not queue a pinned run of %q: %w", jobName, err)
 	}

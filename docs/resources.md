@@ -2481,9 +2481,14 @@ jobs:
 
 `--version-history` sets a default for a pipeline that does not; when neither
 says, steps keeps 1000. Whatever the limit, the newest versions are the ones
-kept — and so is any older version a queued `steps runs trigger --pin` names,
-until that run has been built, so newer versions landing while it waits in the
-queue cannot take away what it was promised.
+kept — and so are three kinds of older version, so newer ones landing cannot
+take away what something was promised: one a queued `steps runs trigger --pin`
+names, until that run has been built; the newest one a get's own `version:`
+pins, or the `--pin` given to `steps run` or `steps web`, for as long as the
+pipeline or the process says so; and one a run still kept under
+[`run_history:`](infra.md) took as an input, so a rerun or a resume builds
+exactly what that run began with. The last is bounded too: it goes when that
+run is reaped.
 
 ```yaml
 resource_types:

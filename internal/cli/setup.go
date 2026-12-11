@@ -67,6 +67,8 @@ func setup(
 		return nil, nil, nil, fmt.Errorf("pipeline %q: %w", cfg.Name, err)
 	}
 
+	st.HoldPins(pipeline.HeldPins(cfg, nil))
+
 	provider, err := localProvider(st, pipelinePath, flags, exec, durable)
 	if err != nil {
 		_ = st.Close()

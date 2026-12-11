@@ -30,3 +30,26 @@ func TestPinnedVersionsMatchesAsTheGetDoes(t *testing.T) {
 		t.Error("an unreadable pin must refuse the prune rather than spare nothing")
 	}
 }
+
+// TestHeldVersionsKeepsWhatTheGetWouldTake: a standing pin keeps the one version its get selects, the newest it matches, so --pin branch=main on a daemon does not hold every main build past the cap; and a pin naming a resource keeps nothing of another's.
+func TestHeldVersionsKeepsWhatTheGetWouldTake(t *testing.T) {
+	t.Parallel()
+
+	versions := []VersionKey{
+		`{"branch":"main","sha":"a"}`,
+		`{"branch":"main","sha":"b"}`,
+		`{"branch":"dev","sha":"c"}`,
+	}
+
+	got, err := HeldVersions(versions, []HeldPin{
+		{Fields: map[string]string{"branch": "main"}},
+		{Resource: "other", Fields: map[string]string{"sha": "c"}},
+	}, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []VersionKey{versions[1]}; !slices.Equal(got, want) {
+		t.Errorf("HeldVersions = %v, want %v", got, want)
+	}
+}

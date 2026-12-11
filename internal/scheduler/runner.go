@@ -146,6 +146,11 @@ func (r *LocalRunner) NameAnswerDB(db string) {
 	r.base.AnswerDB = db
 }
 
+// Pinned is the daemon's --pin, which each pipeline's store holds against its prunes (pipeline.HeldPins).
+func (r *LocalRunner) Pinned() map[string]string {
+	return r.base.Pinned
+}
+
 // LimitRuns is --max-runs. Call it before draining; n <= 0 is no limit.
 func (r *LocalRunner) LimitRuns(n int) {
 	if n > 0 {

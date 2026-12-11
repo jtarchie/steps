@@ -259,7 +259,7 @@ jobs:
 	}
 }
 
-// TestResumeOfAPrunedVersionIsRefusedAtThePress: a resume rebuilds against the version the run was created with, so once version_history has pruned it the press is refused naming the version, rather than putting the run back in flight only to fail it again.
+// TestResumeOfAPrunedVersionIsRefusedAtThePress: a resume rebuilds against the version the run was created with, so once its resource's history no longer holds it the press is refused naming the version, rather than putting the run back in flight only to fail it again.
 func TestResumeOfAPrunedVersionIsRefusedAtThePress(t *testing.T) {
 	t.Parallel()
 
@@ -269,14 +269,11 @@ func TestResumeOfAPrunedVersionIsRefusedAtThePress(t *testing.T) {
 
 	writePipelineFile(t, versions, `[{"n":"one"}]`)
 
-	err := os.WriteFile(path, []byte(`
-defaults:
-  version_history: 1
-
+	pipeline := `
 resource_types:
 - name: counter
   config:
-    check: cat `+versions+`
+    check: cat ` + versions + `
     in: echo {{ .version.n | shellquote }} > n.txt
 
 resources:
@@ -293,7 +290,9 @@ jobs:
         run: "true"
       - task: broken
         run: "false"
-`), 0o600)
+`
+
+	err := os.WriteFile(path, []byte(pipeline), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +305,15 @@ jobs:
 	run := newestRun(t, served.state, name, "build")
 	waitForRunStatus(t, served.state, name, run.ID, "failed")
 
+	// version_history: keeps a kept run's inputs, so "one" goes the other way history is emptied: the source moved, and the check reports only "two".
 	writePipelineFile(t, versions, `[{"n":"two"}]`)
+	writePipelineFile(t, path, strings.Replace(pipeline, "source: {}", "source: {moved: true}", 1))
+
+	err = stepsRun(t, []string{"pipeline", "set", "-p", name, "-c", path, "-n", "--target", served.target()})
+	if err != nil {
+		t.Fatalf("pipeline set: %v", err)
+	}
+
 	settle(t, served.state, name, "ticks")
 
 	if status := postEmpty(t, "http://"+served.addr+"/p/"+name+"/runs/"+run.ID+"/resume"); status != http.StatusConflict {
