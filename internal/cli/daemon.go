@@ -387,6 +387,7 @@ func (d *daemon) Set(ctx context.Context, name string, req web.SetRequest) (web.
 	result.Repaired = repairing
 	result.Unfenced = d.unfenced(name, cfg)
 	result.UnfencedOptedOut = d.fence.optedOut()
+	result.StaleOptOuts = d.fence.stale(name, cfg)
 
 	return result, nil
 }

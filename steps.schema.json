@@ -2494,8 +2494,8 @@
           "$ref": "#/$defs/unfenced"
         },
         "sandbox": {
-          "const": true,
-          "description": "Fence this task's or agent's host commands with the OS sandbox (darwin, or linux with Landlock), as the entry-level sandbox: does; the only spelling an inline run: has. On a block, fences its when: guard and every task, agent and guard inside it that runs on this machine outside an image:. True only: it adds the fence and cannot remove one. Refused beside image:, on a placed step or block, and on get/put/load_var/approval."
+          "type": "boolean",
+          "description": "Fence this task's or agent's host commands with the OS sandbox (darwin, or linux with Landlock), as the entry-level sandbox: does; the only spelling an inline run: has. On a block, true fences its when: guard and every task, agent and guard inside it that runs on this machine outside an image:. False only on a block: it keeps the when: guards inside it, its own included, out of the default guard fence and on the host. Refused beside image:, on a placed step or block, and on get/put/load_var/approval; false refused on a task or agent."
         },
         "container_limits": {
           "$ref": "#/$defs/containerLimits"

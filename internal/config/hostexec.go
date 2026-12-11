@@ -29,6 +29,8 @@ type HostCommand struct {
 	Why string
 	// Sandboxed is a host command under sandbox: true, which a fence policy counts where the OS sandbox exists.
 	Sandboxed bool
+	// GuardDefault is a when: guard under the default fence (Step.GuardSandbox) rather than a sandbox: anyone wrote, so where the OS sandbox is missing it says why without telling the author to drop a key they never set.
+	GuardDefault bool
 	// Entity is what a daemon's allow-unfenced: names to accept it under fence: enforce, "<kind> <name>" (unfenced.go).
 	Entity string
 	// Reason is the pipeline's unfenced: on that entity, empty when it declares none.

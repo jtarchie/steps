@@ -101,7 +101,7 @@ jobs:
 	}
 }
 
-// warn judges a block's fence as it does a step's: a sandboxed block's guard and contents are not listed, and the same block without it is.
+// warn judges a block's fence as it does a step's: a sandboxed block's guard and contents are not listed; the same block without it lists its task, and its guard only under sandbox: false, the default guard fence holding it otherwise.
 func TestFenceWarnTrustsABlockSandbox(t *testing.T) {
 	t.Parallel()
 
@@ -125,6 +125,11 @@ jobs:
     - task: loose
       run: "true"
     when: "true"
+  - do:
+    - task: hosted
+      run: "true"
+    sandbox: false
+    when: "true"
 `)
 
 	stderr := captureStderr(t)
@@ -135,13 +140,13 @@ jobs:
 	}
 
 	got := stderr()
-	for _, want := range []string{`task "loose"`, `when: guard of job "build" step 1`} {
+	for _, want := range []string{`task "loose"`, `task "hosted"`, `when: guard of job "build" step 2`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the unsandboxed block's %s is not listed:\n%s", want, got)
 		}
 	}
 
-	for _, unwanted := range []string{`task "fenced"`, `when: guard of job "build" step 0`} {
+	for _, unwanted := range []string{`task "fenced"`, `when: guard of job "build" step 0`, `when: guard of job "build" step 1`} {
 		if strings.Contains(got, unwanted) {
 			t.Errorf("the sandboxed block's %s is listed as unfenced:\n%s", unwanted, got)
 		}

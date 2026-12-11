@@ -48,7 +48,7 @@ func InterpolateVars(source []byte, vars map[string]string) []byte {
 }
 
 // interpolateSource is InterpolateVars for a whole pipeline file: Concourse substitutes into the parsed document, and text reproduces that for a multi-line value only inside a literal | block (continuation lines indented to its content), so anywhere else it is refused by name and line rather than failing the parse later, as is a single-line value that a plain or quoted landing would read as more than text (landAsText); one trailing newline is dropped first, since a vars file's > or | adds it by default and kept it would end the line the ((name)) sits on.
-func interpolateSource(source []byte, label string, vars map[string]string) ([]byte, error) {
+func interpolateSource(source []byte, label string, vars map[string]string, structured map[string]bool) ([]byte, error) {
 	values := make(map[string]string, len(vars))
 
 	for name, value := range vars {
@@ -81,7 +81,12 @@ func interpolateSource(source []byte, label string, vars map[string]string) ([]b
 			continue
 		}
 
-		value, err = raw.land(name, value, match[0], match[1])
+		if structured[name] {
+			err = raw.landStructured(name, match[0])
+		} else {
+			value, err = raw.land(name, value, match[0], match[1])
+		}
+
 		if err != nil {
 			return nil, err
 		}
@@ -128,6 +133,22 @@ func (r rawSource) land(name, value string, start, end int) (string, error) {
 	return value, r.landAsText(name, value, start, end)
 }
 
+// landStructured refuses a list or map from a vars file anywhere but a whole plain value: there its JSON is one flow collection, exactly what the operator wrote, and inside text, a quote, a key or a block it would be neither the structure nor the text. A comment carries it as it carries any single line.
+func (r rawSource) landStructured(name string, offset int) error {
+	line, held := r.at(offset)
+	ref := "((" + name + "))"
+
+	if held.node == nil || !strings.Contains(held.node.Value, ref) {
+		return nil
+	}
+
+	if !held.key && held.node.Kind == yaml.ScalarNode && held.node.Style == 0 && held.node.Value == ref {
+		return nil
+	}
+
+	return fmt.Errorf("%s:%d: var %q is a list or map in the vars file, used %s: a structured value lands only as a whole plain value (key: ((%s))); use it there, or give it a string value", r.label, line, name, held.describe(name), name)
+}
+
 // landAsText refuses a single-line value that, put in place of the ((name)) at start:end of a plain or quoted scalar, would parse as anything but that scalar with the text in it: Concourse's structural substitution keeps any value one scalar, and text only does when YAML reads it as text there. A quoted string reads its own quote (and, double-quoted, a backslash) as syntax, so it is judged too; a block or a comment carries any single line.
 func (r rawSource) landAsText(name, value string, start, end int) error {
 	line, held := r.at(start)
@@ -165,7 +186,7 @@ func (r rawSource) landAsText(name, value string, start, end int) error {
 		return fmt.Errorf("%s:%d: var %q has a value YAML would read as more than text, used %s: substitution is textual, so the value's own quote or backslash is read as YAML; put the ((%s)) in a | block, or change the value", r.label, line, name, held.describe(name), name)
 	}
 
-	return fmt.Errorf("%s:%d: var %q has a value YAML would read as more than text, used %s: substitution is textual, so put the ((%s)) in quotes or a | block, or change the value", r.label, line, name, held.describe(name), name)
+	return fmt.Errorf("%s:%d: var %q has a value YAML would read as more than text, used %s: substitution is textual, so put the ((%s)) in quotes or a | block, or change the value; a list or map meant as one goes in a --vars-file unquoted", r.label, line, name, held.describe(name), name)
 }
 
 // sameTree reports whether after has before's shape and values, target's value being want.

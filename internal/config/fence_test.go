@@ -251,11 +251,21 @@ jobs:
 		t.Fatalf("parse: %v", err)
 	}
 
-	found := cfg.Unfenced(true)
+	// Where the OS sandbox exists, the default fence (fenceGuards) holds both guards with nowhere of their own: nothing is listed.
+	if found := cfg.Unfenced(true); len(found) != 0 {
+		t.Errorf("with a sandbox, want nothing listed, got %+v", found)
+	}
+
+	// Where it does not, the two run on the host and say why, without asking for a sandbox: nobody wrote.
+	found := cfg.Unfenced(false)
 	got := make([]string, 0, len(found))
 
 	for _, host := range found {
 		got = append(got, host.Where)
+
+		if !strings.Contains(host.Why, "no OS sandbox to run it under") {
+			t.Errorf("%s: Why = %q, want the default fence's reason", host.Where, host.Why)
+		}
 	}
 
 	for _, want := range []string{`when: guard of job "build" step 1`, `when: guard of job "build" step 2`} {
@@ -718,5 +728,112 @@ jobs:
 	unfenced := cfg.Unfenced(true)
 	if len(unfenced) != 1 || !strings.HasPrefix(unfenced[0].Where, `ensemble judge "judge"`) || unfenced[0].Why != privilegedWhy {
 		t.Errorf("unfenced = %+v, want the privileged judge", unfenced)
+	}
+}
+
+// The default guard fence: on for a guard with nowhere of its own (a put of a type with no image:, a block, load_var:, a try: around a put), off for a task's (which shares the task's fence), a placed step's, and anything under a block's sandbox: false, which lists them again.
+func TestFenceGuardsDefault(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Parse([]byte(`
+resource_types:
+- name: sink
+  config: {check: "true", out: "true"}
+
+resources:
+- name: drop
+  type: sink
+  source: {}
+
+jobs:
+- name: build
+  plan:
+  - put: drop
+    inputs: []
+    when: "true"
+  - try:
+      put: drop
+      inputs: []
+      when: "true"
+  - do:
+    - task: make
+      run: "true"
+    when: "true"
+  - task: guarded
+    run: "true"
+    when: "true"
+  - try:
+      put: drop
+      inputs: []
+      when: "true"
+      tags: [gpu]
+    when: "true"
+  - do:
+    - put: drop
+      inputs: []
+      when: "true"
+    when: "true"
+    sandbox: false
+`), "fence", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	plan := cfg.Jobs[0].Plan
+
+	for _, tc := range []struct {
+		name string
+		step Step
+		want bool
+	}{
+		{"put of a type with no image", plan[0], true},
+		{"put inside try", *plan[1].Try, true},
+		{"block", plan[2], true},
+		{"task", plan[3], false},
+		{"try around a placed put", plan[4], false},
+		{"placed put", *plan[4].Try, false},
+		{"block with sandbox: false", plan[5], false},
+		{"put inside a block with sandbox: false", plan[5].Do[0], false},
+	} {
+		if tc.step.GuardSandbox != tc.want {
+			t.Errorf("%s: GuardSandbox = %v, want %v", tc.name, tc.step.GuardSandbox, tc.want)
+		}
+	}
+
+	var listed []string
+
+	for _, host := range cfg.Unfenced(true) {
+		if strings.HasPrefix(host.Where, "when: guard") {
+			listed = append(listed, host.Where)
+		}
+	}
+
+	// The defaulted guards are gone from the list; the opted-out block's are back. (The placed put's guard runs on its worker and is listed as it was before the default.)
+	for _, step := range []string{"0", "1", "2", "3"} {
+		prefix := `when: guard of job "build" step ` + step + " "
+		if slices.ContainsFunc(listed, func(w string) bool { return strings.HasPrefix(w, prefix) }) {
+			t.Errorf("step %s's guard is under the default fence and still listed: %q", step, listed)
+		}
+	}
+
+	if n := len(slices.DeleteFunc(slices.Clone(listed), func(w string) bool { return !strings.HasPrefix(w, `when: guard of job "build" step 5`) })); n != 2 {
+		t.Errorf("want the sandbox: false block's two guards listed, got %q", listed)
+	}
+}
+
+// sandbox: false is a block's opt-out from the default guard fence, and nothing else's.
+func TestSandboxFalseOnlyOnABlock(t *testing.T) {
+	t.Parallel()
+
+	_, err := Parse([]byte(`
+jobs:
+- name: build
+  plan:
+  - task: make
+    run: "true"
+    sandbox: false
+`), "fence", nil)
+	if err == nil || !strings.Contains(err.Error(), "false belongs on a block") {
+		t.Errorf("sandbox: false on a task: err = %v, want the block-only refusal", err)
 	}
 }

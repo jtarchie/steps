@@ -468,7 +468,7 @@ func runNonGetStep(ctx context.Context, r stepRunner, i int, step config.Step, s
 	if res.disposition == stepRan {
 		publishStepFinished(ctx, r.jobName, i, step, mark, published, started, err)
 	} else {
-		publishStepSkipped(ctx, r.jobName, i, step, mark, published, skipReason(res.disposition))
+		publishStepSkipped(ctx, r.jobName, i, step, mark, published, res.skipText())
 	}
 
 	res.stepID = mark.id
@@ -517,7 +517,7 @@ func dispatchNonGetStep(ctx context.Context, r stepRunner, i int, step config.St
 		return stepResult{}, fmt.Errorf("step %d: %w", i, err)
 	}
 
-	shouldRun, err := evaluateStepGuard(ctx, r.cfg, step, r.bw)
+	shouldRun, said, err := evaluateStepGuard(ctx, r.cfg, step, r.bw)
 	if err != nil {
 		return stepResult{}, fmt.Errorf("step %d (when): %w", i, err)
 	}
@@ -525,7 +525,7 @@ func dispatchNonGetStep(ctx context.Context, r stepRunner, i int, step config.St
 	if !shouldRun {
 		slog.InfoContext(ctx, "job.skip", "reason", "when", "step", executedStepName(step))
 
-		return stepResult{hash: parentHash, disposition: stepGuardSkipped}, nil
+		return stepResult{hash: parentHash, disposition: stepGuardSkipped, guardSaid: said}, nil
 	}
 
 	ctx, step, err = renderForRun(ctx, r, step)

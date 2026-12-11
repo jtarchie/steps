@@ -104,7 +104,7 @@ func TestStepSandboxRefusesWhatItCannotMean(t *testing.T) {
 		{"false", "  - task: probe\n    sandbox: false\n    inputs: []\n", "sandbox: false"},
 		{"get", "  - get: ticks\n    sandbox: true\n", "not valid on get"},
 		{"load_var", "  - load_var: n\n    file: x/n.txt\n    sandbox: true\n", "runs none"},
-		{"block false", "  - do:\n    - task: probe\n      inputs: []\n    sandbox: false\n", "sandbox: false"},
+		{"task false", "  - task: probe\n    inputs: []\n    sandbox: false\n", "false belongs on a block"},
 		{"placed block", "  - do:\n    - task: probe\n      inputs: []\n    tags: [gpu]\n    sandbox: true\n", "tags"},
 		{"image", "  - task: probe\n    sandbox: true\n    image: alpine:3\n    inputs: []\n", "image:"},
 	} {

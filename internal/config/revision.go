@@ -42,12 +42,17 @@ func (r Revision) Recorded() bool { return r.SHA != "" }
 
 // ReadSource reads the pipeline file at path with ((name)) substitution applied: the bytes a revision is taken over, and what `steps pipeline set` uploads.
 func ReadSource(path string, vars map[string]string) ([]byte, error) {
+	return readSource(path, vars, nil)
+}
+
+// readSource is ReadSource with the vars a vars file gave as a list or map (WithStructuredVars).
+func readSource(path string, vars map[string]string, structured map[string]bool) ([]byte, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path is the pipeline file the user asked to run, not untrusted input
 	if err != nil {
 		return nil, fmt.Errorf("could not read pipeline file %q: %w", path, err)
 	}
 
-	return interpolateSource(data, path, vars)
+	return interpolateSource(data, path, vars, structured)
 }
 
 // Slugify turns a pipeline path into its identity: the base name without its

@@ -140,6 +140,7 @@ func (p *PipelineSetCmd) upload(in io.Reader, out io.Writer, name pipelineName, 
 
 	sayf(out, "%s: %s is now serving %s\n", setVerb(result), name, shortConfig(result.SHA))
 	sayUnfenced(out, result.Unfenced, result.UnfencedOptedOut)
+	sayStale(out, result.StaleOptOuts)
 
 	return nil
 }
