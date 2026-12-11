@@ -94,11 +94,7 @@ jobs:
 	mustRun(t, path)
 }
 
-// TestAcrossMaxInFlightReportsEveryFailure pins that concurrency does not
-// change what a failing cell means: a matrix asks which combinations work, so
-// every cell runs and every failure is reported. There is deliberately no
-// fail_fast: here — cancelling the siblings of the first red cell would answer
-// that question for exactly one cell.
+// TestAcrossMaxInFlightReportsEveryFailure pins that concurrency does not change what a failing cell means: a matrix asks which combinations work, so without the opt-in fail_fast: (TestAcrossFailFastCancelsRunningCells) every cell runs and every failure is reported.
 func TestAcrossMaxInFlightReportsEveryFailure(t *testing.T) {
 	t.Parallel()
 

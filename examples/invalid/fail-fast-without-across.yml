@@ -1,0 +1,12 @@
+# fail_fast stops an across: matrix at its first failing CELL, so on a step with
+# no across: there is nothing for it to stop. Rejected rather than ignored, and
+# for concurrency between DIFFERENT steps the field lives inside in_parallel:.
+# expect: fail_fast is only valid on an across: step
+
+jobs:
+  - name: fan
+    plan:
+      - task: check
+        inputs: []
+        fail_fast: true
+        run: "true"

@@ -160,6 +160,8 @@ var stepOperators = []stepOperator{
 	// Fewer shards, same thing: the missing [index=N] cells are names the
 	// execution log no longer carries.
 	{tag: "parallelism", apply: capToOne("parallelism")},
+	// Without fail_fast the cells after the first red one run too: a longer execution log.
+	{tag: "fail_fast", apply: deleteKey("fail_fast")},
 
 	// Each container loses a branch, so its children no longer match.
 	{tag: "do", apply: truncateList("do")},

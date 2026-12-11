@@ -663,7 +663,7 @@ A cell's identity is its chain, which says what the steps before it were *told* 
 ### The rest
 
 - **Cells run in declaration order, not concurrently** — unless the step says `max_in_flight:` (below). Put an `in_parallel:` inside a cell if a cell's own work should overlap.
-- **A failing cell does not stop the others.** A matrix asks "which of these combinations work", and stopping at the first red one answers that for exactly one cell. Every failure is reported.
+- **A failing cell does not stop the others** — unless the step says `fail_fast: true` (below). A matrix asks "which of these combinations work", and stopping at the first red one answers that for exactly one cell. Every failure is reported.
 - **Classification follows the worst cell**, as it does for `in_parallel:`: an errored cell (infrastructure) outranks a failed one, so `on_error` fires rather than `on_failure`. Concourse answers the same way.
 - **Cells are named for their coordinates** — `check [mode=fast suite=unit]` — unless you interpolate a variable into the name yourself.
 - **An empty axis, a duplicate `var:`, or a misspelled `{{ .vars.x }}` are load errors.** Each would otherwise mean silently running the wrong matrix.
@@ -905,8 +905,34 @@ jobs:
 - **Unset or `1` is the serial walk**, unchanged. This is opt-in, unlike `in_parallel:`'s `limit:` where an absent value means unbounded — each default matches the contract its own block already had. A value at or above the cell count is effectively unbounded.
 - **Cells are admitted in declaration order.**
 - **`assert.execution` stays deterministic**: each cell records into its own log, merged back in declaration order at the join.
-- **There is no `fail_fast:`.** A matrix asks which combinations work; every cell runs and every failure is reported, exactly as in the serial walk.
-- **Not hashed**, unlike `in_parallel:`'s `limit:`/`fail_fast:`. Those change which steps run at all; this changes only how many run at once — so widening a matrix whose cells are all cached re-runs nothing.
+- **A failing cell does not cancel its siblings** unless the step says `fail_fast: true` (below); every cell runs and every failure is reported, exactly as in the serial walk.
+- **`max_in_flight:` is not hashed**, unlike `in_parallel:`'s `limit:`/`fail_fast:` and the matrix's own `fail_fast:`. Those change which steps run at all; this changes only how many run at once — so widening a matrix whose cells are all cached re-runs nothing.
+
+### Stopping early: `fail_fast:`
+
+Sometimes the matrix is not asking which combinations work but whether all of them do, and once one is red the rest are wasted work. `fail_fast: true`, beside `across:` as in Concourse, stops the matrix at its first failing cell:
+
+```yaml
+jobs:
+  - name: smoke
+    plan:
+      - task: probe
+        across:
+          - var: region
+            values: [east, west, north]
+        fail_fast: true          # east fails, so west and north never run
+        run: test {{ .vars.region }} != east
+    assert:
+      execution:
+        - probe [region=east]
+      outcome: failed
+```
+
+- **Default `false`**: every cell runs and every failure is reported, as above.
+- **Serial walk**: the matrix stops after the failing cell; later cells never start.
+- **Under `max_in_flight:`**: running cells are cancelled and pending ones are never admitted — the same rules as `in_parallel:`'s `fail_fast:`. A cancelled cell is recorded *aborted*, not failed, and the matrix fails exactly as the cell that failed it (an errored cell still outranks a failed one, so `on_error` fires rather than `on_failure`). The failure always counts.
+- **Valid on a `parallelism:` step** too, which is an `across:` underneath; on any other step it is a load error.
+- **Hashed into the matrix, never into a cell**, like `in_parallel:`'s `fail_fast:`: it changes which cells run, so it moves the matrix's own node, but a cell's key stays put — turning it on or off re-runs no cached cell.
 
 ### Sharding: `parallelism:`
 
@@ -927,7 +953,7 @@ jobs:
       outcome: succeeded
 ```
 
-- **It IS an `across:` matrix** — desugared at load, so per-cell caching, coordinate naming, collected `outputs:`, `budget:` and the failure rule (every shard runs, every failure is reported) all apply exactly as written above. Some diagnostics accordingly name `across`. One honest caveat to the caching rule: `count` renders into every shard, so changing N rewrites every cell that interpolates it and re-runs them all — which is what a sharded suite needs, since shard assignments depend on the total.
+- **It IS an `across:` matrix** — desugared at load, so per-cell caching, coordinate naming, collected `outputs:`, `budget:`, `fail_fast:` and the failure rule (every shard runs and every failure is reported unless `fail_fast: true`) all apply exactly as written above. Some diagnostics accordingly name `across`. One honest caveat to the caching rule: `count` renders into every shard, so changing N rewrites every cell that interpolates it and re-runs them all — which is what a sharded suite needs, since shard assignments depend on the total.
 - **Shards run concurrently by default**: `parallelism: N` implies `max_in_flight: N`, and an authored value wins (`parallelism: 6` with `max_in_flight: 2` runs two at a time). One edge: `max_in_flight: 0` is indistinguishable from unset here, so under `parallelism:` it means N, never serial — write `max_in_flight: 1` to serialize shards. The matrix default is serial because hand-written cells often mean to run in order; N copies of one command have no order to mean.
 - **Task steps only, and not beside `across:`** — a matrix that also needs real axes declares the shard axis itself, and `{{ .vars.count }}` exists only under `parallelism:`. At most 1000 shards, the same ceiling every matrix width has.
 - **The command learns its slot by interpolation, never injected env** — `env:` passes operator variables through by name and cannot carry values, so a tool that wants environment is spelled `run: sh -c 'SHARD_INDEX={{ .vars.index }} SHARD_COUNT={{ .vars.count }} ./run-tests'`.

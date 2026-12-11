@@ -339,6 +339,41 @@ jobs:
 	wantLoadError(t, path, "max_in_flight is only valid on an across: step")
 }
 
+// TestFailFastOffMatrixRejected: fail_fast: beside a plain step would be silently dead config, while a parallelism: step is a matrix underneath and keeps it.
+func TestFailFastOffMatrixRejected(t *testing.T) {
+	t.Parallel()
+
+	path := writeConfig(t, `
+jobs:
+- name: j
+  plan:
+  - task: unit
+    fail_fast: true
+    run: echo hi
+`)
+
+	wantLoadError(t, path, "fail_fast is only valid on an across: step")
+
+	path = writeConfig(t, `
+jobs:
+- name: j
+  plan:
+  - task: unit
+    parallelism: 2
+    fail_fast: true
+    run: echo hi
+`)
+
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	if !cfg.Jobs[0].Plan[0].AcrossFailsFast() {
+		t.Error("a parallelism: step lost its fail_fast: through desugaring")
+	}
+}
+
 // TestNameCellNeedsANameAndVars: nothing to suffix without both.
 func TestNameCellNeedsANameAndVars(t *testing.T) {
 	t.Parallel()

@@ -349,6 +349,7 @@ func keyProbes() []keyProbe {
 		"TestReports":  "source: config.Step.TestReports — read after the work and never its verdict, so a renamed glob changes nothing a cached result stands for",
 		"MaxVisits":    "source: withRouting — max_visits: is folded beside to:, the routing it bounds",
 		"Across":       "source: stepContentMap — a step with across: hashes through AcrossPlanContent, which folds the axes in; this builder sees its cells",
+		"FailFast":     "source: config.Step.FailFast — keyed into the matrix's own node by AcrossPlanContent/AcrossNodeContent (TestAcrossFailFastKeysTheMatrix, TestAcrossFailFastLeavesCellKeysAlone), never into a cell's, and a load error on a step without across:",
 		"Parallelism":  "source: config.Step.Parallelism — desugared at load into across:, which AcrossPlanContent keys; a Step built by hand skips the loader",
 		"Line":         "source: yaml:\"-\" — the source line the loader stamps for error messages",
 		"NoteRequired": "source: yaml:\"-\" — computed at load for an agent sender's verdict note; a task sends none",

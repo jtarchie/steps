@@ -87,6 +87,10 @@ func (c *Config) validateAcrossStep(label string, step *Step) error {
 // same outputs: and writing the same paths, and each cell writes its own
 // copy.
 func (c *Config) validateAcrossConcurrency(label string, step *Step) error {
+	if step.FailFast != nil && len(step.Across) == 0 {
+		return fmt.Errorf("%s: fail_fast is only valid on an across: step; it stops the matrix at its first failing cell (for in_parallel:, set it inside the block)", label)
+	}
+
 	if step.MaxInFlight == 0 {
 		return nil
 	}

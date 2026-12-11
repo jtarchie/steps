@@ -15,6 +15,11 @@ func (s Step) Sharded() bool {
 	return s.Parallelism != nil && *s.Parallelism > 0
 }
 
+// AcrossFailsFast reports whether a failing cell stops this matrix. Absent means false: a matrix asks which combinations work.
+func (s Step) AcrossFailsFast() bool {
+	return s.FailFast != nil && *s.FailFast
+}
+
 // desugarParallelism rewrites every parallelism: step into the across: matrix
 // it abbreviates.
 //

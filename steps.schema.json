@@ -2343,6 +2343,11 @@
           "description": "across: and parallelism: steps only. How many cells may run at once. Unset, 0 or 1 runs them serially in declaration order \u2014 except under parallelism:, where unset or 0 means N (write 1 to serialize shards). Not hashed \u2014 changing it never re-runs a cached cell.",
           "default": 1
         },
+        "fail_fast": {
+          "type": "boolean",
+          "description": "across: and parallelism: steps only. Stop the matrix at its first failing cell: running cells are cancelled (recorded aborted) and pending ones never start. The matrix fails either way. Hashed into the matrix, never into a cell.",
+          "default": false
+        },
         "parallelism": {
           "type": "integer",
           "minimum": 1,

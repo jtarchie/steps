@@ -4,6 +4,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -198,9 +199,11 @@ func runAcrossCells(
 			failures = append(failures, fmt.Errorf("cell %q: %w", executedStepName(cell), err))
 			errored = errored || outcome.Classify(ctx, err) != outcome.Failed
 
-			// A failing cell does not stop the rest. A matrix is asking "which
-			// of these combinations work", and stopping at the first red one
-			// answers that question for exactly one cell.
+			// Without fail_fast a failing cell does not stop the rest: a matrix is asking "which of these combinations work", and stopping at the first red one answers that for exactly one cell.
+			if step.AcrossFailsFast() {
+				break
+			}
+
 			continue
 		}
 
@@ -215,12 +218,9 @@ func runAcrossCells(
 // runAcrossCellsConcurrently runs up to max_in_flight cells at a time.
 //
 // It borrows in_parallel:'s machinery wholesale — the same limiter, the same
-// per-branch execution log merged in declaration order — because a cell
-// running beside its siblings has exactly the hazards a branch does. What it
-// deliberately does NOT borrow is fail_fast: a matrix asks which combinations
-// work, and cancelling the siblings of the first red cell answers that for
-// exactly one cell. Every cell runs, every failure is reported, same as the
-// serial walk.
+// per-branch execution log merged in declaration order, the same fail_fast
+// cancellation — because a cell running beside its siblings has exactly the
+// hazards a branch does.
 func runAcrossCellsConcurrently(
 	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, plans []cellPlan, cellParent string,
 ) error {
@@ -233,11 +233,27 @@ func runAcrossCellsConcurrently(
 		results[index] = branchResult{index: index, name: executedStepName(cells[index])}
 	}
 
-	cellCtx, spend := newBlockBudget(ctx, r.cfg, step, cells)
+	budgetCtx, spend := newBlockBudget(ctx, r.cfg, step, cells)
 	spend.warnIfUnbindable(ctx, r.jobName, step.MaxInFlight, len(cells))
+
+	cellCtx, cancelCause := context.WithCancelCause(budgetCtx)
+	defer cancelCause(nil)
+
+	// Settled before the cancel, so the cell that failed never reads as one its matrix cancelled.
+	settle := func(index int, err error) {
+		results[index].err = cancelledByFailFast(ctx, cellCtx, err)
+
+		if err != nil && step.AcrossFailsFast() {
+			cancelCause(errFailFast)
+		}
+	}
 
 	fanOut(cellCtx, len(cells), step.MaxInFlight,
 		func(index int) bool {
+			if cellCtx.Err() != nil {
+				return false
+			}
+
 			// Checked in the PARENT, before the cell starts, so the block stops admitting new cells while the ones already in flight run to completion and keep what they recorded.
 			//
 			// fanOut acquires the slot BEFORE this ceiling check, not after. Acquiring blocks until a cell finishes and rolls its usage up, so the check reads spend that includes it. Checked first instead, every admission until the limit saturates sees a total of ~0 — the cells it is deciding against are still running — so a matrix could launch max_in_flight cells before the ceiling meant anything at all.
@@ -256,11 +272,18 @@ func runAcrossCellsConcurrently(
 			defer spend.settle()
 
 			skipped, err := runAcrossCell(runCtx, r, i, cells[index], plans[index], cellParent)
-			results[index].err, skips[index] = err, skipped
+			skips[index] = skipped
+
+			settle(index, err)
 		},
-		func(index int, err error) { results[index].err = err },
+		settle,
 	)
 
+	return joinCells(ctx, results, skips)
+}
+
+// joinCells is a concurrent matrix's error from its cells', in declaration order; a cell fail_fast cancelled reports but never escalates the matrix, as in combineBranchErrors.
+func joinCells(ctx context.Context, results []branchResult, skips []bool) error {
 	var (
 		failures []error
 		errored  bool
@@ -270,7 +293,7 @@ func runAcrossCellsConcurrently(
 		switch {
 		case result.err != nil:
 			failures = append(failures, fmt.Errorf("cell %q: %w", result.name, result.err))
-			errored = errored || outcome.Classify(ctx, result.err) != outcome.Failed
+			errored = errored || (outcome.Classify(ctx, result.err) != outcome.Failed && !errors.As(result.err, new(siblingCancelled)))
 		case skips[result.index]:
 			notef(ctx, "skip: %s (unchanged)", result.name)
 		}

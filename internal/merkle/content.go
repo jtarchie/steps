@@ -487,7 +487,16 @@ func AcrossNodeContent(cfg *config.Config, step config.Step, cells []config.Step
 		contents = append(contents, cellContent)
 	}
 
-	return withStepModifiers(cfg, step, map[string]any{"across": contents})
+	return withStepModifiers(cfg, step, withAcrossFailFast(step, map[string]any{"across": contents}))
+}
+
+// withAcrossFailFast folds fail_fast: into a matrix's own node, keyed like in_parallel:'s because it changes which cells run; only when set, so a matrix without it keeps the hash it had before the field existed.
+func withAcrossFailFast(step config.Step, content map[string]any) map[string]any {
+	if step.AcrossFailsFast() {
+		content["fail_fast"] = true
+	}
+
+	return content
 }
 
 // AcrossPlanContent is a matrix's content at PLAN time, where a from_file:
@@ -518,9 +527,9 @@ func AcrossPlanContent(cfg *config.Config, step config.Step, i int) (map[string]
 		axes = append(axes, map[string]any{"var": axis.Var, "values": axis.Values, "from_file": axis.FromFile})
 	}
 
-	return withStepModifiers(cfg, step, map[string]any{
+	return withStepModifiers(cfg, step, withAcrossFailFast(step, map[string]any{
 		"across_runtime": map[string]any{"axes": axes, "template": template},
-	})
+	}))
 }
 
 // acrossTemplate is the matrix step with its axes stripped: the body a cell is

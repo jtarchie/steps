@@ -238,6 +238,8 @@ type Step struct {
 	// set is identical at any width — so raising it must not re-run a matrix
 	// whose cells are all cached.
 	MaxInFlight int `yaml:"max_in_flight,omitempty"`
+	// FailFast stops an across: (or parallelism:) matrix at its first failing cell, as Concourse's across step does; hashed into the matrix's own node like in_parallel:'s fail_fast: because it changes which cells run, but never into a cell's, so toggling it re-runs no cached cell.
+	FailFast *bool `yaml:"fail_fast,omitempty"`
 	// Parallelism shards this task step: N copies of one command, run
 	// concurrently, each knowing its slot. Sugar for across: over an implicit
 	// 1-based index axis — desugared at load (desugarParallelism), so what

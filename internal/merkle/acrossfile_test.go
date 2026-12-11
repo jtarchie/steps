@@ -115,6 +115,83 @@ func TestAcrossFileMatrixDoesNotCollideWithAStaticOne(t *testing.T) {
 	}
 }
 
+// TestAcrossFailFastKeysTheMatrix: fail_fast: changes which cells run, so it moves the matrix's own hash in both builders; unset and false hash alike, so a matrix without it keeps its old hash.
+func TestAcrossFailFastKeysTheMatrix(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{}
+	yes, no := true, false
+
+	static := config.Step{Across: []config.AcrossVar{{Var: "v", Values: []string{"a", "b"}}}, Task: "work", Run: "echo {{ .vars.v }}", Inputs: config.Inputs()}
+
+	for name, base := range map[string]config.Step{"static": static, "from_file": fileAxisStep("findings/items.json", "echo {{ .vars.item }}")} {
+		hashOf := func(failFast *bool) string {
+			t.Helper()
+
+			step := base
+			step.FailFast = failFast
+
+			content, err := AcrossPlanContent(cfg, step, 0)
+			if err != nil {
+				t.Fatalf("%s: AcrossPlanContent: %v", name, err)
+			}
+
+			hash, err := HashNode(NodeKindAcross, content, "parent")
+			if err != nil {
+				t.Fatalf("HashNode: %v", err)
+			}
+
+			return hash
+		}
+
+		if hashOf(nil) != hashOf(&no) {
+			t.Errorf("%s: fail_fast: false moved the matrix hash; an unset field must keep the old one", name)
+		}
+
+		if hashOf(nil) == hashOf(&yes) {
+			t.Errorf("%s: fail_fast: true did not move the matrix hash", name)
+		}
+	}
+}
+
+// TestAcrossFailFastLeavesCellKeysAlone: the cells of a matrix with fail_fast: hash as they did without it, so a cached cell is still a hit.
+func TestAcrossFailFastLeavesCellKeysAlone(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{}
+	yes := true
+
+	static := config.Step{Across: []config.AcrossVar{{Var: "v", Values: []string{"a", "b"}}}, Task: "work", Run: "echo {{ .vars.v }}", Inputs: config.Inputs()}
+	failing := static
+	failing.FailFast = &yes
+
+	plainCells, err := config.ExpandAcross("step 0", static)
+	if err != nil {
+		t.Fatalf("ExpandAcross: %v", err)
+	}
+
+	failingCells, err := config.ExpandAcross("step 0", failing)
+	if err != nil {
+		t.Fatalf("ExpandAcross: %v", err)
+	}
+
+	for i := range plainCells {
+		before, _, err := CellHash(cfg, plainCells[i], "parent")
+		if err != nil {
+			t.Fatalf("CellHash: %v", err)
+		}
+
+		after, _, err := CellHash(cfg, failingCells[i], "parent")
+		if err != nil {
+			t.Fatalf("CellHash: %v", err)
+		}
+
+		if before != after {
+			t.Errorf("cell %d: fail_fast: moved a cell's hash; a cached cell would re-run", i)
+		}
+	}
+}
+
 // TestCellHashTaskWithOutputsIsNotCacheable closes the cached-cell hole: a
 // skipped cell captures nothing, so a rerun would hand the consumer of the
 // collected artifact a directory this cell's contribution is missing from —
