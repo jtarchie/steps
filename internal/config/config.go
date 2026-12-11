@@ -44,6 +44,8 @@ type Config struct {
 
 	// defaultTag is the daemon's default-tag (WithDefaultTag): the lowest rung of visitPlacements, below the job's tags:. Never hashed, as no tag is.
 	defaultTag string
+	// structuredVars names the vars a vars file gave as a YAML list or map (WithStructuredVars), read by Load before the parse: each lands as that structure where its ((name)) is a whole plain value.
+	structuredVars map[string]bool
 
 	// images keeps the answers every build asks of the whole pipeline (UsesImages, Images), each a walk of every job; nil on a Config no loader made, which walks per call. Sound because nothing edits a Config's steps or entries once the loader returns it.
 	images *imageAnswers
@@ -55,6 +57,19 @@ type ParseOption func(*Config)
 // WithDefaultTag places every step and resource that would otherwise run on this machine as if it named tag; see visitPlacements.
 func WithDefaultTag(tag string) ParseOption {
 	return func(c *Config) { c.defaultTag = tag }
+}
+
+// WithStructuredVars names the vars whose value a vars file wrote as a YAML list or map, already rendered as one line of JSON: each lands as that list or map where its ((name)) is a whole plain value, which the text check (landAsText) would refuse. Structure the operator wrote as structure is meant; a string that reads as structure is the accident the check is for.
+func WithStructuredVars(names ...string) ParseOption {
+	return func(c *Config) {
+		if c.structuredVars == nil {
+			c.structuredVars = map[string]bool{}
+		}
+
+		for _, name := range names {
+			c.structuredVars[name] = true
+		}
+	}
 }
 
 // LoadConfig reads and parses a pipeline YAML file at path, under the
@@ -69,7 +84,13 @@ func LoadConfig(path string) (*Config, error) {
 
 // Load is the on-disk form of Parse: substitution happens BEFORE the parse so a var may appear anywhere a value does, and a substituted value is ORDINARY CONFIG, hashed and stored — vars are parameters, never secrets.
 func Load(path string, name string, vars map[string]string, opts ...ParseOption) (*Config, error) {
-	source, err := ReadSource(path, vars)
+	// The options say which vars are structured, and substitution comes before the Config they set exists.
+	var probe Config
+	for _, opt := range opts {
+		opt(&probe)
+	}
+
+	source, err := readSource(path, vars, probe.structuredVars)
 	if err != nil {
 		return nil, err
 	}

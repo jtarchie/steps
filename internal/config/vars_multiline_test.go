@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // TestMultiLineVarsLandOnlyWhereTextCanCarryThem pins each scalar style: a | block takes a multi-line value as the lines Concourse's structural substitution would give, every other context is refused by var and line, and a value with no newline substitutes byte for byte as it always did.
@@ -76,7 +78,7 @@ func TestMultiLineVarsLandOnlyWhereTextCanCarryThem(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := interpolateSource([]byte(c.source), "p.yml", vars)
+			got, err := interpolateSource([]byte(c.source), "p.yml", vars, nil)
 			if c.err != "" {
 				if err == nil || !strings.Contains(err.Error(), c.err) {
 					t.Fatalf("err = %v, want it to contain %q", err, c.err)
@@ -100,7 +102,7 @@ func TestMultiLineVarsLandOnlyWhereTextCanCarryThem(t *testing.T) {
 func TestMultiLineVarInUnparsableSourceFallsBackToText(t *testing.T) {
 	t.Parallel()
 
-	got, err := interpolateSource([]byte("a: [((note))\n"), "p.yml", map[string]string{"note": "x\ny"})
+	got, err := interpolateSource([]byte("a: [((note))\n"), "p.yml", map[string]string{"note": "x\ny"}, nil)
 	if err != nil {
 		t.Fatalf("interpolate: %v", err)
 	}
@@ -152,7 +154,7 @@ func TestASingleLineVarThatWouldChangeTheYAMLIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := interpolateSource([]byte(c.source), "p.yml", map[string]string{"v": c.value})
+			got, err := interpolateSource([]byte(c.source), "p.yml", map[string]string{"v": c.value}, nil)
 			if c.err != "" {
 				if err == nil || !strings.Contains(err.Error(), c.err) {
 					t.Fatalf("err = %v, want it to contain %q", err, c.err)
@@ -169,5 +171,45 @@ func TestASingleLineVarThatWouldChangeTheYAMLIsRefused(t *testing.T) {
 				t.Errorf("got %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// A list or map from a vars file lands as that structure where its ((name)) is a whole plain value (or in a comment), and is refused by name anywhere it would be neither the structure nor text.
+func TestInterpolateStructuredVar(t *testing.T) {
+	t.Parallel()
+
+	vars := map[string]string{"names": `["GH_TOKEN","GHCR_TOKEN"]`}
+	structured := map[string]bool{"names": true}
+
+	got, err := interpolateSource([]byte("env: ((names))\n# was ((names))\n"), "p.yml", vars, structured)
+	if err != nil {
+		t.Fatalf("a whole plain value: %v", err)
+	}
+
+	var doc struct {
+		Env []string `yaml:"env"`
+	}
+
+	err = yaml.Unmarshal(got, &doc)
+	if err != nil || len(doc.Env) != 2 || doc.Env[0] != "GH_TOKEN" {
+		t.Errorf("env = %v (%v), want the two names as a list; source %q", doc.Env, err, got)
+	}
+
+	for _, source := range []string{
+		`run: "echo ((names))"` + "\n",
+		"run: echo ((names))\n",
+		"((names)): x\n",
+		"run: |\n  echo ((names))\n",
+	} {
+		_, err := interpolateSource([]byte(source), "p.yml", vars, structured)
+		if err == nil || !strings.Contains(err.Error(), "is a list or map in the vars file") {
+			t.Errorf("%q: err = %v, want the structured refusal", source, err)
+		}
+	}
+
+	// The same text from a --var, or a quoted string in a vars file, is still refused as text.
+	_, err = interpolateSource([]byte("env: ((names))\n"), "p.yml", vars, nil)
+	if err == nil || !strings.Contains(err.Error(), "goes in a --vars-file unquoted") {
+		t.Errorf("unstructured: err = %v, want the text refusal pointing at the unquoted form", err)
 	}
 }

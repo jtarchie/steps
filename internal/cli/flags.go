@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -455,12 +456,12 @@ func capRunHistory(cfg *config.Config, ceiling int) {
 // is the one-off override, which is the only ordering that makes overriding
 // possible at all.
 func loadWithVars(path string, name string, flags map[string]string, varsFile string, opts ...config.ParseOption) (*config.Config, error) {
-	vars, err := resolveVars(flags, varsFile)
+	vars, structured, err := resolveVars(flags, varsFile)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := config.Load(path, name, vars, opts...)
+	cfg, err := config.Load(path, name, vars, append(opts, config.WithStructuredVars(structured...))...)
 	if err != nil {
 		return nil, fmt.Errorf("could not load pipeline: %w", err)
 	}
@@ -468,37 +469,75 @@ func loadWithVars(path string, name string, flags map[string]string, varsFile st
 	return cfg, nil
 }
 
-// resolveVars gathers the ((name)) substitutions from --vars-file and --var.
+// resolveVars gathers the ((name)) substitutions from --vars-file and --var, and the names a vars file gave as a YAML list or map (config.WithStructuredVars), each rendered as one line of JSON.
 //
 // Flags win over the file: the file is the shared, checked-in set and the flag
 // is the one-off override, which is the only ordering that makes overriding
-// possible at all.
-func resolveVars(flags map[string]string, varsFile string) (map[string]string, error) {
+// possible at all. A flag is always text, so one that overrides a structured
+// name makes it text again.
+func resolveVars(flags map[string]string, varsFile string) (map[string]string, []string, error) {
 	vars := map[string]string{}
+	structured := map[string]bool{}
 
 	if varsFile != "" {
-		body, err := os.ReadFile(varsFile) //nolint:gosec // the vars file is one the operator named
+		err := readVarsFile(varsFile, vars, structured)
 		if err != nil {
-			return nil, fmt.Errorf("could not read vars file %q: %w", varsFile, err)
-		}
-
-		var fromFile map[string]string
-
-		err = yaml.Unmarshal(body, &fromFile)
-		if err != nil {
-			return nil, fmt.Errorf("could not parse vars file %q: %w", varsFile, err)
-		}
-
-		for name, value := range fromFile {
-			vars[name] = value
+			return nil, nil, err
 		}
 	}
 
 	for name, value := range flags {
 		vars[name] = value
+		delete(structured, name)
 	}
 
-	return vars, nil
+	return vars, slices.Sorted(maps.Keys(structured)), nil
+}
+
+// readVarsFile adds the file's vars to vars: a scalar as its text, as it always was, and a list or map as one line of JSON, named in structured. JSON is YAML flow, so the value lands as exactly the collection the file wrote, its strings quoted.
+func readVarsFile(path string, vars map[string]string, structured map[string]bool) error {
+	body, err := os.ReadFile(path) //nolint:gosec // the vars file is one the operator named
+	if err != nil {
+		return fmt.Errorf("could not read vars file %q: %w", path, err)
+	}
+
+	var fromFile map[string]yaml.Node
+
+	err = yaml.Unmarshal(body, &fromFile)
+	if err != nil {
+		return fmt.Errorf("could not parse vars file %q: %w", path, err)
+	}
+
+	for name, node := range fromFile {
+		if node.Kind != yaml.SequenceNode && node.Kind != yaml.MappingNode {
+			var text string
+
+			err = node.Decode(&text)
+			if err != nil {
+				return fmt.Errorf("could not parse vars file %q: %s: %w", path, name, err)
+			}
+
+			vars[name] = text
+
+			continue
+		}
+
+		var value any
+
+		err = node.Decode(&value)
+		if err != nil {
+			return fmt.Errorf("could not parse vars file %q: %s: %w", path, name, err)
+		}
+
+		flow, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("vars file %q: %s: a list or map value must be one JSON can hold (string keys): %w", path, name, err)
+		}
+
+		vars[name], structured[name] = string(flow), true
+	}
+
+	return nil
 }
 
 // SecretFlags give a local run the daemon's secret sources.

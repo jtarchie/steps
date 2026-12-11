@@ -679,3 +679,46 @@ jobs:
 		t.Errorf("the file outside the workspace was captured: %q", got)
 	}
 }
+
+// A vars file's list or map lands as that structure where its ((name)) is a whole value — one file for two machines whose env:/secrets: maps differ — while the same text quoted in the file, or given with --var, is still refused as text that would turn into structure.
+func TestVarsFileStructuredValue(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	log := filepath.Join(dir, "env.log")
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - task: announce
+    inputs: ((none))
+    env: ((names))
+    run: echo "home=${HOME:+set}" >> %s
+`, log))
+
+	structured := filepath.Join(dir, "structured.yml")
+	writePipelineFile(t, structured, "none: []\nnames: [HOME]\n")
+
+	err := stepsRun(t, []string{"run", path, "--job", "build", "--vars-file", structured})
+	if err != nil {
+		t.Fatalf("run with a structured vars file: %v", err)
+	}
+
+	if got := readFileString(t, log); !strings.Contains(got, "home=set") {
+		t.Errorf("env: from the vars file's list did not pass HOME; log says %q", got)
+	}
+
+	quoted := filepath.Join(dir, "quoted.yml")
+	writePipelineFile(t, quoted, "none: \"[]\"\nnames: \"[HOME]\"\n")
+
+	err = stepsRun(t, []string{"validate", path, "--vars-file", quoted})
+	if err == nil || !strings.Contains(err.Error(), "goes in a --vars-file unquoted") {
+		t.Errorf("a quoted list: err = %v, want the text refusal", err)
+	}
+
+	err = stepsRun(t, []string{"validate", path, "--vars-file", structured, "--var", "names=[HOME]"})
+	if err == nil || !strings.Contains(err.Error(), "more than text") {
+		t.Errorf("--var over a structured name: err = %v, want it judged as text", err)
+	}
+}
