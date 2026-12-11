@@ -2,81 +2,111 @@
 
 # A software factory over one repository (steps#139): an `epic` issue becomes proposed issues (decompose), an issue a person relabels `self-build` becomes a draft pull request (implement), and a comment starting `/factory` on that pull request becomes a commit on its branch (respond). A person is needed only to promote a proposed issue and to merge; there is no approval step, because timeouts bound the spend and merge is the approval.
 
-# Run it: `steps validate examples/factory.yml --var repo=owner/name`, then `steps web` (whose durable --workspace-root keeps the step and resource caches) and `steps pipeline set -c examples/factory.yml -v repo=owner/name`. Needs git and claude on PATH and GH_TOKEN set (`export GH_TOKEN=$(gh auth token)`); everything that talks to GitHub is a built-in resource type, so nothing shells out to gh.
+# Run it: `steps validate examples/factory.yml --var repo=owner/name --var toolchain_image=golang:1.27`, then `steps web` (whose durable --workspace-root keeps the step and resource caches) and `steps pipeline set -c examples/factory.yml` with the same two vars. ((toolchain_image)) is an image with git and the repository's own toolchain, and no ENTRYPOINT: every command, the agents' included, runs in it, so the file serves unchanged under a daemon's default-tag. Needs docker, claude on PATH and logged in, and a secret source named `op` answering `gh_token` (a token with `repo` scope; docs/secrets.md); everything that talks to GitHub is a built-in resource type, so nothing shells out to gh. With GH_TOKEN in the daemon's environment instead, delete each `secrets:` map.
 
 # The labels are the columns: `epic` (a spec too big for one pull request), `self-build/proposed` (an issue decompose wrote, built by nothing until relabeled), `self-build` (build this one), `factory` (on every pull request the factory opened, the only place respond answers).
 
 resources:
   - name: epic
     type: github-issues
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
       labels: [epic]
 
   # The filter is the whole label: GitHub matches label names exactly, so self-build/proposed is not self-build, and promoting an issue is what starts it.
   - name: issue
     type: github-issues
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
       labels: [self-build]
 
   # A command, not any comment: the factory replies on the same pull request as the same user, and a reply that could match would be the next build. Nothing it writes starts with /factory, and the rocket it leaves marks a command answered even after the state database is gone.
   # author: is the trust boundary. A command becomes a prompt to an agent with run_shell on this machine and then a push with GH_TOKEN, so a repo anyone can comment on must not be able to issue one. "@me" is the token's own user; list other trusted logins beside it.
   - name: steer
     type: github-comments
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
       author: "@me"
       body: '^/factory\s+\S'
       labels: [factory]
       checkout: false
       skip_reacted: rocket
 
+  # token_env on the read too: a credential is what keeps the operator's git config out, where an https-to-ssh insteadOf would send every poll to the ssh agent.
   - name: repo
     type: git
-    env: [GIT_CONFIG_GLOBAL]
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       uri: https://github.com/((repo)).git
+      token_env: GH_TOKEN
 
   - name: branch
     type: git
-    env: [GH_TOKEN, GIT_CONFIG_GLOBAL]
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       uri: https://github.com/((repo)).git
       token_env: GH_TOKEN
 
   - name: child
     type: github-issue
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
 
   - name: note
     type: github-pr-comment
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
 
   - name: label
     type: github-label
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
 
   - name: done
     type: github-reaction
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
 
   - name: pr
     type: github-pr
+    secrets:
+      GH_TOKEN: ((op:gh_token))
     source:
       repo: ((repo))
+      token_env: GH_TOKEN
 
-# No budget: on any of them, for self-build.yml's reason: a @claude agent spends a subscription, and timeout: is the ceiling that means something.
+# No budget: on any of them: a @claude agent spends a subscription, so a usd: ceiling would stop real work to enforce a number nobody is billed, and timeout: is the ceiling that means something.
+# image: on all four: a placed agent's file tools run in its container, so the decomposer and planner, which hold no shell, are fenced by it too.
+# No settings: on any of them: project scope would load the built repository's own .claude/ hooks, and those run on the daemon's machine, outside the image. Each agent is told to follow the repository's conventions and reads them with its file tools.
 agents:
   - name: decomposer
     source:
       model: "@claude/opus"
     reasoning_effort: high
-    settings: project
+    image: "((toolchain_image))"
     tools: [read_file, list_dir, search_files, write_file]
     max_turns: 0
     timeout: 45m
@@ -92,7 +122,7 @@ agents:
     source:
       model: "@claude/opus"
     reasoning_effort: high
-    settings: project
+    image: "((toolchain_image))"
     tools: [read_file, list_dir, search_files, write_file]
     max_turns: 0
     timeout: 45m
@@ -103,12 +133,11 @@ agents:
       assumption you will build on rather than asking about it. You do not write
       code.
 
-  # implementer and reviewer hold run_shell, and their brief is text from GitHub (an issue, or in respond a pull request comment), so a prompt injection there is a shell on this machine. sandbox: true fences that shell to the step's workspace, with ~/.ssh, ~/.aws, ~/.config/gh and the other credential paths unreadable, so a hijacked command cannot plant anything in HOME or read the operator's keys. Not image:, because their checks need the repository's own toolchain, which is on this machine. Darwin only: elsewhere these steps refuse to start rather than run unfenced, so on Linux use image: with a toolchain image instead.
+  # implementer and reviewer hold run_shell, and their brief is text from GitHub (an issue, or in respond a pull request comment), so a prompt injection there is a shell. image: makes it a shell in a container holding the checkout and no token: GH_TOKEN reaches only the resources. The network stays on because the repository's checks download their dependencies. On a Mac with the toolchain installed, sandbox: true in place of image: fences the same shell to the step's workspace without docker, but a daemon's default-tag refuses it.
   - name: implementer
     source:
       model: "@claude/opus"
-    sandbox: true
-    settings: project
+    image: "((toolchain_image))"
     tools: [read_file, list_dir, search_files, edit_file, write_file, run_shell]
     max_turns: 0
     timeout: 2h
@@ -124,8 +153,7 @@ agents:
     source:
       model: "@claude/opus"
     reasoning_effort: high
-    sandbox: true
-    settings: project
+    image: "((toolchain_image))"
     tools: [read_file, list_dir, search_files, edit_file, write_file, run_shell]
     max_turns: 0
     timeout: 1h15m
@@ -147,6 +175,7 @@ jobs:
         trigger: true
         version: every
       - task: once
+        image: "((toolchain_image))"
         inputs: [epic]
         outputs: [said]
         run: |
@@ -167,6 +196,7 @@ jobs:
           from: epic
       - get: repo
       - task: brief
+        image: "((toolchain_image))"
         inputs: [repo, epic]
         outputs: [repo]
         run: |
@@ -196,6 +226,7 @@ jobs:
           files: [repo/steps-work/issues/index.json]
       # Deterministic gate between the model and GitHub: at least one id, each a plain file name, each with both files, and each body ends naming its epic, which is the only link between the two. An empty cut fails here because the marker is already on the epic, so a green run with no children could never be retried.
       - task: address
+        image: "((toolchain_image))"
         inputs: [repo]
         outputs: [issues]
         run: |
@@ -244,9 +275,9 @@ jobs:
         reveal: true        # an issue number is not a secret; hidden, every 7 the run prints would be masked
       - get: repo
       - task: prep
+        image: "((toolchain_image))"
         inputs: [repo, issue]
         outputs: [repo, said]
-        env: [GIT_CONFIG_GLOBAL]
         run: |
           set -eu
           printf 'The factory could not finish this issue. Run `%s` has the reason. To try again, delete branch `issue-((.:number))` if the run pushed it (closing its pull request), then relabel the issue.\n' "$STEPS_RUN_ID" > said/failed.md
@@ -284,6 +315,7 @@ jobs:
           files: [repo/steps-work/plan.md]
       # Posted as soon as it exists, so a person can abort a run that is heading the wrong way before the expensive step starts.
       - task: publish-plan
+        image: "((toolchain_image))"
         inputs: [repo]
         outputs: [said]
         run: |
@@ -310,9 +342,9 @@ jobs:
             context, this is a second pass: the tree already holds your earlier
             work, so read `git diff` first and continue from it.
       - task: commit
+        image: "((toolchain_image))"
         inputs: [repo, issue]
         outputs: [repo, said]
-        env: [GIT_CONFIG_GLOBAL]
         run: |
           set -eu
           cd repo
@@ -368,9 +400,9 @@ jobs:
             (what you verified, what you could not, and any decision a reviewer
             should check). Under 150 words. No "Closes #n" line: the pipeline adds it.
       - task: finish
+        image: "((toolchain_image))"
         inputs: [repo, issue]
         outputs: [repo, said]
-        env: [GIT_CONFIG_GLOBAL]
         run: |
           set -eu
           cd repo
@@ -414,9 +446,9 @@ jobs:
         version: every
       - get: repo
       - task: checkout
+        image: "((toolchain_image))"
         inputs: [repo, steer]
         outputs: [repo, said]
-        env: [GIT_CONFIG_GLOBAL]
         run: |
           set -eu
           printf 'The factory could not act on this. Run `%s` has the reason; edit the comment to ask again.\n' "$STEPS_RUN_ID" > said/failed.md
@@ -486,9 +518,9 @@ jobs:
             was asked and is correct, `revise` with a note naming what is missing or
             wrong if it does not.
       - task: commit
+        image: "((toolchain_image))"
         inputs: [repo, steer]
         outputs: [repo, said]
-        env: [GIT_CONFIG_GLOBAL]
         run: |
           set -eu
           cd repo

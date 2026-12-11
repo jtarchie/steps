@@ -113,7 +113,7 @@ jobs:
 	assertSucceeded(t, storeNodes(t, path), "agent", "sandboxed")
 }
 
-// TestE2ECLIAgentImageWritesThenReadsThroughVolumes is security-audit's shape on the default path: a CLI agent with no network writes a file, a custom tool reads it in the container, and the file arrives on this machine for the next step (steps#246).
+// TestE2ECLIAgentImageWritesThenReadsThroughVolumes is app-audit's shape on the default path: a CLI agent with no network writes a file, a custom tool reads it in the container, and the file arrives on this machine for the next step (steps#246).
 func TestE2ECLIAgentImageWritesThenReadsThroughVolumes(t *testing.T) {
 	requireDockerE2E(t)
 

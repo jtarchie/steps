@@ -135,33 +135,21 @@ func TestValidatePRReviewExample(t *testing.T) {
 	}
 }
 
-// TestValidateSecurityAuditExample is TestValidatePRReviewExample's counterpart
-// for the audit capstone. It can never be executed by the suite — it fetches
-// somebody else's skill repository over the network, shells out to node for
-// that skill's own validators, and runs its hunters in containers — so a
-// static validate is the whole of what CAN be pinned, and it is worth pinning:
-// the file's two matrix widths are decided at run time from files an agent
-// writes, which is exactly the shape where a typo in an artifact name survives
-// review and fails an hour into a real audit.
-func TestValidateSecurityAuditExample(t *testing.T) {
-	for _, key := range []string{"OPENROUTER_API_KEY", "OPENCODE_API_KEY", "ANTHROPIC_API_KEY"} {
-		t.Setenv(key, "test-key-not-used-for-any-call")
-	}
+// TestValidateAppAuditExample is TestValidatePRReviewExample's counterpart for the audit capstone, loaded with the vars file a reader is told to copy. It can never be executed by the suite (it fetches somebody else's skill repository, builds and boots a target, and runs every probe in a container), so a full validate is what can be pinned, and it is worth pinning: every matrix width is decided at run time from a file an agent writes, the shape where a typo in an artifact name survives review and fails hours into a real audit.
+func TestValidateAppAuditExample(t *testing.T) {
+	// Serial, for TestValidateFactoryExample's reason.
+	writeFakeClaude(t, "")
 
-	path := repoFile("examples", "security-audit.yml")
+	path := repoFile("examples", "app-audit.yml")
 
-	err := loadSchema(t).Validate(yamlAsJSONValue(t, path))
-	if err != nil {
-		t.Errorf("%s does not match steps.schema.json:\n%v", path, err)
-	}
-
-	err = stepsRun(t, []string{"validate", path, "--var", "pr_repo=" + fakeRepo})
+	// No schema pass over the file as written: its container limits, matrix widths and timeout are ((vars)), which are strings to the schema until validate substitutes them.
+	err := stepsRun(t, []string{"validate", path, "--vars-file", repoFile("examples", "app-audit.vars.yml")})
 	if err != nil {
 		t.Errorf("validate %s: %v", path, err)
 	}
 }
 
-// TestValidateFactoryExample holds examples/factory.yml as written: the e2e harness runs it with settings: and token_env: stripped, so only this sees the file a reader copies.
+// TestValidateFactoryExample holds examples/factory.yml as written: the e2e harness runs it with image:, secrets: and token_env: stripped, so only this sees the file a reader copies.
 func TestValidateFactoryExample(t *testing.T) {
 	// Serial: full validate refuses an agent whose cli is not on PATH, and a machine without claude installed (the release gate) gets a stub, which t.Setenv puts there.
 	writeFakeClaude(t, "")
@@ -173,7 +161,7 @@ func TestValidateFactoryExample(t *testing.T) {
 		t.Errorf("%s does not match steps.schema.json:\n%v", path, err)
 	}
 
-	err = stepsRun(t, []string{"validate", path, "--var", "repo=" + fakeRepo})
+	err = stepsRun(t, []string{"validate", path, "--var", "repo=" + fakeRepo, "--var", "toolchain_image=golang:1.27"})
 	if err != nil {
 		t.Errorf("validate %s: %v", path, err)
 	}

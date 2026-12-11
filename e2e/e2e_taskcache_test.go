@@ -68,7 +68,7 @@ func TestEndToEndTaskCacheSurvivesToTheNextRun(t *testing.T) {
 	}
 }
 
-// TestEndToEndAgentCacheSurvivesToTheNextRun: an agent's run_shell is where self-build's compiles happen, so its caches: must persist the same way.
+// TestEndToEndAgentCacheSurvivesToTheNextRun: an agent's run_shell is where the factory's compiles happen, so its caches: must persist the same way.
 func TestEndToEndAgentCacheSurvivesToTheNextRun(t *testing.T) {
 	t.Parallel()
 

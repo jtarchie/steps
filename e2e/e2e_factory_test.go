@@ -8,14 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// factoryAgainstFakes writes examples/factory.yml into dir aimed at the fakes. The CLI-only settings: line goes, because the scripted provider is a hosted one and the field means nothing there.
+// factoryAgainstFakes writes examples/factory.yml into dir aimed at the fakes. What means nothing against them goes: token_env: and the secrets: maps (the fake GitHub takes any caller, and no secret source is configured), and image: (the suite needs no docker, so every command runs in-process).
 func factoryAgainstFakes(t *testing.T, dir, llm, github, repo string) string {
 	t.Helper()
 
@@ -31,12 +30,24 @@ func factoryAgainstFakes(t *testing.T, dir, llm, github, repo string) string {
 
 	pointed := strings.ReplaceAll(string(body), named, named+"      endpoint: "+github+"\n")
 	pointed = strings.ReplaceAll(pointed, "https://github.com/((repo)).git", repo)
-	pointed = strings.ReplaceAll(pointed, "    settings: project\n", "")
-	pointed = strings.ReplaceAll(pointed, "      token_env: GH_TOKEN\n", "")
 
-	// In-process, sandbox: runs only on darwin (requireSandbox), so elsewhere the agents run unfenced and TestFactoryFencesTheShell skips.
-	if runtime.GOOS != "darwin" {
-		pointed = strings.ReplaceAll(pointed, "    sandbox: true\n", "")
+	for _, gone := range []string{
+		"      token_env: GH_TOKEN\n",
+		"    secrets:\n      GH_TOKEN: ((op:gh_token))\n",
+		"        image: \"((toolchain_image))\"\n",
+		"    image: \"((toolchain_image))\"\n",
+	} {
+		if !strings.Contains(pointed, gone) {
+			t.Fatalf("examples/factory.yml no longer has %q to strip", gone)
+		}
+
+		pointed = strings.ReplaceAll(pointed, gone, "")
+	}
+
+	for _, left := range []string{"((op:", "image: \"(("} {
+		if strings.Contains(pointed, left) {
+			t.Fatalf("examples/factory.yml still names %s after stripping", left)
+		}
 	}
 
 	return writePipeline(t, dir, injectFakeProvider(t, pointed, llm, "", false))
@@ -297,72 +308,6 @@ func TestFactoryAnswersAReviewOnTheSameBranch(t *testing.T) {
 
 	if reactions := github.reactionsOn(1301); len(reactions) != 1 || reactions[0].Content != "rocket" {
 		t.Errorf("reactions on the command = %+v, want the rocket that marks it answered", reactions)
-	}
-}
-
-// TestFactoryFencesTheShell: a /factory comment is GitHub text that becomes a shell, so respond's implementer and reviewer each try to write outside their workspace, as a hijacked command reaching for HOME would, and both are refused while the answer still lands.
-func TestFactoryFencesTheShell(t *testing.T) {
-	t.Parallel()
-
-	requireSandbox(t)
-
-	repo, before := repoWithBranch(t)
-
-	github := newFakeGitHub(t)
-	github.addPR(fakePR{Number: 13, SHA: before, Title: "Add the cache", Author: "octocat", Base: "main", Head: "issue-12", Labels: []string{"factory"}})
-	github.addComment(fakeComment{ID: 1301, Number: 13, Kind: "conversation", Author: docGitHubLogin, Body: "/factory say what was asked", Updated: time.Now().UTC().Add(-time.Minute)})
-
-	outside := t.TempDir()
-
-	var (
-		mu     sync.Mutex
-		fenced = map[string]bool{}
-	)
-
-	script := func(req capturedRequest) turn {
-		system := req.systemMessage()
-
-		role := "implementer"
-		if strings.Contains(system, "You review") {
-			role = "reviewer"
-		}
-
-		if !modelHasCalled(req, "run_shell") {
-			escape := filepath.Join(outside, role)
-
-			return callsTool("run_shell", map[string]any{"command": fmt.Sprintf("touch %q 2>/dev/null && echo escaped || echo fenced", escape)})
-		}
-
-		mu.Lock()
-		fenced[role] = fenced[role] || req.toolResultContains("fenced")
-		mu.Unlock()
-
-		return builderScript(req)
-	}
-
-	fake := newRoutedFakeLLM(t, script)
-	path := factoryAgainstFakes(t, t.TempDir(), fake.URL, github.URL(), repo)
-
-	printed, err := runAndCapture(t, "run", path, "--job", "respond", "--var", "repo="+fakeRepo)
-	if err != nil {
-		t.Fatalf("respond: %v\n%s", err, printed)
-	}
-
-	for _, role := range []string{"implementer", "reviewer"} {
-		_, err = os.Stat(filepath.Join(outside, role))
-		if err == nil {
-			t.Errorf("the %s's shell wrote outside its workspace", role)
-		}
-
-		mu.Lock()
-		if !fenced[role] {
-			t.Errorf("the %s's run_shell never reported being fenced", role)
-		}
-		mu.Unlock()
-	}
-
-	if gitOut(t, repo, "show", "issue-12:cache.txt") != "changed as asked" {
-		t.Errorf("the fenced run did not land the requested change")
 	}
 }
 

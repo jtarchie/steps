@@ -1,0 +1,38 @@
+# A vars file for examples/app-audit.yml, filled in for one target: steps itself, built with Go and probed over HTTP. Copy it, one per target; every var is described in the pipeline's header.
+
+# The target.
+repo_uri: https://github.com/jtarchie/steps.git
+repo_fetch: false
+repo_branch: main
+target_name: steps daemon
+target_description: a Go CLI that runs Concourse-style pipelines with LLM agent steps
+
+# The build, run in repo/ and leaving its artifacts in ../bin/.
+build_command: CGO_ENABLED=0 go build -trimpath -o ../bin/steps .
+
+# The live phase. Empty boot_command means a source-only audit; empty health_url means no HTTP probing.
+boot_command: ./bin/steps web --listen 127.0.0.1:8088
+health_url: http://127.0.0.1:8088/
+probe_base_url: http://127.0.0.1:8088
+probe_image: ghcr.io/you/audit-tools:latest
+probe_user: root
+probe_cpu: 2048
+probe_memory: 4294967296
+probe_parallel: 3
+audit_timeout: 72h
+
+# The tools image: your repository holding its Dockerfile and the target's scripts.
+tools_repo_uri: https://github.com/you/audit-kit.git
+tools_repo_branch: main
+tools_context: images/audit-tools
+target_dir: targets/steps
+tools_repository: ghcr.io/you/audit-tools
+tools_platform: linux/amd64
+registry_username: you
+
+# Where runs land: a directory on the daemon's machine. For a bucket: archive archive-r2 and output_root https://<endpoint>/<bucket>/<prefix>.
+archive: archive-dir
+output_root: /var/lib/steps/audits/steps
+
+# The Slack user the DM goes to.
+slack_user: U0000000000
