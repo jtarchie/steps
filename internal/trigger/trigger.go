@@ -887,8 +887,8 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 	}
 
 	// Opened before placement, so a worker a check had to start is in the check's trace.
-	ctx, endCheck := events.StartCheck(ctx, resourceName)
-	defer func() { endCheck(err) }()
+	ctx, endCheck := events.StartCheck(ctx, events.Check{Resource: resourceName, Type: call.Resource.Type, Worker: pipeline.ResourceWorker(ctx, cfg, resourceName)})
+	defer func() { endCheck(err, pipeline.ErrorType(ctx, err)) }()
 
 	ctx, err = pipeline.PlaceResource(ctx, cfg, resourceName)
 	if err != nil {

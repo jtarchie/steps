@@ -201,12 +201,12 @@ func checked(t *testing.T, err error) sdktrace.ReadOnlySpan {
 		t.Fatal(newErr)
 	}
 
-	ctx, end := tracer.StartCheck(events.WithLogAttrs(context.Background(), slog.String("pipeline", "ci"), slog.String("resource", "repo")), "repo")
+	ctx, end := tracer.StartCheck(events.WithLogAttrs(context.Background(), slog.String("pipeline", "ci"), slog.String("resource", "repo")), events.Check{Resource: "repo"})
 	if !trace.SpanContextFromContext(ctx).IsValid() {
 		t.Fatal("work under the check has no span to sit under")
 	}
 
-	end(err)
+	end(err, "")
 
 	spans := exporter.GetSpans().Snapshots()
 	if len(spans) != 1 {

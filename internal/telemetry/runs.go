@@ -21,13 +21,17 @@ import (
 type runTracer struct {
 	tracer trace.Tracer
 
-	runDuration  metric.Float64Histogram
-	runsActive   metric.Int64UpDownCounter
-	stepDuration metric.Float64Histogram
+	runDuration   metric.Float64Histogram
+	runsActive    metric.Int64UpDownCounter
+	stepDuration  metric.Float64Histogram
+	stepsActive   metric.Int64UpDownCounter
+	checkDuration metric.Float64Histogram
 
 	mu sync.Mutex
 	// Keyed by step 0 for the run's own span, which no step can collide with because pipeline mints step ids from 1.
 	open map[stepKey]trace.Span
+	// active holds the attributes each running step was counted under, so its decrement matches its increment exactly.
+	active map[stepKey]metric.MeasurementOption
 	// runs holds what a run's metrics need at its end, read off its start, since only the job's context carries the pipeline's name.
 	runs map[string]runInfo
 }
@@ -63,13 +67,28 @@ func newRunTracer(tracer trace.Tracer, meter metric.Meter) (*runTracer, error) {
 		return nil, fmt.Errorf("telemetry: %w", err)
 	}
 
+	stepsActive, err := meter.Int64UpDownCounter("steps.step.active", metric.WithUnit("{step}"),
+		metric.WithDescription("Steps executing now, by where they run; a span exists only once a step ends"))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %w", err)
+	}
+
+	checkDuration, err := meter.Float64Histogram("steps.check.duration", metric.WithUnit("s"),
+		metric.WithDescription("How long a poll's resource check took, by resource type, worker and error.type; failed checks included"))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry: %w", err)
+	}
+
 	return &runTracer{
-		tracer:       tracer,
-		runDuration:  runDuration,
-		runsActive:   runsActive,
-		stepDuration: stepDuration,
-		open:         map[stepKey]trace.Span{},
-		runs:         map[string]runInfo{},
+		tracer:        tracer,
+		runDuration:   runDuration,
+		runsActive:    runsActive,
+		stepDuration:  stepDuration,
+		stepsActive:   stepsActive,
+		checkDuration: checkDuration,
+		open:          map[stepKey]trace.Span{},
+		active:        map[stepKey]metric.MeasurementOption{},
+		runs:          map[string]runInfo{},
 	}, nil
 }
 
@@ -140,22 +159,40 @@ func (t *runTracer) StartRun(ctx context.Context, runID, job string) context.Con
 }
 
 // StartCheck draws a poll's check of one resource as a trace of its own, as Concourse does; a check inside a run sits under that run's span instead.
-func (t *runTracer) StartCheck(ctx context.Context, resource string) (context.Context, func(err error)) {
-	attrs := []attribute.KeyValue{attribute.String("steps.resource", resource)}
+func (t *runTracer) StartCheck(ctx context.Context, check events.Check) (context.Context, func(err error, errorType string)) {
+	attrs := []attribute.KeyValue{attribute.String("steps.resource", check.Resource)}
+	// Like steps.check.polls, never the resource's name: the type and worker are what a slow fleet is grouped by.
+	measured := []attribute.KeyValue{attribute.String("steps.resource.type", check.Type)}
 
 	for _, attr := range events.LogAttrs(ctx) {
 		if attr.Key != "resource" {
 			attrs = append(attrs, attribute.String("steps."+attr.Key, attr.Value.String()))
 		}
+
+		if attr.Key == "pipeline" {
+			measured = append(measured, attribute.String("steps.pipeline", attr.Value.String()))
+		}
 	}
 
-	ctx, span := t.tracer.Start(ctx, "CHECK "+resource, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attrs...))
+	if check.Worker != "" {
+		attrs = append(attrs, attribute.String("steps.worker", check.Worker))
+		measured = append(measured, attribute.String("steps.worker", check.Worker))
+	}
 
-	return ctx, func(err error) {
+	started := time.Now()
+	ctx, span := t.tracer.Start(ctx, "CHECK "+check.Resource, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attrs...))
+
+	return ctx, func(err error, errorType string) {
 		if err != nil {
 			failed(span, "error", err.Error())
 		}
 
+		if errorType != "" {
+			span.SetAttributes(attribute.String("error.type", errorType))
+			measured = append(measured, attribute.String("error.type", errorType))
+		}
+
+		t.checkDuration.Record(ctx, time.Since(started).Seconds(), metric.WithAttributes(measured...))
 		span.End()
 	}
 }
@@ -167,7 +204,27 @@ func (t *runTracer) startStep(ctx context.Context, event events.Event) {
 			attribute.String("steps.step.kind", event.StepKind),
 		))
 
-	t.open[stepKey{event.RunID, event.StepID}] = span
+	key := stepKey{event.RunID, event.StepID}
+	t.open[key] = span
+
+	counted := metric.WithAttributes(append(t.runs[event.RunID].attrs(),
+		attribute.String("cicd.pipeline.task.name", event.StepName),
+		attribute.String("steps.step.kind", event.StepKind),
+		attribute.String("steps.worker", event.Worker),
+	)...)
+	t.active[key] = counted
+	t.stepsActive.Add(ctx, 1, counted)
+}
+
+// settle stops counting a step as running, if it was counted.
+func (t *runTracer) settle(ctx context.Context, key stepKey) {
+	counted, ok := t.active[key]
+	if !ok {
+		return
+	}
+
+	delete(t.active, key)
+	t.stepsActive.Add(ctx, -1, counted)
 }
 
 // endStep closes a step's span, or draws a zero-length one for a step that never announced a start: a chain skip publishes only its skip.
@@ -181,6 +238,7 @@ func (t *runTracer) endStep(ctx context.Context, event events.Event) {
 	}
 
 	delete(t.open, key)
+	t.settle(ctx, key)
 
 	result := resultOf(event.Status)
 	span.SetAttributes(attribute.String("cicd.pipeline.task.run.result", result))
@@ -191,6 +249,10 @@ func (t *runTracer) endStep(ctx context.Context, event events.Event) {
 
 	if event.Worker != "" {
 		span.SetAttributes(attribute.String("steps.worker", event.Worker))
+	}
+
+	if event.ErrorType != "" {
+		span.SetAttributes(attribute.String("error.type", event.ErrorType))
 	}
 
 	measured := []attribute.KeyValue{
@@ -242,6 +304,22 @@ func (t *runTracer) EndRun(ctx context.Context, runID, status, text string) {
 
 		span.End(trace.WithTimestamp(ended))
 		delete(t.open, key)
+		t.settle(ctx, key)
+	}
+}
+
+// Drain stops counting every run and step still open, for a process about to exit: its last export must read zero, or a backend holds the final count forever.
+func (t *runTracer) Drain(ctx context.Context) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for key := range t.active {
+		t.settle(ctx, key)
+	}
+
+	for runID, info := range t.runs {
+		t.runsActive.Add(ctx, -1, metric.WithAttributes(info.attrs()...))
+		delete(t.runs, runID)
 	}
 }
 
