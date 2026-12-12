@@ -280,7 +280,7 @@ func (s *plusSession) ensure(ctx context.Context) (shell.Runner, error) {
 			// An untagged image: step named no worker, so the error names the docker it actually asked.
 			s.startErr = fmt.Errorf("this machine's docker (an untagged image: step runs there through volumes): %w", err)
 		default:
-			s.startErr = fmt.Errorf("%w %q: %w", ErrWorker, s.worker.URL, err)
+			s.startErr = reachFailure(s.worker, err)
 		}
 
 		return s.inner, s.startErr
@@ -658,7 +658,7 @@ func (s *plusSession) redial(ctx context.Context) error {
 	// A reattachable command (a task's run:, a resource's in:/out:) rides through a drop (steps#306); an exec a drop interrupted is still killed before the next one runs (see the shell runner's orphans).
 	redialed, err := s.conn.redial(ctx, s.dialSSH)
 	if err != nil {
-		return fmt.Errorf("%w %q: dialling again after the connection dropped: %w", ErrWorker, s.worker.URL, err)
+		return reachFailure(s.worker, fmt.Errorf("dialling again after the connection dropped: %w", err))
 	}
 
 	if redialed {
@@ -709,7 +709,7 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("the docker daemon at %s did not answer: %w (the worker's sshd needs AllowTcpForwarding local or yes — OpenSSH refuses a socket forward without it — and the ssh user must be able to open the socket, usually through the docker group)", s.socket, err)
+		return nil, daemonSilent(ctx, dial, s.socket, err)
 	}
 
 	// Containers a dead steps process on this machine left on the worker; nothing else would ever reclaim them.
@@ -725,6 +725,21 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	return dial, nil
+}
+
+// daemonSilent names a worker's daemon that did not answer, opening the forward once more for the evidence the docker client flattens away: only sshd refusing it earns the sshd hint, since a forward that opens, an EOF or a timeout is a machine too loaded to reply and the hint sent that operator after the wrong fix.
+func daemonSilent(ctx context.Context, dial func(context.Context) (net.Conn, error), socket string, err error) error {
+	conn, dialErr := dial(ctx)
+	if dialErr == nil {
+		_ = conn.Close()
+	}
+
+	var refused *ssh.OpenChannelError
+	if errors.As(dialErr, &refused) {
+		return fmt.Errorf("the docker daemon at %s did not answer: %w (sshd refused the socket forward: %s; the worker's sshd needs AllowTcpForwarding local or yes, and the ssh user must be able to open the socket, usually through the docker group)", socket, err, refused.Message)
+	}
+
+	return fmt.Errorf("the docker daemon at %s did not answer: %w (the worker may be overloaded, or its docker daemon not running)", socket, err)
 }
 
 func (s *plusSession) newVolume(ctx context.Context, kind string) (dockerapi.Volume, error) {
