@@ -51,6 +51,8 @@ type ContainerSpec struct {
 	CapAdd      []string
 	CPUShares   int64
 	MemoryBytes int64
+	// PidsLimit caps the container's processes (threads, to the kernel): zero takes defaultPidsLimit, -1 is unlimited.
+	PidsLimit int64
 	// Init supplies a real PID 1. It matters for a session container more
 	// than for a one-shot: processes an exec leaves behind reparent to PID 1,
 	// and a keepalive that is a bare `sleep` would never reap them.
@@ -115,7 +117,13 @@ func (c *Client) CreateContainer(ctx context.Context, spec ContainerSpec) (strin
 			// a misconfiguration look deliberate in an inspect.
 			CPUShares: spec.CPUShares,
 			Memory:    spec.MemoryBytes,
+			// Equal to Memory is docker's "no swap beyond the limit"; unset, a memory limit has as much swap again behind it.
+			MemorySwap: spec.MemoryBytes,
 		},
+	}
+
+	if spec.PidsLimit != 0 {
+		hostConfig.PidsLimit = &spec.PidsLimit
 	}
 
 	if spec.LogDriver != "" {
@@ -148,6 +156,9 @@ func (c *Client) CreateContainer(ctx context.Context, spec ContainerSpec) (strin
 	return created.ID, nil
 }
 
+// defaultPidsLimit is every container's process cap unless it names its own: room for a parallel build or a dind gate's nested containers, which count against it, and a wall for a fork bomb (one took a 12-core worker to load 2300 with none).
+const defaultPidsLimit int64 = 4096
+
 // createBound is how long a create is given once sent, independent of the caller.
 const createBound = 30 * time.Second
 
@@ -155,6 +166,15 @@ const createBound = 30 * time.Second
 func (c *Client) createContainer(ctx context.Context, options client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	if ctx.Err() != nil {
 		return client.ContainerCreateResult{}, ctx.Err() //nolint:wrapcheck // the callers wrap
+	}
+
+	if options.HostConfig == nil {
+		options.HostConfig = &container.HostConfig{}
+	}
+
+	if options.HostConfig.PidsLimit == nil {
+		limit := defaultPidsLimit
+		options.HostConfig.PidsLimit = &limit
 	}
 
 	createCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createBound)
