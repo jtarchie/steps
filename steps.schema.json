@@ -2804,7 +2804,7 @@
           "type": "integer",
           "minimum": -1,
           "not": {"const": 0},
-          "description": "docker --pids-limit: the most processes (threads, to the kernel) the container may hold. Omitted, every container is capped at 4096 anyway; -1 removes the cap."
+          "description": "docker --pids-limit: the most processes (threads, to the kernel) the container may hold. Omitted, every container is capped at 4096 anyway; -1 removes that cap, leaving the docker host's own."
         }
       }
     }

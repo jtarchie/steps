@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -60,10 +61,16 @@ jobs:
 		t.Skip("the daemon's cgroups are v1, where these files are elsewhere")
 	}
 
-	for name, want := range map[string]string{"default": "4096", "capped": "512", "unlimited": "max"} {
+	for name, want := range map[string]string{"default": "4096", "capped": "512"} {
 		if got[name] != want {
 			t.Errorf("%s: pids.max = %q, want %q", name, got[name], want)
 		}
+	}
+
+	// -1 removes steps' cap, not the host's: under systemd an unlimited container still reads the daemon's own ceiling (DefaultTasksMax, 13660 on the box this was measured on), so "max" is only one of the right answers.
+	ceiling, err := strconv.Atoi(got["unlimited"])
+	if got["unlimited"] != "max" && (err != nil || ceiling <= 4096) {
+		t.Errorf("unlimited: pids.max = %q, want max or the host's own ceiling above the 4096 default", got["unlimited"])
 	}
 
 	if swap := strings.Fields(readFileString(t, report("capped"))); len(swap) < 2 || swap[1] != "0" {

@@ -692,7 +692,7 @@ agents:
     container_limits:
       cpu: 1024
       memory: 4294967296
-      pids: -1                  # no process cap at all
+      pids: -1                  # no cap from steps; the host's own ceiling still applies
     tools: [run_shell]
 
 jobs:
@@ -707,7 +707,7 @@ jobs:
 
 - **`cpu:` is a share weight, not a core count.** It is docker's CPU shares (`--cpu-shares`), a *relative* weight against other containers contending for CPU — 1024 is the default, so 512 means half a default container's share, and it caps nothing on an idle machine. The name matches Concourse so a pipeline moving between the two means the same thing in both.
 - **`memory:` is bytes**, and a hard cap. A container over it is OOM-killed, surfacing as **exit code 137** — worth knowing, since that reads as an ordinary command failure rather than a limit being enforced. Swap does not stretch it: steps sets docker's swap limit equal to it, where docker alone would allow as much swap again.
-- **Every container is capped at 4096 processes, whether or not it says so.** `pids:` (docker's `--pids-limit`) raises or lowers that, and `pids: -1` removes it. The kernel counts threads, and a docker-in-docker step's nested containers count against the outer one, so a heavy parallel build inside dind may need more. The cap is what stops a runaway fork from taking the whole machine with it; Concourse's `container_limits:` has only `cpu` and `memory`, so this field and the default are steps' own.
+- **Every container is capped at 4096 processes, whether or not it says so.** `pids:` (docker's `--pids-limit`) raises or lowers that, and `pids: -1` removes it, which leaves whatever ceiling the docker host sets on its own (systemd's `DefaultTasksMax`, for one). The kernel counts threads, and a docker-in-docker step's nested containers count against the outer one, so a heavy parallel build inside dind may need more. The cap is what stops a runaway fork from taking the whole machine with it; Concourse's `container_limits:` has only `cpu` and `memory`, so this field and the default are steps' own.
 - **`container_limits:` with none of its fields is a load error** — it would change nothing while reading as if it did.
 - **A step's `privileged: true` wins over its task/agent, and there is no way back down** — like `image:`, which has no spelling for "force host execution".
 - **Neither is valid on `get`/`put` steps**; set them on the `resource_types:` entry instead.
