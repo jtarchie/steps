@@ -77,9 +77,9 @@ func runConcourseCheck(ctx context.Context, c Call, spec shell.RunnerSpec, reque
 	runner = runner.WithLabel(rt.Name + " check")
 	defer shell.CloseRunner(runner, rt.Name+" check")
 
-	out, err := shell.RunCaptureInput(shell.WithBuildMetadata(ctx, shell.BuildMetadata{}), runner, rt.Config.Check, request)
+	out, err := runCheck(shell.WithBuildMetadata(ctx, shell.BuildMetadata{}), rt.Name, runner, shell.Command{Script: rt.Config.Check, Input: request})
 	if err != nil {
-		return nil, fmt.Errorf("check %q: %w", rt.Name, err)
+		return nil, err
 	}
 
 	versions, err := DecodeVersions(out)
