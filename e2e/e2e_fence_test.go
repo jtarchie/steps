@@ -109,14 +109,6 @@ func TestFenceRefusesAnUnknownPolicy(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "warn") || !strings.Contains(err.Error(), "enforce") {
 		t.Fatalf("web --fence loud = %v, want a refusal naming off, warn and enforce", err)
 	}
-
-	config := filepath.Join(dir, "steps.yml")
-	writeConfigFile(t, config, "web:\n  fence: enforce\n  allow-unfenced:\n    app: task loose\n")
-
-	err = stepsRun(t, []string{"web", "--listen", "127.0.0.1:1", "--db", filepath.Join(dir, "daemon.db"), "--config", config})
-	if err == nil || !strings.Contains(err.Error(), "allow-unfenced") {
-		t.Fatalf("web with allow-unfenced: {app: <a word>} = %v, want a refusal naming allow-unfenced", err)
-	}
 }
 
 // enforce on a daemon nobody signs in to would fence nothing: every step is handed STEPS_URL, a request with no sign-in is an admin's, and a sandbox: true step keeps loopback, so code the fence calls contained could set a pipeline of its own. Refused at startup, as a secret source is for the same reason.
@@ -163,8 +155,6 @@ func TestValidateRefusesAFenceTheDaemonWould(t *testing.T) {
 	for _, tc := range []struct{ fence, want string }{
 		{"loud", "not a policy"},
 		{"[warn]", "web.fence"},
-		{"enforce\n  allow-unfenced: [task loose]", "allow-unfenced"},
-		{"enforce\n  allow-unfenced: {app: [tasks loose]}", "not an entity"},
 	} {
 		writeConfigFile(t, config, "web:\n  fence: "+tc.fence+"\n")
 
@@ -198,55 +188,47 @@ func TestValidateReportsAgainstTheDaemonsFence(t *testing.T) {
 	}
 }
 
-// The two keys of enforce's opt-out: the pipeline's unfenced: reason on the entity, and the daemon file's allow-unfenced: naming that pipeline and entity.
 const (
-	enforceConfig = "web:\n  fence: enforce\n  allow-unfenced:\n    app: [task loose]\n"
+	enforceConfig = "web:\n  fence: enforce\n"
 	loosePipeline = "jobs:\n- name: build\n  plan:\n  - task: loose\n    run: \"true\"\n"
-	optedOut      = "jobs:\n- name: build\n  plan:\n  - task: loose\n    unfenced: posts with the host's own credentials\n    run: \"true\"\n"
 )
 
-// enforce refuses an unfenced command at set unless BOTH keys name it; a pipeline cannot loosen the policy that judges it.
-func TestFenceEnforceRefusesUnlessBothKeysOptOut(t *testing.T) {
+// enforce has no exceptions. Neither half of the two-key opt-out it once had loads any more, each refused by name, so an operator upgrading learns what replaced it rather than reading "field not found", and a daemon never starts reading an allowlist as granting nothing.
+func TestFenceEnforceHasNoOptOut(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	config := filepath.Join(dir, "steps.yml")
 	path := filepath.Join(dir, "app.yml")
 
-	writeConfigFile(t, config, enforceConfig)
+	writeConfigFile(t, config, "web:\n  fence: enforce\n  allow-unfenced:\n    app: [task loose]\n")
+	writePipelineFile(t, path, loosePipeline)
 
-	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
-	defer served.stop(t)
+	err := stepsRun(t, []string{"web", "--listen", "127.0.0.1:1", "--db", filepath.Join(dir, "daemon.db"), "--config", config})
+	if err == nil || !strings.Contains(err.Error(), "allow-unfenced: was removed") {
+		t.Errorf("web with allow-unfenced: = %v, want a refusal saying it was removed", err)
+	}
 
-	for _, tc := range []struct{ why, name, body string }{
-		{"the config's key alone is the operator's, and says nothing about why", "app", loosePipeline},
-		{"the pipeline's key alone is self-certification", "other", optedOut},
-		{"a renamed entity drops off the allowlist", "app", strings.ReplaceAll(optedOut, "loose", "renamed")},
+	err = stepsRun(t, []string{"validate", "--syntax-only", "--config", config, path})
+	if err == nil || !strings.Contains(err.Error(), "allow-unfenced: was removed") {
+		t.Errorf("validate --config with allow-unfenced: = %v, want a refusal saying it was removed", err)
+	}
+
+	for _, body := range []string{
+		"jobs:\n- name: build\n  plan:\n  - task: loose\n    unfenced: posts with the host's own credentials\n    run: \"true\"\n",
+		"resource_types:\n- name: git\n  unfenced: reads the laptop's clone\nresources:\n- name: src\n  type: git\n  source: {uri: /tmp/src}\njobs:\n- name: build\n  plan:\n  - get: src\n",
 	} {
-		writePipelineFile(t, path, tc.body)
+		writePipelineFile(t, path, body)
 
-		err := stepsRun(t, []string{"pipeline", "set", "-p", tc.name, "-c", path, "-n", "--target", served.target()})
-		if err == nil || !strings.Contains(err.Error(), "fence: enforce") || !strings.Contains(err.Error(), "set image:") {
-			t.Fatalf("%s, yet enforce accepted it: %v", tc.why, err)
+		err = stepsRun(t, []string{"validate", "--syntax-only", path})
+		if err == nil || !strings.Contains(err.Error(), "unfenced: was removed") {
+			t.Errorf("validate of a pipeline declaring unfenced: = %v, want a refusal saying it was removed:\n%s", err, body)
 		}
-
-		t.Logf("%s: %v", tc.why, err)
-	}
-
-	writePipelineFile(t, path, optedOut)
-
-	out := captureStdout(t, func() { served.set(t, "app", path) })
-	if !strings.Contains(out, `task "loose"`) || !strings.Contains(out, "posts with the host's own credentials") {
-		t.Errorf("set's answer does not list the opted-out task with its reason:\n%s", out)
-	}
-
-	if _, page := served.get(t, "/p/app"); !strings.Contains(page, "posts with the host&#39;s own credentials") {
-		t.Errorf("the pipeline page does not show the opted-out task's reason:\n%s", page)
 	}
 }
 
-// Under enforce every listed line is an exception both keys allowed, so neither set's answer nor the page calls it a warning, names warn, or tells the operator to fence what they just opted out.
-func TestFenceEnforceListsExceptionsNotWarnings(t *testing.T) {
+// A refusal under enforce names the command and what would fence it, and offers no way around it.
+func TestFenceEnforceRefusalOffersNoOptOut(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -254,19 +236,18 @@ func TestFenceEnforceListsExceptionsNotWarnings(t *testing.T) {
 	path := filepath.Join(dir, "app.yml")
 
 	writeConfigFile(t, config, enforceConfig)
-	writePipelineFile(t, path, optedOut)
+	writePipelineFile(t, path, loosePipeline)
 
 	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
 	defer served.stop(t)
 
-	out := captureStdout(t, func() { served.set(t, "app", path) })
-	if strings.Contains(out, "warning:") || strings.Contains(out, "set image:") || !strings.Contains(out, "allow-unfenced") {
-		t.Errorf("set's answer under enforce reads as a warning with a fix, not an allowed exception:\n%s", out)
+	err := stepsRun(t, []string{"pipeline", "set", "-p", "app", "-c", path, "-n", "--target", served.target()})
+	if err == nil || !strings.Contains(err.Error(), `task "loose"`) || !strings.Contains(err.Error(), "set image:") {
+		t.Fatalf("enforce accepted an unfenced task, or refused it without saying what fences it: %v", err)
 	}
 
-	_, page := served.get(t, "/p/app")
-	if strings.Contains(page, "fence: warn") || strings.Contains(page, "set image:") || !strings.Contains(page, "fence: enforce") {
-		t.Errorf("the pipeline page under enforce names the wrong policy or a fix for an allowed exception:\n%s", page)
+	if strings.Contains(err.Error(), "unfenced:") || strings.Contains(err.Error(), "allow-unfenced") || strings.Contains(err.Error(), "opt it out") {
+		t.Errorf("enforce's refusal offers an opt-out:\n%v", err)
 	}
 }
 
@@ -321,33 +302,6 @@ jobs:
 	}
 }
 
-// A refusal names what is missing: the pipeline's unfenced:, or the daemon's allow-unfenced: entry by its entity.
-func TestFenceEnforceNamesTheMissingKey(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	config := filepath.Join(dir, "steps.yml")
-	path := filepath.Join(dir, "app.yml")
-
-	writeConfigFile(t, config, enforceConfig)
-
-	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
-	defer served.stop(t)
-
-	for _, tc := range []struct{ name, body, want string }{
-		{"app", loosePipeline, "no unfenced:"},
-		{"other", optedOut, `allow-unfenced: does not name "task loose" for other`},
-		{"app", strings.ReplaceAll(optedOut, "loose", "renamed"), `allow-unfenced: does not name "task renamed" for app`},
-	} {
-		writePipelineFile(t, path, tc.body)
-
-		err := stepsRun(t, []string{"pipeline", "set", "-p", tc.name, "-c", path, "-n", "--target", served.target()})
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("set -p %s = %v, want a refusal saying %q", tc.name, err, tc.want)
-		}
-	}
-}
-
 // At the boot restore too: a stored pipeline the daemon's policy no longer accepts is shown broken, and served again once it does.
 func TestFenceEnforceJudgesTheRestore(t *testing.T) {
 	t.Parallel()
@@ -357,32 +311,32 @@ func TestFenceEnforceJudgesTheRestore(t *testing.T) {
 	state := filepath.Join(dir, "daemon.db")
 	path := filepath.Join(dir, "app.yml")
 
-	writeConfigFile(t, config, enforceConfig)
-	writePipelineFile(t, path, optedOut)
+	writeConfigFile(t, config, "web:\n  fence: warn\n")
+	writePipelineFile(t, path, loosePipeline)
 
 	served := startFenced(t, "--db", state, "--config", config)
 	served.set(t, "app", path)
 	served.stop(t)
 
-	// The operator withdraws the allowlist: the stored pipeline no longer complies, so it is shown broken rather than dropped or served.
-	writeConfigFile(t, config, "web:\n  fence: enforce\n")
+	// The operator tightens warn to enforce: the stored pipeline no longer complies, so it is shown broken rather than dropped or served.
+	writeConfigFile(t, config, enforceConfig)
 
 	restarted := startFenced(t, "--db", state, "--config", config)
 
 	// The daemon's policy, not the file, is what changed, so the hint says so rather than asking for a set.
-	if reason := restarted.brokenReason(t, "app"); !strings.Contains(reason, `task "loose"`) || !strings.Contains(reason, "allow-unfenced") || !strings.Contains(reason, "restart the daemon") {
+	if reason := restarted.brokenReason(t, "app"); !strings.Contains(reason, `task "loose"`) || !strings.Contains(reason, "restart the daemon") {
 		t.Errorf("a stored pipeline that enforce no longer accepts is not shown broken with why: %q", reason)
 	}
 
 	restarted.stop(t)
 
-	writeConfigFile(t, config, enforceConfig)
+	writeConfigFile(t, config, "web:\n  fence: warn\n")
 
 	again := startFenced(t, "--db", state, "--config", config)
 	defer again.stop(t)
 
 	if reason := again.brokenReason(t, "app"); reason != "" {
-		t.Errorf("a stored pipeline both keys opt out is broken after a restart: %s", reason)
+		t.Errorf("a stored pipeline warn accepts is broken after a restart: %s", reason)
 	}
 }
 
@@ -407,26 +361,6 @@ func TestFenceEnforceAcceptsWhatIsFenced(t *testing.T) {
 	}
 }
 
-// Under warn the reason is shown beside the listed command, and changes nothing else.
-func TestFenceWarnShowsTheReason(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	config := filepath.Join(dir, "steps.yml")
-	path := filepath.Join(dir, "app.yml")
-
-	writeConfigFile(t, config, "web:\n  fence: warn\n")
-	writePipelineFile(t, path, optedOut)
-
-	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
-	defer served.stop(t)
-
-	out := captureStdout(t, func() { served.set(t, "app", path) })
-	if !strings.Contains(out, `task "loose"`) || !strings.Contains(out, "posts with the host's own credentials") || !strings.Contains(out, "task loose") {
-		t.Errorf("warn does not show the opt-out's entity and reason beside the listed task:\n%s", out)
-	}
-}
-
 // validate --config holds the file to enforce as a set would, by the name it would be set as.
 func TestValidateReportsAgainstEnforce(t *testing.T) {
 	t.Parallel()
@@ -439,20 +373,8 @@ func TestValidateReportsAgainstEnforce(t *testing.T) {
 	writePipelineFile(t, path, loosePipeline)
 
 	err := stepsRun(t, []string{"validate", "--syntax-only", "--config", config, path})
-	if err == nil || !strings.Contains(err.Error(), `task "loose"`) || !strings.Contains(err.Error(), "no unfenced:") {
+	if err == nil || !strings.Contains(err.Error(), `task "loose"`) || !strings.Contains(err.Error(), "set image:") {
 		t.Fatalf("validate --config under enforce passed an unfenced task: %v", err)
-	}
-
-	writePipelineFile(t, path, optedOut)
-
-	err = stepsRun(t, []string{"validate", "--syntax-only", "--config", config, path})
-	if err != nil {
-		t.Fatalf("validate --config under enforce refused what both keys opt out: %v", err)
-	}
-
-	err = stepsRun(t, []string{"validate", "--syntax-only", "--config", config, "--name", "other=" + path, path})
-	if err == nil || !strings.Contains(err.Error(), "allow-unfenced") {
-		t.Fatalf("validate --config --name other= under enforce passed what only app is allowed: %v", err)
 	}
 }
 

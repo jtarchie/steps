@@ -328,8 +328,6 @@ type Step struct {
 	Sandbox *bool `yaml:"sandbox,omitempty"`
 	// GuardSandbox is COMPUTED at load (never written in YAML): this step's when: guard has nowhere of its own to run (a put of a type with no image:, a block, load_var:, approval:, ask:, an agent with no host tools), so it runs under the host sandbox where this machine has one, and on the host where it does not. See fenceGuards; read by the guard's runtime and the fence lists alike.
 	GuardSandbox bool `yaml:"-"`
-	// Unfenced, on a task or agent step, is fence: enforce's pipeline key for it as on the entry, and the only spelling an inline run: has; on any other step it covers the step's own when: guard (unfenced.go). Never hashed: a daemon's acceptance reads it, and nothing the step does.
-	Unfenced *string `yaml:"unfenced,omitempty"`
 	// Limits, on a task or agent step, overrides the referenced task's/agent's
 	// container_limits: for this step only (set-wins, like Image).
 	Limits *ContainerLimits `yaml:"container_limits,omitempty"`

@@ -73,7 +73,7 @@ type WebCmd struct {
 	// No env: binding: a STEPS_*-shaped name invites confusion with the variable this one sets.
 	ExternalURL string `help:"the URL steps publish to every step as STEPS_URL (default http://<listen>)" name:"external-url"`
 	// Not an enum tag: a mistyped word is refused naming all three (checkFence).
-	Fence string `default:"off" help:"what to do about a pipeline that runs a command unfenced (no image:, sandbox: where this machine has one, or privileged: true): off; warn to accept it and list each one on set and on its page; or enforce to refuse it unless the pipeline says unfenced: on it and --config's allow-unfenced: names it" name:"fence" placeholder:"POLICY"`
+	Fence string `default:"off" help:"what to do about a pipeline that runs a command unfenced (no image:, sandbox: where this machine has one, or privileged: true): off; warn to accept it and list each one on set and on its page; or enforce to refuse it, with no exceptions" name:"fence" placeholder:"POLICY"`
 	// The daemon's alone: a pipeline cannot loosen it, and the same file still runs untagged under `steps run`.
 	DefaultTag string `help:"the tag every step and resource that names none runs under, so nothing runs on this machine unless it cannot be placed (steps that run no command, in-process resource types); a pipeline that cannot comply is refused at set. Must be mapped by --worker" name:"default-tag" placeholder:"TAG"`
 	// sep:"none" because a command holds commas. The daemon's alone: a pipeline cannot turn them off, and `steps run` does not read them.
@@ -85,8 +85,6 @@ type WebCmd struct {
 
 	// secrets is the config file's secret: section, set by BeforeResolve; nil when none is configured.
 	secrets *secret.Resolver
-	// allowUnfenced is the config file's allow-unfenced:, set by BeforeResolve: pipeline name to the entities fence: enforce lets it run unfenced.
-	allowUnfenced map[string][]string
 
 	// published is the external URL Run resolved, which every OAuth address the daemon publishes is built from.
 	published string
@@ -99,7 +97,7 @@ func (w *WebCmd) needsSignIn() error {
 		return errors.New("web: a secret source is configured and nobody can sign in, so any step could set a pipeline that reads another's secrets: add --local-user, --basic-auth-username or a sign-in provider")
 	}
 
-	// A sandbox: true step keeps loopback, so code the fence calls contained could set a pipeline of its own, and an allow-unfenced: entry is a name it could take.
+	// A sandbox: true step keeps loopback, so code the fence calls contained could set a pipeline of its own.
 	if w.Fence == fenceEnforce {
 		return errors.New("web: fence: enforce is set and nobody can sign in, so any step could set a pipeline the fence never judged it under: add --local-user, --basic-auth-username or a sign-in provider")
 	}
@@ -500,7 +498,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 
 	held := newDaemon(ctx, server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
 	held.secretCache = w.SecretCache
-	held.fence = fencePolicy{mode: w.Fence, allow: w.allowUnfenced}
+	held.fence = fencePolicy{mode: w.Fence}
 	held.defaultTag = w.DefaultTag
 	held.oneOffHistory = w.OneOffHistory
 	held.oneOffInputMax = w.OneOffInputMax

@@ -21,7 +21,7 @@ import (
 
 // HostCommand is one place a pipeline runs a command on a host.
 type HostCommand struct {
-	// Name is what an allowlist names to accept it: the task, the agent, the resource or the mcp server.
+	// Name is the task, the agent, the resource or the mcp server.
 	Name string
 	// Where is the place, as validation errors name it.
 	Where string
@@ -31,10 +31,6 @@ type HostCommand struct {
 	Sandboxed bool
 	// GuardDefault is a when: guard under the default fence (Step.GuardSandbox) rather than a sandbox: anyone wrote, so where the OS sandbox is missing it says why without telling the author to drop a key they never set.
 	GuardDefault bool
-	// Entity is what a daemon's allow-unfenced: names to accept it under fence: enforce, "<kind> <name>" (unfenced.go).
-	Entity string
-	// Reason is the pipeline's unfenced: on that entity, empty when it declares none.
-	Reason string
 }
 
 // HostCommands lists every place this pipeline runs a command on a host: resources, then mcp servers, then each job's steps, hooks included, in plan order.
@@ -54,7 +50,6 @@ func (c *Config) HostCommands() []HostCommand {
 
 		found = append(found, HostCommand{
 			Name: server.Name, Where: fmt.Sprintf("mcp_servers %q", server.Name), Why: why,
-			Entity: entity(EntityMCPServer, server.Name), Reason: reasonOf(server.Unfenced),
 		})
 	}
 
@@ -88,21 +83,18 @@ func (c *Config) hostResources() []HostCommand {
 					Name: resource.Name, Where: where,
 					Why:       fmt.Sprintf("type %q runs check/in/out on the host; give the type an image: (a built-in one, by a resource_types: entry of its name with only image:)", resource.Type) + sandboxed(resourceType.Sandbox),
 					Sandboxed: resourceType.Sandbox,
-					Entity:    entity(EntityResourceType, resource.Type), Reason: reasonOf(resourceType.Unfenced),
 				})
 			}
 		case BackendGitHub:
 			if resourceType.Image == "" && githubClonesWithGit(resourceType.Config.GitHub, resource.Source) {
 				found = append(found, HostCommand{
 					Name: resource.Name, Where: where, Why: fmt.Sprintf("checkout: git runs the git binary on the host; give type %q an image: (a resource_types: entry of its name with only image:)", resource.Type),
-					Entity: entity(EntityResourceType, resource.Type), Reason: reasonOf(resourceType.Unfenced),
 				})
 			}
 		case BackendS3:
 			if resourceType.Image == "" {
 				found = append(found, HostCommand{
 					Name: resource.Name, Where: where, Why: fmt.Sprintf("a get or put runs curl on the host; give type %q an image: (a resource_types: entry of its name with only image:)", resource.Type),
-					Entity: entity(EntityResourceType, resource.Type), Reason: reasonOf(resourceType.Unfenced),
 				})
 			}
 		case BackendMCP, BackendExpr, BackendWebhook, BackendCron, BackendConcourse, BackendRegistry, BackendLinear:
@@ -138,7 +130,7 @@ func (c *Config) hostStep(label string, step *Step) []HostCommand {
 			return nil
 		}
 
-		return c.hostAgent(fmt.Sprintf("agent %q in %s", step.Agent, label), invocation, c.agentReason(*step, invocation.AgentName))
+		return c.hostAgent(fmt.Sprintf("agent %q in %s", step.Agent, label), invocation)
 	case StepKindEnsemble:
 		// As pipeline.runEnsembleJudge runs it: an agent step of its own, the entry alone.
 		judge := step.Ensemble.JudgeAgent()
@@ -148,7 +140,7 @@ func (c *Config) hostStep(label string, step *Step) []HostCommand {
 			return nil
 		}
 
-		return c.hostAgent(fmt.Sprintf("ensemble judge %q in %s", judge, label), invocation, c.agentReason(Step{}, judge))
+		return c.hostAgent(fmt.Sprintf("ensemble judge %q in %s", judge, label), invocation)
 	case StepKindGet, StepKindPut, StepKindTry, StepKindInParallel, StepKindRace, StepKindLoadVar, StepKindApproval, StepKindAsk, StepKindDo:
 	}
 
@@ -175,7 +167,7 @@ func (c *Config) hostTask(label string, step *Step) []HostCommand {
 		}
 	}
 
-	host := HostCommand{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Entity: entity(EntityTask, step.Task), Reason: c.taskReason(*step)}
+	host := HostCommand{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label)}
 
 	if task.Image != "" {
 		if len(delegates) == 0 {
@@ -199,11 +191,11 @@ func (c *Config) hostTask(label string, step *Step) []HostCommand {
 }
 
 // hostAgent is an agent whose tools touch the host's files or run a command there, named at where.
-func (c *Config) hostAgent(where string, invocation ResolvedInvocation, reason string) []HostCommand {
+func (c *Config) hostAgent(where string, invocation ResolvedInvocation) []HostCommand {
 	// A host delegate builds its own runner from its own entry, so this agent's image: or sandbox: does not reach it.
 	delegates, loose := c.hostDelegates(invocation.ToolSpecs, map[string]bool{invocation.AgentName: true})
 
-	host := HostCommand{Name: invocation.AgentName, Where: where, Entity: entity(EntityAgent, invocation.AgentName), Reason: reason}
+	host := HostCommand{Name: invocation.AgentName, Where: where}
 
 	if invocation.Image != "" {
 		if len(delegates) == 0 {

@@ -1205,16 +1205,15 @@ reviewed. `basic-auth-password` is refused in it and stays
 `STEPS_BASIC_AUTH_PASSWORD`; the OAuth client secrets already come from the
 variables `--github-client-secret-env` and `--google-client-secret-env` name.
 
-**`secret:` and `allow-unfenced:` are the keys that are not flags**, both
-nested objects no flag can carry; `allow-unfenced:` is [below](#opting-out-two-keys). `secret:` names the commands the
-daemon runs to fetch a credential.
+**`secret:` is the one key that is not a flag**, a nested object no flag can
+carry. It names the commands the daemon runs to fetch a credential.
 A daemon with a secret source refuses to start unless somebody has to sign in
 (`--local-user`, `--basic-auth-username` or a sign-in provider), loopback
 included: a daemon nobody signs in to treats every request as admin, and every
 step is handed `STEPS_URL`, so any step could set a pipeline that reads another
 pipeline's secrets.
 
-`steps web` reads all of it. `steps validate` reads only `fence:`, `allow-unfenced:` and `default-tag:` (below) and,
+`steps web` reads all of it. `steps validate` reads only `fence:` and `default-tag:` (below) and,
 with `--live`, `secret:`. `steps run` and `steps test` take `--config` too (and
 never `STEPS_CONFIG`) but read only `secret:`,
 so a pipeline with secrets can be run without a daemon; see
@@ -1288,15 +1287,14 @@ web:
   says `unchanged`), and in a notice at the top of the pipeline's page. A pipeline restored at
   startup is judged the same way, so the notice is there after a restart too.
 - **`enforce`** refuses such a pipeline at `steps pipeline set`, naming every
-  unfenced command and what would fence it, unless [both keys](#opting-out-two-keys)
-  opt it out. A pipeline restored at startup is judged the same way: one that
-  no longer complies, because the allowlist changed or this machine has no
-  sandbox, is shown **broken** with the reason, as a `--worker` change would
-  leave it, until a set repairs it or the daemon restarts with a policy it
-  meets. Roll out `warn` first: under `enforce` every stored pipeline that runs
-  something unfenced is broken on the next restart. A `steps run --target`
-  one-off is judged too, under the name the daemon mints for it, which no
-  allowlist can name, so under `enforce` it runs only what is fenced.
+  unfenced command and what would fence it. [There are no exceptions](#no-exceptions).
+  A pipeline restored at startup is judged the same way: one that no longer
+  complies, because the policy tightened or this machine has no sandbox, is
+  shown **broken** with the reason, as a `--worker` change would leave it,
+  until a set repairs it or the daemon restarts with a policy it meets. Roll
+  out `warn` first: under `enforce` every stored pipeline that runs something
+  unfenced is broken on the next restart. A `steps run --target` one-off is
+  judged the same way.
   **`enforce` refuses to start unless somebody has to sign in**
   (`--local-user`, `--basic-auth-username` or a sign-in provider), loopback
   included, as a secret source does: a daemon nobody signs in to treats every
@@ -1339,148 +1337,25 @@ the rule that judges it. To see the list before a set, give `steps validate`
 the same file: `steps validate --config /etc/steps/steps.yml pipeline.yml`
 prints it as warnings and still passes under `warn`, and fails as the set
 would under `enforce`. It judges the pipeline under the name it would be set
-as (the file's name, or `--name app=pipeline.yml`). It reads only `fence:`,
-`allow-unfenced:` and, with `--live`, `secret:`, and judges `sandbox: true` by
+as (the file's name, or `--name app=pipeline.yml`). It reads only `fence:`
+and, with `--live`, `secret:`, and judges `sandbox: true` by
 the machine it runs on, so validate on the daemon's machine (a darwin laptop
 does not see what a linux daemon without Landlock lists).
 
-### Opting out: two keys
+### No exceptions
 
-Some commands cannot be fenced, or are not worth it: a task that posts with
-the machine's own `gh` login, say. Under `enforce` such a command runs only
-when **both** of these say so:
+`enforce` has no opt-out. A command that cannot be fenced (a task that posts
+with the machine's own `gh` login, a build that needs `privileged: true`)
+belongs on a daemon whose `fence:` is `warn` or `off`, not in an exception the
+pipeline or the operator grants: an exception list is a fence with a hole that
+grows a line at a time. Fence the command instead: give it an `image:` and the
+credential as a variable through `env:`, or `sandbox: true` where reading the
+machine's files is what it needs and its writes stay in its workspace.
 
-1. **The pipeline declares it**, with `unfenced: "<reason>"` on the entity, the
-   place `image:` or `sandbox:` would go. The reason is what everyone reading
-   the pipeline, its diff and its page sees.
-2. **The daemon's config file allows it**, under `allow-unfenced:`, keyed by
-   the pipeline's name:
-
-```yaml config
-web:
-  fence: enforce
-  allow-unfenced:
-    release: [task notify, task tag, guard ship]
-    review: [agent coder, mcp_server gopls, resource_type git]
-```
-
-Either key alone does nothing: a pipeline's own `unfenced:` would be the
-pipeline vouching for itself, and an allowlist alone would hide why. The
-config file is the privilege boundary (owner-only, never read from a
-repository), and `allow-unfenced:` can only be set there, never as a flag.
-
-An entry that nothing needs any more — the pipeline changed, or a steps
-release fenced what it excused, as the [default guard fence](control-flow.md#conditional-steps-when)
-did for put guards — is a warning at `steps pipeline set` and `steps validate`,
-never a refusal:
-
-```
-warning: allow-unfenced: names "resource_type slack-reply" for review, and nothing in review runs outside the fence under it; remove it here and its unfenced: from the pipeline
-```
-
-Left in place, it would sit in both files excusing nothing, until it quietly
-excused something new.
-
-Each entity is a kind and a name. `warn` and `enforce` print it in brackets at
-the end of every listed line, so copy it from there:
-
-| Entity | `unfenced:` goes on |
-|---|---|
-| `task <name>` | the `tasks:` entry, or the step (the only place an inline `run:` has) |
-| `agent <name>` | the `agents:` entry, or the step; it also covers an `mcp_exports:` entry's exported agent |
-| `resource_type <name>` | the `resource_types:` entry; for a built-in such as `git`, an entry of its name with only `unfenced:` (it stays the built-in) |
-| `mcp_server <name>` | the `mcp_servers:` entry |
-| `mcp_export <name>` | the `mcp_exports:` entry, for its custom `run:` tools |
-| `guard <job>` | the step whose `when:` guard runs on the host (a block, `load_var:`, `approval:`) because a block around it says `sandbox: false`, or because this machine has no OS sandbox |
-
-```yaml
-tasks:
-  - name: notify
-    unfenced: posts with this machine's own gh login
-    run: echo notified
-
-jobs:
-  - name: ship
-    plan:
-      - task: notify
-      - task: tag
-        unfenced: tags the operator's checkout in place  # an inline run: says it on the step
-        run: echo tagged
-      - do:
-          - task: notify
-        sandbox: false                                     # keeps this block's guard on the host,
-        unfenced: the release lock lives on this machine  # and this says why
-        when: test -d .
-    assert:
-      execution: [notify, tag, notify]
-      outcome: succeeded
-```
-
-```yaml noexec=stdio-mcp
-mcp_servers:
-  - name: gopls
-    command: gopls
-    args: [mcp]
-    unfenced: reads the module cache the operator keeps warm
-
-mcp_exports:
-  - name: lint
-    access: "true"
-    unfenced: runs the linter the operator installed
-    tools:
-      - name: golangci
-        description: lint the repository
-        run: golangci-lint run
-
-resource_types:
-  - name: git
-    unfenced: clones with the host's ssh agent
-
-resources:
-  - name: repo
-    type: git
-    source: {uri: https://github.com/jtarchie/ci.git}
-
-agents:
-  - name: coder
-    source: {model: openrouter/qwen/qwen3.7-flash, api_key_env: OPENROUTER_API_KEY}
-    unfenced: needs the host's go toolchain
-    tools:
-      - run_shell
-      - mcp: gopls
-
-jobs:
-  - name: review
-    plan:
-      - get: repo
-      - agent: coder
-        inputs: [repo]
-        dir: repo
-        messages:
-          - "Review the change."
-```
-
-- **It weakens nothing on its own.** Under `off` it does nothing, and under
-  `warn` it is shown beside the listed command.
-- **Under `enforce` the listing is the exceptions.** Everything else was
-  refused, so set, `validate --config` and the pipeline's page list each
-  opted-out command by its place, entity and reason, as allowed rather than as
-  a warning, and without the way to fence it the operator already declined.
-- **The reason cannot be blank**; `unfenced: " "` is a load error. On a step
-  that runs no command and has no `when:` guard it covers nothing and is a load
-  error too, and on a `put:` it belongs on the resource type, whose commands the
-  put runs.
-- **A rename drops off the allowlist.** A renamed task, agent, resource type,
-  server, export, job or pipeline (`steps pipeline rename` included) no longer
-  matches its entry, and is refused until the operator allows the new name.
-- **An agent that hands work to another** (a sub-agent, a rule's `judged_by:`
-  judge, an `ask_user` `answered_by:` responder) that runs host tools under no
-  `image:` or `sandbox:` of its own is listed under the agent, whatever fences
-  the agent: its `unfenced:` and its entity are the agent's, since an `image:`
-  or a block's or step's `sandbox: true` does not reach the other agent. A
-  task's `fix:` agent is listed under the task and an export's judge under the
-  export the same way; an `ensemble:` judge is listed as itself.
-- **Never hashed**: adding or editing a reason re-runs nothing.
+An earlier release had one, `unfenced: "<reason>"` on the pipeline's entity
+and `allow-unfenced:` in the daemon's config file. Both are refused by name
+now, so a daemon whose config still holds `allow-unfenced:` does not start,
+and a pipeline that still says `unfenced:` does not load.
 
 ## Hooks on every tool call (`tool-hook-pre:`, `tool-hook-post:`)
 
@@ -1533,8 +1408,8 @@ or `--tool-hook-pre CMD` / `--tool-hook-post CMD` (each repeatable) and `--tool-
                  how many bytes of cached trees the root's store keeps, least
                  recently used evicted first (default 8 GiB)
 --fence          off (default); warn to list every command a pipeline would
-                 run unfenced, on set and on its page; or enforce to refuse it
-                 unless both keys opt it out (see Fencing commands)
+                 run unfenced, on set and on its page; or enforce to refuse it,
+                 with no exceptions (see Fencing commands)
 --tool-hook-pre / --tool-hook-post
                  a command run on this machine before / after every agent
                  tool call in every pipeline, given the call as JSON on stdin;

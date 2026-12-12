@@ -36,7 +36,7 @@ type daemon struct {
 	interval time.Duration
 	// secretCache is how long a poll's looked-up secret answers. Its own duration, not the interval: an answer stamped when its lookup returned is just short of one interval old at the next poll and past it at the one after, so tied to the interval the source ran every other poll.
 	secretCache time.Duration
-	// fence is the --fence policy, with its allow-unfenced:, every pipeline this daemon accepts is judged by; see fence.go.
+	// fence is the --fence policy every pipeline this daemon accepts is judged by; see fence.go.
 	fence fencePolicy
 	// defaultTag is --default-tag, the placement every pipeline this daemon accepts is loaded under.
 	defaultTag string
@@ -386,8 +386,6 @@ func (d *daemon) Set(ctx context.Context, name string, req web.SetRequest) (web.
 
 	result.Repaired = repairing
 	result.Unfenced = d.unfenced(name, cfg)
-	result.UnfencedOptedOut = d.fence.optedOut()
-	result.StaleOptOuts = d.fence.stale(name, cfg)
 
 	return result, nil
 }
@@ -492,7 +490,7 @@ func (d *daemon) accept(name, source string, includes map[string]string) (*confi
 		return nil, fmt.Errorf("%w: %s %w: %w", web.ErrRefused, name, errCannotRunHere, err)
 	}
 
-	// A fact about this machine (is the sandbox here) and this daemon's file (allow-unfenced:), so a restart under a stricter policy leaves the pipeline shown broken, as a --worker change does.
+	// A fact about this machine (is the sandbox here) and this daemon's --fence, so a restart under a stricter policy leaves the pipeline shown broken, as a --worker change does.
 	_, err = d.fence.judge(name, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
@@ -563,7 +561,7 @@ func (d *daemon) replace(existing *servedPipeline, cfg *config.Config, provider 
 	existing.target.Store.HoldPins(pipeline.HeldPins(cfg, d.runner.Pinned()))
 	existing.checks.Set()
 	existing.target.SetPath(from)
-	existing.target.SetUnfenced(d.unfenced(existing.target.Slug, cfg), d.fence.optedOut())
+	existing.target.SetUnfenced(d.unfenced(existing.target.Slug, cfg))
 
 	// The daemon's context, never the request's: these are what make the queue obey the configuration just applied, and a sender that hung up must not leave serial: unwritten while the drain starts anyway.
 	scheduler.SyncQueueLimits(d.base, existing.target.Pipeline)
@@ -595,7 +593,7 @@ func (d *daemon) start(
 			}
 		}
 	}
-	target.SetUnfenced(d.unfenced(name, cfg), d.fence.optedOut())
+	target.SetUnfenced(d.unfenced(name, cfg))
 
 	// One memo for everything this pipeline resolves outside a run, built once: a poll and a delivery asking for the same reference share an answer for --secret-cache-duration, where a memo made per call would cache nothing.
 	// A poll is no run: its secrets are cached for that long rather than per run, or a trigger: true resource would prompt every poll.

@@ -31,11 +31,18 @@ func strictUnmarshal(data []byte, out any) error {
 
 	err := dec.Decode(out)
 	if err != nil && !errors.Is(err, io.EOF) {
+		if strings.Contains(err.Error(), "field unfenced not found") {
+			return fmt.Errorf("%w\n%s", err, unfencedRemoved)
+		}
+
 		return err //nolint:wrapcheck // every caller adds its own file/context prefix
 	}
 
 	return nil
 }
+
+// unfencedRemoved answers a pipeline still carrying the opt-out fence: enforce once had, wherever the key sits, rather than leaving "field not found" to explain itself.
+const unfencedRemoved = "unfenced: was removed: fence: enforce has no exceptions. Fence the command (image:, or sandbox: true where the OS sandbox exists), or set the pipeline on a daemon whose fence: is warn or off"
 
 // decodeSource types a resource's source: map strictly, so a misspelled key is a load error rather than a setting nobody reads. The built-in Go-backed types (webhook, cron) each have a typed source; this is the one door they decode through.
 func decodeSource(raw map[string]any, out any) error {

@@ -51,16 +51,6 @@ func (w *WebCmd) BeforeResolve(ctx *kong.Context) error {
 		}
 	}
 
-	raw, ok = values[allowUnfencedKey]
-	if ok {
-		delete(values, allowUnfencedKey)
-
-		w.allowUnfenced, err = parseAllowUnfenced(raw)
-		if err != nil {
-			return fmt.Errorf("web: --config %s: %w", path, err)
-		}
-	}
-
 	ctx.AddResolver(fileResolver(values))
 
 	return nil
@@ -145,8 +135,12 @@ func checkConfigKeys(path string, web map[string]any, flags []*kong.Flag) error 
 
 	for key := range web {
 		// The keys that are not flags: nested objects, which no flag can carry.
-		if key == "secret" || key == allowUnfencedKey {
+		if key == "secret" {
 			continue
+		}
+
+		if key == allowUnfencedKey {
+			return fmt.Errorf("web: --config %s: %s", path, allowUnfencedRemoved)
 		}
 
 		if slices.Contains(configFileKeysRefused, key) {
@@ -175,10 +169,9 @@ func (r fileResolver) Resolve(_ *kong.Context, _ *kong.Path, flag *kong.Flag) (a
 
 func (r fileResolver) Validate(*kong.Application) error { return nil }
 
-// allowUnfencedKey is the daemon file's half of fence: enforce's opt-out, and only the file's: the privilege boundary is this file, never a flag a pipeline's own tooling could pass.
 const allowUnfencedKey = "allow-unfenced"
 
-// fenceFromConfigFile reads only web.fence and web.allow-unfenced, for `steps validate --config` to judge a pipeline by the policy the daemon would.
+// fenceFromConfigFile reads only web.fence, for `steps validate --config` to judge a pipeline by the policy the daemon would.
 func fenceFromConfigFile(path string) (fencePolicy, error) {
 	top, err := readConfigFile(path)
 	if err != nil {
@@ -202,12 +195,9 @@ func fenceFromConfigFile(path string) (fencePolicy, error) {
 		return fencePolicy{}, fmt.Errorf("--config %s: %w", path, err)
 	}
 
-	raw, ok = web[allowUnfencedKey]
+	_, ok = web[allowUnfencedKey]
 	if ok {
-		policy.allow, err = parseAllowUnfenced(raw)
-		if err != nil {
-			return fencePolicy{}, fmt.Errorf("--config %s: %w", path, err)
-		}
+		return fencePolicy{}, fmt.Errorf("--config %s: %s", path, allowUnfencedRemoved)
 	}
 
 	return policy, nil
