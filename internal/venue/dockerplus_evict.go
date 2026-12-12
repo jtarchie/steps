@@ -53,8 +53,13 @@ func (s *plusSession) evict(ctx context.Context) {
 		}
 	}
 
+	// The listing stays cancellable, as SweepWorkers' does; the removals get their own bounded context, since a shutdown cancels sessions mid-connect and an orphan spared then sits on the worker until some later session evicts.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+
+	pinned := s.pinned(ctx, volumes)
 	s.reclaim(ctx, volumes, named, layered)
-	s.trim(ctx, aliases, layered, s.pinned(ctx, volumes))
+	s.trim(ctx, aliases, layered, pinned)
 }
 
 // reclaim drops session volumes nothing names or layers on, once past orphanAge.
