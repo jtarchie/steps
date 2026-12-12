@@ -1,10 +1,13 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"testing"
 
+	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/outcome"
 	"github.com/jtarchie/steps/internal/testdocker"
 	"go.uber.org/goleak"
 )
@@ -29,6 +32,17 @@ import (
 // configuration. Re-verified against regexp2 v2.13.1: runClock still loops only
 // while current <= clockEnd and clears running on the way out (fastclock.go).
 func TestMain(m *testing.M) {
+	// Before any setup: a re-executed helper that reached m.Run would rerun the suite and fork-bomb the machine.
+	if served, err := cli.SandboxHelperMain(os.Args); served {
+		fmt.Fprintf(os.Stderr, "e2e: sandbox helper: %v\n", err)
+		os.Exit(outcome.ExitCode(err))
+	}
+
+	if os.Getenv(noReentryEnv) != "" {
+		fmt.Fprintf(os.Stderr, "e2e: this test binary was re-executed as %q, not as the sandbox helper; refusing to rerun the suite\n", os.Args[1:])
+		os.Exit(97)
+	}
+
 	// Process-wide rather than a t.Setenv per test, because t.Setenv is what
 	// forbids t.Parallel — and the doc corpus pays for that ~400 times over,
 	// serially, for four variables every one of them sets to the same dummy

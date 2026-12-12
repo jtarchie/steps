@@ -9,6 +9,17 @@ type SandboxCmd struct {
 	Argv  []string `arg:""                                   help:"the command to run fenced" passthrough:""`
 }
 
+// SandboxHelperMain makes this binary one a linux host fence may re-execute, and serves the helper when args (os.Args) ask for it, returning only if the fence or exec failed. Call it first in main or a TestMain, never from Run, which tests call in-process: a binary that registers without serving reruns from the top when re-executed.
+func SandboxHelperMain(args []string) (bool, error) {
+	shell.RegisterSandboxHelper()
+
+	if len(args) < 2 || args[1] != shell.SandboxHelper {
+		return false, nil
+	}
+
+	return true, Run(args[1:])
+}
+
 // Run returns only when the fence or the exec failed; otherwise this process is the command now.
 func (s *SandboxCmd) Run() error {
 	argv := s.Argv
