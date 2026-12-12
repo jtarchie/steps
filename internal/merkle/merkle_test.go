@@ -1405,6 +1405,13 @@ func TestIsolationSettingsAffectHash(t *testing.T) {
 		t.Error("two different memory limits hashed alike")
 	}
 
+	uncapped := base
+	uncapped.Limits = &config.ContainerLimits{Pids: -1}
+
+	if hashFor(t, uncapped) == plain {
+		t.Error("pids: -1 did not change the task hash; a step cached under the default cap would never re-run without one")
+	}
+
 	// The compatibility half: a task using neither must hash exactly as it did
 	// before these fields existed.
 	unset := base

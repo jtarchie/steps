@@ -5,10 +5,10 @@ package config
 
 import "fmt"
 
-// ContainerLimits caps a container's CPU and memory, mirroring Concourse's
-// container_limits: (concourse-ci.org/docs/steps/task/).
+// ContainerLimits caps a container's CPU, memory and processes, mirroring Concourse's
+// container_limits: (concourse-ci.org/docs/steps/task/) plus pids:, which Concourse does not have.
 //
-// Both fields are optional and independent: setting one and not the other is
+// Every field is optional and independent: setting one and not the others is
 // the common case, since memory is the limit people actually reach for.
 type ContainerLimits struct {
 	// CPU is docker's `--cpu-shares`: a RELATIVE weight against other
@@ -23,11 +23,13 @@ type ContainerLimits struct {
 	// knowing, because that reads as an ordinary command failure and not as a
 	// limit being enforced.
 	Memory int64 `yaml:"memory,omitempty"`
+	// Pids is docker's `--pids-limit`. Omitted, every container gets dockerapi's default (4096) anyway — a runaway fork must hit a wall whether or not the pipeline thought of one — so the field only raises, lowers, or with -1 (docker's own spelling) removes it.
+	Pids int64 `yaml:"pids,omitempty"`
 }
 
 // set reports whether l asks for anything.
 func (l *ContainerLimits) set() bool {
-	return l != nil && (l.CPU > 0 || l.Memory > 0)
+	return l != nil && (l.CPU > 0 || l.Memory > 0 || l.Pids != 0)
 }
 
 // CPUShares and MemoryBytes unpack an optional limits block into the
@@ -53,6 +55,15 @@ func (l *ContainerLimits) MemoryBytes() int64 {
 	}
 
 	return l.Memory
+}
+
+// PidsLimit is CPUShares' counterpart for --pids-limit: zero takes the default, -1 is unlimited.
+func (l *ContainerLimits) PidsLimit() int64 {
+	if l == nil {
+		return 0
+	}
+
+	return l.Pids
 }
 
 // validateLimitsRules groups the container_limits:/privileged: load-time
@@ -99,8 +110,12 @@ func (c *Config) validateLimitValues() error {
 			return fmt.Errorf("%s: container_limits.memory must be a positive number of bytes (omit it for no limit)", context)
 		}
 
+		if settings.Limits.Pids < -1 {
+			return fmt.Errorf("%s: container_limits.pids must be a positive number of processes, or -1 for no limit (omit it for the default)", context)
+		}
+
 		if !settings.Limits.set() {
-			return fmt.Errorf("%s: container_limits sets neither cpu nor memory, so it caps nothing — omit it, or give it a limit", context)
+			return fmt.Errorf("%s: container_limits sets none of cpu, memory or pids, so it changes nothing — omit it, or give it a limit", context)
 		}
 
 		return nil

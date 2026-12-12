@@ -84,7 +84,7 @@ func runnerSpec(rt config.ResourceType, extraEnv []string) shell.RunnerSpec {
 	iso := rt.Isolation()
 
 	return shell.RunnerSpec{Image: rt.Image, ContainerImage: rt.ContainerImage, Env: config.UnionEnv(rt.Env, extraEnv), User: iso.User, Network: iso.Network, ExtraHosts: iso.ExtraHosts, Sandbox: iso.Sandbox,
-		Privileged: iso.Privileged, CPUShares: iso.Limits.CPUShares(), MemoryBytes: iso.Limits.MemoryBytes()}
+		Privileged: iso.Privileged, CPUShares: iso.Limits.CPUShares(), MemoryBytes: iso.Limits.MemoryBytes(), PidsLimit: iso.Limits.PidsLimit()}
 }
 
 // keyNames is what a debug line may say about a source or params map: their values carry credentials (see template.Render).

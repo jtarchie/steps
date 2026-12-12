@@ -2788,7 +2788,7 @@
     "containerLimits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Cap the container's CPU and memory. Requires image:. At least one of cpu/memory must be set.",
+      "description": "Cap the container's CPU, memory and processes. Requires image:. At least one of cpu/memory/pids must be set.",
       "properties": {
         "cpu": {
           "type": "integer",
@@ -2798,7 +2798,13 @@
         "memory": {
           "type": "integer",
           "minimum": 1,
-          "description": "docker --memory, in bytes. A container over it is OOM-killed, which surfaces as exit code 137."
+          "description": "docker --memory, in bytes. A container over it is OOM-killed, which surfaces as exit code 137. Swap adds nothing beyond it."
+        },
+        "pids": {
+          "type": "integer",
+          "minimum": -1,
+          "not": {"const": 0},
+          "description": "docker --pids-limit: the most processes (threads, to the kernel) the container may hold. Omitted, every container is capped at 4096 anyway; -1 removes the cap."
         }
       }
     }

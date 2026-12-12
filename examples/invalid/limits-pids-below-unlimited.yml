@@ -1,0 +1,9 @@
+# expect: container_limits.pids must be a positive number of processes, or -1
+
+jobs:
+  - name: build
+    plan:
+      - task: work
+        image: alpine:3
+        container_limits: {pids: -2}
+        run: echo working

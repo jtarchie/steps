@@ -50,6 +50,8 @@ type daemonView struct {
 		Privileged  bool     `json:"Privileged"`
 		CPUShares   int64    `json:"CpuShares"`
 		Memory      int64    `json:"Memory"`
+		MemorySwap  int64    `json:"MemorySwap"`
+		PidsLimit   *int64   `json:"PidsLimit"`
 		Init        *bool    `json:"Init"`
 		AutoRemove  bool     `json:"AutoRemove"`
 	} `json:"HostConfig"`
@@ -144,6 +146,7 @@ func TestContractSessionContainerConfiguration(t *testing.T) {
 		Privileged:  true,
 		CPUShares:   512,
 		MemoryBytes: 64 << 20,
+		PidsLimit:   777,
 	})
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
@@ -198,6 +201,14 @@ func assertContainerLimits(t *testing.T, view daemonView) {
 
 	if view.HostConfig.Memory != 64<<20 {
 		t.Errorf("Memory = %d, want %d", view.HostConfig.Memory, 64<<20)
+	}
+
+	if view.HostConfig.MemorySwap != view.HostConfig.Memory {
+		t.Errorf("MemorySwap = %d, want it equal to Memory so swap adds nothing", view.HostConfig.MemorySwap)
+	}
+
+	if view.HostConfig.PidsLimit == nil || *view.HostConfig.PidsLimit != 777 {
+		t.Errorf("PidsLimit = %v, want 777", view.HostConfig.PidsLimit)
 	}
 }
 
