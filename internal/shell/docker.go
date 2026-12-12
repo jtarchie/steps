@@ -120,6 +120,7 @@ type dockerSession struct {
 	// cpuShares/memoryBytes are --cpu-shares and --memory; zero omits each.
 	cpuShares   int
 	memoryBytes int64
+	pidsLimit   int64
 
 	mu sync.Mutex
 	// orphans are pid files, in the container, of commands whose exec failed under a live caller.
@@ -303,6 +304,7 @@ func (s *dockerSession) start(ctx context.Context, name string) (string, error) 
 		Privileged:  s.privileged,
 		CPUShares:   int64(s.cpuShares),
 		MemoryBytes: s.memoryBytes,
+		PidsLimit:   s.pidsLimit,
 		// A real PID 1, so processes an exec leaves behind are reaped rather
 		// than accumulating in a long agent conversation's container.
 		Init: true,

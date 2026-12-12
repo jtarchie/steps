@@ -123,6 +123,8 @@ type RunnerSpec struct {
 	// MemoryBytes is the memory limit, in bytes. Zero leaves it unset.
 	// A container over it is OOM-killed, which surfaces as exit 137.
 	MemoryBytes int64
+	// PidsLimit is the process limit: zero takes the engine client's default, -1 is unlimited.
+	PidsLimit int64
 	// WorkerTag is the tag a step was placed by, published to the command
 	// as STEPS_WORKER so a script can tell it is on a worker and which one.
 	// Empty for a step running on this machine, which is what makes the
@@ -264,6 +266,7 @@ func NewRunner(spec RunnerSpec) (Runner, error) {
 			privileged:  spec.Privileged,
 			cpuShares:   spec.CPUShares,
 			memoryBytes: spec.MemoryBytes,
+			pidsLimit:   spec.PidsLimit,
 		},
 	}, nil
 }
