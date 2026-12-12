@@ -95,7 +95,7 @@ func (c *Config) validateLimitsRules() error {
 //
 // A negative or zero value written explicitly is a mistake worth catching: it
 // reads as "no limit" to docker, so the pipeline would claim a cap it does not
-// have. Omitting the field is how you say "unlimited".
+// have. Omitting cpu or memory is how you say "unlimited"; pids, capped by default, says it with -1.
 func (c *Config) validateLimitValues() error {
 	return c.visitContainerSettings(func(context string, settings containerSettings) error {
 		if settings.Limits == nil {
