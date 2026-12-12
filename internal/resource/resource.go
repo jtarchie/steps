@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
@@ -126,9 +127,9 @@ func runShellCheck(ctx context.Context, rt config.ResourceType, spec shell.Runne
 	defer shell.CloseRunner(runner, rt.Name+" check")
 
 	// A check is not part of a build, and a run id in a version would mint one per run.
-	out, err := shell.RunCapture(shell.WithBuildMetadata(ctx, shell.BuildMetadata{}), runner, command)
+	out, err := runCheck(shell.WithBuildMetadata(ctx, shell.BuildMetadata{}), rt.Name, runner, shell.Command{Script: command, Stdin: !events.Headless(ctx)})
 	if err != nil {
-		return nil, fmt.Errorf("check %q: %w", rt.Name, err)
+		return nil, err
 	}
 
 	versions, err := DecodeVersions(out)
@@ -141,6 +142,64 @@ func runShellCheck(ctx context.Context, rt config.ResourceType, spec shell.Runne
 	slog.InfoContext(ctx, "resource.checked", "resource_type", rt.Name, "versions", len(versions))
 
 	return versions, nil
+}
+
+// checkStderrTail bounds the stderr a CheckFailure keeps, well under store.MaxStoredErrorBytes so that bound's head truncation never reaches the status line.
+const checkStderrTail = 1024
+
+// CheckFailure is a check command that ran and exited nonzero. Its message is the status and the tail of what the command wrote to stderr, never the script: the script is the type's, rendered and quoted it buried both facts a reader needs.
+type CheckFailure struct {
+	Type   string
+	Code   int
+	Stderr string
+	err    error
+}
+
+func (e *CheckFailure) Error() string {
+	headline := fmt.Sprintf("check %q exited with status %d", e.Type, e.Code)
+	if e.Code == shell.SignalledExitCode {
+		headline = fmt.Sprintf("check %q was killed by a signal", e.Type)
+	}
+
+	if e.Stderr == "" {
+		return headline
+	}
+
+	return headline + "\n" + e.Stderr
+}
+
+// Unwrap keeps the runner's error in the chain, so IsExitError and a cancellation still classify it as they did.
+func (e *CheckFailure) Unwrap() error { return e.err }
+
+// runCheck runs a check command with stdout captured and stderr streamed live. A command that exited nonzero on its own becomes a CheckFailure; anything else, a cancelled one included, keeps the runner's error.
+func runCheck(ctx context.Context, typeName string, runner shell.Runner, cmd shell.Command) ([]byte, error) {
+	cmd.Stream, cmd.Capture = shell.StreamStderr, true
+
+	res, err := runner.Exec(ctx, cmd)
+	if err == nil {
+		return []byte(res.Stdout), nil
+	}
+
+	if !shell.IsExitError(err) || ctx.Err() != nil {
+		return nil, fmt.Errorf("check %q: %w", typeName, err)
+	}
+
+	return nil, &CheckFailure{Type: typeName, Code: res.Code, Stderr: stderrTail(res.Stderr), err: err}
+}
+
+// stderrTail is the last lines of stderr within checkStderrTail: the reason a command gives is what it printed last. Masked whole before it is cut, since a cut inside a URL would leave userinfo redact.Command no longer recognises.
+func stderrTail(stderr string) string {
+	tail := strings.TrimSpace(redact.Command(stderr))
+	if len(tail) <= checkStderrTail {
+		return tail
+	}
+
+	tail = tail[len(tail)-checkStderrTail:]
+	if _, rest, found := strings.Cut(tail, "\n"); found {
+		tail = rest
+	}
+
+	return "...\n" + tail
 }
 
 // Mode is how a get step picks among its resource's versions.
