@@ -92,7 +92,7 @@ func dialOnly(ctx context.Context, worker Worker) (*plusSession, func(), error) 
 func clearVolumes(ctx context.Context, worker Worker, keys []string) ([]ClearedCache, error) {
 	s, hangUp, err := dialOnly(ctx, worker)
 	if err != nil {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+		return nil, reachFailure(worker, err)
 	}
 
 	defer hangUp()
@@ -124,7 +124,7 @@ func clearVolumes(ctx context.Context, worker Worker, keys []string) ([]ClearedC
 func clearDirs(ctx context.Context, worker Worker, keys []string) ([]ClearedCache, error) {
 	client, err := sshClientFor(ctx, worker)
 	if err != nil {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+		return nil, reachFailure(worker, err)
 	}
 
 	s := &bareSession{worker: worker}

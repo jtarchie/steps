@@ -138,6 +138,7 @@ func Start(ctx context.Context, version string) (func(context.Context), error) {
 
 	return func(ctx context.Context) {
 		events.SetTracer(previous)
+		recorder.Drain(context.WithoutCancel(ctx))
 		flush(ctx, stopTraces, stopMetrics, stopLogs)
 	}, nil
 }

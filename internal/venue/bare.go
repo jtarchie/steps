@@ -144,7 +144,7 @@ func (s *bareSession) ensure(ctx context.Context) error {
 
 		err := s.connect(ctx)
 		if err != nil {
-			s.startErr = fmt.Errorf("%w %q: %w", ErrWorker, s.worker.URL, err)
+			s.startErr = reachFailure(s.worker, err)
 		}
 
 		return s.startErr
@@ -156,7 +156,7 @@ func (s *bareSession) ensure(ctx context.Context) error {
 
 	_, err := s.conn.redial(ctx, s.dial)
 	if err != nil {
-		return fmt.Errorf("%w %q: dialling again after the connection dropped: %w", ErrWorker, s.worker.URL, err)
+		return reachFailure(s.worker, fmt.Errorf("dialling again after the connection dropped: %w", err))
 	}
 
 	// Before this command, not at close: a retry run beside the command it replaces would race it in the same directory.
@@ -529,7 +529,7 @@ func (s *bareSession) close() error {
 	// A drop since the last command would otherwise leave the directory, and whatever the drop interrupted, on the worker.
 	_, err := s.conn.redial(ctx, s.dial)
 	if err != nil {
-		return fmt.Errorf("%w %q: removing %s: dialling again after the connection dropped: %w", ErrWorker, s.worker.URL, s.dir, err)
+		return reachFailure(s.worker, fmt.Errorf("removing %s: dialling again after the connection dropped: %w", s.dir, err))
 	}
 
 	owner, pids := shellQuote(s.dir+".owner"), pidFiles(s.dir)

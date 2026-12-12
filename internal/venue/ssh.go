@@ -44,19 +44,26 @@ func sshClientFor(ctx context.Context, worker Worker) (*ssh.Client, error) {
 	// the file host keys are checked against -- is downstream of it.
 	settings, err := connectionFor(worker)
 	if err != nil {
-		return nil, err
+		return nil, writtenWrong{err}
 	}
 
 	config, err := sshConfig(ctx, settings)
 	if err != nil {
-		return nil, err
+		return nil, writtenWrong{err}
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
 	if settings.hostKey == "" {
-		return sshDial(ctx, settings.address, config)
+		client, err := sshDial(ctx, settings.address, config)
+
+		var unknown *knownhosts.KeyError
+		if errors.As(err, &unknown) {
+			return nil, writtenWrong{err}
+		}
+
+		return client, err
 	}
 
 	pin := newPinNegotiation(settings.hostKey)
@@ -70,6 +77,10 @@ func sshClientFor(ctx context.Context, worker Worker) (*ssh.Client, error) {
 		}
 
 		retry, err := pin.next(err)
+		if !retry && errors.Is(err, errHostKeyMismatch) {
+			return nil, writtenWrong{err}
+		}
+
 		if !retry {
 			return nil, err
 		}
@@ -91,6 +102,11 @@ func sshDial(ctx context.Context, address string, config *ssh.ClientConfig) (*ss
 
 	if err != nil {
 		_ = conn.Close()
+
+		// The deadline closed the connection, so x/crypto saw only "use of closed network connection"; named, so a worker too slow to answer reads as a timeout.
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, fmt.Errorf("connecting: %w: %w", ctx.Err(), err)
+		}
 
 		return nil, fmt.Errorf("connecting: %w", err)
 	}
