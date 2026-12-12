@@ -147,7 +147,7 @@ func runShellCheck(ctx context.Context, rt config.ResourceType, spec shell.Runne
 // checkStderrTail bounds the stderr a CheckFailure keeps, well under store.MaxStoredErrorBytes so that bound's head truncation never reaches the status line.
 const checkStderrTail = 1024
 
-// CheckFailure is a check command that ran and exited nonzero. Its message is the status and the tail of what the command wrote to stderr, never the script: the script is the type's, rendered and quoted it buried both facts a reader needs.
+// CheckFailure is a check command that ran and exited nonzero, carrying the tail of what it wrote to stderr for Summary.
 type CheckFailure struct {
 	Type   string
 	Code   int
@@ -155,7 +155,11 @@ type CheckFailure struct {
 	err    error
 }
 
-func (e *CheckFailure) Error() string {
+// Error is the text a check failure always had, because a get step that checks reports it in its terminal and run record, where stderr was already streamed live.
+func (e *CheckFailure) Error() string { return fmt.Sprintf("check %q: %v", e.Type, e.err) }
+
+// Summary is the status and the stderr tail, never the script: rendered and quoted, the type's script buried both facts a reader of a stored check error needs.
+func (e *CheckFailure) Summary() string {
 	headline := fmt.Sprintf("check %q exited with status %d", e.Type, e.Code)
 	if e.Code == shell.SignalledExitCode {
 		headline = fmt.Sprintf("check %q was killed by a signal", e.Type)

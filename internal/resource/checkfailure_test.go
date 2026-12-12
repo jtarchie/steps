@@ -37,47 +37,54 @@ func TestAFailingCheckReportsItsStatusAndStderrNotItsScript(t *testing.T) {
 	t.Parallel()
 
 	err := shellCheck(t.Context(), t, `echo "fatal: no route $((40+2))" >&2; exit 128`)
+	failure := checkFailureOf(t, err)
 
-	if want := "check \"flaky\" exited with status 128\nfatal: no route 42"; err.Error() != want {
-		t.Errorf("err = %q, want %q", err, want)
+	if want := "check \"flaky\" exited with status 128\nfatal: no route 42"; failure.Summary() != want {
+		t.Errorf("Summary = %q, want %q", failure.Summary(), want)
+	}
+
+	if failure.Code != 128 {
+		t.Errorf("Code = %d, want 128", failure.Code)
 	}
 
 	if !shell.IsExitError(err) {
 		t.Errorf("err = %v no longer classifies as the command's own exit", err)
 	}
+}
 
-	failure := checkFailureOf(t, err)
-	if failure.Code != 128 {
-		t.Errorf("Code = %d, want 128", failure.Code)
+// A get step that checks prints this error in its terminal, where the stderr already streamed; that text is not this change's to alter.
+func TestAFailingChecksErrorTextIsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	err := shellCheck(t.Context(), t, "exit 2")
+	if want := `check "flaky": command "exit 2" failed: exit status 2`; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
 	}
 }
 
 func TestAFailingCheckWithNoStderrIsItsStatusAlone(t *testing.T) {
 	t.Parallel()
 
-	err := shellCheck(t.Context(), t, "exit 2")
-	if err.Error() != `check "flaky" exited with status 2` {
-		t.Errorf("err = %q", err)
+	if got := checkFailureOf(t, shellCheck(t.Context(), t, "exit 2")).Summary(); got != `check "flaky" exited with status 2` {
+		t.Errorf("Summary = %q", got)
 	}
 }
 
 func TestAKilledCheckSaysSoRatherThanStatusMinusOne(t *testing.T) {
 	t.Parallel()
 
-	err := shellCheck(t.Context(), t, `echo "out of memory" >&2; kill -9 $$`)
-	if err.Error() != "check \"flaky\" was killed by a signal\nout of memory" {
-		t.Errorf("err = %q", err)
+	if got := checkFailureOf(t, shellCheck(t.Context(), t, `echo "out of memory" >&2; kill -9 $$`)).Summary(); got != "check \"flaky\" was killed by a signal\nout of memory" {
+		t.Errorf("Summary = %q", got)
 	}
 }
 
 func TestAFailingCheckKeepsTheTailOfALongStderr(t *testing.T) {
 	t.Parallel()
 
-	err := shellCheck(t.Context(), t, `i=0; while [ $i -lt 400 ]; do echo "noise line $i" >&2; i=$((i+1)); done; echo "the reason" >&2; exit 5`)
-	failure := checkFailureOf(t, err)
+	failure := checkFailureOf(t, shellCheck(t.Context(), t, `i=0; while [ $i -lt 400 ]; do echo "noise line $i" >&2; i=$((i+1)); done; echo "the reason" >&2; exit 5`))
 
-	if !strings.HasPrefix(err.Error(), "check \"flaky\" exited with status 5\n...\n") || !strings.HasSuffix(failure.Stderr, "\nthe reason") {
-		t.Errorf("err = %q, want the status, a cut marker, and the last lines", err)
+	if !strings.HasPrefix(failure.Summary(), "check \"flaky\" exited with status 5\n...\n") || !strings.HasSuffix(failure.Stderr, "\nthe reason") {
+		t.Errorf("Summary = %q, want the status, a cut marker, and the last lines", failure.Summary())
 	}
 
 	if len(failure.Stderr) > checkStderrTail+len("...\n") || strings.Contains(failure.Stderr, "noise line 0\n") {
@@ -95,10 +102,10 @@ func TestAFailingChecksStderrIsMaskedBeforeItIsCut(t *testing.T) {
 
 	afterScheme := "bot:s3cr3t-token@example.com/repo "
 	padding := strings.Repeat("x", checkStderrTail-len(afterScheme))
-	err := shellCheck(t.Context(), t, `printf 'fatal: https://`+afterScheme+padding+`' >&2; exit 1`)
+	failure := checkFailureOf(t, shellCheck(t.Context(), t, `printf 'fatal: https://`+afterScheme+padding+`' >&2; exit 1`))
 
-	if strings.Contains(err.Error(), "s3cr3t-token") {
-		t.Errorf("err keeps the credential: %q", err)
+	if strings.Contains(failure.Summary(), "s3cr3t-token") {
+		t.Errorf("Summary keeps the credential: %q", failure.Summary())
 	}
 }
 
@@ -122,7 +129,7 @@ func TestAFailingConcourseCheckReportsItsStderr(t *testing.T) {
 	call := Call{Type: config.ResourceType{Name: "git", Config: config.ResourceTypeConfig{Check: `cat >/dev/null; echo "fatal: repository not found" >&2; exit 1`}}}
 
 	_, err := runConcourseCheck(t.Context(), call, shell.RunnerSpec{}, "{}")
-	if want := "check \"git\" exited with status 1\nfatal: repository not found"; err == nil || err.Error() != want {
-		t.Errorf("err = %v, want %q", err, want)
+	if got := checkFailureOf(t, err).Summary(); got != "check \"git\" exited with status 1\nfatal: repository not found" {
+		t.Errorf("Summary = %q", got)
 	}
 }

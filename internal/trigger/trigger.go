@@ -621,8 +621,16 @@ func observe(ctx context.Context, cfg *config.Config, st PollStore, name string)
 func recordCheckOutcome(ctx context.Context, st PollStore, resourceName string, checkErr error) {
 	var message string
 	if checkErr != nil {
+		message = checkErr.Error()
+
+		// The row already names the resource, so a command's failure is stored as its status and stderr alone.
+		var failure *rsrc.CheckFailure
+		if errors.As(checkErr, &failure) {
+			message = failure.Summary()
+		}
+
 		// Stored and shown on the resource's page: a check that quoted its own credential in a failure must not keep it.
-		message = redact.SecretsFrom(ctx).String(checkErr.Error())
+		message = redact.SecretsFrom(ctx).String(message)
 	}
 
 	err := st.RecordCheckError(ctx, resourceName, message)

@@ -56,8 +56,9 @@ func TestAFailingCheckIsRecordedAndClearedWhenItRecovers(t *testing.T) {
 		t.Fatal("a failing check recorded no reason")
 	}
 
-	if !strings.Contains(reason, "items") {
-		t.Errorf("recorded reason %q does not name the resource", reason)
+	// The row is keyed by the resource; the reason itself leads with what the command did.
+	if !strings.HasPrefix(reason, `check "feed" exited with status 1`) {
+		t.Errorf("recorded reason %q does not lead with the check's status", reason)
 	}
 
 	writeVersions(t, versions, `[{"n":"1"}]`)
@@ -106,7 +107,7 @@ func TestALongFailingCheckIsStoredWithItsStatusAndReason(t *testing.T) {
 	_, _ = pollOnce(t.Context(), cfg, st)
 
 	reason := checkErrorFor(t, st, "items")
-	if !strings.Contains(reason, `check "feed" exited with status 7`) || !strings.HasSuffix(reason, "\nthe reason") {
+	if !strings.HasPrefix(reason, `check "feed" exited with status 7`) || !strings.HasSuffix(reason, "\nthe reason") {
 		t.Errorf("recorded reason lost its status or its reason: %q", reason)
 	}
 }

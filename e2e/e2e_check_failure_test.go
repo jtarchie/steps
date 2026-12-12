@@ -51,7 +51,7 @@ func TestEndToEndAFailingCheckSaysWhyOnItsPage(t *testing.T) {
 			defer served.stop(t)
 
 			page := "/p/" + cli.PipelineName(path) + "/resources/feed"
-			headline := "<pre>trigger resource &#34;feed&#34;: check &#34;flaky&#34; exited with status 3\nfatal: unable to reach upstream 42</pre>"
+			headline := "<pre>check &#34;flaky&#34; exited with status 3\nfatal: unable to reach upstream 42</pre>"
 
 			body := ""
 			for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
