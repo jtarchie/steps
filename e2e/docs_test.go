@@ -1232,11 +1232,11 @@ func isPipeline(block docs.Block) bool {
 	return mode != "fragment" && mode != "config"
 }
 
-// skipInProcessSandbox skips a block that would run sandbox: true in-process off darwin, where the fence re-executes os.Executable() as the helper: under go test that is this test binary, which ignores the helper's arguments and runs the whole suite again, so the step never returns. Validated everywhere; TestLandlockSandboxFencesAHostTaskOnLinux covers linux with a real steps binary.
+// skipInProcessSandbox skips a block that would run sandbox: true in-process off darwin: some blocks assert seatbelt behaviour (network: none, which linux refuses), and the rest are unproven under Landlock in-process. Validated everywhere; TestLandlockSandboxFencesAHostTaskOnLinux covers linux with a real steps binary.
 func skipInProcessSandbox(t *testing.T, body string) {
 	t.Helper()
 
 	if runtime.GOOS != "darwin" && strings.Contains(body, "sandbox: true") {
-		t.Skip("an in-process sandbox: runs only on darwin; linux re-executes the steps binary, which a test binary is not (TestLandlockSandboxFencesAHostTaskOnLinux covers it)")
+		t.Skip("an in-process sandbox: runs only on darwin: some of these assert seatbelt behaviour (network: none, which linux refuses) and none is proven under Landlock in-process yet (TestLandlockSandboxFencesAHostTaskOnLinux covers linux)")
 	}
 }

@@ -142,7 +142,9 @@ tasks:
     privileged: true                   # the docker-backed tests need a daemon inside this container, and dind only runs privileged
     user: root                         # dind's daemon will not start unprivileged
     network: bridge                    # modules, toolchain, the tests' images
-    timeout: 40m                       # module, build and image caches start cold every run
+    timeout: 30m                       # module, build and image caches start cold every run; a runaway suite (the 2026-12-12 e2e fork bomb) must not hold the worker longer
+    container_limits:
+      memory: 8589934592               # 8 GiB; docker lets swap match it, so a runaway is OOM-killed at 16 GiB instead of paging a 13 GB worker into the ground
     run: |
       set -e
       case "$(uname -m)" in
