@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -68,6 +69,45 @@ func TestAFailingCheckIsRecordedAndClearedWhenItRecovers(t *testing.T) {
 
 	if reason := checkErrorFor(t, st, "items"); reason != "" {
 		t.Errorf("a recovered resource is still reported as failing: %q", reason)
+	}
+}
+
+// A failing check's stderr reaches the store, so a credential it echoes must not: a registered secret, and a URL's userinfo, which nothing registered.
+func TestAFailingChecksStderrKeepsItsCredentialsOutOfTheStore(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	cfg := loadConfig(t, dir, strings.Replace(pollFeed, "cat VERSIONS", `echo "token hunter2-token rejected by https://bot:s3cr3t-pass@example.com/repo" >&2; exit 1`, 1))
+	st := mustOpenStore(t, dir)
+
+	secrets := &redact.Secrets{}
+	secrets.Add("hunter2-token")
+
+	_, _ = pollOnce(redact.WithSecrets(t.Context(), secrets), cfg, st)
+
+	reason := checkErrorFor(t, st, "items")
+	if !strings.Contains(reason, "exited with status 1\ntoken ") {
+		t.Fatalf("recorded reason %q does not carry the check's stderr", reason)
+	}
+
+	if strings.Contains(reason, "hunter2-token") || strings.Contains(reason, "s3cr3t-pass") {
+		t.Errorf("recorded reason keeps a credential: %q", reason)
+	}
+}
+
+// The stored reason is bounded at its head; a check that writes pages of stderr must still be stored with its status and its last line.
+func TestALongFailingCheckIsStoredWithItsStatusAndReason(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	cfg := loadConfig(t, dir, strings.Replace(pollFeed, "cat VERSIONS", `i=0; while [ $i -lt 500 ]; do echo "noise line $i" >&2; i=$((i+1)); done; echo "the reason" >&2; exit 7`, 1))
+	st := mustOpenStore(t, dir)
+
+	_, _ = pollOnce(t.Context(), cfg, st)
+
+	reason := checkErrorFor(t, st, "items")
+	if !strings.Contains(reason, `check "feed" exited with status 7`) || !strings.HasSuffix(reason, "\nthe reason") {
+		t.Errorf("recorded reason lost its status or its reason: %q", reason)
 	}
 }
 
