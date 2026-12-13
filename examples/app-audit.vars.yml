@@ -50,3 +50,7 @@ spot_n: 20
 intents_cap: 20
 round_cap: 6
 verifier_cap: 80
+
+# Model by recoverability, not cost: the search cells' claims are each re-proved by a verifier, so they take the cheaper model; quoted, since the value starts with @.
+judgment_model: "@claude/opus"
+search_model: "@claude/sonnet"

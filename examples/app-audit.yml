@@ -41,6 +41,8 @@
 #                       machine's memory is probe_parallel x probe_memory
 #   audit_timeout       the audit job's ceiling, e.g. 72h: sweep_cap + spot_n + round_cap x intents_cap + verifier_cap cells (~260 at the example's 40, 20, 6 x 20, 80) at up to 40m each, probe_parallel at once. A job killed before the
 #                       archive put loses the whole run, so on a subscription err long
+#   judgment_model      model for the seven agents nothing downstream re-derives: recon, planner, spotcheck, consolidator, verifier, recorder, reporter (@claude/opus). The verifier is the gate, so this is the last place to economise
+#   search_model        model for the volume cells whose every claim a verifier re-proves: sweep worker and round-worker (@claude/sonnet); they were 69% of one run's tokens
 #   sweep_cap           most assignments the first sweep may have (40); every cap below is read by both a prompt and the script that checks it
 #   spot_n              how many units marked covered the spot-check re-probes (20: ten overturned four, too few to say how weak the ledger is)
 #   intents_cap         most intents one hunting round may plan (20)
@@ -300,11 +302,11 @@ resources:
 # the skill's context_paths delivered to each step.
 agents:
   # ── recon: map the surface, select companions, seed the ledger ──────────
-  # Opus: the ledger decides what gets looked at at all, and nothing
+  # The judgment model: the ledger decides what gets looked at at all, and nothing
   # downstream recovers a surface recon never seeded.
   - name: recon
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: &shell-tools [read_file, list_dir, search_files, write_file, run_shell]
     image: ((probe_image))
     network: none
@@ -379,10 +381,10 @@ agents:
       about the code.
 
   # ── planner: create the dual graph and intents ──────────────────────────
-  # Opus: the plan decides what gets tested at all. No shell — plans only.
+  # The judgment model: the plan decides what gets tested at all. No shell — plans only.
   - name: planner
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: &rw-tools [read_file, list_dir, search_files, write_file]
     image: alpine:3.21
     network: none
@@ -401,11 +403,11 @@ agents:
       You plan, you do not test. Target: ((target_description)).
 
   # ── worker: probe one intent, save evidence, report candidates ──────────
-  # Opus with run_shell, fenced by network: none. write_file is confined to
+  # The search model (every claim it makes is re-proved by a verifier) with run_shell, fenced by network: none. write_file is confined to
   # this cell's workspace so one worker cannot touch another's evidence.
   - name: worker
     source:
-      model: "@claude/opus"
+      model: "((search_model))"
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -501,7 +503,7 @@ agents:
   # The rounds' worker is the same agent under a second name: a segment with a to: route wants unique step names, and the unit sweep's step is already called worker.
   - name: round-worker
     source:
-      model: "@claude/opus"
+      model: "((search_model))"
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -511,10 +513,10 @@ agents:
     max_context_bytes: 300000
     system: *worker-system
 
-  # Opus, a different mind from the sweep worker: a clean "covered" is one worker's word until a second agent fails to break it.
+  # The judgment model, and so a stronger mind than the sweep worker it checks, since nothing re-derives a spot-check: a clean "covered" is one worker's word until a second agent fails to break it.
   - name: spotcheck
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -566,7 +568,7 @@ agents:
   # edit_file because a large queue defeats a model holding only write_file.
   - name: consolidator
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: [read_file, list_dir, write_file, edit_file]
     image: alpine:3.21
     network: none
@@ -590,7 +592,7 @@ agents:
   # not a gate. The verifier did not find the candidate and tries to DISPROVE it.
   - name: verifier
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -663,7 +665,7 @@ agents:
   # edit_file for the same reason as the consolidator.
   - name: recorder
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: [read_file, list_dir, search_files, write_file, edit_file]
     image: alpine:3.21
     network: none
@@ -693,7 +695,7 @@ agents:
   # VOICE: the report goes out under the operator's name, so the first paragraph is how that person writes. Make it yours.
   - name: reporter
     source:
-      model: "@claude/opus"
+      model: "((judgment_model))"
     tools: [read_file, list_dir, search_files, write_file]
     image: alpine:3.21
     network: none
