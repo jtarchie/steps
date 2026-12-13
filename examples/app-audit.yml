@@ -34,7 +34,7 @@
 #   boot_command        shell command to start the app (empty = source-only)
 #   health_url          URL to poll until the app answers (empty = no HTTP)
 #   probe_base_url      base URL agents prepend to probe paths
-#   probe_image         agents' default image; every probe step overrides it with the pinned tools-image
+#   probe_image         agents' default image; every probe step overrides it with the pinned tools-image, so it never runs, but a job's preflight pulls it when steps run on this machine's docker: name an image that exists (alpine:3.21), not the one build-tools has yet to push
 #   probe_user          user every probe and the build run as; root if boot needs it (databases, /etc/hosts, :443)
 #   probe_cpu           container cpu shares for each build and probe step (1024 = one core)
 #   probe_parallel      how many probe cells run at once: a CLI agent run is one local session each, and the
@@ -93,11 +93,11 @@
 # The image is a var (tools_context): a generic one bakes the toolbox the agents' prompts
 # name (nuclei, ffuf, sqlmap, dalfox, httpx, playwright, Go, node, python3), and a target
 # that boots more adds its own runtime and databases on top. probe_image is only the
-# agents' default, never reached.
+# agents' default: no step runs it, though preflight pulls it (see its var above).
 #
 # ─── Needs on PATH ────────────────────────────────────────────────────────
 #
-# git, claude, docker. SLACK_BOT_TOKEN with chat:write for the DM.
+# git, claude (no docker binary: steps talks to the daemon's API, and finds colima through its docker context). SLACK_BOT_TOKEN with chat:write for the DM.
 # GH_TOKEN and GHCR_TOKEN from wherever the vars file says.
 #
 # LOCAL ONLY: @claude/opus is an orchestrator subprocess authed from this
@@ -287,6 +287,8 @@ resources:
     source:
       repository: ((tools_repository))
       username: ((registry_username))
+
+      # For ghcr.io a CLASSIC token with write:packages and nothing else (GitHub's registry takes no fine-grained token, and the token form ticks repo beside it: untick it), never that scope added to a token that already reaches every repository; the way to hold no token is a registry on this machine (registry:2, tools_repository localhost:5050/audit-tools), which takes no login, so drop username and password_env here for it.
       password_env: GHCR_TOKEN
 
 # Eight agent roles. What each is FOR lives here; what an audit IS lives in
@@ -657,7 +659,7 @@ agents:
   - name: recorder
     source:
       model: "@claude/opus"
-    tools: [read_file, list_dir, write_file, edit_file]
+    tools: [read_file, list_dir, search_files, write_file, edit_file]
     image: alpine:3.21
     network: none
     # Up to eighty records now; twelve took 3m.
@@ -1690,8 +1692,9 @@ jobs:
               inputs: [archive]
 
       # ── phase 5: the structured record ──────────────────────────────────
+      # repo is an input and never an output: a recorder without the checkout guessed a directory for a bare filename and said it could confirm no path or line (steps#365).
       - agent: recorder
-        inputs: [skill, plan, queue, verdicts]
+        inputs: [skill, repo, plan, queue, verdicts]
         outputs: [findings]
         context_paths:
           - skill/skills/security-audit/VALIDATION-AND-REPORTING.md
@@ -1707,6 +1710,13 @@ jobs:
             and the fields required by its verdict branch (confirmed,
             needs_validation, or rejected).
 
+            repo/ is the audited source, for reading only. Check every path and
+            line range a record cites against it. A path in a record is
+            relative to the repository root, without the repo/ prefix. When a
+            verifier gave a bare filename and exactly one file under repo/
+            matches, write that file's full path; when none or several match,
+            keep the verifier's text. Never invent a path or a line number.
+
             Order does not matter: a later step sorts by fingerprint, which the validator requires.
             Use edit_file for small changes to a large file.
         assert:
@@ -1715,7 +1725,7 @@ jobs:
           shape:
             findings/findings.json: array<object>
 
-      # The validator demands fingerprint order; code does it so a model's ordering cannot fail the gate.
+      # The validator demands fingerprint order, and in a trace of two or more steps it fixes each step's kind by position (entrypoint, propagation..., sink); code does both, because one middle step a recorder called a sink failed the gate after a seven-hour run and no report was written (steps#361). A one-step trace may be either end, so it is left alone.
       - task: sort-findings
         image: node:24-slim
         network: none
@@ -1723,7 +1733,50 @@ jobs:
         outputs: [findings]
         run: |
           set -eu
-          node -e 'const f="findings/findings.json",fs=require("fs"),r=JSON.parse(fs.readFileSync(f,"utf8"));r.sort((a,b)=>a.fingerprint<b.fingerprint?-1:a.fingerprint>b.fingerprint?1:0);fs.writeFileSync(f,JSON.stringify(r,null,2))'
+          node - <<'JS'
+          const fs = require("fs"), f = "findings/findings.json";
+          const records = JSON.parse(fs.readFileSync(f, "utf8"));
+          let relabelled = 0;
+          for (const rec of records) {
+            const trace = rec?.trace;
+            if (!Array.isArray(trace) || trace.length < 2) continue;
+            trace.forEach((step, i) => {
+              if (!step || typeof step !== "object") return;
+              const want = i === 0 ? "entrypoint" : i === trace.length - 1 ? "sink" : "propagation";
+              if (step.kind === want) return;
+              // An end wearing the other end's name is a trace written backwards, which a new label would hide: the gate gets that one.
+              if ((want === "entrypoint" && step.kind === "sink") || (want === "sink" && step.kind === "entrypoint")) {
+                console.log(`left for the gate: ${rec.fingerprint} trace[${i}] is ${JSON.stringify(step.kind)} where "${want}" belongs, so the trace may be in reverse order`);
+                return;
+              }
+              console.log(`relabelled: ${rec.fingerprint} trace[${i}] ${JSON.stringify(step.kind)} -> "${want}"`);
+              step.kind = want;
+              relabelled++;
+            });
+          }
+          records.sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : a.fingerprint > b.fingerprint ? 1 : 0));
+          fs.writeFileSync(f, JSON.stringify(records, null, 2));
+          console.log(`sorted: ${records.length} records, ${relabelled} trace kinds set from position`);
+          JS
+
+      # The records, before the gate that can refuse them: a job that fails there archives no report, and the recorder's pass is the last model work in the run. Under raw/, since the next run's recon reads run-N/findings.json as records that passed.
+      - try:
+          do:
+            - task: stash-findings
+              image: buildpack-deps:bookworm-scm
+              network: none
+              inputs: [store, findings]
+              outputs: [archive]
+              run: |
+                set -eu
+                n=$(cat store/next); printf '%s' "$n" > archive/n
+                mkdir -p archive/files/raw
+                cp findings/findings.json archive/files/raw/findings.json
+                printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"findings"}\n' "$n" > archive/files/run-metadata.json
+                echo "stashed: findings, $(wc -c < archive/files/raw/findings.json | tr -d ' ') bytes for run-$n"
+            - put: archive-findings
+              resource: archive
+              inputs: [archive]
 
       # The ledger was last written before the hunting rounds, so a unit a round finished still read deferred or blocked, and nothing wrote a run status (one run's report said a probed unit was "never looked at"). Code folds the rounds' coverage records in, only onto units still open, and decides the status: complete means every unit is finished, every queued candidate has a verdict and every candidate unit's fingerprint reached one. It never means a critic passed the ledger: none runs here.
       - task: reconcile

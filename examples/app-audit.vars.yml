@@ -15,7 +15,7 @@ build_env: []
 boot_command: ./bin/steps web --listen 127.0.0.1:8088
 health_url: http://127.0.0.1:8088/
 probe_base_url: http://127.0.0.1:8088
-probe_image: ghcr.io/you/audit-tools:latest
+probe_image: alpine:3.21
 probe_user: root
 probe_cpu: 2048
 probe_memory: 4294967296

@@ -20,8 +20,11 @@ Homebrew (macOS). The cask lives in this repo's `Casks/`, so the repo is the tap
 
 ```bash
 brew tap jtarchie/steps https://github.com/jtarchie/steps
+brew trust --cask jtarchie/steps/steps
 brew install --cask steps
 ```
+
+The middle line is for a Homebrew new enough to have `brew trust`: it refuses a cask from a tap it has not been told to trust ("Refusing to load cask ... from untrusted tap"). An older Homebrew has no such command, so leave the line out there.
 
 Release archives: `steps_<version>_<os>_<arch>.tar.gz` for `darwin`/`linux` x `amd64`/`arm64`, plus `checksums.txt`, on the [releases page](https://github.com/jtarchie/steps/releases). The macOS binary is unsigned; the cask strips the quarantine attribute, a hand-extracted one needs `xattr -d com.apple.quarantine steps`.
 

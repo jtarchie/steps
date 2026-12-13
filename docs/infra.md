@@ -205,6 +205,10 @@ jobs:
 - **The pull's login is the resource's**, as in Concourse: a `registry-image` resource's `source.username` and `password_env` go with the pull of exactly the reference its get named, and with no other pull. steps never reads docker's `config.json`, a credential helper or a keychain, so an `image:` written as a string (`image: alpine:3`) is pulled anonymously; a private image comes through a [`registry-image`](resources.md#the-built-in-registry-image-type) get that names a login. A registry's refusal says so.
 - **Only a step's own `image:`** (including an agent step's override of its `agents:` entry, and a step hook's). A `tasks:`, `agents:` or `resource_types:` entry naming a resource or any job's get, and an artifact image in a job-level hook, are load errors: none of them can see a build's gets. A task's `outputs:` cannot be an image — only an earlier get of the name satisfies `steps validate` — and an artifact name arriving through a `load_var:` fails the step.
 
+### Colima
+
+**Colima works with no changes and no flag.** `colima start` makes its own docker context the selected one, and the selected context is where steps looks for a daemon (after `DOCKER_HOST`). No `docker` binary is needed for that, or for anything else: steps reads the context from docker's configuration and talks to the socket it names.
+
 ### Podman
 
 steps talks to the daemon over the docker engine API, and podman serves a compatible one — so **podman works with no pipeline changes**. `image:`, `network:`, `user:`, `env:` and the rest mean what they mean under docker. Verified by running the whole docker-backed test suite, end-to-end tests included, against podman 6.1 on a macOS `podman machine`.
