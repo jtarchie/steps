@@ -695,8 +695,9 @@ func (s *plusSession) redialUnder(ctx context.Context) error {
 	return s.redial(ctx)
 }
 
+// dialSSH waits only under a ctx an agent's tool call marked: nothing is in flight before a command, and a task's ctx is never marked.
 func (s *plusSession) dialSSH(ctx context.Context) (*ssh.Client, error) {
-	return s.reach(ctx, s.worker)
+	return s.reachWaiting(ctx)
 }
 
 // localNamespace is "" for a bare local: and a short hash of the root otherwise.

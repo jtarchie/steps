@@ -23,8 +23,13 @@ const workerWaitFirst = time.Second
 // workerWaitCap keeps a worker back from a sleep of hours found within seconds of its return.
 const workerWaitCap = 15 * time.Second
 
-// unreachable is a failure to reach the worker at all: refused, reset, timed out, unresolvable, or a connection closed mid-handshake. A refused key or host key is sshd answering, and is not one.
+// unreachable is a failure to reach the worker at all: refused, reset, timed out, or a connection closed mid-handshake. A refused key or host key is sshd answering, and a name no resolver knows is most likely mistyped, so neither is one.
 func unreachable(err error) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return false
+	}
+
 	var netErr net.Error
 
 	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)

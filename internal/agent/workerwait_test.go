@@ -6,6 +6,9 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
+
+	"google.golang.org/genai"
 
 	"github.com/jtarchie/steps/internal/agent/llmclient"
 	"github.com/jtarchie/steps/internal/agent/tree"
@@ -80,5 +83,27 @@ func TestAnAgentWaitsForItsWorkerOnlyBeforeAndAfterItsConversation(t *testing.T)
 		if len(runner.syncs) == 0 || runner.syncs[len(runner.syncs)-1] != up {
 			t.Errorf("%s: the closing fetch was marked %v, want %v", name, runner.syncs, up)
 		}
+	}
+}
+
+// Every tool call, hosted or bridged, goes through executeAgentTool, so marking there is what lets a call between turns wait for a dropped worker, and only briefly.
+func TestAToolCallMayWaitBrieflyForItsWorker(t *testing.T) {
+	t.Parallel()
+
+	var (
+		budget time.Duration
+		marked bool
+	)
+
+	registry := map[string]toolImpl{"probe": func(ctx context.Context, _ map[string]any, _ toolEnv) map[string]any {
+		budget, marked = shell.WorkerWait(ctx)
+
+		return map[string]any{}
+	}}
+
+	executeAgentTool(t.Context(), &genai.FunctionCall{Name: "probe"}, toolEnv{}, registry)
+
+	if !marked || budget != toolCallWorkerWait || budget > 5*time.Minute {
+		t.Errorf("tool call ctx marked %v with %s, want a wait of %s", marked, budget, toolCallWorkerWait)
 	}
 }

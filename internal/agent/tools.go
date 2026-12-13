@@ -698,8 +698,12 @@ func executeAgentTool(ctx context.Context, call *genai.FunctionCall, env toolEnv
 		return errorResult(fmt.Sprintf("unknown tool %q", call.Name))
 	}
 
-	return impl(ctx, call.Args, env)
+	// Nothing is in flight before a call, so a worker that dropped between calls is waited for, briefly, since the model is mid-turn (steps#369).
+	return impl(shell.WaitForWorker(ctx, toolCallWorkerWait), call.Args, env)
 }
+
+// toolCallWorkerWait bounds a tool call's wait for its worker: long enough for a tunnel to come back, short against a step's whole timeout:.
+const toolCallWorkerWait = 2 * time.Minute
 
 // UnquotedToolRefs reports each action in a custom tool's run: that prints a
 // .args value without shellquote — the model-authored half of a tool reaching

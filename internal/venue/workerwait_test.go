@@ -4,6 +4,9 @@ package venue
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -11,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -214,4 +218,90 @@ func fakeDaemon(t *testing.T) string {
 	t.Cleanup(func() { _ = server.Close() })
 
 	return socket
+}
+
+// fineRunner answers every command, standing in for the step's container on a daemon that kept it through the drop.
+type fineRunner struct{ shell.Runner }
+
+func (fineRunner) Exec(context.Context, shell.Command) (shell.Result, error) {
+	return shell.Result{}, nil
+}
+
+func (f fineRunner) WithLabel(string) shell.Runner { return f }
+
+func (fineRunner) Close() error { return nil }
+
+// dropBetweenCommands is a session already up whose connection dropped, with the worker refusing connections for outage, and the next command allowed to wait for wait (zero: unmarked, as a task's).
+func dropBetweenCommands(t *testing.T, wait, outage time.Duration) (int64, error) {
+	t.Helper()
+
+	ctx := t.Context()
+	if wait > 0 {
+		ctx = shell.WaitForWorker(ctx, wait)
+	}
+
+	server := testsshd.New(t)
+	runner := plusRunnerFor(t, dockerPlusURL(server, "/var/run/docker.sock"), "")
+	s, dials := countDials(t, runner)
+
+	s.conn.adopt(server.Dial(t))
+	s.attempted, s.inner = true, fineRunner{}
+
+	dropAndWait(t, &s.conn)
+	server.DropFor(outage)
+
+	err := shell.Run(ctx, runner, "true")
+
+	return dials.Load(), err
+}
+
+// A tool call between turns: nothing was in flight when the worker dropped, so a short outage is waited out and the call runs.
+func TestAToolCallWaitsOutADropBetweenCommands(t *testing.T) {
+	t.Parallel()
+
+	dials, err := dropBetweenCommands(t, time.Minute, 300*time.Millisecond)
+	if err != nil || dials < 2 {
+		t.Fatalf("after %d dials got %v, want the outage waited out and the command run", dials, err)
+	}
+}
+
+// An outage longer than the wait fails as before, with the error a single failed redial gives.
+func TestAToolCallFailsWhenTheOutageOutlastsItsWait(t *testing.T) {
+	t.Parallel()
+
+	dials, err := dropBetweenCommands(t, 200*time.Millisecond, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "dialling again after the connection dropped") || dials < 2 {
+		t.Fatalf("after %d dials got %v, want the redial's failure once the wait ran out", dials, err)
+	}
+}
+
+// A task's command is never marked, so its redial is the one dial it always was.
+func TestAnUnmarkedCommandRedialsOnce(t *testing.T) {
+	t.Parallel()
+
+	dials, err := dropBetweenCommands(t, 0, 300*time.Millisecond)
+	if err == nil || dials != 1 {
+		t.Fatalf("after %d dials got %v, want one failed redial", dials, err)
+	}
+}
+
+func TestUnreachableIsOnlyFailingToReachTheWorker(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"refused":        {&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, true},
+		"reset":          {fmt.Errorf("connecting: ssh: handshake failed: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET}), true},
+		"timed out":      {&net.DNSError{Err: "i/o timeout", IsTimeout: true}, true},
+		"closed":         {fmt.Errorf("connecting: ssh: handshake failed: %w", io.EOF), true},
+		"no such host":   {fmt.Errorf("dialing: %w", &net.DNSError{Err: "no such host", Name: "typo", IsNotFound: true}), false},
+		"refused key":    {errors.New("connecting: ssh: handshake failed: ssh: unable to authenticate"), false},
+		"wrong host key": {errors.New("connecting: ssh: handshake failed: knownhosts: key mismatch"), false},
+	} {
+		if got := unreachable(tc.err); got != tc.want {
+			t.Errorf("%s: unreachable = %v, want %v", name, got, tc.want)
+		}
+	}
 }
