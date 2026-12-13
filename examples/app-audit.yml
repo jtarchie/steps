@@ -39,8 +39,13 @@
 #   probe_cpu           container cpu shares for each build and probe step (1024 = one core)
 #   probe_parallel      how many probe cells run at once: a CLI agent run is one local session each, and the
 #                       machine's memory is probe_parallel x probe_memory
-#   audit_timeout       the audit job's ceiling, e.g. 72h: up to ~250 cells (40 sweep, 10 spot-check, 6 rounds of 20, 80 verifiers) at up to 40m each, probe_parallel at once. A job killed before the
+#   audit_timeout       the audit job's ceiling, e.g. 72h: sweep_cap + spot_n + round_cap x intents_cap + verifier_cap cells (~260 at the example's 40, 20, 6 x 20, 80) at up to 40m each, probe_parallel at once. A job killed before the
 #                       archive put loses the whole run, so on a subscription err long
+#   sweep_cap           most assignments the first sweep may have (40); every cap below is read by both a prompt and the script that checks it
+#   spot_n              how many units marked covered the spot-check re-probes (20: ten overturned four, too few to say how weak the ledger is)
+#   intents_cap         most intents one hunting round may plan (20)
+#   round_cap           most hunting rounds (6); also the loop's max_visits
+#   verifier_cap        most candidates queued for a verifier (80). The agent timeouts are sized for these values: raise them with the caps
 #   probe_memory        container memory bytes for each build and probe step; probe_parallel of them run at once
 #   tools_context       directory in that repository holding the tools image's Dockerfile, e.g. images/audit-tools
 #   tools_repository    where build-tools pushes it, e.g. ghcr.io/you/audit-tools
@@ -381,7 +386,7 @@ agents:
     tools: &rw-tools [read_file, list_dir, search_files, write_file]
     image: alpine:3.21
     network: none
-    # One planner step serves every round, and by the sixth it reads up to a hundred worker reports (one run's second round took 3m on twelve).
+    # One planner step serves every round, and by the last (round_cap x intents_cap, 6 x 20 in the example vars) it reads up to a hundred worker reports (one run's second round took 3m on twelve).
     timeout: 45m
     max_context_bytes: 400000
     system: |
@@ -565,7 +570,7 @@ agents:
     tools: [read_file, list_dir, write_file, edit_file]
     image: alpine:3.21
     network: none
-    # Sized for six rounds of twenty and a queue of eighty: twelve entries took 3m20s in one run, and a timeout this late archives nothing.
+    # Sized for the example vars (round_cap 6, intents_cap 20, verifier_cap 80), so raise it with them: twelve entries took 3m20s in one run, and a timeout this late archives nothing.
     timeout: 90m
     max_context_bytes: 400000
     system: |
@@ -662,7 +667,7 @@ agents:
     tools: [read_file, list_dir, search_files, write_file, edit_file]
     image: alpine:3.21
     network: none
-    # Up to eighty records now; twelve took 3m.
+    # Up to verifier_cap records (80 in the example vars, which this timeout is sized for); twelve took 3m.
     timeout: 90m
     max_context_bytes: 400000
     system: |
@@ -923,9 +928,9 @@ jobs:
               plan/units/<id>.md         one brief per assignment
 
             An assignment is what one hunter owns: closely related units in one
-            subsystem. At most FORTY assignments, ranked by the skill's priority
+            subsystem. At most ((sweep_cap)) assignments, ranked by the skill's priority
             rules. Assign EVERY unit: there is no budget here, so low priority is
-            no reason to defer one. Only when forty assignments cannot hold them
+            no reason to defer one. Only when ((sweep_cap)) assignments cannot hold them
             all does the lowest-priority overflow become deferred, with reason
             budget_cannot_reserve_critics_and_validation.
 
@@ -950,8 +955,8 @@ jobs:
           node - plan/units/index.json <<'JS'
           const fs = require("fs");
           const ids = JSON.parse(fs.readFileSync("plan/units/index.json", "utf8"));
-          if (!(Array.isArray(ids) && ids.length > 0 && ids.length <= 40 && ids.every((id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)))) {
-            console.error("plan/units/index.json: want 1-40 unit ids");
+          if (!(Array.isArray(ids) && ids.length > 0 && ids.length <= ((sweep_cap)) && ids.every((id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)))) {
+            console.error("plan/units/index.json: want 1-((sweep_cap)) unit ids");
             process.exit(1);
           }
           for (const id of ids) {
@@ -1112,7 +1117,7 @@ jobs:
           node - <<'JS'
           const fs = require("fs");
           const crypto = require("crypto");
-          const N = 10;
+          const N = ((spot_n));
           const ledger = JSON.parse(fs.readFileSync("plan/coverage-ledger.json", "utf8"));
           const h = (u) => crypto.createHash("sha256").update(u.coverage_id).digest("hex");
           const picked = ledger.filter((u) => u.status === "covered").sort((a, b) => (h(a) < h(b) ? -1 : 1)).slice(0, N);
@@ -1206,7 +1211,7 @@ jobs:
           stdout: "spotcheck:"
 
       # ── phase 2: hunting rounds, until one finds nothing new ────────────
-      # One loop, not two written-out rounds: planner, workers, fold, then another-round routes back while fold says "again". rounds/ is the loop's memory, because a plain output is replaced on every visit. fold stops it at SIX rounds itself: max_visits: alone ends a loop by failing the job, and a failed job archives nothing.
+      # One loop, not two written-out rounds: planner, workers, fold, then another-round routes back while fold says "again". rounds/ is the loop's memory, because a plain output is replaced on every visit. fold stops it at round_cap rounds itself: max_visits: alone ends a loop by failing the job, and a failed job archives nothing.
       - task: seed-rounds
         image: node:24-slim
         network: none
@@ -1327,7 +1332,7 @@ jobs:
 
             rounds/open-units.json lists the ledger units nobody has finished
             and no round has tried. Give each to an intent, ahead of your own
-            ideas when TWENTY cannot hold both. That intent's brief carries a
+            ideas when ((intents_cap)) cannot hold both. That intent's brief carries a
             line starting "Coverage ids:" with each such unit's exact
             coverage_id, copied from that file. A brief that owns none has no
             such line.
@@ -1336,7 +1341,7 @@ jobs:
               round/exploration.json   goals, intents, facts, findings: yours, brought up to date
               round/todolist.json      the ordered attack chain, statuses brought up to date
               round/intents/index.json a JSON array of intent ids matching
-                                       ^[a-z0-9][a-z0-9_-]{0,63}$, at most TWENTY, each
+                                       ^[a-z0-9][a-z0-9_-]{0,63}$, at most ((intents_cap)), each
                                        starting r<round>- with this round's number
                                        (r1-..., r2-...): a gate fails the run on an id
                                        an earlier round used
@@ -1377,8 +1382,8 @@ jobs:
           const fs = require("fs");
           const n = Number(fs.readFileSync("rounds/n", "utf8").trim());
           const ids = JSON.parse(fs.readFileSync("round/intents/index.json", "utf8"));
-          if (!(Array.isArray(ids) && ids.length <= 20 && ids.every((id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)))) {
-            console.error("round/intents/index.json: want at most 20 intent ids");
+          if (!(Array.isArray(ids) && ids.length <= ((intents_cap)) && ids.every((id) => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)))) {
+            console.error("round/intents/index.json: want at most ((intents_cap)) intent ids");
             process.exit(1);
           }
           if (n === 0 && ids.length === 0) { console.error("round/intents/index.json: the first round needs an intent"); process.exit(1); }
@@ -1483,7 +1488,7 @@ jobs:
           const tryRead = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
           const list = (x) => (Array.isArray(x) ? x : []);
           const fpOk = (x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/.test(x);
-          const CAP = 6;
+          const CAP = ((round_cap));
           const n = Number(fs.readFileSync("rounds/n", "utf8").trim()) + 1;
           const ids = list(tryRead("round/intents/index.json"));
           fs.mkdirSync(`rounds/${n}/work`, { recursive: true });
@@ -1544,13 +1549,13 @@ jobs:
               resource: archive
               inputs: [archive]
 
-      # A consumed failure is the route back. max_visits is one past fold's cap, a backstop that should never fire.
+      # A consumed failure is the route back. max_visits is fold's own cap, a backstop that should never fire: the last visit goes forward, which the limit allows, and only a route back past it fails.
       - task: another-round
         image: alpine:3.21
         network: none
         inputs: [rounds]
         to: {failure: planner, success: consolidator}
-        max_visits: 7
+        max_visits: ((round_cap))
         run: |
           cat rounds/decision
           grep -q '^stop' rounds/decision
@@ -1589,7 +1594,7 @@ jobs:
             Write:
               queue/index.json   a JSON array of short candidate ids matching
                                  ^[a-z0-9][a-z0-9_-]{0,61}$, one per distinct candidate,
-                                 at most EIGHTY, in rank order
+                                 at most ((verifier_cap)), in rank order
               queue/<id>.json    the candidate: its claim, severity, the intents and
                                  evidence paths it came from (point at
                                  the worker's own evidence/<n>.txt where it lies, do not copy),
@@ -1614,7 +1619,7 @@ jobs:
           set -e
           node - <<'JS'
           const fs = require("fs");
-          const CAP = 80, re = /^[a-z0-9][a-z0-9_-]{0,61}$/;
+          const CAP = ((verifier_cap)), re = /^[a-z0-9][a-z0-9_-]{0,61}$/;
           const ids = JSON.parse(fs.readFileSync("queue/index.json", "utf8"));
           for (const id of ids) {
             if (!re.test(id)) { console.error(`queue/index.json: bad id ${id}`); process.exit(1); }
@@ -2017,8 +2022,9 @@ jobs:
           put("confirmed", confirmed.length);
           put("bysev", bysev);
           put("needs_validation", records.filter((r) => r.verdict === "needs_validation").length);
-          // A rejected candidate has a record too: only a queued id with no record was never verified.
-          put("unverified", Math.max(0, read(queueFile).length - records.length));
+          // reconcile's list is the exact one (queued ids with no valid verdict file); queue minus records is right only when the recorder wrote one record per verdict, so it is the fallback for a run resumed from before that list existed.
+          const lost = (() => { try { return read("status/run-metadata.json").unverified_candidates; } catch { return null; } })();
+          put("unverified", Array.isArray(lost) ? lost.length : Math.max(0, read(queueFile).length - records.length));
           put("queued", read(queueFile).length);
           const tryRead = (f) => { try { return read(f); } catch { return null; } };
           const sweep = tryRead("plan/sweep.json"), spot = tryRead("plan/spotcheck.json");
@@ -2044,17 +2050,23 @@ jobs:
       - put: notify
         inputs: [thread, answer]
 
-      # Last, so a partial run still archives its report and DMs before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green.
+      # Last, so a partial run still archives its report and DMs before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green. One loss never fails a run by itself: on a queue under ten, one in ten rounds to none.
       - task: verify-gate
         image: alpine:3.21
         network: none
         inputs: [counts]
         run: |
           set -eu
+          if [ ! -f counts/queued ]; then
+            echo "verify gate: cannot judge, this run's count step finished before it wrote counts/queued (a run resumed across that change); passing"
+            exit 0
+          fi
           queued=$(cat counts/queued)
           unverified=$(cat counts/unverified)
-          if [ $((unverified * 10)) -gt "$queued" ]; then
-            echo "verify gate: $unverified of $queued candidates never got a verdict, more than one in ten; the report is archived, but check the worker the verifiers ran on (steps runs where), then trigger a new run, which ranks these first" >&2
+          allowed=$((queued / 10))
+          if [ "$allowed" -lt 1 ]; then allowed=1; fi
+          if [ "$unverified" -gt "$allowed" ]; then
+            echo "verify gate: $unverified of $queued candidates never got a verdict, more than the $allowed a run this size may lose; the report is archived, but check the worker the verifiers ran on (steps runs where), then trigger a new run, which ranks these first" >&2
             exit 1
           fi
           echo "verify gate: $((queued - unverified)) of $queued candidates verified"

@@ -43,3 +43,10 @@ slack_user: U0000000000
 github_env: [GH_TOKEN]
 github_secrets: {}
 ghcr_secrets: {}
+
+# How wide each phase may go; the agent timeouts in the pipeline are sized for these, so raise those with them.
+sweep_cap: 40
+spot_n: 20
+intents_cap: 20
+round_cap: 6
+verifier_cap: 80
