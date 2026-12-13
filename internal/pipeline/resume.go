@@ -368,10 +368,20 @@ func planSegments(runID string, job *config.Job) []planSegment {
 
 // refuseSkippedSenders refuses a resume that would run a context: from: reader after skipping the step it reads: an agent's decision is held only by the attempt that made it (agent.RecordOutcome), so the reader would be handed nothing.
 func refuseSkippedSenders(runID string, done map[doneKey]doneStep, job *config.Job) error {
+	reader, sender := skippedSender(runID, done, job)
+	if reader == "" {
+		return nil
+	}
+
+	return fmt.Errorf("cannot resume run %q: %q reads context from %q, which the resume would skip and whose decision only the earlier attempt held — start a new run", runID, reader, sender)
+}
+
+// skippedSender is the first reader a walk of done would run whose sender it skips, and that sender; "" when there is none.
+func skippedSender(runID string, done map[doneKey]doneStep, job *config.Job) (string, string) {
 	segments := planSegments(runID, job)
 	finished := finishedNames(segments, done)
 
-	var refusal error
+	var reader, sender string
 
 	for _, segment := range segments {
 		at, unfinished := firstUnfinished(done, segment.build, segment.plan)
@@ -380,17 +390,17 @@ func refuseSkippedSenders(runID string, done map[doneKey]doneStep, job *config.J
 		}
 
 		for _, step := range segment.plan[at:] {
-			eachStepIn(step, func(reader config.Step) {
-				for _, sender := range reader.FromSenders() {
-					if refusal == nil && finished[sender] {
-						refusal = fmt.Errorf("cannot resume run %q: %q reads context from %q, which the resume would skip and whose decision only the earlier attempt held — start a new run", runID, executedStepName(reader), sender)
+			eachStepIn(step, func(candidate config.Step) {
+				for _, from := range candidate.FromSenders() {
+					if reader == "" && finished[from] {
+						reader, sender = executedStepName(candidate), from
 					}
 				}
 			})
 		}
 	}
 
-	return refusal
+	return reader, sender
 }
 
 // finishedNames is every step a resume would skip, by name, nested ones included.

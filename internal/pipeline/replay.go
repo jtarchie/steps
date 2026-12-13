@@ -138,6 +138,17 @@ func replayIndex(job *config.Job, fromStep string) (int, error) {
 		}
 	}
 
+	for i := range job.Plan {
+		nested := false
+
+		eachStepIn(job.Plan[i], func(step config.Step) { nested = nested || executedStepName(step) == fromStep })
+
+		if nested {
+			return 0, fmt.Errorf("cannot replay from %q: it runs inside step %d of job %q, and a replay starts at a step of the plan itself (it has: %s)",
+				fromStep, i, job.Name, strings.Join(names, ", "))
+		}
+	}
+
 	return 0, fmt.Errorf("job %q has no step named %q to replay from (it has: %s)",
 		job.Name, fromStep, strings.Join(names, ", "))
 }
@@ -224,6 +235,12 @@ func replayDoneSteps(
 			sourceRunID, fromStep)
 	}
 
+	if reader, sender := skippedSender(replayID, done, job); reader != "" {
+		return nil, fmt.Errorf(
+			"cannot replay from %q: %q reads context from %q, which the replay would skip and whose decision only run %q held — replay from %q or earlier",
+			fromStep, reader, sender, sourceRunID, sender)
+	}
+
 	return done, nil
 }
 
@@ -233,8 +250,9 @@ func restorePasses(recorded, done map[doneKey]doneStep, segment planSegment, bui
 	i := 0
 
 	for i != stop && i < len(segment.plan) {
+		// A get records nothing, and neither does a step capturing a ((.:name)): the replay runs that one again, as a resume does.
 		step := segment.plan[i]
-		if step.Get != "" {
+		if step.Get != "" || capturesVar(step) {
 			i++
 
 			continue

@@ -407,6 +407,52 @@ jobs:
 	}
 }
 
+// TestReplayCapturesAVarAgain: a load_var: is never recorded as done, since its value lives only in the run that captured it, so the replay walks past it and runs it again instead of refusing it as a step the run never completed.
+func TestReplayCapturesAVarAgain(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	versions := filepath.Join(dir, "versions.json")
+	use := filepath.Join(dir, "use.log")
+
+	writePipelineFile(t, versions, `[{"n":"1"}]`)
+
+	pipeline := func(last string) string {
+		return counterResource(versions, filepath.Join(dir, "fetch.log")) + fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - get: ticks
+  - task: meta
+    outputs: [meta]
+    run: echo v7 > meta/tag.txt
+  - load_var: tag
+    inputs: [meta]
+    file: meta/tag.txt
+    reveal: true
+  - task: use
+    run: echo ((.:tag)) >> %[1]s; %[2]s
+`, use, last)
+	}
+
+	path := writePipeline(t, dir, pipeline("false"))
+
+	source, _ := failThenCapture(t, path)
+
+	writePipeline(t, dir, pipeline("true"))
+
+	captureStdout(t, func() {
+		err := stepsRun(t, []string{"run", path, "--job", "build", "--replay", source, "--from", "use"})
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+	})
+
+	if got := readFileString(t, use); got != "v7\nv7\n" {
+		t.Errorf("use.log = %q, want the captured tag on both runs", got)
+	}
+}
+
 // TestReplayKeepsAJumpTheRunTook: a restored step routes on the outcome it recorded, so a step its to: jumped past in the run is not run by the replay.
 func TestReplayKeepsAJumpTheRunTook(t *testing.T) {
 	t.Parallel()
