@@ -30,10 +30,10 @@ func unreachable(err error) bool {
 	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// reachWaiting is reach, dialled again with backoff while the worker is unreachable, for a ctx marked by shell.WaitForWorker; any other ctx gets the one dial it always got.
+// reachWaiting is reach, dialled again with backoff while the worker is unreachable, for a ctx marked by shell.WaitForWorker; any other ctx, or a cloud machine whose loss the eviction path reads, gets the one dial it always got.
 func (s *plusSession) reachWaiting(ctx context.Context) (*ssh.Client, error) {
 	budget, wait := shell.WorkerWait(ctx)
-	if !wait {
+	if !wait || s.worker.Scheme != SchemeDockerSSH {
 		return s.reach(ctx, s.worker)
 	}
 

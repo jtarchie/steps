@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/jtarchie/steps/internal/dockerapi"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/testsshd"
 )
@@ -44,10 +45,12 @@ func countDials(t *testing.T, runner shell.Runner) (*plusSession, *atomic.Int64)
 }
 
 // dropBeforeStart runs a first command on a worker whose sshd resets every connection for 300ms, behind which no daemon listens.
-func dropBeforeStart(t *testing.T, marked bool) (int64, string) {
+func dropBeforeStart(t *testing.T, marked bool) (dials int64, failure, notes string) {
 	t.Helper()
 
-	ctx := t.Context()
+	var shown lockedBuffer
+
+	ctx := events.WithOutput(t.Context(), events.Output{Stdout: &shown})
 	if marked {
 		ctx = shell.WaitForWorker(ctx, time.Minute)
 	}
@@ -55,7 +58,7 @@ func dropBeforeStart(t *testing.T, marked bool) (int64, string) {
 	server := testsshd.New(t)
 	missing := filepath.Join(t.TempDir(), "no-daemon.sock")
 	runner := plusRunnerFor(t, dockerPlusURL(server, missing), t.TempDir())
-	_, dials := countDials(t, runner)
+	_, counted := countDials(t, runner)
 
 	server.DropFor(300 * time.Millisecond)
 
@@ -64,17 +67,21 @@ func dropBeforeStart(t *testing.T, marked bool) (int64, string) {
 		t.Fatal("a worker with no daemon ran the command")
 	}
 
-	return dials.Load(), err.Error()
+	return counted.Load(), err.Error(), shown.String()
 }
 
 func TestAnAgentWaitsForAWorkerThatDroppedBeforeItStarted(t *testing.T) {
 	t.Parallel()
 
-	dials, err := dropBeforeStart(t, true)
+	dials, err, notes := dropBeforeStart(t, true)
 
 	// Through the outage, the dial reaches sshd, and the daemon's own answer (no socket there) still fails the step at once.
 	if !strings.Contains(err, "did not answer") || dials < 2 {
 		t.Errorf("after %d dials got %v, want the outage waited out and the missing daemon named", dials, err)
+	}
+
+	if got := strings.Count(notes, "waiting for it"); got != 1 {
+		t.Errorf("the run said it was waiting for its worker %d times, want once:\n%s", got, notes)
 	}
 }
 
@@ -82,9 +89,9 @@ func TestAnAgentWaitsForAWorkerThatDroppedBeforeItStarted(t *testing.T) {
 func TestAnUnmarkedFirstDialDoesNotWait(t *testing.T) {
 	t.Parallel()
 
-	dials, err := dropBeforeStart(t, false)
-	if !strings.Contains(err, "handshake") || dials != 1 {
-		t.Errorf("after %d dials got %v, want one dial failing on the reset handshake", dials, err)
+	dials, err, notes := dropBeforeStart(t, false)
+	if !strings.Contains(err, "handshake") || dials != 1 || strings.Contains(notes, "waiting for it") {
+		t.Errorf("after %d dials got %v, notes %q, want one dial failing on the reset handshake", dials, err, notes)
 	}
 }
 
