@@ -66,6 +66,8 @@ type plusSession struct {
 	// reach is nil for local:, whose daemon is this machine's.
 	reach  func(context.Context, Worker) (*ssh.Client, error)
 	socket string
+	// workerWait is reachWaiting's first pause, a field so a test need not sit through a second of it.
+	workerWait time.Duration
 	// namespace keeps workers sharing one daemon from sharing its cache.
 	namespace string
 	// runID is the run whose outputs this session pins, read when it connects: close runs under no step's context.
@@ -118,7 +120,7 @@ type plusSession struct {
 
 // newPlusSession picks how the worker's sshd is reached, and for a machine steps provisioned, how it hears of its own reclamation.
 func newPlusSession(worker Worker, spec shell.RunnerSpec) *plusSession {
-	s := &plusSession{worker: worker, spec: spec, kept: map[string]bool{}, uppers: map[string]string{}, socket: worker.Socket}
+	s := &plusSession{worker: worker, spec: spec, kept: map[string]bool{}, uppers: map[string]string{}, socket: worker.Socket, workerWait: workerWaitFirst}
 
 	switch worker.Scheme {
 	case SchemeAWS:
@@ -192,6 +194,10 @@ func (r plusRunner) Sync(ctx context.Context) error {
 	}
 
 	err := r.s.fetch(ctx)
+	if _, wait := shell.WorkerWait(ctx); wait && err != nil && ctx.Err() == nil && unreachable(err) && r.s.reach != nil {
+		err = r.s.refetch(ctx)
+	}
+
 	if err != nil {
 		r.s.stale.Store(true)
 		r.s.conn.suspect.Store(true)
@@ -640,7 +646,7 @@ func (s *plusSession) daemonDialer(ctx context.Context) (func(context.Context) (
 		}, nil
 	}
 
-	client, err := s.reach(ctx, s.worker)
+	client, err := s.reachWaiting(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -666,6 +672,20 @@ func (s *plusSession) redial(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// refetch dials the worker afresh and fetches once more, for an answered agent whose fetch the connection failed: a worker merely asleep has the outputs, so this waits for it rather than lose them.
+func (s *plusSession) refetch(ctx context.Context) error {
+	// Replaced whether or not it looks gone: a connection that survived a sleep can answer a keepalive and still not carry a transfer, and nothing else is using it now.
+	client, err := s.reachWaiting(ctx)
+	if err != nil {
+		return fmt.Errorf("%w %q: dialling again after the connection dropped: %w", ErrWorker, s.worker.URL, err)
+	}
+
+	s.conn.adopt(client)
+	s.watchDrain()
+
+	return s.fetch(ctx)
 }
 
 // redialUnder is redial for a command that lost its connection mid-read, which is suspect until a probe says otherwise.

@@ -2,7 +2,10 @@ package shell
 
 // Telling a venue that a command cannot have changed anything.
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // readOnlyKey marks a context whose command only reads.
 type readOnlyKey struct{}
@@ -51,4 +54,19 @@ func Sync(ctx context.Context, runner Runner) error {
 	}
 
 	return syncer.Sync(ctx) //nolint:wrapcheck // the venue's error names what failed to arrive
+}
+
+// waitForWorkerKey marks a context whose dial may wait for an unreachable worker, and for how long.
+type waitForWorkerKey struct{}
+
+// WaitForWorker marks ctx so a venue dials an unreachable worker again until budget runs out (zero: until ctx ends), for the moments an agent has nothing in flight to lose: before its conversation, and once it has answered (steps#369).
+func WaitForWorker(ctx context.Context, budget time.Duration) context.Context {
+	return context.WithValue(ctx, waitForWorkerKey{}, budget)
+}
+
+// WorkerWait reports whether ctx was marked by WaitForWorker, and the budget it was given.
+func WorkerWait(ctx context.Context) (time.Duration, bool) {
+	budget, marked := ctx.Value(waitForWorkerKey{}).(time.Duration)
+
+	return budget, marked
 }

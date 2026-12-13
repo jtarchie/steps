@@ -53,8 +53,10 @@ func runPreparedWithFailover(ctx context.Context, prepared preparedAgentStep) (_
 	// One fetch per step rather than per write, the probe included; the files check and the step's end are the only readers of this machine's copy before it is done.
 	ctx = shell.DeferFetch(ctx)
 
-	// Here rather than at preparation, so a cached step never pays for the container its tools would have used — see preparedAgentStep.openTree. prepared is a value, so this settles the copy the conversation below actually runs from.
-	prepared, err = prepared.openTree(ctx)
+	timeout := agentTimeout(prepared.ri.Timeout)
+
+	// Here rather than at preparation, so a cached step never pays for the container its tools would have used — see preparedAgentStep.openTree. prepared is a value, so this settles the copy the conversation below actually runs from. Nothing is spent yet, so an unreachable worker is waited for, up to timeout: (steps#369).
+	prepared, err = prepared.openTree(shell.WaitForWorker(ctx, timeout))
 	if err != nil {
 		return conversationResult{}, servedSource{ri: prepared.ri, llm: prepared.llm}, err
 	}
@@ -63,13 +65,17 @@ func runPreparedWithFailover(ctx context.Context, prepared preparedAgentStep) (_
 	prepared.conv.expect.bringHomeWith(func() error { return shell.Sync(ctx, runner) })
 
 	defer func() {
-		syncErr := shell.Sync(ctx, runner)
+		// Only an answered conversation waits for its worker here: one that failed, the worker's loss among the likely reasons, would only have its verdict delayed.
+		syncCtx := ctx
+		if err == nil {
+			syncCtx = shell.WaitForWorker(ctx, timeout)
+		}
+
+		syncErr := shell.Sync(syncCtx, runner)
 		if syncErr != nil {
 			err = errors.Join(err, syncErr)
 		}
 	}()
-
-	timeout := agentTimeout(prepared.ri.Timeout)
 
 	if prepared.ri.CLI != "" {
 		res, err := runCLIConversation(ctx, prepared, timeout)
