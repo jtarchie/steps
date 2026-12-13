@@ -1966,6 +1966,7 @@ jobs:
           put("needs_validation", records.filter((r) => r.verdict === "needs_validation").length);
           // A rejected candidate has a record too: only a queued id with no record was never verified.
           put("unverified", Math.max(0, read(queueFile).length - records.length));
+          put("queued", read(queueFile).length);
           const tryRead = (f) => { try { return read(f); } catch { return null; } };
           const sweep = tryRead("plan/sweep.json"), spot = tryRead("plan/spotcheck.json");
           put("sweep_cells", Number(sweep?.cells) || 0);
@@ -1989,6 +1990,21 @@ jobs:
       # After the archive, so the DM never points at a directory that isn't there.
       - put: notify
         inputs: [thread, answer]
+
+      # Last, so a partial run still archives its report and DMs before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green.
+      - task: verify-gate
+        image: alpine:3.21
+        network: none
+        inputs: [counts]
+        run: |
+          set -eu
+          queued=$(cat counts/queued)
+          unverified=$(cat counts/unverified)
+          if [ $((unverified * 10)) -gt "$queued" ]; then
+            echo "verify gate: $unverified of $queued candidates never got a verdict, more than one in ten; the report is archived, but check the worker the verifiers ran on (steps runs where), then trigger a new run, which ranks these first" >&2
+            exit 1
+          fi
+          echo "verify gate: $((queued - unverified)) of $queued candidates verified"
 
     # Hooks run in an empty workspace with no inputs and no ((var)), so they
     # cannot DM or name the run. A pointer to the command that knows is the
