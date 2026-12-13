@@ -538,3 +538,27 @@ func TestImagesSkipsATemplatedImage(t *testing.T) {
 		t.Errorf("Images() = %v, want only the untemplated golang:1.26", got)
 	}
 }
+
+// An entry's image that every referencing step overrides is never run, and pulling it at preflight failed a job whose only purpose was to build that image (steps#363).
+func TestImagesSkipsAnEntryEveryStepOverrides(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Config{
+		Agents: []Agent{{Name: "hunter", Image: "ghcr.io/you/not-pushed-yet"}, {Name: "mixed", Image: "python:3.12"}, {Name: "unused", Image: "ruby:3.4"}},
+		Tasks:  []Task{{Name: "t", Image: "ghcr.io/you/also-not-pushed"}},
+		Jobs: []Job{{Name: "j", Plan: []Step{
+			{Agent: "hunter", Image: "alpine:3"},
+			{Try: &Step{Agent: "hunter", Image: "alpine:3"}},
+			{Agent: "mixed", Image: "alpine:3"},
+			{Agent: "mixed"},
+			{Task: "t", Image: "golang:1.26"},
+		}}},
+	}
+
+	got := cfg.Images()
+
+	want := []string{"alpine:3", "golang:1.26", "python:3.12", "ruby:3.4"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("Images() = %v, want %v: an overridden entry contributes nothing, one step leaving it alone keeps it, and an unreferenced entry is still pulled", got, want)
+	}
+}

@@ -311,8 +311,8 @@ func (c *Config) localImages() []string {
 }
 
 // placedOnlyEntries names the tasks: and agents: entries that are referenced,
-// and referenced ONLY by steps that run on a worker — the entries whose image
-// this machine therefore never runs.
+// and referenced ONLY by steps that run on a worker or name an image: of
+// their own — the entries whose image this machine therefore never runs.
 //
 // Referenced-only, deliberately. An entry nothing mentions is left alone
 // rather than pruned: a reference this scan does not know about would
@@ -337,7 +337,8 @@ func (c *Config) placedOnlyEntries() map[entryRef]bool {
 
 				referenced[entry] = true
 
-				if len(step.Tags) == 0 {
+				// A step that names its own image: replaces the entry's (overriddenBy), so the entry's image runs here only for an untagged step that leaves it alone: one examples pipeline named, as its agents' never-used default, the image its own first job had yet to push, and preflight failed that job pulling it (steps#363).
+				if runsEntryImageHere(step) {
 					local[entry] = true
 				}
 			}
@@ -572,4 +573,9 @@ func (c *Config) validateArtifactImageEntries() error {
 	}
 
 	return nil
+}
+
+// runsEntryImageHere reports whether step runs the image of the entry it references on this machine: untagged, and with no image: of its own to replace it.
+func runsEntryImageHere(step *Step) bool {
+	return len(step.Tags) == 0 && step.Image == ""
 }

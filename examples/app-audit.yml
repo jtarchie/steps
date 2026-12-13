@@ -1697,9 +1697,16 @@ jobs:
               inputs: [archive]
 
       # ── phase 5: the structured record ──────────────────────────────────
+      # The gate below routes back here once, so the recorder needs somewhere to read what the validator said and its own last file to correct: both must exist before the first visit, and a plain output is replaced on every visit while an input that is also an output continues.
+      - task: seed-recheck
+        image: alpine:3.21
+        network: none
+        outputs: [findings, recheck]
+        run: ": > recheck/errors.txt"
+
       # repo is an input and never an output: a recorder without the checkout guessed a directory for a bare filename and said it could confirm no path or line (steps#365).
       - agent: recorder
-        inputs: [skill, repo, plan, queue, verdicts]
+        inputs: [skill, repo, plan, queue, verdicts, findings, recheck]
         outputs: [findings]
         context_paths:
           - skill/skills/security-audit/VALIDATION-AND-REPORTING.md
@@ -1721,6 +1728,12 @@ jobs:
             verifier gave a bare filename and exactly one file under repo/
             matches, write that file's full path; when none or several match,
             keep the verifier's text. Never invent a path or a line number.
+
+            recheck/errors.txt is empty on your first pass. When it is not, the
+            validator refused the findings/findings.json already there, and
+            the file holds its errors, each naming a record by its index in
+            that file ($[3] is the fourth). Correct exactly those with
+            edit_file, change nothing else, and do not start the file again.
 
             Order does not matter: a later step sorts by fingerprint, which the validator requires.
             Use edit_file for small changes to a large file.
@@ -1888,14 +1901,34 @@ jobs:
         assert:
           stdout: "reconciled:"
 
+      # Apart from the records' gate: the ledger is code's (reconcile), so a recorder pass cannot repair it and its failure must not buy one.
+      - task: validate-ledger
+        image: node:24-slim
+        network: none
+        inputs: [skill, status]
+        run: node skill/skills/security-audit/validate-coverage-ledger.cjs status/coverage-ledger.json
+
+      # Never fails: it only writes what the validator said where the recorder reads it, because a failed step's outputs are not something to build a route on.
+      - task: check-findings
+        image: node:24-slim
+        network: none
+        inputs: [skill, findings]
+        outputs: [recheck]
+        run: |
+          node skill/skills/security-audit/validate-findings.cjs findings/findings.json > recheck/out.txt 2>&1 && : > recheck/errors.txt || mv recheck/out.txt recheck/errors.txt
+          echo "checked: $(grep -c . recheck/errors.txt || true) lines from the validator"
+
+      # One route back, not a retry loop: any schema slip a model made is worth one more recorder pass against a run of hours, and a second refusal is a real failure (steps#361). The records are already stashed, so that failure loses nothing.
       - task: validate-findings
         image: node:24-slim
         network: none
-        inputs: [skill, findings, status]
+        inputs: [skill, findings, recheck]
+        to: {failure: recorder}
+        max_visits: 2
         run: |
           set -e
+          cat recheck/errors.txt >&2
           node skill/skills/security-audit/validate-findings.cjs findings/findings.json
-          node skill/skills/security-audit/validate-coverage-ledger.cjs status/coverage-ledger.json
           echo "findings ok: $(node -p 'require("./findings/findings.json").length') records"
         assert:
           stdout: "findings ok:"
