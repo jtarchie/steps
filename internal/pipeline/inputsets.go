@@ -30,7 +30,7 @@ type setResolution struct {
 	resources map[string]string
 	// recorded is true when the sets are the builds a resumed run was
 	// created with (resumeInputSets), which the run already took and recorded
-	// when it created them.
+	// when it created them, or a replay copied from the run it forked.
 	recorded bool
 	// rerun is true when the one set is a build being re-run (rerunInputSets):
 	// recorded under the new run, like any build, but taking nothing, since

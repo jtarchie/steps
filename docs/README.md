@@ -179,6 +179,10 @@ That forks the recorded run and executes from `synthesizer` onward. It does **no
 
 - **It forks, never mutates.** The source run stays exactly as it was, so the thing you are comparing against still exists — two prompt variants become two runs you can read side by side. `steps runs cost` prices both.
 - **`--from` names a step**, matched against the *current* plan. The pipeline has almost certainly changed since the source run; that is why you are replaying.
-- **A source run that never completed an earlier step is refused**, naming it.
-- **A `get:` before `--from` is refused.** Every step after a get runs once per version, in a build of its own, and a replay has no way to say which of those builds it means.
-- **It needs the source workspace**, so the run being replayed must have been kept (`--keep-workspace`). A reaped tree is a clear error, not a silent full re-run.
+- **A source run that never reached `--from` is refused**, naming the step it never completed, or saying its route went past `--from`.
+- **The steps before `--from` are skipped as the source walked them.** Each restored step routes on the outcome it recorded, so a `to:` jump is taken again and a step it jumped past stays unvisited; a loop restores only the passes before `--from` was first reached, so replaying from inside one starts at that step's first pass.
+- **`--from` may sit after a `get:`.** A run is one build, so a replay from inside it binds every get to the version the source run was created with, as `--resume` does, never to what the check reports now. A get whose build already completed a step before `--from` keeps the artifact in the forked tree; one directly before `--from` fetches that same version again. A version the resource's history has since pruned refuses the replay, naming it.
+- **`--from` is a step of the plan itself.** A step inside an `in_parallel:`, `do:` or `across:` has no position of its own; replay from the block that holds it.
+- **It needs the source workspace.** A failed run keeps its tree; a green run's is removed, so replaying one needs it run with `--keep-workspace`. A reaped tree is a clear error, not a silent full re-run.
+
+**When the fix belongs to an earlier step, replay; when it belongs to the step that failed, resume.** `--resume` skips every step the run finished, so an edit to one of those never runs. `--replay <run> --from <earlier step>` runs that step under the edit and everything after it, skips everything before it, and leaves the failed run as it was to compare against.

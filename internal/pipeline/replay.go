@@ -43,7 +43,7 @@ import (
 // become two runs, side by side, which is the entire point of being able to do
 // this cheaply.
 func PrepareReplay(
-	ctx context.Context, st runLookup, provider workspace.Provider,
+	ctx context.Context, st resumeFacets, provider workspace.Provider,
 	sourceRunID, fromStep string, cfg *config.Config, job *config.Job,
 ) (context.Context, string, error) {
 	source, err := findRun(ctx, st, sourceRunID)
@@ -70,14 +70,14 @@ func PrepareReplay(
 		return ctx, "", err
 	}
 
-	err = refuseReplayAcrossGet(job, from, fromStep)
+	replayID := NewRunID()
+
+	done, err := replayDoneSteps(ctx, st, sourceRunID, replayID, fromStep, job, from)
 	if err != nil {
 		return ctx, "", err
 	}
 
-	replayID := NewRunID()
-
-	done, err := replayDoneSteps(ctx, st, sourceRunID, replayID, job, from)
+	inputs, err := replayInputs(ctx, st, sourceRunID, fromStep, job, from)
 	if err != nil {
 		return ctx, "", err
 	}
@@ -87,20 +87,36 @@ func PrepareReplay(
 		return ctx, "", err
 	}
 
-	err = st.StartRun(ctx, store.NewRun{ID: replayID, JobName: job.Name, Workspace: dir, ConfigSHA: cfg.Revision.SHA, CreatedBy: actor.From(ctx).String()})
+	err = recordReplay(ctx, st, store.NewRun{ID: replayID, JobName: job.Name, Workspace: dir, ConfigSHA: cfg.Revision.SHA, CreatedBy: actor.From(ctx).String()}, sourceRunID, inputs)
 	if err != nil {
-		return ctx, "", err //nolint:wrapcheck // StartRun already names the run
-	}
-
-	err = st.RecordRunParent(ctx, replayID, sourceRunID)
-	if err != nil {
-		return ctx, "", err //nolint:wrapcheck // RecordRunParent already names the run
+		return ctx, "", err
 	}
 
 	notef(ctx, "replay: %s from %q (forked from %s, %d step(s) restored)", replayID, fromStep, sourceRunID, len(done))
 	slog.InfoContext(ctx, "run.replay", "run", replayID, "parent", sourceRunID, "job", job.Name, "from", fromStep, "restored_steps", len(done))
 
 	return withResume(ctx, &resumeState{id: replayID, done: done, resuming: true, forkedFrom: sourceRunID}), dir, nil
+}
+
+// recordReplay files the replay's run, the run it forked, and the versions it binds.
+func recordReplay(ctx context.Context, st resumeFacets, run store.NewRun, sourceRunID string, inputs []store.RunInput) error {
+	err := st.StartRun(ctx, run)
+	if err != nil {
+		return err //nolint:wrapcheck // StartRun already names the run
+	}
+
+	err = st.RecordRunParent(ctx, run.ID, sourceRunID)
+	if err != nil {
+		return err //nolint:wrapcheck // RecordRunParent already names the run
+	}
+
+	// Filed under the replay before it runs, so resumeInputSets binds them, nothing is taken from the cursor, and a resume of the replay finds them too.
+	err = st.RecordRunInput(ctx, run.ID, inputs...)
+	if err != nil {
+		return err //nolint:wrapcheck // RecordRunInput already names the run
+	}
+
+	return nil
 }
 
 // replayIndex resolves --from to a plan position.
@@ -126,26 +142,41 @@ func replayIndex(job *config.Job, fromStep string) (int, error) {
 		job.Name, fromStep, strings.Join(names, ", "))
 }
 
-// refuseReplayAcrossGet refuses a --from that sits after a get: every step
-// behind a get runs inside the build that get triggered, which a replay does
-// not rebuild.
-//
-// ponytail: refused rather than rebuilt. Upgrade: a run is one build now, so a
-// replay could bind the run's recorded inputs (as resumeInputSets does) and
-// start inside that build.
-func refuseReplayAcrossGet(job *config.Job, from int, fromStep string) error {
-	// A get after a put starts no build, so a replay may start past one.
-	if first, _ := buildStart(job); first >= 0 && first < from {
-		return fmt.Errorf(
-			"cannot replay from %q: it runs after %s, inside the build that step started, and a replay can only start before the plan's first get",
-			fromStep, stepLabel(first, job.Plan[first]))
+// replayInputs is what the source run's build was created with, when --from starts inside that build: the replay binds those versions, as a resume does, rather than whatever the check reports now. Nothing when --from comes before the build, which then resolves as it always did.
+func replayInputs(ctx context.Context, st store.Versions, sourceRunID, fromStep string, job *config.Job, from int) ([]store.RunInput, error) {
+	first, remainder := buildStart(job)
+	if first < 0 || from < len(job.Plan)-len(remainder) {
+		return nil, nil
 	}
 
-	return nil
+	inputs, err := st.RunInputs(ctx, sourceRunID)
+	if err != nil {
+		return nil, fmt.Errorf("could not read what run %q was created with: %w", sourceRunID, err)
+	}
+
+	inputs = withoutBoundInputs(inputs, job)
+	if len(inputs) == 0 {
+		return nil, fmt.Errorf(
+			"cannot replay from %q: it runs inside the build %s started, and run %q recorded no versions for that build to be rebuilt with — replay from a step before it, or start a new run",
+			fromStep, stepLabel(first, job.Plan[first]), sourceRunID)
+	}
+
+	history, err := loadResourceHistory(ctx, st, job)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the history run %q is replayed against: %w", sourceRunID, err)
+	}
+
+	_, err = recordedInputSet(ctx, sourceRunID, inputs, history)
+	if err != nil {
+		return nil, err
+	}
+
+	return inputs, nil
 }
 
-// replayDoneSteps marks every step before the replay point as already
-// finished, so the plan walker skips straight to it.
+// replayDoneSteps marks every pass the source run made before it first
+// reached the replay point as already finished, so the plan walker skips
+// straight to it — the run's own steps, and inside its build, the build's.
 //
 // Each one is checked against what the source run actually recorded. A step the
 // source never completed cannot be restored — its outputs are not in the forked
@@ -153,42 +184,76 @@ func refuseReplayAcrossGet(job *config.Job, from int, fromStep string) error {
 // that never existed. Refusing names the step rather than producing a
 // confidently wrong run.
 //
-// Only the source's run-level steps count — refuseReplayAcrossGet keeps every
-// step before --from outside any build — and they are filed under the
-// replay's own id, which is the build its walk asks about.
+// The passes are walked as the source walked them, routing on the outcome each recorded, so a to: route replays the way it went and a step it jumped past is not demanded. Only passes before --from is first reached are kept: a loop that comes back round after it runs its earlier steps again.
 func replayDoneSteps(
-	ctx context.Context, st store.Runs, sourceRunID, replayID string, job *config.Job, from int,
+	ctx context.Context, st store.Runs, sourceRunID, replayID, fromStep string, job *config.Job, from int,
 ) (map[doneKey]doneStep, error) {
 	steps, err := st.CompletedRunSteps(ctx, sourceRunID)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // CompletedRunSteps already names the run
 	}
 
-	recorded := map[int]bool{}
+	recorded := foldRunSteps(steps)
+	done := map[doneKey]doneStep{}
+	replays := planSegments(replayID, job)
+	start := 0
 
-	for _, step := range steps {
-		if step.BuildID == sourceRunID {
-			recorded[step.Index] = true
+	for n, segment := range planSegments(sourceRunID, job) {
+		if n > 0 {
+			start = len(job.Plan) - len(segment.plan)
 		}
-	}
 
-	done := make(map[doneKey]doneStep, from)
+		stop := min(from-start, len(segment.plan))
+		if stop < 0 {
+			break
+		}
 
-	for i := range from {
-		name := executedStepName(job.Plan[i])
+		at, arrived := restorePasses(recorded, done, segment, replays[n].build, stop)
+		if arrived {
+			continue
+		}
 
-		ok := recorded[i]
-		if !ok {
+		if at < len(segment.plan) {
 			return nil, fmt.Errorf(
-				"run %q never completed step %d (%q), so a replay from a later step would run against state that run never reached",
-				sourceRunID, i, name)
+				"run %q never completed step %d (%q), so it never reached %q, and a replay from there would run against state that run never reached",
+				sourceRunID, start+at, executedStepName(segment.plan[at]), fromStep)
 		}
 
-		// No hash, deliberately: chained from the source run's nodes, the steps after the replay point would hash as they did there and replay nothing.
-		done[doneKey{replayID, i, 1}] = doneStep{name: name}
+		return nil, fmt.Errorf(
+			"run %q never reached %q: the route it recorded went past it, so a replay from there would run against state that run never reached",
+			sourceRunID, fromStep)
 	}
 
 	return done, nil
+}
+
+// restorePasses files under build each pass segment's walk recorded before it reached stop, reporting where the walk stopped and whether that was stop: short of it is a pass nothing recorded, the end of the plan a route that went past it.
+func restorePasses(recorded, done map[doneKey]doneStep, segment planSegment, build string, stop int) (int, bool) {
+	passes := map[int]int{}
+	i := 0
+
+	for i != stop && i < len(segment.plan) {
+		step := segment.plan[i]
+		if step.Get != "" {
+			i++
+
+			continue
+		}
+
+		passes[i]++
+
+		finished, ok := recorded[doneKey{segment.build, i, passes[i]}]
+		if !ok {
+			return i, false
+		}
+
+		// No hash, deliberately: chained from the source run's nodes, the steps after the replay point would hash as they did there and replay nothing.
+		done[doneKey{build, i, passes[i]}] = doneStep{name: executedStepName(step), outcome: finished.outcome}
+
+		i = replayedNext(segment.plan, i, step, finished.outcome)
+	}
+
+	return i, i == stop
 }
 
 // forkWorkspace copies the source run's tree so the replay cannot disturb it.

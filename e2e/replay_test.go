@@ -228,48 +228,275 @@ jobs:
 	}
 }
 
-// TestReplayRefusesAcrossAFanningGet: every step after a get runs inside one
-// build per version, and replay has no way to say which build it means — so a
-// done-set keyed by plan index would mark "fragile" done in every build and
-// skip exactly the step asked for. Refused, naming the get.
-func TestReplayRefusesAcrossAFanningGet(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "ran.log")
-
-	path := writePipeline(t, dir, fmt.Sprintf(`
+// counterResource is a resource whose check answers what versions holds and whose in: logs each fetch to fetches.
+func counterResource(versions, fetches string) string {
+	return fmt.Sprintf(`
 resource_types:
 - name: counter
   config:
-    check: printf '[{"n":"1"}]'
-    in: echo {{ .version.n | shellquote }} > n.txt
+    check: cat %s
+    in: echo {{ .version.n | shellquote }} > n.txt; echo ran >> %s
 
 resources:
 - name: ticks
   type: counter
   source: {}
+`, versions, fetches)
+}
 
+// TestReplayFromAnEarlierStepInsideTheBuild is #362: a run that failed at its last step, whose fix belongs to an earlier step, is replayed from that step with the edit applied, without running what came before it again, against the version the run fetched rather than the newest.
+func TestReplayFromAnEarlierStepInsideTheBuild(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		from string
+	}{
+		// prepare finished inside the build, so the replay keeps its artifact and the fetch it changed.
+		"a later step": {from: "compile"},
+		// Nothing in the build finished, so the get is fetched again at the version the run was created with; the resource cache answers it, and the step cache the unchanged prepare.
+		"the step after the get": {from: "prepare"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			log := func(step string) string { return filepath.Join(dir, step+".log") }
+			versions := filepath.Join(dir, "versions.json")
+
+			writePipelineFile(t, versions, `[{"n":"1"}]`)
+
+			pipeline := func(result string) string {
+				return counterResource(versions, log("fetch")) + fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - get: ticks
+  - task: prepare
+    outputs: [out]
+    run: echo ran >> %[1]s; echo prepared > out/prepared.txt
+  - task: compile
+    inputs: [ticks, out]
+    outputs: [out]
+    run: echo ran >> %[2]s; cp ticks/n.txt out/n.txt; echo %[3]s > out/result.txt
+  - task: gate
+    inputs: [out]
+    run: echo ran >> %[4]s; test -s out/prepared.txt; test "$(cat out/n.txt)" = 1; test "$(cat out/result.txt)" = fixed
+`, log("prepare"), log("compile"), result, log("gate"))
+			}
+
+			path := writePipeline(t, dir, pipeline("broken"))
+
+			source, _ := failThenCapture(t, path)
+			assertLineCount(t, log("gate"), 1)
+
+			// A newer version arrives while the run sits failed; the replay must not build it.
+			writePipelineFile(t, versions, `[{"n":"1"},{"n":"2"}]`)
+			writePipeline(t, dir, pipeline("fixed"))
+
+			out := captureStdout(t, func() {
+				err := stepsRun(t, []string{"run", path, "--job", "build", "--replay", source, "--from", tc.from})
+				if err != nil {
+					t.Fatalf("replay: %v", err)
+				}
+			})
+
+			if !replayIDPattern.MatchString(out) {
+				t.Errorf("the replay did not report a forked run id:\n%s", out)
+			}
+
+			assertLineCount(t, log("fetch"), 1)
+			assertLineCount(t, log("prepare"), 1)
+			assertLineCount(t, log("compile"), 2)
+			assertLineCount(t, log("gate"), 2)
+		})
+	}
+}
+
+// TestReplayInsideAGreenBuildRunsTheStepAgain: the get a replay restores hashes as the source's did, so with nothing edited the whole build read as an unchanged chain and was skipped, replaying nothing.
+func TestReplayInsideAGreenBuildRunsTheStepAgain(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran.log")
+	versions := filepath.Join(dir, "versions.json")
+
+	writePipelineFile(t, versions, `[{"n":"1"}]`)
+
+	path := writePipeline(t, dir, counterResource(versions, filepath.Join(dir, "fetch.log"))+fmt.Sprintf(`
 jobs:
 - name: publish
   plan:
   - get: ticks
-  - task: fragile
+  - task: again
     run: echo ran >> %s
 `, marker))
 
+	// --keep-workspace, because a green build's tree is otherwise removed.
 	err := stepsRun(t, []string{"run", path, "--job", "publish", "--keep-workspace"})
 	if err != nil {
 		t.Fatalf("first run: %v", err)
 	}
 
-	err = stepsRun(t, []string{"run", path, "--job", "publish", "--replay", runIDFromStore(t, path), "--from", "fragile"})
-	if err == nil {
-		t.Fatal("a replay across a get was accepted")
+	captureStdout(t, func() {
+		err = stepsRun(t, []string{"run", path, "--job", "publish", "--replay", runIDFromStore(t, path), "--from", "again"})
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+	})
+
+	assertLineCount(t, marker, 2)
+}
+
+// TestReplayInsideALoopFollowsTheRouteTheRunTook: the passes before --from are restored as the run walked them, so a loop the run went round is not walked again, and a replay from inside it starts at that step's first pass.
+func TestReplayInsideALoopFollowsTheRouteTheRunTook(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		from   string
+		checks int
+	}{
+		"the looping step": {from: "check", checks: 3},
+		"after the loop":   {from: "report", checks: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			log := func(step string) string { return filepath.Join(dir, step+".log") }
+			versions := filepath.Join(dir, "versions.json")
+
+			writePipelineFile(t, versions, `[{"n":"1"}]`)
+
+			// check fails until work has run twice, so the first run goes round the loop once.
+			pipeline := func(report string) string {
+				return counterResource(versions, log("fetch")) + fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - get: ticks
+  - task: work
+    run: echo ran >> %[1]s
+  - task: check
+    run: echo ran >> %[2]s; test "$(wc -l < %[1]s)" -ge 2
+    to: { failure: work }
+    max_visits: 3
+  - task: report
+    run: echo ran >> %[3]s; %[4]s
+`, log("work"), log("check"), log("report"), report)
+			}
+
+			path := writePipeline(t, dir, pipeline("false"))
+
+			source, _ := failThenCapture(t, path)
+			assertLineCount(t, log("work"), 2)
+			assertLineCount(t, log("check"), 2)
+
+			writePipeline(t, dir, pipeline("true"))
+
+			captureStdout(t, func() {
+				err := stepsRun(t, []string{"run", path, "--job", "build", "--replay", source, "--from", tc.from})
+				if err != nil {
+					t.Fatalf("replay: %v", err)
+				}
+			})
+
+			assertLineCount(t, log("work"), 2)
+			assertLineCount(t, log("check"), tc.checks)
+			assertLineCount(t, log("report"), 2)
+		})
+	}
+}
+
+// TestReplayKeepsAJumpTheRunTook: a restored step routes on the outcome it recorded, so a step its to: jumped past in the run is not run by the replay.
+func TestReplayKeepsAJumpTheRunTook(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	log := func(step string) string { return filepath.Join(dir, step+".log") }
+	versions := filepath.Join(dir, "versions.json")
+
+	writePipelineFile(t, versions, `[{"n":"1"}]`)
+
+	pipeline := func(last string) string {
+		return counterResource(versions, log("fetch")) + fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - get: ticks
+  - task: first
+    run: "true"
+    to: { success: last, failure: middle }
+  - task: middle
+    run: echo ran >> %[1]s
+  - task: last
+    run: echo ran >> %[2]s; %[3]s
+`, log("middle"), log("last"), last)
 	}
 
-	if !strings.Contains(err.Error(), "ticks") {
-		t.Errorf("the refusal does not name the get: %v", err)
+	path := writePipeline(t, dir, pipeline("false"))
+
+	source, _ := failThenCapture(t, path)
+
+	writePipeline(t, dir, pipeline("true"))
+
+	captureStdout(t, func() {
+		err := stepsRun(t, []string{"run", path, "--job", "build", "--replay", source, "--from", "last"})
+		if err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+	})
+
+	assertNoFile(t, log("middle"))
+	assertLineCount(t, log("last"), 2)
+}
+
+// TestReplayRefusesAStepTheRunNeverReached: a --from past where the run stopped, or one a to: route jumped over, has no state to start from, so it is refused naming why rather than run against a tree the run never had.
+func TestReplayRefusesAStepTheRunNeverReached(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		first, last, from, want string
+	}{
+		// first fails and routes to middle, which fails too.
+		"past the failure": {first: "false", last: "false", from: "last", want: `never completed step 2 ("middle"), so it never reached "last"`},
+		// first succeeds and jumps to last, which passes: the run is green and never ran middle.
+		"routed past it": {first: "true", last: "true", from: "middle", want: `never reached "middle": the route it recorded went past it`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			versions := filepath.Join(dir, "versions.json")
+
+			writePipelineFile(t, versions, `[{"n":"1"}]`)
+
+			path := writePipeline(t, dir, counterResource(versions, filepath.Join(dir, "fetch.log"))+fmt.Sprintf(`
+jobs:
+- name: build
+  plan:
+  - get: ticks
+  - task: first
+    run: %[1]s
+    to: { success: last, failure: middle }
+  - task: middle
+    run: "false"
+  - task: last
+    run: %[2]s
+`, tc.first, tc.last))
+
+			// --keep-workspace, so the green run's tree is there and the refusal is the route's.
+			_ = stepsRun(t, []string{"run", path, "--job", "build", "--keep-workspace"})
+			source := runIDFromStore(t, path)
+
+			err := stepsRun(t, []string{"run", path, "--job", "build", "--replay", source, "--from", tc.from})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("replay = %v, want a refusal saying %s", err, tc.want)
+			}
+
+			if !strings.Contains(err.Error(), source) {
+				t.Errorf("the refusal does not name the run: %v", err)
+			}
+		})
 	}
 }
 

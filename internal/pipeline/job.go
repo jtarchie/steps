@@ -388,11 +388,15 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 	}
 
 	runBuild := ""
+	replaying := false
+
 	if resume := resumeFrom(ctx); resume != nil {
 		runBuild = resume.id
+		replaying = resume.forkedFrom != ""
 	}
 
-	skippable, replay, err := planJob(ctx, r.cfg, r.st, job, pinned, cache, resolution, skipCache)
+	// A replay is asked for to run its step again, and a get it restores hashes as the source's did, so a green source's chain would skip the whole build.
+	skippable, replay, err := planJob(ctx, r.cfg, r.st, job, pinned, cache, resolution, skipCache || replaying)
 	if err != nil {
 		return err
 	}
