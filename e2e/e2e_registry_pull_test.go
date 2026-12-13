@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -29,7 +31,8 @@ func privateImage(t *testing.T, extra ...v1.Layer) (string, string) {
 
 	rootfs, os, arch := testdocker.RootFS(t, pullTestImage)
 	host := testdocker.Registry(t)
-	repository := host + "/private/busybox"
+	// A name of its own per call: each registry is fresh but takes whatever port is free, so a later test met an earlier one's image under the same host:port/name in the daemon's store, and a poll's check ran in an image without the scripts.
+	repository := host + "/private/busybox-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 
 	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(rootfs)), nil })
 	if err != nil {

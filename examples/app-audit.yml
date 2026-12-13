@@ -28,7 +28,7 @@
 #   target_description  one phrase for recon, e.g. "a Go HTTP daemon"
 #   tools_repo_uri      git URL of the repository holding the tools image's Dockerfile and the target's own scripts
 #   tools_repo_branch   its branch
-#   target_dir          that repository's directory of the target's own scripts, e.g. targets/myapp (build.sh, boot.sh...)
+#   target_dir          that repository's directory of the target's own scripts, e.g. targets/myapp (build.sh, boot.sh...); examples/audit-target here is a minimal one to copy
 #   build_env           list of env var names the build gets (its private-registry credentials); no probe gets any
 #   build_command       shell command, run in repo/, that builds into ../bin/; may rewrite repo/ (scrub); runs in tools-image
 #   boot_command        shell command to start the app (empty = source-only)
@@ -49,7 +49,7 @@
 #   round_cap           most hunting rounds (6); also the loop's max_visits
 #   verifier_cap        most candidates queued for a verifier (80). The agent timeouts are sized for these values: raise them with the caps
 #   probe_memory        container memory bytes for each build and probe step; probe_parallel of them run at once
-#   tools_context       directory in that repository holding the tools image's Dockerfile, e.g. images/audit-tools
+#   tools_context       directory in that repository holding the tools image's Dockerfile, e.g. images/audit-tools; examples/audit-tools here is a reference one to copy
 #   tools_repository    where build-tools pushes it, e.g. ghcr.io/you/audit-tools
 #   registry_username   the registry login that goes with GHCR_TOKEN
 #   tools_platform      linux/arm64, linux/amd64, or both comma-separated

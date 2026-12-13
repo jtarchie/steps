@@ -8,11 +8,11 @@ target_name: steps daemon
 target_description: a Go CLI that runs Concourse-style pipelines with LLM agent steps
 
 # The build, run in repo/ and leaving its artifacts in ../bin/.
-build_command: CGO_ENABLED=0 go build -trimpath -o ../bin/steps .
+build_command: bash ../src/examples/audit-target/build.sh
 build_env: []
 
 # The live phase. Empty boot_command means a source-only audit; empty health_url means no HTTP probing.
-boot_command: ./bin/steps web --listen 127.0.0.1:8088
+boot_command: bash bin/boot.sh
 health_url: http://127.0.0.1:8088/
 probe_base_url: http://127.0.0.1:8088
 probe_image: alpine:3.21
@@ -22,11 +22,11 @@ probe_memory: 4294967296
 probe_parallel: 3
 audit_timeout: 72h
 
-# The tools image: your repository holding its Dockerfile and the target's scripts.
-tools_repo_uri: https://github.com/you/audit-kit.git
+# The tools image and the target's scripts: this repository's reference copies, examples/audit-tools and examples/audit-target. For your own target, point these at a repository of yours holding a copy of each.
+tools_repo_uri: https://github.com/jtarchie/steps.git
 tools_repo_branch: main
-tools_context: images/audit-tools
-target_dir: targets/steps
+tools_context: examples/audit-tools
+target_dir: examples/audit-target
 tools_repository: ghcr.io/you/audit-tools
 tools_platform: linux/amd64
 registry_username: you
