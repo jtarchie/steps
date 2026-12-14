@@ -578,6 +578,11 @@ func observe(ctx context.Context, cfg *config.Config, st PollStore, name string)
 		return observeDeliveries(ctx, st, name)
 	}
 
+	// Not attempted, and nothing recorded: the version, its last-checked time and any check error stay as they were, and the resource's page names the worker instead.
+	if _, _, stalled := pipeline.ResourceStalled(ctx, cfg, name); stalled {
+		return observedResource{}, false, nil
+	}
+
 	obs, hasVersion, err := checkResource(ctx, cfg, st, name)
 
 	recordCheckOutcome(ctx, st, name, err)

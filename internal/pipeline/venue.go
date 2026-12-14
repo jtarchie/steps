@@ -121,6 +121,8 @@ func withVenueRetry(ctx context.Context, step config.Step, budget time.Duration,
 
 	for attempt := 0; ; attempt++ {
 		dialed, err := work(ctx)
+		noteUnanswered(ctx, tag, err)
+
 		if err == nil || !errors.Is(err, venue.ErrEvicted) {
 			return err
 		}
@@ -147,6 +149,21 @@ func withVenueRetry(ctx context.Context, step config.Step, budget time.Duration,
 		notef(ctx, "worker for tag %s was reclaimed; re-placing the step", tag)
 		slog.InfoContext(ctx, "job.worker_evicted", "tag", tag, "attempt", attempt+1, "error", err)
 	}
+}
+
+// noteUnanswered counts a failure to reach the step's worker toward stalling it: never a refusal because it already has, and never work its caller stopped.
+func noteUnanswered(ctx context.Context, tag string, err error) {
+	leases := leasesFrom(ctx)
+	if leases == nil || tag == "" || ctx.Err() != nil || !errors.Is(err, venue.ErrUnreachable) || errors.Is(err, venue.ErrStalled) {
+		return
+	}
+
+	leases.Unanswered(tag) //nolint:contextcheck // a stall's probe outlives the step that saw the failure, under the registry's own lifetime
+}
+
+// WorkerCaused is a run's error that was its worker's doing rather than its steps': not a failure the breaker counts.
+func WorkerCaused(err error) bool {
+	return errors.Is(err, venue.ErrUnreachable)
 }
 
 // replacementRefusal says why this step will not be re-placed, or empty when

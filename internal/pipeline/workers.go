@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
+	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/venue"
 )
 
@@ -52,7 +54,45 @@ type registryKey struct{}
 
 // WithWorkerRegistry makes the last of a daemon's jobs, polls and webhooks out give a machine back, rather than the first; its release belongs after every loop that could hold one has stopped.
 func WithWorkerRegistry(ctx context.Context, owner string) (context.Context, func()) {
-	return withRegistry(ctx, venue.NewRegistry(owner))
+	registry := venue.NewRegistry(owner)
+
+	if wait, ok := ctx.Value(workerWaitKey{}).(time.Duration); ok {
+		registry.SetStalledWait(wait)
+	}
+
+	return withRegistry(ctx, registry)
+}
+
+// workerWaitKey types the context value carrying --worker-wait.
+type workerWaitKey struct{}
+
+// WithWorkerWait is how long a step waits for its stalled worker under the registry WithWorkerRegistry makes from ctx.
+func WithWorkerWait(ctx context.Context, wait time.Duration) context.Context {
+	return context.WithValue(ctx, workerWaitKey{}, wait)
+}
+
+// ResourceStalled names the stalled worker a resource's check is placed on, and since when; false when it is in service, or the check is not placed.
+func ResourceStalled(ctx context.Context, cfg *config.Config, name string) (string, time.Time, bool) {
+	registry, _ := ctx.Value(registryKey{}).(*venue.Registry)
+	tag := placementTag(resourceStep(cfg, name))
+
+	if registry == nil || tag == "" {
+		return "", time.Time{}, false
+	}
+
+	since, stalled := registry.Stalled(tag)
+
+	return tag, since, stalled
+}
+
+// WorkerHealth is every worker tag the daemon's registry has dialed, for telemetry; nil with no registry.
+func WorkerHealth(ctx context.Context) []venue.WorkerHealth {
+	registry, _ := ctx.Value(registryKey{}).(*venue.Registry)
+	if registry == nil {
+		return nil
+	}
+
+	return registry.Health()
 }
 
 // SharesWorkers is what a daemon has to arrange, and what its test asserts: without it every scope owns its machine outright again.

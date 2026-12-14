@@ -1417,6 +1417,9 @@ or `--tool-hook-pre CMD` / `--tool-hook-post CMD` (each repeatable) and `--tool-
                  Hooks on every tool call)
 --tool-hook-timeout
                  how long one of those may run (default 30s)
+--worker-wait    how long a step waits for a stalled worker, one that failed to
+                 answer 3 times running, before it errors (default 30m; see
+                 infra.md, When a machine goes away)
 --read-only      serve without trigger, retry, approve/reject, answer, release,
                  pause, abort, connect or test controls, and serve no mcp_exports
                  (steps pipeline set is NOT withheld — see Security)

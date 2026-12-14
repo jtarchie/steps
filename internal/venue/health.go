@@ -1,0 +1,275 @@
+package venue
+
+// A worker that keeps failing to answer is stalled: nothing new is sent to it until it answers reliably again (#358).
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"github.com/jtarchie/steps/internal/events"
+)
+
+// ErrStalled is work refused because its worker is stalled. It is ErrUnreachable too, so it classes as worker_unreachable; a refusal is never counted as one more failure to reach it.
+var ErrStalled = fmt.Errorf("stalled %w", ErrUnreachable)
+
+const (
+	// stallAfter is how many failures to reach a worker in a row stall it.
+	stallAfter = 3
+	// backAfter is how many pings in a row, each inside pingWithin, return it: an overloaded machine answers one, slowly.
+	backAfter = 3
+	// DefaultStalledWait is how long a step waits for its stalled worker under steps web, unless --worker-wait says otherwise.
+	DefaultStalledWait = 30 * time.Minute
+)
+
+// health is one worker tag's record of answering; the registry's mu guards it.
+type health struct {
+	failures int
+	// since is when the worker stalled, zero while it is in service.
+	since time.Time
+	// contact is the last time it answered.
+	contact time.Time
+	// back is closed when a stalled worker returns.
+	back chan struct{}
+}
+
+// healthTimes are the stall thresholds, fields so a test can lower them; nothing else sets them.
+type healthTimes struct {
+	probeFirst, probeCap, pingWithin time.Duration
+	// wait is how long a step waits for a stalled worker.
+	wait time.Duration
+}
+
+func defaultHealthTimes() healthTimes {
+	return healthTimes{probeFirst: 15 * time.Second, probeCap: 5 * time.Minute, pingWithin: 5 * time.Second, wait: DefaultStalledWait}
+}
+
+// tracked is a worker whose loss is not an eviction's to handle: a cloud machine that stops answering may have been reclaimed, and a fresh one is the answer to that, not a wait.
+func tracked(worker Worker) bool {
+	return worker.Scheme == SchemeSSH || worker.Scheme == SchemeDockerSSH
+}
+
+// SetStalledWait is --worker-wait.
+func (r *Registry) SetStalledWait(wait time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.times.wait = wait
+}
+
+// Stalled is when the worker a tag maps to stalled, false while it is in service.
+func (r *Registry) Stalled(tag string) (time.Time, bool) {
+	since, _, _, stalled := r.stall(tag)
+
+	return since, stalled
+}
+
+// WorkerHealth is one worker tag's state, for telemetry.
+type WorkerHealth struct {
+	Tag     string
+	Stalled bool
+	// Contact is the last time the worker answered, zero if it never has.
+	Contact time.Time
+}
+
+// Health is every worker tag that has been dialed or failed to be, in no order.
+func (r *Registry) Health() []WorkerHealth {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	out := make([]WorkerHealth, 0, len(r.health))
+	for tag, h := range r.health {
+		out = append(out, WorkerHealth{Tag: tag, Stalled: !h.since.IsZero(), Contact: h.contact})
+	}
+
+	return out
+}
+
+func (r *Registry) healthOf(tag string) *health {
+	h := r.health[tag]
+	if h == nil {
+		h = &health{}
+		r.health[tag] = h
+	}
+
+	return h
+}
+
+// answered is a session on the worker finishing its handshake. A stalled worker stays stalled: only the probe returns it.
+func (r *Registry) answered(tag string, worker Worker) {
+	if !tracked(worker) {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	h := r.healthOf(tag)
+	h.contact = time.Now()
+
+	if h.since.IsZero() {
+		h.failures = 0
+	}
+}
+
+// unanswered counts one more failure to reach the worker, stalling it at stallAfter; probe is false for a registry nothing will Close, which would leak the probe.
+func (r *Registry) unanswered(tag string, worker Worker, probe bool) {
+	if !tracked(worker) {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	h := r.healthOf(tag)
+	if !h.since.IsZero() {
+		return
+	}
+
+	h.failures++
+	if h.failures < stallAfter {
+		return
+	}
+
+	h.since, h.back = time.Now(), make(chan struct{})
+	slog.Warn("worker.stalled", "tag", tag, "worker", worker.Address(), "failures", h.failures,
+		"consequence", "nothing is sent to it until it answers "+strconv.Itoa(backAfter)+" pings in a row")
+
+	if probe && !r.closed {
+		r.keeping.Add(1)
+
+		go r.probeStalled(tag, worker, r.times)
+	}
+}
+
+// probeStalled pings a stalled worker on a backoff until it answers backAfter pings in a row, each inside pingWithin, or the registry closes.
+func (r *Registry) probeStalled(tag string, worker Worker, times healthTimes) {
+	defer r.keeping.Done()
+
+	pause, streak := times.probeFirst, 0
+
+	for {
+		timer := time.NewTimer(pause)
+
+		select {
+		case <-r.keepCtx.Done():
+			timer.Stop()
+
+			return
+		case <-timer.C:
+		}
+
+		ctx, cancel := context.WithTimeout(r.keepCtx, times.pingWithin)
+		err := r.ping(ctx, worker)
+
+		cancel()
+
+		if err != nil {
+			// ponytail: a failure after a good ping doubles from probeFirst again rather than from where the backoff had reached.
+			streak, pause = 0, min(pause*2, times.probeCap)
+
+			continue
+		}
+
+		streak++
+		pause = times.probeFirst
+
+		if r.pinged(tag, worker, streak) {
+			return
+		}
+	}
+}
+
+// pinged records a good ping, returning the worker to service on the backAfter'th in a row.
+func (r *Registry) pinged(tag string, worker Worker, streak int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	h := r.healthOf(tag)
+	h.contact = time.Now()
+
+	if streak < backAfter {
+		return false
+	}
+
+	slog.Info("worker.returned", "tag", tag, "worker", worker.Address(), "stalled_for", time.Since(h.since).Round(time.Second).String())
+
+	close(h.back)
+	h.since, h.back, h.failures = time.Time{}, nil, 0
+
+	return true
+}
+
+// awaitInService holds work for a stalled worker until it returns, for up to the registry's wait; refuse answers at once instead, for a poll (whose check is simply not attempted) and a one-shot command (with nothing to probe the worker back).
+func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker, refuse bool) error {
+	// Before the registry's lock, which a worker that can never stall has no reason to take.
+	if !tracked(worker) {
+		return nil
+	}
+
+	since, back, wait, stalled := r.stall(tag)
+	if !stalled {
+		return nil
+	}
+
+	refused := fmt.Errorf("%w %q: it stopped answering at %s", ErrStalled, tag, since.Format(time.TimeOnly))
+	if refuse {
+		return refused
+	}
+
+	events.Note(ctx, events.NoteWarn, fmt.Sprintf("waiting for worker %s: it stopped answering at %s; waiting up to %s for it to answer again", tag, since.Format(time.TimeOnly), wait))
+
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-back:
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for worker %s: %w", tag, ctx.Err())
+		case <-timer.C:
+			return fmt.Errorf("%w; waited %s", refused, wait)
+		}
+
+		// It may have stalled again between returning and this read.
+		_, back, _, stalled = r.stall(tag)
+		if !stalled {
+			return nil
+		}
+	}
+}
+
+func (r *Registry) stall(tag string) (time.Time, <-chan struct{}, time.Duration, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	h := r.health[tag]
+	if h == nil || h.since.IsZero() {
+		return time.Time{}, nil, 0, false
+	}
+
+	return h.since, h.back, r.times.wait, true
+}
+
+// ping is one cheap proof the worker answers: sshd's handshake, and on a docker+ssh worker its daemon's ping.
+func ping(ctx context.Context, worker Worker) error {
+	if worker.Scheme == SchemeDockerSSH {
+		s, hangUp, err := dialOnly(ctx, worker)
+		if err != nil {
+			return err
+		}
+
+		defer hangUp()
+
+		return s.docker.Ping(ctx) //nolint:wrapcheck // the probe only asks whether it answered
+	}
+
+	client, err := sshClientFor(ctx, worker)
+	if err != nil {
+		return err
+	}
+
+	return client.Close() //nolint:wrapcheck // as above
+}

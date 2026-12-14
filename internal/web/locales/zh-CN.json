@@ -460,6 +460,7 @@
  "resource.runversion.title": "用此版本运行 %[1]s",
  "resource.search.hint": "版本内容：sha、标签、时间",
  "resource.search.label": "搜索版本",
+ "resource.stalled": "未轮询：工作节点 %[1]s 自 %[2]s 起停滞",
  "resource.versions": "版本",
  "resource.versions.note": "——最新的在前，上限由 %[1]s 决定",
  "resources.count": "%[1]d 个资源",

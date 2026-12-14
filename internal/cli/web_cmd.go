@@ -80,6 +80,8 @@ type WebCmd struct {
 	ToolHookPre     []string      `help:"a command run on this machine before every agent tool call in every pipeline, given the call as JSON on stdin; a nonzero exit refuses it (repeatable)"         name:"tool-hook-pre"                                                                                            placeholder:"CMD"        sep:"none"`
 	ToolHookPost    []string      `help:"a command run on this machine after every agent tool call in every pipeline, given the call and its result as JSON on stdin; a failure is logged (repeatable)" name:"tool-hook-post"                                                                                           placeholder:"CMD"        sep:"none"`
 	ToolHookTimeout time.Duration `default:"30s"                                                                                                                                                        help:"how long one --tool-hook-pre or --tool-hook-post run may take; a pre hook that runs out refuses the call" name:"tool-hook-timeout"`
+	// The daemon's alone: `steps run` has nothing to probe a stalled worker back with, so a step there is refused at once.
+	WorkerWait time.Duration `default:"30m" help:"how long a step waits for a stalled worker (one that failed to answer 3 times running) before it errors" name:"worker-wait"`
 	// Web's alone, not global: `pipeline set` and `mcp login` already own --config, and only the daemon has settings that cannot be flags (configfile.go).
 	Config string `env:"STEPS_CONFIG" help:"a YAML file of these flags, under a web: key (a flag on the command line wins; see docs/web.md)" name:"config" placeholder:"PATH"`
 
@@ -496,7 +498,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	// Before the daemon, which starts drains: a worker parks only when this watch exists to wake it. Deferred before the daemon's Close, so it stops after the drains it wakes are gone.
 	defer watchQueues(ctx, local, state)()
 
-	held := newDaemon(ctx, server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
+	held := newDaemon(pipeline.WithWorkerWait(ctx, w.WorkerWait), server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
 	held.secretCache = w.SecretCache
 	held.fence = fencePolicy{mode: w.Fence}
 	held.defaultTag = w.DefaultTag
@@ -507,6 +509,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	// Deferred after Close, so it stops first: a collection must never read a store Close has shut.
 	defer telemetry.ObserveQueue(held.pending)()
 	defer telemetry.ObserveProcess()()
+	defer telemetry.ObserveWorkers(func() []telemetry.WorkerState { return workerStates(held.base) })()
 
 	// NOT withheld by --read-only, which has always been a statement about
 	// the BROWSER's surface: `steps pipeline set` is the deployment path, and
@@ -607,4 +610,16 @@ func watchQueues(ctx context.Context, local *scheduler.LocalRunner, state State)
 			_ = queues.Close()
 		}
 	}
+}
+
+// workerStates is the daemon registry's worker health in telemetry's terms.
+func workerStates(ctx context.Context) []telemetry.WorkerState {
+	health := pipeline.WorkerHealth(ctx)
+	states := make([]telemetry.WorkerState, 0, len(health))
+
+	for _, h := range health {
+		states = append(states, telemetry.WorkerState{Tag: h.Tag, Stalled: h.Stalled, Contact: h.Contact})
+	}
+
+	return states
 }

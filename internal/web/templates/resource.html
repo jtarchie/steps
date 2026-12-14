@@ -13,7 +13,7 @@
 {{/* Above the versions, because the list below it is what the check used to
      return and a reader who does not know it has stopped will read the top of
      it as current. */}}
-{{if .Failing.Name}}<div class="checkfail"><b>{{t "resource.failingcheck"}}</b> <span class="meta">{{th "resource.lasttried" (agoTag .Failing.FailedAt)}}</span><pre>{{.Failing.Message}}</pre></div>{{end}}
+{{with .Stalled}}<p class="metaline">{{th "resource.stalled" (code .Worker) .At}}</p>{{else}}{{if .Failing.Name}}<div class="checkfail"><b>{{t "resource.failingcheck"}}</b> <span class="meta">{{th "resource.lasttried" (agoTag .Failing.FailedAt)}}</span><pre>{{.Failing.Message}}</pre></div>{{end}}{{end}}
 <h2 class="eyebrow">{{t "resource.versions"}} <span class="unbold">{{th "resource.versions.note" (code "version_history:")}}</span></h2>
 {{if .List.Filters}}<p class="metaline">{{template "filterline" .List}}</p>{{end}}
 {{if not .Consumers}}<p class="metaline faint">{{t "resource.nojob"}}</p>{{end}}

@@ -184,10 +184,30 @@ func (s *Server) handleResource(c *echo.Context) error {
 		"SHA":       cfg.Revision.SHA,
 		"Checked":   checked,
 		"Failing":   failingByName(failing)[res.Name],
+		"Stalled":   stalledOf(pipeline, res.Name),
 		"List":      list,
 		"Total":     total,
 		"CanCheck":  pipeline.CheckNow != nil,
 	})
+}
+
+// stalledView is a resource's check not attempted because its worker is stalled.
+type stalledView struct {
+	Worker string
+	At     string
+}
+
+func stalledOf(pipeline *Pipeline, resource string) *stalledView {
+	if pipeline.Stalled == nil {
+		return nil
+	}
+
+	worker, since, stalled := pipeline.Stalled(resource)
+	if !stalled {
+		return nil
+	}
+
+	return &stalledView{Worker: worker, At: since.Local().Format("15:04")}
 }
 
 func checkedByName(rows []store.CheckedResource) map[string]store.CheckedResource {

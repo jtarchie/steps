@@ -1,0 +1,188 @@
+package e2e
+
+// A worker that stops answering is stalled: its checks are not attempted and its steps wait for it (#358).
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/store/sqlite"
+	"github.com/jtarchie/steps/internal/testsshd"
+)
+
+const stalledPipeline = `
+resource_types:
+- name: probe
+  config:
+    check: echo '[{"n":"1"}]'
+resources:
+- name: feed
+  type: probe
+  tags: [box]
+  source: {}
+jobs:
+- name: watch
+  plan:
+  - get: feed
+    trigger: true
+- name: build
+  max_consecutive_failures: 1
+  plan:
+  - task: on-box
+    tags: [box]
+    run: echo ran
+`
+
+// TestEndToEndAStalledWorkerIsNotPolledAndItsStepWaits crosses the seam from refused dials to the poller and the scheduler: three checks that could not reach the worker stall it; once it answers again, the poller still sends it nothing until the probe says so; a step that needs it waits, says so, errors after --worker-wait, and is no failure the breaker counts.
+func TestEndToEndAStalledWorkerIsNotPolledAndItsStepWaits(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), stalledPipeline)
+	served := startWebFor(t, path, "--interval", "50ms", "--worker", "box="+worker.URL, "--worker-wait", "1s")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	page := "/p/" + name + "/resources/feed"
+
+	waitForStall(t, served, page)
+
+	failedAt := checkFailedAt(t, served.state, name)
+
+	// The outage ends; the probe's first ping is 15s off, so any exec from here on is a check sent to a stalled worker.
+	worker.DropFor(0)
+	time.Sleep(1500 * time.Millisecond)
+
+	if got := worker.Execs.Load(); got != 0 {
+		t.Fatalf("the worker ran %d commands while stalled: the poller kept checking it", got)
+	}
+
+	if got := checkFailedAt(t, served.state, name); !got.Equal(failedAt) {
+		t.Errorf("the check error was filed again at %s (first %s): a poll recorded a check it did not attempt", got, failedAt)
+	}
+
+	served.trigger(t, name, "build")
+
+	runID := startedRun(t, served, name, "build")
+
+	waitForRunStatus(t, served.state, name, runID, "failed")
+
+	_, run := served.get(t, "/p/"+name+"/runs/"+runID)
+	if !strings.Contains(run, "waiting for worker box") {
+		t.Errorf("the run never said it was waiting for its worker:\n%s", run)
+	}
+
+	if got := worker.Execs.Load(); got != 0 {
+		t.Errorf("the step ran %d commands on a stalled worker", got)
+	}
+
+	st, err := sqlite.OpenExisting(served.state, name)
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+
+	defer func() { _ = st.Close() }()
+
+	held, err := st.IsJobHeld(t.Context(), "build")
+	if err != nil || held {
+		t.Errorf("IsJobHeld(build) = %v, %v: a stalled worker counted toward max_consecutive_failures: 1", held, err)
+	}
+}
+
+// TestEndToEndAOneShotRunDoesNotWaitForAStalledWorker: steps run has no daemon to probe the worker back, so once it stalls a step needing it errors at once rather than waiting out --worker-wait's 30 minutes.
+func TestEndToEndAOneShotRunDoesNotWaitForAStalledWorker(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+  - try: {task: one, tags: [box], run: echo one}
+  - try: {task: two, tags: [box], run: echo two}
+  - try: {task: three, tags: [box], run: echo three}
+  - task: four
+    tags: [box]
+    run: echo four
+`)
+
+	started := time.Now()
+	err := stepsRun(t, []string{path, "--worker", "box=" + worker.URL})
+
+	if err == nil || !strings.Contains(err.Error(), "stalled") {
+		t.Fatalf("steps run = %v, want the fourth step refused on a stalled worker", err)
+	}
+
+	if took := time.Since(started); took > 2*time.Minute {
+		t.Errorf("steps run took %s: it waited for a stalled worker", took)
+	}
+}
+
+// checkFailedAt is when feed's check error was last filed.
+func checkFailedAt(t *testing.T, state, name string) time.Time {
+	t.Helper()
+
+	st, err := sqlite.OpenExisting(state, name)
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+
+	defer func() { _ = st.Close() }()
+
+	failing, err := st.CheckErrors(t.Context())
+	if err != nil {
+		t.Fatalf("CheckErrors: %v", err)
+	}
+
+	for _, row := range failing {
+		if row.Name == "feed" {
+			return row.FailedAt
+		}
+	}
+
+	t.Fatal("feed has no check error filed: its worker stalled without a check failing")
+
+	return time.Time{}
+}
+
+// waitForStall waits for a resource page to say its worker stalled, and fails if it still blames the resource.
+func waitForStall(t *testing.T, served *webProcess, page string) {
+	t.Helper()
+
+	body := ""
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		_, body = served.get(t, page)
+		if strings.Contains(body, "stalled since") {
+			break
+		}
+	}
+
+	if !strings.Contains(body, "not polled: worker <code>box</code> stalled since") {
+		t.Fatalf("GET %s never said the worker stalled:\n%s", page, body)
+	}
+
+	if strings.Contains(body, `<div class="checkfail">`) {
+		t.Errorf("GET %s still blames the resource while its worker is stalled:\n%s", page, body)
+	}
+}
+
+// startedRun is the id of job's first run, once it has one.
+func startedRun(t *testing.T, served *webProcess, name, job string) string {
+	t.Helper()
+
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if runs := listRuns(t, served.state, name, job); len(runs) > 0 {
+			return runs[0].ID
+		}
+	}
+
+	t.Fatal("the triggered build never started: a stalled worker held the job back rather than its step")
+
+	return ""
+}

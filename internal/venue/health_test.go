@@ -1,0 +1,196 @@
+package venue
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jtarchie/steps/internal/testsshd"
+)
+
+// stallRegistry is a daemon's registry with its probe's clock lowered and its ping answered by answers, one per ping, the last repeated.
+func stallRegistry(t *testing.T, answers ...error) (*Registry, *atomic.Int64) {
+	t.Helper()
+
+	registry := NewRegistryWith(func(context.Context, Worker) (Worker, func(context.Context) error, error) {
+		t.Fatal("a static worker was acquired")
+
+		return Worker{}, nil, nil
+	})
+	registry.times = healthTimes{probeFirst: time.Millisecond, probeCap: 4 * time.Millisecond, pingWithin: time.Second, wait: time.Minute}
+
+	pings := &atomic.Int64{}
+	registry.ping = func(context.Context, Worker) error {
+		n := int(pings.Add(1)) - 1
+
+		return answers[min(n, len(answers)-1)]
+	}
+
+	t.Cleanup(func() { _ = registry.Close(context.Background()) })
+
+	return registry, pings
+}
+
+func stall(leases *Leases) {
+	for range stallAfter {
+		leases.Unanswered("box")
+	}
+}
+
+// Three failures in a row stall a worker, an answer between them starts the count again, and a one-shot scope is refused at once rather than made to wait.
+func TestAWorkerStallsAfterThreeFailuresInARow(t *testing.T) {
+	t.Parallel()
+
+	registry, _ := stallRegistry(t, errors.New("down"))
+	leases := registry.Leases(boxWorker(t, "ssh://box"))
+
+	leases.Unanswered("box")
+	leases.Unanswered("box")
+	leases.Answered("box")
+	leases.Unanswered("box")
+	leases.Unanswered("box")
+
+	if _, stalled := registry.Stalled("box"); stalled {
+		t.Fatal("stalled after two failures, an answer, and two more")
+	}
+
+	leases.Unanswered("box")
+
+	if _, stalled := registry.Stalled("box"); !stalled {
+		t.Fatal("not stalled after three failures in a row")
+	}
+
+	checks := registry.CheckLeases(boxWorker(t, "ssh://box"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	_, err := checks.Resolve(ctx, "box")
+	if !errors.Is(err, ErrStalled) || !errors.Is(err, ErrUnreachable) {
+		t.Errorf("a check's Resolve = %v, want ErrStalled at once, which is ErrUnreachable too", err)
+	}
+}
+
+// A cloud machine that stops answering is the eviction path's, which re-places the step on a fresh one; a stall would hold back the template rather than the machine.
+func TestACloudWorkerNeverStalls(t *testing.T) {
+	t.Parallel()
+
+	registry, _ := stallRegistry(t, errors.New("down"))
+	leases := registry.Leases(boxWorker(t, "aws://launch/lt-0def4567?region=us-east-1"))
+
+	stall(leases)
+
+	if _, stalled := registry.Stalled("box"); stalled {
+		t.Error("a launch-rung worker stalled")
+	}
+}
+
+// The probe returns a worker only after backAfter good pings in a row, a failed one starting the count again, and a step waiting on it goes ahead then.
+func TestAStalledWorkerReturnsAfterThreeGoodPingsInARow(t *testing.T) {
+	t.Parallel()
+
+	down := errors.New("down")
+	registry, pings := stallRegistry(t, down, nil, nil, down, nil, nil, nil)
+	leases := registry.Leases(boxWorker(t, "ssh://box"))
+
+	stall(leases)
+
+	_, err := leases.Resolve(context.Background(), "box")
+	if err != nil {
+		t.Fatalf("Resolve waited and then failed: %v", err)
+	}
+
+	if got := pings.Load(); got != 7 {
+		t.Errorf("returned after %d pings, want 7: one failure, two good, a failure, then three good in a row", got)
+	}
+
+	if _, stalled := registry.Stalled("box"); stalled {
+		t.Error("still stalled after it returned")
+	}
+}
+
+// A step waits up to the registry's wait and then errors, naming the worker; a one-shot scope never waits at all.
+func TestAStepWaitsForItsStalledWorkerThenErrors(t *testing.T) {
+	t.Parallel()
+
+	registry, _ := stallRegistry(t, errors.New("down"))
+	registry.SetStalledWait(50 * time.Millisecond)
+
+	leases := registry.Leases(boxWorker(t, "ssh://box"))
+	stall(leases)
+
+	started := time.Now()
+	err := leases.Claim(context.Background(), "box")
+
+	if !errors.Is(err, ErrStalled) {
+		t.Fatalf("Claim = %v, want ErrStalled after the wait", err)
+	}
+
+	if took := time.Since(started); took < 50*time.Millisecond {
+		t.Errorf("Claim answered after %s: it did not wait", took)
+	}
+
+	own := NewLeases(boxWorker(t, "ssh://box"))
+	stall(own)
+
+	_, err = own.Resolve(context.Background(), "box")
+	if !errors.Is(err, ErrStalled) {
+		t.Errorf("a one-shot Resolve = %v, want ErrStalled at once", err)
+	}
+}
+
+// The ping's deadline cuts a machine that accepts the connection and never speaks, which is what an overloaded one does.
+func TestThePingGivesUpOnAWorkerThatNeverSpeaks(t *testing.T) {
+	t.Parallel()
+
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+
+	server := testsshd.New(t)
+	worker, err := ParseWorker("ssh://" + listener.Addr().String() + "/tmp?identity=" + server.Identity + "&known_hosts=" + server.KnownHosts + "&ssh_config=none")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+
+	err = ping(ctx, worker)
+	if err == nil {
+		t.Fatal("a silent machine answered the ping")
+	}
+
+	if took := time.Since(started); took > 5*time.Second {
+		t.Errorf("the ping took %s against a 100ms deadline", took)
+	}
+
+	live, err := ParseWorker(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = ping(context.Background(), live)
+	if err != nil {
+		t.Errorf("a live sshd failed the ping: %v", err)
+	}
+}
