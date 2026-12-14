@@ -33,6 +33,7 @@ import (
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/venue"
 )
 
 type jobDeadlineKey struct{}
@@ -59,7 +60,9 @@ func withJobDeadline(ctx context.Context, job *config.Job) context.Context {
 		return ctx
 	}
 
-	return context.WithValue(ctx, jobDeadlineKey{}, jobDeadline{at: time.Now().Add(timeout), timeout: timeout})
+	at := time.Now().Add(timeout)
+
+	return venue.WithJobDeadline(context.WithValue(ctx, jobDeadlineKey{}, jobDeadline{at: at, timeout: timeout}), at)
 }
 
 // jobDeadlinePassed reports whether the job's wall-clock ceiling has been

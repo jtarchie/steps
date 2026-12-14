@@ -203,6 +203,13 @@ func (r *Registry) pinged(tag string, worker Worker, streak int) bool {
 	return true
 }
 
+type jobDeadlineKey struct{}
+
+// WithJobDeadline bounds every wait for a stalled worker under ctx by a job's timeout:, which the plan walk otherwise reads only between steps.
+func WithJobDeadline(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, jobDeadlineKey{}, at)
+}
+
 // awaitInService holds work for a stalled worker until it returns, for up to the registry's wait; refuse answers at once instead, for a poll (whose check is simply not attempted) and a one-shot command (with nothing to probe the worker back).
 func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker, refuse bool) error {
 	// Before the registry's lock, which a worker that can never stall has no reason to take.
@@ -222,6 +229,8 @@ func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker
 
 	events.Note(ctx, events.NoteWarn, fmt.Sprintf("waiting for worker %s: it stopped answering at %s; waiting up to %s for it to answer again", tag, since.Format(time.TimeOnly), wait))
 
+	wait, gaveUp := waitBound(ctx, wait, refused)
+
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 
@@ -231,7 +240,7 @@ func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker
 		case <-ctx.Done():
 			return fmt.Errorf("waiting for worker %s: %w", tag, ctx.Err())
 		case <-timer.C:
-			return fmt.Errorf("%w; waited %s", refused, wait)
+			return gaveUp
 		}
 
 		// It may have stalled again between returning and this read.
@@ -240,6 +249,15 @@ func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker
 			return nil
 		}
 	}
+}
+
+// waitBound is how long a step may wait, the job's timeout: being the nearer bound when it ends first, and the error to give up with.
+func waitBound(ctx context.Context, wait time.Duration, refused error) (time.Duration, error) {
+	if at, ok := ctx.Value(jobDeadlineKey{}).(time.Time); ok && time.Until(at) < wait {
+		return max(time.Until(at), 0), fmt.Errorf("%w; the job's timeout: ran out while it waited", refused)
+	}
+
+	return wait, fmt.Errorf("%w; waited %s", refused, wait)
 }
 
 func (r *Registry) stall(tag string) (time.Time, <-chan struct{}, time.Duration, bool) {

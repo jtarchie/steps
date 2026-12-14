@@ -258,3 +258,38 @@ jobs:
 		t.Errorf("IsJobHeld(build) = %v, %v: lint failing beside a stalled worker was not counted toward max_consecutive_failures: 1", held, err)
 	}
 }
+
+// TestEndToEndAJobTimeoutBoundsTheWaitForAStalledWorker: the job's timeout: still applies to a step waiting for its worker, though the plan walk reads it only between steps, so a 1s job is not left waiting out an hour of --worker-wait.
+func TestEndToEndAJobTimeoutBoundsTheWaitForAStalledWorker(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  timeout: 1s
+  plan:
+  - try: {task: one, tags: [box], run: echo one}
+  - try: {task: two, tags: [box], run: echo two}
+  - try: {task: three, tags: [box], run: echo three}
+  - task: on-box
+    tags: [box]
+    run: echo on-box
+`)
+
+	served := startWebFor(t, path, "--worker", "box="+worker.URL, "--worker-wait", "1h")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	served.trigger(t, name, "build")
+
+	runID := startedRun(t, served, name, "build")
+	waitForRunStatus(t, served.state, name, runID, "failed")
+
+	_, run := served.get(t, "/p/"+name+"/runs/"+runID)
+	if !strings.Contains(run, "stalled") {
+		t.Errorf("the run did not end on its stalled worker:\n%s", run)
+	}
+}
