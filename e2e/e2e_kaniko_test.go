@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/jtarchie/steps/internal/cli"
 	"github.com/jtarchie/steps/internal/testdocker"
 )
 
@@ -150,6 +152,62 @@ func TestEndToEndKanikoBuildIsReproducibleAndCached(t *testing.T) {
 
 	if digests["cold"] != digests["warm"] || digests["cold"] != digests["cold elsewhere"] {
 		t.Errorf("digests %v, want one image from one context", digests)
+	}
+}
+
+// TestEndToEndKanikoBuildStopsWhenCancelled: with no init, the task's shell is PID 1, which ignores a TERM it has no handler for, so a cancelled build waited out the grace and was killed. It ends as soon as it is told to.
+func TestEndToEndKanikoBuildStopsWhenCancelled(t *testing.T) {
+	requireDockerE2E(t)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: publish
+  plan:
+  - task: source
+    outputs: [src]
+    run: printf 'FROM `+kanikoBase+`\nRUN echo kaniko-$((40+2)) && sleep 300\n' > src/Dockerfile
+  - task: "@builtin/kaniko-build"
+    inputs: [src]
+    params: {CONTEXT: src}
+`)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	out, errOut := &lockedBuffer{}, &lockedBuffer{}
+	done := make(chan error, 1)
+
+	go func() {
+		done <- cli.RunContext(ctx, cli.Streams{Out: out, Err: errOut}, []string{"run", path, "--job", "publish"})
+	}()
+
+	// The RUN's own output, which kaniko's log of the command (kaniko-$((40+2))) never matches: the TERM lands in the executor, not in a pull.
+	deadline := time.After(5 * time.Minute)
+	for !strings.Contains(out.String()+errOut.String(), "kaniko-42") {
+		select {
+		case err := <-done:
+			t.Fatalf("the run ended before the RUN started: %v\n%s\n%s", err, out.String(), errOut.String())
+		case <-deadline:
+			t.Fatalf("the RUN never started:\n%s\n%s", out.String(), errOut.String())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	cancel()
+	cancelled := time.Now()
+
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("the run never ended after its cancel")
+	}
+
+	// The grace a command is given on TERM is 10s (shell's reattachGrace); well inside it is a shell that forwarded it.
+	took := time.Since(cancelled)
+	t.Logf("ended %s after its cancel", took.Round(100*time.Millisecond))
+
+	if took > 5*time.Second {
+		t.Errorf("the cancelled build took %s to end, want it well inside the 10s grace", took.Round(100*time.Millisecond))
 	}
 }
 
