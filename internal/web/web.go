@@ -72,7 +72,7 @@ type Pipeline struct {
 	// access is the configuration's access: rules, compiled for the configuration they came from: see roles.go.
 	access atomic.Pointer[compiledAccess]
 	// unfenced is what the daemon's fence: policy listed for the configuration being served; empty under fence: off.
-	unfenced atomic.Pointer[unfencedList]
+	unfenced atomic.Pointer[[]string]
 	// Hooks answers POST /p/<slug>/hooks/<resource>, a delivery to a webhook resource. Built by the caller (trigger.HookHandler): this package serves the surface and does not own the queue — internal/scheduler drains it, reached only through Runner. Nil only in a test.
 	Hooks func(w http.ResponseWriter, r *http.Request, resource string)
 	// CheckNow asks the pipeline's poller to check a resource between ticks, reporting false when it holds as many requests as it will. Built by the caller (trigger.Requests), for the reason Hooks is; nil where nothing polls, which offers no check.
@@ -103,32 +103,19 @@ func (p *Pipeline) Path() string {
 // SetPath records where a set that just landed was sent from.
 func (p *Pipeline) SetPath(path string) { p.path.Store(&path) }
 
-// unfencedList is one policy's listing: under enforce (optedOut) each line is an exception both keys allowed, under warn a warning, and the page words them differently.
-type unfencedList struct {
-	lines    []string
-	optedOut bool
-}
-
-// SetUnfenced records what the fence policy listed for the configuration just applied, and whether that policy was enforce, whose every line is opted out.
-func (p *Pipeline) SetUnfenced(lines []string, optedOut bool) {
-	p.unfenced.Store(&unfencedList{lines: lines, optedOut: optedOut})
+// SetUnfenced records what the fence policy listed for the configuration just applied.
+func (p *Pipeline) SetUnfenced(lines []string) {
+	p.unfenced.Store(&lines)
 }
 
 // Unfenced is each command the fence policy listed, for the pipeline's page.
 func (p *Pipeline) Unfenced() []string {
-	list := p.unfenced.Load()
-	if list == nil {
+	lines := p.unfenced.Load()
+	if lines == nil {
 		return nil
 	}
 
-	return list.lines
-}
-
-// UnfencedOptedOut is whether Unfenced lists exceptions enforce allowed rather than warn's warnings.
-func (p *Pipeline) UnfencedOptedOut() bool {
-	list := p.unfenced.Load()
-
-	return list != nil && list.optedOut
+	return *lines
 }
 
 // Server serves whatever has been set into it. The registry is behind a lock rather than fixed at construction because a handler, the drain and the poll loop all read it while another request writes it.
@@ -359,10 +346,6 @@ type SetResult struct {
 	Repaired bool `json:"repaired,omitempty"`
 	// Unfenced lists each command the daemon's fence: policy found running unfenced, one line per place.
 	Unfenced []string `json:"unfenced,omitempty"`
-	// UnfencedOptedOut is a policy of enforce, under which each of Unfenced is an exception both keys allowed rather than a warning.
-	UnfencedOptedOut bool `json:"unfenced_opted_out,omitempty"`
-	// StaleOptOuts is each allow-unfenced: entry for this pipeline that nothing runs outside the fence under any more: a warning, never a refusal.
-	StaleOptOuts []string `json:"stale_opt_outs,omitempty"`
 }
 
 // ErrRevisionMoved is a compare-and-set the daemon refused: the configuration moved between the sender's diff and its set.

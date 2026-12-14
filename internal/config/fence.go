@@ -68,7 +68,7 @@ func (c *Config) hostGuards() []HostCommand {
 				return nil
 			}
 
-			for _, host := range c.hostGuard(label, job.Name, *step) {
+			for _, host := range c.hostGuard(label, *step) {
 				// The default fence (fenceGuards): counted wherever an explicit sandbox: true would be.
 				if step.GuardSandbox {
 					host.Sandboxed, host.GuardDefault = true, true
@@ -84,7 +84,7 @@ func (c *Config) hostGuards() []HostCommand {
 	return found
 }
 
-func (c *Config) hostGuard(label, job string, guarded Step) []HostCommand {
+func (c *Config) hostGuard(label string, guarded Step) []HostCommand {
 	where := "when: guard of " + label
 	step := guarded.Unwrap()
 
@@ -100,7 +100,6 @@ func (c *Config) hostGuard(label, job string, guarded Step) []HostCommand {
 
 		return []HostCommand{{
 			Name: step.Agent, Where: where, Why: guardWhy + "; set image: on the agent" + sandboxed(invocation.Sandbox), Sandboxed: invocation.Sandbox,
-			Entity: entity(EntityAgent, step.Agent), Reason: c.agentReason(step, step.Agent),
 		}}
 	case StepKindPut:
 		return c.hostPutGuard(where, step)
@@ -109,7 +108,6 @@ func (c *Config) hostGuard(label, job string, guarded Step) []HostCommand {
 
 	guard := HostCommand{
 		Where: where, Why: guardWhy + ", and this step has no image: or sandbox: to run it under; move the check into a task",
-		Entity: entity(EntityGuard, job), Reason: reasonOf(guarded.Unfenced),
 	}
 
 	if step.Sandboxed() {
@@ -135,7 +133,6 @@ func (c *Config) hostPutGuard(where string, step Step) []HostCommand {
 
 	return []HostCommand{{
 		Name: resource.Name, Where: where, Why: fmt.Sprintf("%s, under type %q; give the type an image:", guardWhy, resource.Type) + sandboxed(fenced), Sandboxed: fenced,
-		Entity: entity(EntityResourceType, resource.Type), Reason: reasonOf(rt.Unfenced),
 	}}
 }
 
@@ -166,7 +163,6 @@ func (c *Config) privilegedContainers() []HostCommand {
 		if why := hostReach(rt.Privileged, rt.Network); why != "" {
 			found = append(found, HostCommand{
 				Name: resource.Name, Where: fmt.Sprintf("resource %q", resource.Name), Why: fmt.Sprintf("type %q: %s", resource.Type, why),
-				Entity: entity(EntityResourceType, resource.Type), Reason: reasonOf(rt.Unfenced),
 			})
 		}
 	}
@@ -187,7 +183,7 @@ func (c *Config) privilegedStep(label string, step *Step) []HostCommand {
 	case StepKindTask:
 		task, err := c.ResolveTask(*step)
 		if why := hostReach(task.Privileged, task.Network); err == nil && task.Image != "" && why != "" {
-			return []HostCommand{{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Why: why, Entity: entity(EntityTask, step.Task), Reason: c.taskReason(*step)}}
+			return []HostCommand{{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Why: why}}
 		}
 	case StepKindAgent:
 		return c.privilegedAgent(fmt.Sprintf("agent %q in %s", step.Agent, label), *step)
@@ -205,7 +201,7 @@ func (c *Config) privilegedStep(label string, step *Step) []HostCommand {
 func (c *Config) privilegedAgent(where string, step Step) []HostCommand {
 	invocation, err := c.ResolveAgentInvocation(step)
 	if why := hostReach(invocation.Privileged, invocation.Network); err == nil && invocation.Image != "" && why != "" {
-		return []HostCommand{{Name: step.Agent, Where: where, Why: why, Entity: entity(EntityAgent, step.Agent), Reason: c.agentReason(step, step.Agent)}}
+		return []HostCommand{{Name: step.Agent, Where: where, Why: why}}
 	}
 
 	return nil
@@ -218,7 +214,7 @@ func (c *Config) hostExports() []HostCommand {
 	for _, export := range c.MCPExports {
 		where := fmt.Sprintf("mcp_exports %q", export.Name)
 
-		self := HostCommand{Name: export.Name, Where: where, Entity: entity(EntityMCPExport, export.Name), Reason: reasonOf(export.Unfenced)}
+		self := HostCommand{Name: export.Name, Where: where}
 
 		if export.hasCommands() {
 			switch {
@@ -263,13 +259,12 @@ func (c *Config) exportedAgent(export string, spec ToolSpec) []HostCommand {
 	}
 
 	where := fmt.Sprintf("%s agent %q", export, spec.Agent)
-	reason := c.agentReason(Step{}, spec.Agent)
 
 	if why := hostReach(invocation.Privileged, invocation.Network); invocation.Image != "" && why != "" {
-		return []HostCommand{{Name: spec.Agent, Where: where, Why: why, Entity: entity(EntityAgent, spec.Agent), Reason: reason}}
+		return []HostCommand{{Name: spec.Agent, Where: where, Why: why}}
 	}
 
-	return c.hostAgent(where, invocation, reason)
+	return c.hostAgent(where, invocation)
 }
 
 // projectSettingsAgents is every CLI agent step that loads the repo's .claude/ hooks, which run on this machine whatever fences its tools.
@@ -286,8 +281,7 @@ func (c *Config) projectSettingsAgents() []HostCommand {
 			if err == nil && invocation.CLISettings == CLISettingsProject {
 				found = append(found, HostCommand{
 					Name: step.Agent, Where: fmt.Sprintf("agent %q in %s", step.Agent, label),
-					Why:    "settings: project runs the repo's .claude/ hooks on this machine, outside image: and sandbox:",
-					Entity: entity(EntityAgent, step.Agent), Reason: c.agentReason(*step, step.Agent),
+					Why: "settings: project runs the repo's .claude/ hooks on this machine, outside image: and sandbox:",
 				})
 			}
 
@@ -330,7 +324,6 @@ func (c *Config) scriptAgents() []HostCommand {
 		if c.grantsScript([]ToolSpec{{Rules: rules}}, map[string]bool{}) {
 			found = append(found, HostCommand{
 				Name: export.Name, Where: where, Why: scriptWhy("a judge of its rules holds a grant whose"),
-				Entity: entity(EntityMCPExport, export.Name), Reason: reasonOf(export.Unfenced),
 			})
 		}
 	}
@@ -360,7 +353,6 @@ func (c *Config) scriptStep(label string, step *Step) []HostCommand {
 
 	return []HostCommand{{
 		Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Why: scriptWhy("its fix: agent's"),
-		Entity: entity(EntityTask, step.Task), Reason: c.taskReason(*step),
 	}}
 }
 
@@ -372,7 +364,6 @@ func (c *Config) scriptAgent(where string, step Step) []HostCommand {
 
 	return []HostCommand{{
 		Name: step.Agent, Where: where, Why: scriptWhy("its"),
-		Entity: entity(EntityAgent, step.Agent), Reason: c.agentReason(step, step.Agent),
 	}}
 }
 
