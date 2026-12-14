@@ -248,6 +248,7 @@ resources:
   # The target repo. fetch: true refreshes origin's branch in the local clone
   # first, so the audit names a commit anyone can check out.
   # A local clone path works only where git runs on the daemon's own machine: under fence: enforce that takes a `git` resource_types entry with `unfenced:`, and a daemon whose default-tag places the get in a container cannot see the path at all.
+  # GH_TOKEN can be a fine-grained token with Contents: read on this repo and the tools repo, nothing else: one polled a private tools repo (2026-12-13); the public skill repo needs no grant.
   - name: repo
     type: git
     env: ((github_env))
