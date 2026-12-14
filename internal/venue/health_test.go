@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -248,8 +249,8 @@ func TestAStallLogsItsCauseAndEachNewPingError(t *testing.T) {
 
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	hostKey, down := errors.New("ssh: host key mismatch"), errors.New("dial tcp: connection refused")
-	registry, _ := stallRegistry(t, hostKey, hostKey, down, down, nil, nil, nil)
+	down := errors.New("dial tcp: connection refused")
+	registry, _ := stallRegistry(t, reset(58685), reset(58686), down, down, nil, nil, nil)
 	leases := registry.Leases(boxWorker(t, "ssh://box"))
 
 	stall(leases)
@@ -270,7 +271,7 @@ func TestAStallLogsItsCauseAndEachNewPingError(t *testing.T) {
 		t.Errorf("logged %d failed pings, want 2: one per distinct error over four failures:\n%s", got, out)
 	}
 
-	for _, cause := range []string{"host key mismatch", "connection refused"} {
+	for _, cause := range []string{"connection reset by peer", "connection refused"} {
 		if !loggedWith(out, "msg=worker.ping", cause) {
 			t.Errorf("no failed ping names %q:\n%s", cause, out)
 		}
@@ -315,4 +316,32 @@ func TestTheWaitingLineNamesTheBoundedWait(t *testing.T) {
 	if len(said) != 1 || strings.Contains(said[0], "1h0m0s") || !strings.Contains(said[0], "waiting up to") {
 		t.Errorf("the waiting line = %q, want one naming the job's timeout rather than the hour of --worker-wait", said)
 	}
+}
+
+// Two pings that fail the same way from different source ports are one cause: an address in the dedupe key would log every ping of a handshake that stalls after TCP accepts.
+func TestAPingErrorIsTheSameWhateverItsPorts(t *testing.T) {
+	t.Parallel()
+
+	first, second := pingCause(reset(58685)), pingCause(reset(58686))
+	if first != second {
+		t.Errorf("pingCause differs by source port: %q, %q", first, second)
+	}
+
+	if !strings.Contains(first, "connection reset by peer") || !strings.Contains(first, "handshake failed") {
+		t.Errorf("pingCause = %q, want the cause kept", first)
+	}
+
+	if pingCause(errors.New("ssh: host key mismatch")) == first {
+		t.Error("pingCause makes two different causes one")
+	}
+}
+
+// reset is a handshake the worker dropped, read from source port port.
+func reset(port int) error {
+	return fmt.Errorf("ssh: handshake failed: %w", &net.OpError{
+		Op: "read", Net: "tcp",
+		Source: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port},
+		Addr:   &net.TCPAddr{IP: net.IPv4(10, 0, 0, 2), Port: 22},
+		Err:    errors.New("connection reset by peer"),
+	})
 }

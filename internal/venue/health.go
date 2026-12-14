@@ -4,9 +4,12 @@ package venue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jtarchie/steps/internal/events"
@@ -168,7 +171,7 @@ func (r *Registry) probeStalled(tag string, worker Worker, times healthTimes) {
 		cancel()
 
 		if err != nil {
-			if msg := err.Error(); msg != said {
+			if msg := pingCause(err); msg != said {
 				said = msg
 				slog.Warn("worker.ping", "tag", tag, "worker", worker.Address(), "error", err)
 			}
@@ -186,6 +189,20 @@ func (r *Registry) probeStalled(tag string, worker Worker, times healthTimes) {
 			return
 		}
 	}
+}
+
+// pingCause is a failed ping's error with its socket addresses dropped: each ping dials from a new source port, and a key that held it would call every ping a new cause.
+func pingCause(err error) string {
+	msg := err.Error()
+
+	var op *net.OpError
+	if errors.As(err, &op) {
+		bare := *op
+		bare.Source, bare.Addr = nil, nil
+		msg = strings.Replace(msg, op.Error(), bare.Error(), 1)
+	}
+
+	return msg
 }
 
 // pinged records a good ping, returning the worker to service on the backAfter'th in a row.
