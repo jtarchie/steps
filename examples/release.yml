@@ -26,8 +26,11 @@ resource_types:
     config:
       out: |
         set -e
-        case "$(uname -m)" in x86_64) a=x86_64 ;; aarch64) a=arm64 ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
-        curl -fsSL "https://github.com/goreleaser/goreleaser/releases/latest/download/goreleaser_Linux_$a.tar.gz" | tar -xz -C /usr/local/bin goreleaser
+        # Pinned, with goreleaser's own checksums.txt digests: this is the only publisher, so a new goreleaser changes a release only when someone bumps it here (and in snapshot).
+        case "$(uname -m)" in x86_64) a=x86_64 s=73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02 ;; aarch64) a=arm64 s=c2186d626995175f51927d895e2a596dd2cf9da3be076349a39a20e7e0562b1b ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
+        curl -fsSL -o /tmp/goreleaser.tar.gz "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Linux_$a.tar.gz"
+        echo "$s  /tmp/goreleaser.tar.gz" | sha256sum -c - >&2
+        tar -xzf /tmp/goreleaser.tar.gz -C /usr/local/bin goreleaser
         git config --global --add safe.directory '*'   # the tree's owner is not the container's root
         notes=
         if [ -s notes/notes.md ]; then notes="--release-notes=$PWD/notes/notes.md"; else echo "no written notes: publishing goreleaser's changelog" >&2; fi
@@ -72,7 +75,7 @@ resources:
       branch: main
       token_env: GH_TOKEN # public, but a credential is what keeps the operator's git config out
 
-  # Oldest first, and the commit is in the version, so a moved tag re-runs — and goreleaser then refuses the existing release.
+  # Oldest first, and the commit is in the version, so a moved tag re-runs — and goreleaser then refuses the existing release: its first asset upload answers 422 (replace_existing_artifacts unset), which stops before the cask commit.
   - name: tag
     type: git
     secrets:
@@ -212,8 +215,10 @@ jobs:
         timeout: 15m
         run: |
           set -e
-          case "$(uname -m)" in x86_64) a=x86_64 ;; aarch64) a=arm64 ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
-          curl -fsSL "https://github.com/goreleaser/goreleaser/releases/latest/download/goreleaser_Linux_$a.tar.gz" | tar -xz -C /usr/local/bin goreleaser
+          case "$(uname -m)" in x86_64) a=x86_64 s=73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02 ;; aarch64) a=arm64 s=c2186d626995175f51927d895e2a596dd2cf9da3be076349a39a20e7e0562b1b ;; *) echo "no goreleaser for $(uname -m)" >&2; exit 1 ;; esac
+          curl -fsSL -o /tmp/goreleaser.tar.gz "https://github.com/goreleaser/goreleaser/releases/download/v2.20.6/goreleaser_Linux_$a.tar.gz"
+          echo "$s  /tmp/goreleaser.tar.gz" | sha256sum -c - >&2
+          tar -xzf /tmp/goreleaser.tar.gz -C /usr/local/bin goreleaser
           git config --global --add safe.directory '*'
           cd repo
           goreleaser release --snapshot --clean --skip=before
@@ -239,6 +244,7 @@ jobs:
     assert:
       outcome: succeeded
 
+  # The only publisher of a tag, as Concourse publishes only from its own pipeline: a second one (GitHub Actions, removed) raced past the gate.
   - name: release
     serial: true
     timeout: 90m                       # the gate's 40m, goreleaser, and verify
