@@ -129,5 +129,5 @@ ENV PATH=/usr/local/go/bin:$PATH
 RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
  && test -z "$(find / -xdev -type f -perm /6000 2>/dev/null)"
 
-# steps starts a step's command itself, and an image that has an entrypoint cannot host a step.
+# None, so `docker run` of this image runs the command it is given; steps runs past an entrypoint anyway.
 ENTRYPOINT []
