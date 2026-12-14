@@ -170,9 +170,10 @@ func publishFinished(
 
 	if err != nil {
 		status = string(outcome.Classify(ctx, err))
-		text = err.Error()
+		// Masked here, once, for the event and the log alike: a handler that exports before it scrubs would otherwise ship it raw.
+		text = redact.Command(redact.SecretsFrom(ctx).String(err.Error()))
 		// The log is the one record `steps test` leaves of an error its outcome: assertion accepted: a guard that could not run read only status=errored on the release gate (#371).
-		logged = append(logged, "error", redact.SecretsFrom(ctx).String(text))
+		logged = append(logged, "error", text)
 	}
 
 	slog.InfoContext(ctx, "job.step.finished", append([]any{"status", status}, logged...)...)

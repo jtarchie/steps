@@ -523,7 +523,7 @@ func dispatchNonGetStep(ctx context.Context, r stepRunner, i int, step config.St
 	}
 
 	if !shouldRun {
-		slog.InfoContext(ctx, "job.skip", "reason", "when", "step", executedStepName(step))
+		slog.InfoContext(ctx, "job.skip", "reason", "when", "step", executedStepName(step), "said", said)
 
 		return stepResult{hash: parentHash, disposition: stepGuardSkipped, guardSaid: said}, nil
 	}
