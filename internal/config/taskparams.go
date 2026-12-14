@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -101,12 +102,17 @@ func (c *Config) validateTaskParams() error {
 }
 
 func (c *Config) checkStepParams(label string, step *Step) error {
-	if step.Task == "" || step.Params == nil {
+	if step.Task == "" {
 		return nil
 	}
 
 	if name, why := refusedParam(step.Task, step.Params); name != "" {
 		return fmt.Errorf("%s: params.%s: %s", label, name, why)
+	}
+
+	err := c.checkKanikoBuild(label, step)
+	if err != nil || step.Params == nil {
+		return err
 	}
 
 	entry := c.taskEntry(*step)
@@ -124,6 +130,49 @@ func (c *Config) checkStepParams(label string, step *Step) error {
 	}
 
 	return checkParamNames(label, step.Params, rt.Env, rt.Secrets)
+}
+
+// checkKanikoBuild refuses what kaniko's RUN, running in the step's own container, would leak or bake in: the step's environment, and a CONTEXT holding the step's cache and image/ output.
+func (c *Config) checkKanikoBuild(label string, step *Step) error {
+	if step.Task != "@builtin/kaniko-build" || step.Run != "" {
+		return nil
+	}
+
+	rt, err := c.ResolveTask(*step)
+	if err != nil {
+		return nil //nolint:nilerr // an unresolvable task is validateStepReferences' to report
+	}
+
+	const leak = "a Dockerfile's RUN can read the step's environment, which BuildKit's sandbox keeps from it; a build that needs a credential needs @builtin/oci-build"
+
+	switch {
+	case len(rt.Env) > 0:
+		return fmt.Errorf("%s: env: %s", label, leak)
+	case len(rt.Secrets) > 0:
+		return fmt.Errorf("%s: secrets: %s", label, leak)
+	}
+
+	problem := kanikoContextProblem(rt.Params["CONTEXT"])
+	if problem != "" {
+		return fmt.Errorf("%s: params.CONTEXT: %s; point CONTEXT at the source directory, an input such as src/app", label, problem)
+	}
+
+	return nil
+}
+
+// kanikoContextProblem is why context cannot be kaniko-build's, or "".
+func kanikoContextProblem(context string) string {
+	if context == "" {
+		return "required"
+	}
+
+	// The executor is handed $PWD/$CONTEXT, so a leading / is still the step root.
+	top, _, _ := strings.Cut(path.Clean(strings.TrimLeft(context, "/")), "/")
+	if top == "." || top == ".." || top == "kaniko" || top == "image" {
+		return fmt.Sprintf("%q holds the step's kaniko cache or its image/ output, which a COPY would build into the image, a new digest every build", context)
+	}
+
+	return ""
 }
 
 func checkParamNames(label string, params map[string]any, env []string, secrets map[string]string) error {

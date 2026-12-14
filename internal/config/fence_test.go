@@ -843,7 +843,7 @@ func TestBuiltinBuildersAgainstTheFence(t *testing.T) {
 	t.Parallel()
 
 	for builder, fenced := range map[string]bool{"@builtin/oci-build": false, "@builtin/kaniko-build": true} {
-		cfg, err := Parse([]byte("jobs:\n- name: j\n  plan:\n  - task: \""+builder+"\"\n"), "fence", nil)
+		cfg, err := Parse([]byte("jobs:\n- name: j\n  plan:\n  - task: \""+builder+"\"\n    params: {CONTEXT: src}\n"), "fence", nil)
 		if err != nil {
 			t.Fatalf("%s: %v", builder, err)
 		}

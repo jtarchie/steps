@@ -6,4 +6,5 @@ jobs:
     plan:
       - task: "@builtin/kaniko-build"
         params:
+          CONTEXT: src
           IMAGE_PLATFORM: linux/amd64

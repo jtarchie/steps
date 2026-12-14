@@ -4,11 +4,13 @@ outputs: [image]
 caches:
   - path: kaniko
 params:
-  CONTEXT: .
+  # No default: the step root holds the cache and image/, which a COPY . would build into the image (config refuses it).
+  CONTEXT: ~
   DOCKERFILE: ~
   TARGET: ~
 run: |
   set -eu
+  : "${CONTEXT:?kaniko-build: CONTEXT is required: the source directory to build}"
   dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}
   # Kaniko sets none of BuildKit's platform args, and builds only for the machine it runs on, so BUILD* and TARGET* are one platform.
   case $(uname -m) in
@@ -25,7 +27,8 @@ run: |
   /kaniko/warmer --cache-dir "$PWD/kaniko/base" --dockerfile "$dockerfile" "$@" || echo "kaniko-build: no base image cached; the build fetches its own" >&2
   if [ -n "${TARGET-}" ]; then set -- "$@" --target "$TARGET"; fi
   # A layout, tarred, is the OCI tarball oci-build writes, where --tar-path's is docker-save. --compressed-caching=false: compressing each cached layer in memory is what first killed a large build.
-  layout=$(mktemp -d "$PWD/.kaniko-layout.XXXXXX")
+  # Under /kaniko, which kaniko keeps out of every image, rather than in a tree a context could hold.
+  layout=$(mktemp -d /kaniko/layout.XXXXXX)
   /kaniko/executor --context "$PWD/$CONTEXT" --dockerfile "$dockerfile" "$@" \
     --reproducible --no-push --oci-layout-path "$layout" \
     --cache --cache-dir "$PWD/kaniko/base" --cache-repo "oci:$PWD/kaniko/layers" --compressed-caching=false
