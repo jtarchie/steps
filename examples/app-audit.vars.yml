@@ -2,7 +2,6 @@
 
 # The target.
 repo_uri: https://github.com/jtarchie/steps.git
-repo_fetch: false
 repo_branch: main
 target_name: steps daemon
 target_description: a Go CLI that runs Concourse-style pipelines with LLM agent steps
@@ -31,10 +30,10 @@ tools_repository: ghcr.io/you/audit-tools
 tools_platform: linux/amd64
 registry_username: you
 
-# Where runs land: a directory on the daemon's machine. For a bucket: archive_type audit-archive-r2, output_root https://<endpoint>/<bucket>/<prefix>, and archive_secrets {R2_ACCESS_KEY_ID: ((op:r2_access_key_id)), R2_SECRET_ACCESS_KEY: ((op:r2_secret_access_key))}.
-archive_type: audit-archive
+# Where runs land: a bucket prefix. The key from the daemon's environment here; from a secret source instead, archive_env [] and archive_secrets {R2_ACCESS_KEY_ID: ((op:r2_access_key_id)), R2_SECRET_ACCESS_KEY: ((op:r2_secret_access_key))}.
+output_root: https://ACCOUNT.r2.cloudflarestorage.com/audits/steps
+archive_env: [R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY]
 archive_secrets: {}
-output_root: /var/lib/steps/audits/steps
 
 # The Slack user the DM goes to.
 slack_user: U0000000000
