@@ -21,8 +21,7 @@
 #
 # The vars file names the target. One vars file per target. The vars:
 #
-#   repo_uri            git URL or LOCAL clone path of the target repo
-#   repo_fetch          true for a local clone path (refreshes origin's branch first), false for a URL
+#   repo_uri            https git URL of the target repo (a local clone path is refused: git runs in a container under a fence)
 #   repo_branch         branch to audit
 #   target_name         what prompts and the DM call it
 #   target_description  one phrase for recon, e.g. "a Go HTTP daemon"
@@ -53,9 +52,9 @@
 #   tools_repository    where build-tools pushes it, e.g. ghcr.io/you/audit-tools
 #   registry_username   the registry login that goes with GHCR_TOKEN
 #   tools_platform      linux/arm64, linux/amd64, or both comma-separated
-#   output_root         where runs land, as run-<N>/ under it: an absolute path (archive_type audit-archive) or https://<endpoint>/<bucket>/<prefix> (audit-archive-r2)
-#   archive_type        audit-archive (the daemon machine's disk) or audit-archive-r2 (a bucket, from a container)
-#   archive_secrets     map of the bucket's key: {} for a directory, else R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY onto references
+#   output_root         where runs land, as run-<N>/ under it: https://<endpoint>/<bucket>/<prefix> of an R2 (or other S3) bucket
+#   archive_env         list of env var names for the bucket's key: [R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY] when the daemon's environment holds it, else []
+#   archive_secrets     map of the bucket's key: {} with archive_env, else R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY onto references
 #   github_env          list of env var names for GH_TOKEN: [GH_TOKEN] when the daemon's environment holds it, else []
 #   github_secrets      map of secret names for GH_TOKEN: {} with github_env, else {GH_TOKEN: ((op:gh_token))}
 #   ghcr_secrets        map of secret names for GHCR_TOKEN: {} when the daemon's environment supplies it, else {GHCR_TOKEN: ((op:ghcr_token))}
@@ -112,7 +111,7 @@
 #
 # ─── Where findings end up ────────────────────────────────────────────────
 #
-# The archive puts write ((output_root))/run-<N> (mode 700 on disk): raw/*.tar.gz as the run goes, so a
+# The archive puts write ((output_root))/run-<N> in the bucket: raw/*.tar.gz as the run goes, so a
 # run that stops early keeps what its workers found, and the report files last. The DM carries
 # counts and that path, never a finding's text. Nothing posted to GitHub,
 # Linear, or a channel.
@@ -127,39 +126,13 @@
 # No settings: on any agent: nothing from the target's .claude/ loads.
 
 resource_types:
-  # Picked per machine by ((archive_type)) behind one contract, so the plan never knows which: a directory here, or a bucket prefix (root https://<endpoint>/<bucket>/<prefix>); a version is the run count plus context.md's digest, so a new run or new notes is a new get; a run's directory takes several puts (raw results as the run goes, the report last) and is finished once it holds REPORT.md, which the put then refuses to overwrite.
-  - name: audit-archive
-    # Runs on the daemon's machine, writing runs into a directory there, so a daemon under fence: enforce refuses this pipeline: set it where the fence is warn or off.
-    config:
-      check: |
-        set -eu
-        root={{ .source.root | shellquote }}
-        n=0; while [ -e "$root/run-$((n + 1))" ]; do n=$((n + 1)); done
-        ctx=none; if [ -s "$root/context.md" ]; then ctx=$(shasum -a 256 "$root/context.md" | cut -c1-16); fi
-        printf '[{"runs":"%s","context":"%s"}]\n' "$n" "$ctx"
-      in: |
-        set -eu
-        root={{ .source.root | shellquote }}
-        mkdir -p prior operator
-        if [ -s "$root/context.md" ]; then cp "$root/context.md" operator/context.md; fi
-        n=0
-        while [ -e "$root/run-$((n + 1))" ]; do
-          n=$((n + 1)); mkdir -p "prior/run-$n"
-          for f in coverage-ledger.json findings.json run-metadata.json; do if [ -f "$root/run-$n/$f" ]; then cp "$root/run-$n/$f" "prior/run-$n/"; fi; done
-        done
-        echo $((n + 1)) > next
-        printf '%s' "$root" > location
-      out: |
-        set -eu
-        root={{ .source.root | shellquote }}; n=$(cat archive/n)
-        mkdir -p "$root"; chmod 700 "$root"
-        if [ -e "$root/run-$n/REPORT.md" ]; then echo "run-$n under $root already has its report; not overwriting it" >&2; exit 1; fi
-        mkdir -p -m 700 "$root/run-$n"
-        cp -R archive/files/. "$root/run-$n/"
-        ctx=none; if [ -s "$root/context.md" ]; then ctx=$(shasum -a 256 "$root/context.md" | cut -c1-16); fi
-        printf '{"runs":"%s","context":"%s"}\n' "$n" "$ctx"
+  # The archive, a bucket prefix (root https://<endpoint>/<bucket>/<prefix>) and never the daemon's disk, so it runs fenced and any daemon reads the same runs.
 
-  # The bucket twin: curl --aws-sigv4 and python3 are both in the image, so nothing is installed per poll; the key reaches only this container.
+  # A version is the run count plus context.md's digest, so a new run or new notes is a new get.
+
+  # A run takes several puts (raw results as it goes, the report last) and is finished once it holds REPORT.md, which the put then refuses to overwrite.
+
+  # curl --aws-sigv4 and python3 are both in the image, so nothing is installed per poll; the key reaches only this container.
   - name: audit-archive-r2
     image: buildpack-deps:bookworm-scm
     network: bridge
@@ -244,9 +217,7 @@ resources:
       branch: main
       token_env: GH_TOKEN
 
-  # The target repo. fetch: true refreshes origin's branch in the local clone
-  # first, so the audit names a commit anyone can check out.
-  # A local clone path works only where git runs on the daemon's own machine: not under fence: enforce, and not on a daemon whose default-tag places the get in a container, which cannot see the path at all.
+  # The target repo, from its remote, so the audit names a commit anyone can check out.
   # GH_TOKEN can be a fine-grained token with Contents: read on this repo and the tools repo, nothing else: one polled a private tools repo (2026-12-13); the public skill repo needs no grant.
   - name: repo
     type: git
@@ -255,12 +226,12 @@ resources:
     source:
       uri: ((repo_uri))
       branch: ((repo_branch))
-      fetch: ((repo_fetch))
       token_env: GH_TOKEN
 
-  # A directory or a bucket per machine; its credential map is a var for the reason github_secrets is.
+  # The bucket's key by env name or by reference: both are vars for the reason github_* are.
   - name: archive
-    type: ((archive_type))
+    type: audit-archive-r2
+    env: ((archive_env))
     secrets: ((archive_secrets))
     source:
       root: ((output_root))
