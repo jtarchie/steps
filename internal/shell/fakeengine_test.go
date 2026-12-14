@@ -5,9 +5,11 @@ package shell
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -110,6 +112,75 @@ func TestSessionPullsAMissingImageAndCreatesAgain(t *testing.T) {
 
 	if pulls.Load() != 1 || creates.Load() != 2 {
 		t.Errorf("pulls = %d, creates = %d; want one pull between two creates", pulls.Load(), creates.Load())
+	}
+}
+
+// pullingEngine answers a create with "no such image" once when missing, and every pull with success.
+func pullingEngine(t *testing.T, missing bool) *dockerapi.Client {
+	t.Helper()
+
+	var creates atomic.Int32
+
+	return fakeEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/create"):
+			if missing && creates.Add(1) == 1 {
+				writeJSONResponse(t, w, http.StatusNotFound, map[string]string{"message": "No such image: steps-test/missing:1"})
+
+				return
+			}
+
+			writeJSONResponse(t, w, http.StatusCreated, map[string]any{"Id": "created", "Warnings": []string{}})
+		case strings.HasSuffix(r.URL.Path, "/images/create"):
+			writeJSONResponse(t, w, http.StatusOK, map[string]string{"status": "Downloaded newer image"})
+		case strings.HasSuffix(r.URL.Path, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected engine call %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+}
+
+// steps#352: a placed step pulling a big image looked hung, because the pull said nothing on the step.
+func TestSessionPullIsNotedOnTheStep(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		missing bool
+		want    []string
+	}{
+		"missing image": {missing: true, want: []string{"pulling image: steps-test/missing:1", "pulled steps-test/missing:1"}},
+		"present image": {missing: false, want: nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var notes []string
+
+			// The duration is cut off: how long a pull of nothing takes is the machine's load, not the property.
+			bus := events.New(func(e events.Event) {
+				if e.Type == events.TypeStepNote && e.StepID == 7 {
+					text, _, _ := strings.Cut(e.Text, " in ")
+					notes = append(notes, text)
+				}
+			})
+
+			ctx := events.WithOutput(t.Context(), events.Output{Stdout: io.Discard, Stderr: io.Discard})
+			ctx = events.WithStepID(events.WithBus(ctx, bus), 7)
+			session := &dockerSession{image: "steps-test/missing:1", client: pullingEngine(t, tc.missing)}
+
+			_, err := session.start(ctx, "steps-test-pull-note")
+			bus.Close()
+
+			if err != nil {
+				t.Fatalf("start: %v", err)
+			}
+
+			if !slices.Equal(notes, tc.want) {
+				t.Errorf("notes = %q, want %q", notes, tc.want)
+			}
+		})
 	}
 }
 
