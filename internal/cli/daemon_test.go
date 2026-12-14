@@ -563,7 +563,7 @@ func finishedRun(t *testing.T, held *daemon, name string) string {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	t.Fatalf("%s never finished a build", name)
+	t.Fatalf("%s never finished a build\n%s", name, queueStory(t, held, name))
 
 	return ""
 }
