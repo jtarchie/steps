@@ -80,7 +80,7 @@ func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step
 			return venue.Worker{}, fmt.Errorf("guard for %q: %w", label, workerErr)
 		}
 
-		spec.ReusedWarm = reusedWarm(ctx, step)
+		spec.ReusedWarm, spec.Reached = reusedWarm(ctx, step), reachedHook(ctx, step)
 
 		runner, runnerErr := newRunner(worker, spec)
 		if runnerErr != nil {

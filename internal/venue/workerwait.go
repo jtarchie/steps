@@ -57,10 +57,10 @@ func (s *plusSession) reachWaiting(ctx context.Context) (*ssh.Client, error) {
 		}
 
 		if tries == 1 {
-			events.Note(ctx, events.NoteWarn, fmt.Sprintf("worker %s did not answer, waiting for it: %v", s.worker.URL, err))
+			events.Note(ctx, events.NoteWarn, fmt.Sprintf("worker %s did not answer, waiting for it: %v", s.worker.Address(), err))
 		}
 
-		slog.InfoContext(ctx, "venue.worker_wait", "worker", s.worker.URL, "tries", tries, "error", err)
+		slog.InfoContext(ctx, "venue.worker_wait", "worker", s.worker.Address(), "tries", tries, "error", err)
 
 		select {
 		case <-waitCtx.Done():

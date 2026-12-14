@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/outcome"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/venue"
 )
@@ -43,7 +44,7 @@ func workerFor(ctx context.Context, step config.Step) (venue.Worker, error) {
 
 	worker, err := leases.Resolve(ctx, tag)
 	if err != nil {
-		return venue.Worker{}, fmt.Errorf("worker for tag %q: %w", tag, err)
+		return venue.Worker{}, stalledPastDeadline(ctx, fmt.Errorf("worker for tag %q: %w", tag, err))
 	}
 
 	return worker, nil
@@ -58,10 +59,20 @@ func claimWorker(ctx context.Context, tag string) error {
 
 	err := leases.Claim(ctx, tag)
 	if err != nil {
-		return fmt.Errorf("worker for tag %q: %w", tag, err)
+		return stalledPastDeadline(ctx, fmt.Errorf("worker for tag %q: %w", tag, err))
 	}
 
 	return nil
+}
+
+// reachedHook is what a placed step's session calls once it has reached its worker.
+func reachedHook(ctx context.Context, step config.Step) func() {
+	leases, tag := leasesFrom(ctx), placementTag(step)
+	if leases == nil || tag == "" {
+		return nil
+	}
+
+	return func() { leases.Reached(tag) }
 }
 
 // reusedWarm is a step whose machine this job took from an idle window, which the venue treats as reclaimed when it will not answer — see shell.RunnerSpec.ReusedWarm.
@@ -121,6 +132,8 @@ func withVenueRetry(ctx context.Context, step config.Step, budget time.Duration,
 
 	for attempt := 0; ; attempt++ {
 		dialed, err := work(ctx)
+		noteUnanswered(ctx, tag, err)
+
 		if err == nil || !errors.Is(err, venue.ErrEvicted) {
 			return err
 		}
@@ -147,6 +160,23 @@ func withVenueRetry(ctx context.Context, step config.Step, budget time.Duration,
 		notef(ctx, "worker for tag %s was reclaimed; re-placing the step", tag)
 		slog.InfoContext(ctx, "job.worker_evicted", "tag", tag, "attempt", attempt+1, "error", err)
 	}
+}
+
+// noteUnanswered counts a failure to reach the step's worker toward stalling it: only one the venue marked as the worker not answering, never work its caller stopped.
+func noteUnanswered(ctx context.Context, tag string, err error) {
+	leases := leasesFrom(ctx)
+	if leases == nil || tag == "" || ctx.Err() != nil || !venue.Unanswered(err) {
+		return
+	}
+
+	leases.Unanswered(tag, err) //nolint:contextcheck // a stall's probe outlives the step that saw the failure, under the registry's own lifetime
+}
+
+// WorkerCaused is a run's error that was its worker's doing rather than its steps': one that would not answer, or one reclaimed past its re-placements, with nothing anywhere in it that failed on its own (a sibling's exit 1, a hook's), which the breaker still counts.
+func WorkerCaused(err error) bool {
+	var failed *outcome.Failure
+
+	return (errors.Is(err, venue.ErrUnreachable) || errors.Is(err, venue.ErrEvicted)) && !errors.As(err, &failed)
 }
 
 // replacementRefusal says why this step will not be re-placed, or empty when

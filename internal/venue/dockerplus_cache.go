@@ -336,7 +336,7 @@ func (s *plusSession) placeRemote(ctx context.Context, name string, input shell.
 
 	pulled, err := Pull(ctx, input.Holder, input.Digest, staged)
 	if err != nil {
-		return "", fmt.Errorf("input %q from %s: %w", name, input.Holder, err)
+		return "", fmt.Errorf("input %q from %s: %w", name, holderAddress(input.Holder), err)
 	}
 
 	// Counted as sent even when the worker turns out to hold it: the tree crossed to reach it, which is what a pipe costs.
@@ -388,7 +388,7 @@ func (s *plusSession) hold(ctx context.Context, volume, digest string, size int6
 	// Best effort: an unpinned hold is the exposure every hold had before pins, not a reason to lose the output.
 	err := s.pin(ctx, digest)
 	if err != nil {
-		slog.WarnContext(ctx, "venue.docker.pin_failed", "worker", s.worker.String(), "error", err)
+		slog.WarnContext(ctx, "venue.docker.pin_failed", "worker", s.worker.Address(), "error", err)
 	}
 
 	// Through cached, which drops an alias whose volume changed since it was filed; publish alone would hand back that volume and drop this one, the real tree.
@@ -440,6 +440,13 @@ func pullPlus(ctx context.Context, worker Worker, digest, dst string) (int64, er
 	defer func() { _ = s.close() }()
 
 	_, err := s.dialDaemon(ctx)
+
+	// The holder not answering is the holder's outage: unmarked, it cannot stall the consumer this tree was piped to.
+	var marked noAnswer
+	if errors.As(err, &marked) {
+		err = marked.error
+	}
+
 	if err != nil {
 		return 0, err
 	}

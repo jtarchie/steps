@@ -147,7 +147,7 @@ func clearDirs(ctx context.Context, worker Worker, keys []string) ([]ClearedCach
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, worker.Address(), err)
 	}
 
 	return readCleared(stdout.String(), stderr.String(), keys), nil

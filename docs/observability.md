@@ -70,6 +70,8 @@ Three things hold whatever the settings:
 | `steps.check.polls` | counter | `steps.check.new_version` | How many resource checks are made, and how few find anything |
 | `steps.check.duration` | histogram, seconds | `steps.pipeline`, `steps.resource.type`, `steps.worker` when placed, `error.type` on failure | How long checks take, failed ones included: a worker slowing down shows here before checks start failing |
 | `steps.queue.pending` | gauge | `steps.pipeline` | Builds `steps web` has queued and not yet started |
+| `steps.worker.stalled` | gauge | `steps.worker` | 1 while a worker is stalled and sent no work, 0 in service ([infra.md](infra.md#when-a-machine-goes-away-and-what-is-recorded)) |
+| `steps.worker.last_contact` | gauge, unix seconds | `steps.worker` | When a worker last answered: a session's handshake, or a ping while it is stalled |
 | `gen_ai.client.token.usage` | histogram, tokens | `gen_ai.request.model`, `gen_ai.token.type` (`input`/`output`) | What agents spend, per model; recorded only when the provider reported usage |
 | `gen_ai.client.operation.duration` | histogram, seconds | `gen_ai.request.model`, `gen_ai.provider.name`, `error.type` on failure | How long model calls take |
 | `gen_ai.invoke_agent.duration` | histogram, seconds | `gen_ai.agent.name`, `error.type` on failure | How long each agent takes, end to end |

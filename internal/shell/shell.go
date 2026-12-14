@@ -155,6 +155,8 @@ type RunnerSpec struct {
 	Subdir string
 	// ReusedWarm is a worker taken from its idle window (?idle=) with nothing proving it still alive. Read only by the venue: a first connection it refuses is treated as the machine having been reclaimed, so the step is re-placed rather than failed.
 	ReusedWarm bool
+	// Reached is called by the venue once a session has reached its worker (sshd's handshake, and on a docker+ worker its daemon's first ping), before anything of the step's is set up there. Nil for none.
+	Reached func()
 	// DeferFetch keeps the declared outputs (or, with FetchAll, the whole
 	// tree) ON the worker after each command instead of bringing them home:
 	// the worker files them under their digests and reports the digests, and

@@ -77,6 +77,8 @@ type Pipeline struct {
 	Hooks func(w http.ResponseWriter, r *http.Request, resource string)
 	// CheckNow asks the pipeline's poller to check a resource between ticks, reporting false when it holds as many requests as it will. Built by the caller (trigger.Requests), for the reason Hooks is; nil where nothing polls, which offers no check.
 	CheckNow func(resource string) bool
+	// Stalled names the stalled worker a resource's check is placed on, and since when; nil where nothing polls.
+	Stalled func(resource string) (worker string, since time.Time, stalled bool)
 	// Chain is a copied one-off's chain as its daemon decided it (#345); nil for every other pipeline, and for a copy a restart served again, whose chain queues no more.
 	Chain func() []OneOffJob
 }

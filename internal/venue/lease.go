@@ -49,6 +49,10 @@ type Registry struct {
 	probing bool
 	// gone asks a machine's cloud whether it was taken while nobody was using it.
 	gone func(context.Context, Worker) (string, bool)
+	// health is each worker tag's record of answering, and ping and times what stalls and returns it: see health.go.
+	health map[string]*health
+	ping   func(context.Context, Worker) error
+	times  healthTimes
 }
 
 type entry struct {
@@ -148,7 +152,8 @@ func NewRegistryWith(acquirer Acquirer) *Registry {
 	return &Registry{
 		acquire: acquirer, current: map[string]*entry{}, pools: map[string]*pool{}, live: map[*entry]struct{}{},
 		keepCtx: keepCtx, keepStop: keepStop,
-		gone: func(context.Context, Worker) (string, bool) { return "", false },
+		gone:   func(context.Context, Worker) (string, bool) { return "", false },
+		health: map[string]*health{}, ping: ping, times: defaultHealthTimes(),
 	}
 }
 
@@ -575,6 +580,11 @@ func (l *Leases) Resolve(ctx context.Context, tag string) (Worker, error) {
 		return Worker{}, fmt.Errorf("%w: no worker is mapped to tag %q", ErrWorker, tag)
 	}
 
+	err := l.registry.awaitInService(ctx, tag, worker, l.own || l.rides)
+	if err != nil {
+		return Worker{}, err
+	}
+
 	if !worker.needsAcquisition() {
 		return worker, nil
 	}
@@ -599,11 +609,17 @@ func (l *Leases) Resolve(ctx context.Context, tag string) (Worker, error) {
 // Claim takes this scope's place on a tag's machine without acquiring it, so a job waiting its turn on a capped pool waits before a step's timeout: starts rather than inside it.
 func (l *Leases) Claim(ctx context.Context, tag string) error {
 	worker, ok := l.source[tag]
-	if !ok || !worker.needsAcquisition() {
+	if !ok {
 		return nil
 	}
 
-	_, err := l.hold(ctx, tag, worker)
+	// Here too, so a step waits for a stalled worker before its timeout: starts, as for a turn on a capped pool.
+	err := l.registry.awaitInService(ctx, tag, worker, l.own || l.rides)
+	if err != nil || !worker.needsAcquisition() {
+		return err
+	}
+
+	_, err = l.hold(ctx, tag, worker)
 
 	return err
 }
@@ -774,6 +790,16 @@ func (l *Leases) Answered(tag string) {
 	defer l.mu.Unlock()
 
 	delete(l.warm, tag)
+}
+
+// Reached is a session on a tag's worker reaching it, which starts its count toward a stall again.
+func (l *Leases) Reached(tag string) {
+	l.registry.answered(tag, l.source[tag])
+}
+
+// Unanswered counts err, a failure to reach a tag's worker, toward stalling it.
+func (l *Leases) Unanswered(tag string, err error) {
+	l.registry.unanswered(tag, l.source[tag], !l.own, err)
 }
 
 // ReleaseAll is exhaustive and joins its errors, because one failure must not strand the others while they bill.

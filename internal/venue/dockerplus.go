@@ -149,7 +149,7 @@ func newPlusRunner(worker Worker, spec shell.RunnerSpec) (shell.Runner, error) {
 	}
 
 	if spec.Image == "" {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, errNoImageOnDocker)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, worker.Address(), errNoImageOnDocker)
 	}
 
 	return plusRunner{s: newPlusSession(worker, spec)}, nil
@@ -271,7 +271,7 @@ func (s *plusSession) ensure(ctx context.Context) (shell.Runner, error) {
 	defer s.mu.Unlock()
 
 	if s.closed {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, s.worker.URL, errPlusClosed)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, s.worker.Address(), errPlusClosed)
 	}
 
 	if !s.attempted {
@@ -493,7 +493,7 @@ func (s *plusSession) adopt(ctx context.Context, holder string, adoptable bool) 
 		s.uppers = layout.Uppers
 	}
 
-	slog.InfoContext(ctx, "venue.docker.adopted", "worker", s.worker.String(), "holder", holder)
+	slog.InfoContext(ctx, "venue.docker.adopted", "worker", s.worker.Address(), "holder", holder)
 
 	return layout.Mounts, true, nil
 }
@@ -664,7 +664,7 @@ func (s *plusSession) redial(ctx context.Context) error {
 	// A reattachable command (a task's run:, a resource's in:/out:) rides through a drop (steps#306); an exec a drop interrupted is still killed before the next one runs (see the shell runner's orphans).
 	redialed, err := s.conn.redial(ctx, s.dialSSH)
 	if err != nil {
-		return reachFailure(s.worker, fmt.Errorf("dialling again after the connection dropped: %w", err))
+		return reachFailure(s.worker, notAnswering(fmt.Errorf("dialling again after the connection dropped: %w", err)))
 	}
 
 	if redialed {
@@ -679,7 +679,7 @@ func (s *plusSession) refetch(ctx context.Context) error {
 	// Replaced whether or not it looks gone: a connection that survived a sleep can answer a keepalive and still not carry a transfer, and nothing else is using it now.
 	client, err := s.reachWaiting(ctx)
 	if err != nil {
-		return fmt.Errorf("%w %q: dialling again after the connection dropped: %w", ErrWorker, s.worker.URL, err)
+		return fmt.Errorf("%w %s: dialling again after the connection dropped: %w", ErrWorker, s.worker.Address(), err)
 	}
 
 	s.conn.adopt(client)
@@ -715,7 +715,7 @@ func localNamespace(root string) string {
 func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (net.Conn, error), error) {
 	dial, err := s.daemonDialer(ctx)
 	if err != nil {
-		return nil, err
+		return nil, notAnswering(err)
 	}
 
 	s.docker, err = dockerapi.NewDialer(s.daemonName(), dial)
@@ -730,8 +730,10 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	if err != nil {
-		return nil, daemonSilent(ctx, dial, s.socket, err)
+		return nil, notAnswering(daemonSilent(ctx, dial, s.socket, err))
 	}
+
+	reached(s.spec)
 
 	// Containers a dead steps process on this machine left on the worker; nothing else would ever reclaim them.
 	if _, done := swept.LoadOrStore("docker "+s.daemonName(), true); !done {
@@ -1043,7 +1045,7 @@ func (s *plusSession) close() error {
 
 	err = errors.Join(errs...)
 	if err != nil {
-		return fmt.Errorf("%w %q: releasing: %w", ErrWorker, s.worker.URL, err)
+		return fmt.Errorf("%w %s: releasing: %w", ErrWorker, s.worker.Address(), err)
 	}
 
 	return nil
