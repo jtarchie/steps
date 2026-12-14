@@ -132,6 +132,8 @@ type Worker struct {
 	// and this is where that attestation arrives. Host keys are still always
 	// checked -- this says against WHAT rather than against which file.
 	HostKey string
+	// life is which acquisition of its lease a resolved machine came from, zero for one never resolved: a parked instance started again after its eviction is the same machine in a newer life, which a sibling still holding the old one must not abandon. Not part of SameMachine.
+	life int
 }
 
 // Here is the zero Worker: the sentinel for "this machine", which NewRunner hands straight to shell. A parsed worker always has a Scheme, so nothing real is mistaken for it.

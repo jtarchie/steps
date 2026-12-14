@@ -75,11 +75,14 @@ func reachedHook(ctx context.Context, step config.Step) func() {
 	return func() { leases.Reached(tag) }
 }
 
-// reusedWarm is a step whose machine this job took from an idle window, which the venue treats as reclaimed when it will not answer — see shell.RunnerSpec.ReusedWarm.
-func reusedWarm(ctx context.Context, step config.Step) bool {
+// reusedWarm is set for a step whose machine, dialed, this job took from an idle window: the venue asks its cloud after it before dialing, and treats it as reclaimed when it will not answer — see shell.RunnerSpec.ReusedWarm.
+func reusedWarm(ctx context.Context, step config.Step, dialed venue.Worker) func(context.Context) (string, bool) {
 	leases := leasesFrom(ctx)
+	if leases == nil {
+		return nil
+	}
 
-	return leases != nil && leases.ReusedWarm(placementTag(step))
+	return leases.KeptWarm(placementTag(step), dialed)
 }
 
 // venueRetries is how many times a step may be re-placed after its worker was

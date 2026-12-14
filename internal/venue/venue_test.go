@@ -194,7 +194,9 @@ func TestVenueReadsADeadWarmMachineAsReclaimed(t *testing.T) {
 			t.Parallel()
 
 			spec := deadWorker(t)
-			spec.ReusedWarm = c.warm
+			if c.warm {
+				spec.ReusedWarm = func(context.Context) (string, bool) { return "", false }
+			}
 
 			runner, err := openRunner(spec)
 			if err != nil {

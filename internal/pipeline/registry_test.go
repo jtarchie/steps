@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -704,12 +705,18 @@ func (s *sequenced) counts() (int, int) {
 func warmRegistry(t *testing.T, worker string, fake *sequenced, warm bool) context.Context {
 	t.Helper()
 
+	return warmRegistryOn(t, worker, venue.NewRegistryWith(fake.acquire), warm)
+}
+
+func warmRegistryOn(t *testing.T, worker string, registry *venue.Registry, warm bool) context.Context {
+	t.Helper()
+
 	ctx, err := WithWorkers(context.Background(), map[string]string{"box": worker})
 	if err != nil {
 		t.Fatalf("WithWorkers: %v", err)
 	}
 
-	ctx, closeRegistry := withRegistry(ctx, venue.NewRegistryWith(fake.acquire))
+	ctx, closeRegistry := withRegistry(ctx, registry)
 	t.Cleanup(closeRegistry)
 
 	if warm {
@@ -777,6 +784,81 @@ func TestADeadWarmMachineIsReplacedOnce(t *testing.T) {
 	}
 }
 
+const warmTasks = `
+jobs:
+- name: build
+  plan:
+  - in_parallel:
+    - task: a
+      tags: [box]
+      image: alpine:3
+      inputs: []
+      run: "true"
+    - task: b
+      tags: [box]
+      image: alpine:3
+      inputs: []
+      run: "true"
+    - task: c
+      tags: [box]
+      image: alpine:3
+      inputs: []
+      run: "true"
+`
+
+// A machine kept warm that its cloud took while idle (#351) is re-placed before anything dials it: the kept machine here would answer, so only the cloud's word can move the job off it. One ask for the whole job however many steps share the machine, the cause in the transcript, and a machine the cloud says is still there is used as it always was.
+func TestAWarmMachineItsCloudReclaimedIsReplacedWithoutADial(t *testing.T) {
+	testdocker.Require(t)
+
+	for name, c := range map[string]struct {
+		pipeline string
+		gone     bool
+		starts   int
+	}{
+		"reclaimed":             {pipeline: warmTask, gone: true, starts: 2},
+		"reclaimed, three wide": {pipeline: warmTasks, gone: true, starts: 2},
+		"still there":           {pipeline: warmTask, gone: false, starts: 1},
+	} {
+		for rung, worker := range warmRungs {
+			t.Run(name+"/"+rung, func(t *testing.T) {
+				var asks atomic.Int32
+
+				// Two disks, so the replacement is not the dead machine by identity: Abandon matches by it.
+				fake := &sequenced{machines: []string{"local:" + t.TempDir(), "local:" + t.TempDir()}}
+				// Slow enough that the siblings are all waiting on the first ask, so only the shared answer keeps it to one.
+				registry := venue.NewRegistryAsking(fake.acquire, func(context.Context, venue.Worker) (string, bool, error) {
+					asks.Add(1)
+					time.Sleep(100 * time.Millisecond)
+
+					return "EC2 reports the instance terminated (Server.SpotInstanceTermination)", c.gone, nil
+				})
+
+				ctx := warmRegistryOn(t, worker, registry, true)
+				_, cfg, provider, st, _ := borrowedRun(t, c.pipeline)
+
+				var err error
+
+				out := captureStdout(t, func() { err = RunJob(plainRun(ctx), cfg, &cfg.Jobs[0], st, Run{Provider: provider}) })
+				if err != nil {
+					t.Fatalf("RunJob: %v\n%s", err, out)
+				}
+
+				if starts, _ := fake.counts(); starts != c.starts {
+					t.Errorf("%d acquisitions, want %d", starts, c.starts)
+				}
+
+				if got := asks.Load(); got != 1 {
+					t.Errorf("the cloud was asked %d times, want once for the job's one reuse", got)
+				}
+
+				if c.gone && !strings.Contains(out, "reclaimed while idle") {
+					t.Errorf("the transcript does not say why the step moved:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
 // The twins: only a machine reused from its idle window is presumed reclaimed, only once, and a broken machine acquired fresh is still the plain failure it always was.
 func TestAMachineThatWillNotAnswerIsNotAlwaysAnEviction(t *testing.T) {
 	testdocker.Require(t)
@@ -833,11 +915,12 @@ func TestAWarmMachineThatAnsweredIsNoLongerPresumedDead(t *testing.T) {
 		t.Fatalf("workerFor: %v", err)
 	}
 
-	if !reusedWarm(ctx, step) {
+	warm := reusedWarm(ctx, step, worker)
+	if warm == nil {
 		t.Fatal("the fixture's machine is not a warm reuse, so this proves nothing")
 	}
 
-	runner, err := venue.NewRunner(worker, shell.RunnerSpec{Cwd: t.TempDir(), WorkerTag: "box", ReusedWarm: true, Image: "alpine:3"})
+	runner, err := venue.NewRunner(worker, shell.RunnerSpec{Cwd: t.TempDir(), WorkerTag: "box", ReusedWarm: warm, Image: "alpine:3"})
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}
@@ -850,7 +933,7 @@ func TestAWarmMachineThatAnsweredIsNoLongerPresumedDead(t *testing.T) {
 	releaseIfReclaimed(ctx, step, runner, worker)
 	_ = runner.Close()
 
-	if reusedWarm(ctx, step) {
+	if reusedWarm(ctx, step, worker) != nil {
 		t.Error("a warm machine that answered is still presumed dead, so the next step's failed dial would re-place it")
 	}
 }
