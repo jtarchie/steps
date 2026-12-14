@@ -293,3 +293,37 @@ jobs:
 		t.Errorf("the run did not end on its stalled worker:\n%s", run)
 	}
 }
+
+// TestEndToEndAStalledResourceIsNotFailingAnywhere: the list, the jobs graph and the header all read a resource whose worker is stalled as not polled, not as failing its check.
+func TestEndToEndAStalledResourceIsNotFailingAnywhere(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), stalledPipeline)
+	served := startWebFor(t, path, "--interval", "50ms", "--worker", "box="+worker.URL)
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	waitForStall(t, served, "/p/"+name+"/resources/feed")
+
+	_, list := served.get(t, "/p/"+name+"/resources")
+	if !strings.Contains(list, "not polled: worker <code>box</code> stalled since") {
+		t.Errorf("the resource list does not say feed's worker stalled:\n%s", list)
+	}
+
+	if strings.Contains(list, `<tr class="checkfail">`) || strings.Contains(list, "failing its check") {
+		t.Errorf("the resource list still has feed failing its check:\n%s", list)
+	}
+
+	_, jobs := served.get(t, "/p/"+name+"/jobs")
+	if strings.Contains(jobs, "check failing") || strings.Contains(jobs, "failing its check") {
+		t.Errorf("the jobs page still has feed failing its check:\n%s", jobs)
+	}
+
+	_, overview := served.get(t, "/")
+	if strings.Contains(overview, "failing its check") {
+		t.Errorf("the overview still counts feed as failing its check:\n%s", overview)
+	}
+}

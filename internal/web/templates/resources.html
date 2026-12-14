@@ -28,6 +28,7 @@
         <td class="dim{{if not (or .Checked.Name .Failing.Name)}} empty{{end}}">{{if .Checked.Name}}{{agoTag .Checked.CheckedAt}}{{else if .Failing.Name}}<span class="faint">{{t "resource.neverworked"}}</span>{{else}}—{{end}}</td>
         {{if $controls}}<td class="rowextra"><form class="inline" method="post" action="/p/{{$.Nav.Current}}/resources/{{.Name}}/check"><input type="hidden" name="return" value="{{$.Nav.URL}}"><button class="btn" type="submit"{{if $.Nav.Paused}} disabled title="{{t "bar.paused.title"}}"{{else}} title="{{t "resource.check.title"}}"{{end}}>↻ {{t "resource.check"}}</button></form></td>{{end}}
       </tr>
+      {{with .Stalled}}<tr><td class="faint" colspan="{{if $controls}}6{{else}}5{{end}}">{{th "resource.stalled" (code .Worker) .At}}</td></tr>{{end}}
       {{if .Failing.Name}}<tr class="checkfail"><td colspan="{{if $controls}}6{{else}}5{{end}}"><pre>{{.Failing.Message}}</pre></td></tr>{{end}}
       {{end}}
     </tbody>

@@ -552,7 +552,7 @@ func (r readSource) Resources(ctx context.Context, pipeline string) ([]mcpread.R
 		return nil, fmt.Errorf("web: %w", err)
 	}
 
-	byName, failingBy := checkedByName(checked), failingByName(failing)
+	byName, failingBy := checkedByName(checked), failingByName(p.unstalled(failing))
 	resources := make([]mcpread.Resource, 0, len(p.Config().Resources))
 
 	for _, res := range p.Config().Resources {
