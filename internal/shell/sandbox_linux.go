@@ -110,7 +110,8 @@ func SandboxExec(writable, hidden, argv []string) error {
 func landlockRule(grant landlockGrant) landlock.Rule {
 	switch grant.access {
 	case listDir:
-		return landlock.PathAccess(llsys.AccessFSReadDir, grant.path)
+		// IgnoreIfMissing like the rest: an ancestor listed a moment ago can be gone by now (the state database's temp dir, another run's), and failing the fence over it turned a guard's probe into could-not-run (#371).
+		return landlock.PathAccess(llsys.AccessFSReadDir, grant.path).IgnoreIfMissing()
 	case readTree:
 		return landlock.RODirs(grant.path).IgnoreIfMissing()
 	case readFile:
