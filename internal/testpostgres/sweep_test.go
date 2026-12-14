@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // signalled records the pids terminate is asked for, instead of signalling them.
@@ -52,6 +53,9 @@ func child(t *testing.T, name string) int {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
+
+	// busybox's sleep is one multi-call binary that exits at once under another name, and a probe that beats the exit reports the name anyway.
+	time.Sleep(200 * time.Millisecond)
 
 	reported, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(cmd.Process.Pid)).Output() //nolint:gosec,noctx // a probe of the pid this test just started
 	if err != nil || !strings.HasSuffix(strings.TrimSpace(string(reported)), name) {

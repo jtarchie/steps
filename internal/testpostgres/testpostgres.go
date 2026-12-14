@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -169,6 +170,10 @@ func startOnce(settings map[string]string) (*Server, error) {
 		Logger(io.Discard))
 
 	err = startDB(db)
+
+	// embedded-postgres fetches its binaries with http.DefaultClient on a cold cache, and the kept-alive HTTP/2 connection is a goroutine a caller's goleak check then finds.
+	http.DefaultClient.CloseIdleConnections()
+
 	if err != nil {
 		_ = os.RemoveAll(root)
 
