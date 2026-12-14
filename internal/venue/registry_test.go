@@ -1208,7 +1208,7 @@ func TestReusedWarmIsOnlyAMachineTakenFromItsIdleWindow(t *testing.T) {
 	joiner := registry.Leases(workers)
 	mustResolve(t, joiner)
 
-	if first.ReusedWarm("box") || joiner.ReusedWarm("box") {
+	if warmReuse(first) || warmReuse(joiner) {
 		t.Error("a machine acquired, or joined while in use, reads as a warm reuse")
 	}
 
@@ -1218,24 +1218,24 @@ func TestReusedWarmIsOnlyAMachineTakenFromItsIdleWindow(t *testing.T) {
 	reused := registry.Leases(workers)
 	dead := mustResolve(t, reused)
 
-	if !reused.ReusedWarm("box") {
+	if !warmReuse(reused) {
 		t.Fatal("a machine taken from its idle window does not read as a warm reuse")
 	}
 
 	reused.Abandon("box", dead)
+	mustResolve(t, reused)
 
-	if reused.ReusedWarm("box") {
-		t.Error("an abandoned warm machine still reads as a warm reuse, so its replacement's failure would be re-placed again")
+	if warmReuse(reused) {
+		t.Error("the replacement for an abandoned warm machine reads as a warm reuse, so its failure would be re-placed again")
 	}
 
-	mustResolve(t, reused)
 	mustRelease(t, reused)
 
 	again := registry.Leases(workers)
 	mustResolve(t, again)
 	mustRelease(t, again)
 
-	if again.ReusedWarm("box") {
+	if warmReuse(again) {
 		t.Error("a scope that released everything still reads a warm reuse")
 	}
 
@@ -1258,14 +1258,14 @@ func TestReusedWarmIsForgottenWhenAParkedMachineIsAbandoned(t *testing.T) {
 	job := registry.Leases(workers)
 	dead := mustResolve(t, job)
 
-	if !job.ReusedWarm("box") {
+	if !warmReuse(job) {
 		t.Fatal("a parked machine taken from its idle window does not read as a warm reuse")
 	}
 
 	job.Abandon("box", dead)
 	mustResolve(t, job)
 
-	if job.ReusedWarm("box") {
+	if warmReuse(job) {
 		t.Error("the parked machine's re-acquisition still reads as a warm reuse")
 	}
 

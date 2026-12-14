@@ -5,6 +5,7 @@ package venue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +67,7 @@ func goneAway(ctx context.Context, worker Worker) (string, bool) {
 	defer cancel()
 
 	for {
-		reason, gone := ask(ctx, worker)
+		reason, gone, _ := ask(ctx, worker)
 		if gone {
 			return reason, true
 		}
@@ -79,15 +80,15 @@ func goneAway(ctx context.Context, worker Worker) (string, bool) {
 	}
 }
 
-// reclaimedNow asks once, for a machine kept warm with no connection to have dropped: nothing lags behind a drop, so there is nothing to wait out. DigitalOcean is asked here and not in goneAway: with no spot capacity, a drop mid-command on a droplet is almost never a deletion, and not worth goneWindow's wait.
-func reclaimedNow(ctx context.Context, worker Worker) (string, bool) {
+// reclaimedNow asks once, for a machine kept warm with no connection to have dropped: nothing lags behind a drop, so there is nothing to wait out. err is no answer (a throttle, a refusal, the bound running out), which nothing may remember as "still running". DigitalOcean is asked here and not in goneAway: with no spot capacity, a drop mid-command on a droplet is almost never a deletion, and not worth goneWindow's wait.
+func reclaimedNow(ctx context.Context, worker Worker) (string, bool, error) {
 	ask := goneAsk(worker)
 	if worker.Scheme == SchemeDO && worker.Instance != "" {
 		ask = doGone
 	}
 
 	if ask == nil {
-		return "", false
+		return "", false, nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, goneWindow)
@@ -97,7 +98,7 @@ func reclaimedNow(ctx context.Context, worker Worker) (string, bool) {
 }
 
 // goneAsk is how to ask a worker's cloud about its instance, nil when there is no control plane to ask: DO has no spot capacity, and the rest are machines steps never acquired.
-func goneAsk(worker Worker) func(context.Context, Worker) (string, bool) {
+func goneAsk(worker Worker) func(context.Context, Worker) (string, bool, error) {
 	if worker.Instance == "" {
 		return nil
 	}
@@ -114,63 +115,72 @@ func goneAsk(worker Worker) func(context.Context, Worker) (string, bool) {
 	return nil
 }
 
-func gceGoneAway(ctx context.Context, worker Worker) (string, bool) {
+func gceGoneAway(ctx context.Context, worker Worker) (string, bool, error) {
 	api, err := gceFor(ctx, worker)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 
 	project, zone, err := gcpLocation(ctx, worker)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 
 	// The operations log first: it names a reclaim at once, while the instance can read RUNNING for minutes after its guest went quiet.
 	operation, err := api.Reclaimed(ctx, project, zone, worker.Instance, time.Now().Add(-gceReclaimLookback))
 	if err == nil && operation != "" {
-		return "GCE recorded " + operation + " on the instance", true
+		return "GCE recorded " + operation + " on the instance", true, nil
 	}
 
 	status, err := api.Status(ctx, project, zone, worker.Instance)
 	if errors.Is(err, errGCENotFound) {
-		return "GCE no longer has the instance", true
+		return "GCE no longer has the instance", true, nil
+	}
+
+	if err != nil {
+		return "", false, fmt.Errorf("asking GCE about %s: %w", worker.Instance, err)
 	}
 
 	switch status {
 	case "STOPPING", "TERMINATED", "SUSPENDING", "SUSPENDED":
-		return "GCE reports the instance " + status, true
+		return "GCE reports the instance " + status, true, nil
 	}
 
-	return "", false
+	return "", false, nil
 }
 
-func ec2GoneAway(ctx context.Context, worker Worker) (string, bool) {
+func ec2GoneAway(ctx context.Context, worker Worker) (string, bool, error) {
 	api, err := ec2For(ctx, worker)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 
 	out, err := api.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{worker.Instance}})
 
 	if notYetVisible(err) {
-		return "EC2 no longer has the instance", true
+		return "EC2 no longer has the instance", true, nil
 	}
 
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("asking EC2 about %s: %w", worker.Instance, err)
 	}
 
-	state, _ := instanceState(out)
+	state, ok := instanceState(out)
+	if !ok {
+		return "", false, fmt.Errorf("asking EC2 about %s: %w", worker.Instance, errNoState)
+	}
 
 	switch state {
 	case ec2types.InstanceStateNameShuttingDown, ec2types.InstanceStateNameTerminated,
 		ec2types.InstanceStateNameStopping, ec2types.InstanceStateNameStopped:
-		return "EC2 reports the instance " + string(state) + spotReason(out), true
+		return "EC2 reports the instance " + string(state) + spotReason(out), true, nil
 	case ec2types.InstanceStateNamePending, ec2types.InstanceStateNameRunning:
 	}
 
-	return "", false
+	return "", false, nil
 }
+
+var errNoState = errors.New("the answer named no instance state")
 
 // spotReason names spot when EC2's reason for the last state change does (Server.SpotInstanceTermination, Server.SpotInstanceShutdown). Wording only, never the verdict: a parked spot instance steps started again may still carry the reason it was stopped for.
 func spotReason(out *ec2.DescribeInstancesOutput) string {
@@ -185,21 +195,21 @@ func spotReason(out *ec2.DescribeInstancesOutput) string {
 	return ""
 }
 
-func doGone(ctx context.Context, worker Worker) (string, bool) {
+func doGone(ctx context.Context, worker Worker) (string, bool, error) {
 	id, err := strconv.Atoi(worker.Instance)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Errorf("droplet id %q: %w", worker.Instance, err)
 	}
 
 	api, err := doFor(worker)
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 
 	_, err = api.get(ctx, id)
 	if errors.Is(err, errDONotFound) {
-		return "DigitalOcean no longer has droplet " + worker.Instance, true
+		return "DigitalOcean no longer has droplet " + worker.Instance, true, nil
 	}
 
-	return "", false
+	return "", false, err
 }

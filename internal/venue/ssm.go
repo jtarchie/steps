@@ -162,13 +162,15 @@ func waitForManagedNode(ctx context.Context, api ssmdial.API, worker Worker) (ss
 	}
 }
 
-// ssmGaveUp is the wait's end: the port's own words about what to check, unless EC2 says the instance is gone, when they would send the operator to an instance profile that is fine (#351).
+// ssmGaveUp is the wait's end: the port's own words about what to check, unless EC2 says the instance is gone, when they would send the operator to an instance profile that is fine (#351). A step that ended first waited only until then.
 func ssmGaveUp(ctx context.Context, worker Worker, err error) error {
-	if ctx.Err() == nil {
-		reason, gone := reclaimedNow(ctx, worker)
-		if gone {
-			return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w: %s", registerTimeout, worker.Instance, worker.URL, ssmdial.ErrNotManaged, reason)
-		}
+	if ctx.Err() != nil {
+		return fmt.Errorf("waiting for the SSM agent on %s for %q, until the step ended: %w", worker.Instance, worker.URL, err)
+	}
+
+	reason, gone, askErr := reclaimedNow(ctx, worker)
+	if askErr == nil && gone {
+		return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w: %s", registerTimeout, worker.Instance, worker.URL, ssmdial.ErrNotManaged, reason)
 	}
 
 	return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w", registerTimeout, worker.Instance, worker.URL, err)

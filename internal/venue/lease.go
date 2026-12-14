@@ -47,8 +47,8 @@ type Registry struct {
 	keeping sync.WaitGroup
 	// probing is whether the floor's loop has started.
 	probing bool
-	// gone asks a machine's cloud whether it was taken while nobody was using it.
-	gone func(context.Context, Worker) (string, bool)
+	// gone asks a machine's cloud whether it was taken while nobody was using it; err is no answer at all, which nobody may remember as one.
+	gone func(context.Context, Worker) (string, bool, error)
 	// health is each worker tag's record of answering, and ping and times what stalls and returns it: see health.go.
 	health map[string]*health
 	ping   func(context.Context, Worker) error
@@ -95,11 +95,12 @@ func NewRegistry(owner string) *Registry {
 	return registry
 }
 
-// AskingCloud stands gone in for the cloud's word on a machine kept warm, for a registry NewRegistryWith made, whose machines no cloud knows.
-func (r *Registry) AskingCloud(gone func(context.Context, Worker) (string, bool)) *Registry {
-	r.gone = gone
+// NewRegistryAsking is NewRegistryWith whose cloud's word on a machine kept warm is gone's, for machines no cloud knows: set before anything can read it.
+func NewRegistryAsking(acquirer Acquirer, gone func(context.Context, Worker) (reason string, reclaimed bool, err error)) *Registry {
+	registry := NewRegistryWith(acquirer)
+	registry.gone = gone
 
-	return r
+	return registry
 }
 
 // Owner is the id this registry stamps on the machines it starts.
@@ -159,14 +160,14 @@ func NewRegistryWith(acquirer Acquirer) *Registry {
 	return &Registry{
 		acquire: acquirer, current: map[string]*entry{}, pools: map[string]*pool{}, live: map[*entry]struct{}{},
 		keepCtx: keepCtx, keepStop: keepStop,
-		gone:   func(context.Context, Worker) (string, bool) { return "", false },
+		gone:   func(context.Context, Worker) (string, bool, error) { return "", false, nil },
 		health: map[string]*health{}, ping: ping, times: defaultHealthTimes(),
 	}
 }
 
 // Leases opens one job's scope over the registry: on an exclusive mapping it holds a machine of its own.
 func (r *Registry) Leases(workers map[string]Worker) *Leases {
-	return &Leases{registry: r, held: map[string]*entry{}, source: maps.Clone(workers), warm: map[string]*entry{}, reuses: map[*entry]*reuse{}, resolved: map[string]resolution{}, claiming: map[string]chan struct{}{}}
+	return &Leases{registry: r, held: map[string]*entry{}, source: maps.Clone(workers), reuses: map[*entry]*reuse{}, resolved: map[string]resolution{}, claiming: map[string]chan struct{}{}}
 }
 
 // CheckLeases opens a poll's scope, which rides along on any live machine of an exclusive pool, busy or not, as Concourse exempts check, get and put from limit-active-tasks.
@@ -468,8 +469,6 @@ type Leases struct {
 	// retired are machines this scope stopped using but still counts toward, so its end still gives them back — see Abandon.
 	retired []*entry
 	source  map[string]Worker
-	// warm are the machines this scope took from an idle window, by tag, until one answers or is abandoned: see ReusedWarm.
-	warm map[string]*entry
 	// reuses are this scope's warm takes, kept past an Abandon so a sibling that resolved the machine first still reads the answer its cloud gave: see KeptWarm.
 	reuses map[*entry]*reuse
 	// resolved is each tag's latest machine, as Resolve answered it.
@@ -490,6 +489,8 @@ type lease struct {
 	worker  Worker
 	err     error
 	release func(ctx context.Context) error
+	// life counts this lease's acquisitions: a parked machine started again after its eviction is the same instance in a new life.
+	life int
 	// stuck is acquired with err, readable while an acquisition holds mu: see failed.
 	stuck atomic.Bool
 }
@@ -520,6 +521,11 @@ func (l *lease) resolve(ctx context.Context, worker Worker, acquirer Acquirer) (
 	// The resolver leaving is no answer about the machine: kept, it failed every scope sharing the entry until the last of them let go.
 	if err != nil && ctx.Err() != nil {
 		return Worker{}, err
+	}
+
+	if err == nil {
+		l.life++
+		machine.life = l.life
 	}
 
 	l.acquired, l.worker, l.err = true, machine, err
@@ -614,18 +620,24 @@ func (l *Leases) Resolve(ctx context.Context, tag string) (Worker, error) {
 		return Worker{}, err
 	}
 
+	return l.noteResolved(tag, held, worker, machine), nil
+}
+
+// noteResolved is the machine as worker's spelling dials it, in the life its lease acquired it, remembered as the tag's latest and, the first time, as its warm take's.
+func (l *Leases) noteResolved(tag string, held *entry, worker, machine Worker) Worker {
 	dialed := dialOf(worker, machine)
+	dialed.life = machine.life
 
 	l.mu.Lock()
+	defer l.mu.Unlock()
+
 	l.resolved[tag] = resolution{held, dialed}
 
-	if reuse := l.reuses[held]; reuse != nil {
+	if reuse := l.reuses[held]; reuse != nil && reuse.dialed.life == 0 {
 		reuse.dialed = dialed
 	}
 
-	l.mu.Unlock()
-
-	return dialed, nil
+	return dialed
 }
 
 // Claim takes this scope's place on a tag's machine without acquiring it, so a job waiting its turn on a capped pool waits before a step's timeout: starts rather than inside it.
@@ -702,7 +714,7 @@ func (l *Leases) claim(tag string, worker Worker) (*entry, pending, string) {
 	l.held[tag] = held
 
 	if warm {
-		l.reusedWarm(tag, held)
+		l.reusedWarm(held)
 	}
 
 	// source is written once, under r.mu, before the hold that just returned it.
@@ -761,7 +773,6 @@ func (l *Leases) Abandon(tag string, dialed Worker) {
 
 	// Once: a parked machine's replacement is this same entry, and a second dead dial on it is no longer a warm machine's first.
 	l.mu.Lock()
-	delete(l.warm, tag)
 
 	if reuse := l.reuses[held]; reuse != nil && held.parked() {
 		reuse.spent = true
@@ -794,6 +805,11 @@ func (l *lease) abandonIf(dialed, spelling Worker) bool {
 		return false
 	}
 
+	// A sibling still holding the machine's last life must not reset the one a re-placement just started.
+	if dialed.life != 0 && dialed.life != l.worker.life {
+		return false
+	}
+
 	if spelling.Rung == RungStopped {
 		l.acquired, l.worker = false, Worker{}
 	}
@@ -801,26 +817,14 @@ func (l *lease) abandonIf(dialed, spelling Worker) bool {
 	return true
 }
 
-// ReusedWarm is a tag whose machine this scope took from an idle window rather than acquired or joined in use: nothing has proved it alive since its last user left, so a first connection it refuses is a machine that died while kept, not a step failing.
-func (l *Leases) ReusedWarm(tag string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	warm := l.warm[tag]
-
-	return warm != nil && warm == l.held[tag]
-}
-
 // Answered forgets a warm reuse once a session on it has finished a handshake: the machine is proven alive, so a later step's refusal is that step's failure, not a machine that died while kept.
 func (l *Leases) Answered(tag string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if reuse := l.reuses[l.warm[tag]]; reuse != nil {
+	if reuse := l.reuses[l.resolved[tag].held]; reuse != nil {
 		reuse.spent = true
 	}
-
-	delete(l.warm, tag)
 }
 
 // reuse is one warm take's question to its cloud.
@@ -836,8 +840,7 @@ type reuse struct {
 }
 
 // reusedWarm records a take from an idle window; the caller holds l.mu.
-func (l *Leases) reusedWarm(tag string, held *entry) {
-	l.warm[tag] = held
+func (l *Leases) reusedWarm(held *entry) {
 	l.reuses[held] = &reuse{}
 }
 
@@ -852,54 +855,70 @@ func (l *Leases) KeptWarm(tag string, dialed Worker) func(context.Context) (stri
 	defer l.mu.Unlock()
 
 	if latest := l.resolved[tag]; latest.held != nil && latest.dialed.SameMachine(dialed) {
-		return l.keptCheck(latest.held, l.reuses[latest.held])
+		return l.keptCheck(latest.held, l.reuses[latest.held], dialed.life)
 	}
 
 	for held, reuse := range l.reuses {
 		if reuse.dialed.SameMachine(dialed) {
-			return l.keptCheck(held, reuse)
+			return l.keptCheck(held, reuse, dialed.life)
 		}
 	}
 
 	return nil
 }
 
-// keptCheck is the ask for one unproven warm take, nil for anything else; the caller holds l.mu.
-func (l *Leases) keptCheck(held *entry, reuse *reuse) func(context.Context) (string, bool) {
+// keptCheck is the ask for one unproven warm take as life, the acquisition the step resolved, nil for anything else; the caller holds l.mu.
+func (l *Leases) keptCheck(held *entry, reuse *reuse, life int) func(context.Context) (string, bool) {
 	if reuse == nil || reuse.spent {
 		return nil
 	}
 
-	machine := reuse.dialed
-
-	return func(ctx context.Context) (string, bool) { return l.askKept(ctx, held, machine, reuse) }
+	return func(ctx context.Context) (string, bool) { return l.askKept(ctx, held, life, reuse) }
 }
 
-// askKept is one ask of the cloud per reuse, the floor's own (#317), which every other step of the scope waits on rather than asking again; an ask its caller abandoned answers nothing for the next.
-func (l *Leases) askKept(ctx context.Context, held *entry, machine Worker, reuse *reuse) (string, bool) {
+// askKept is one ask of the cloud per reuse, the floor's own (#317), which every other step of the scope waits on rather than asking again. Only an answer is remembered: an ask that failed, or that its caller abandoned, leaves the next step to ask again. A step resolved in another life of the machine, or one asking after it was proved alive, is never told it is gone.
+func (l *Leases) askKept(ctx context.Context, held *entry, life int, reuse *reuse) (string, bool) {
 	err := reuse.asked.lockContext(ctx)
 	if err != nil {
 		return "", false
 	}
 	defer reuse.asked.Unlock()
 
+	if !l.unproven(reuse, life) {
+		return "", false
+	}
+
 	if reuse.done {
 		return reuse.reason, reuse.gone
 	}
 
-	reason, gone := l.registry.gone(ctx, machine)
-	if ctx.Err() != nil {
+	l.mu.Lock()
+	machine := reuse.dialed
+	l.mu.Unlock()
+
+	reason, gone, err := l.registry.gone(ctx, machine)
+	if err != nil || ctx.Err() != nil {
 		return "", false
 	}
 
 	reuse.done, reuse.reason, reuse.gone = true, reason, gone
 
-	if gone {
-		events.Note(ctx, events.NoteWarn, fmt.Sprintf("worker %s: kept warm, reclaimed while idle (%s); re-placing its steps on a fresh machine without dialing it", held.source.URL, reason))
-		slog.WarnContext(ctx, "worker.warm_reclaimed", "worker", held.source.URL, "instance", machine.Instance, "reason", reason, "after", "its idle window")
+	if !gone || !l.unproven(reuse, life) {
+		return "", false
 	}
 
+	events.Note(ctx, events.NoteWarn, fmt.Sprintf("worker %s: kept warm, reclaimed while idle (%s); re-placing its steps on a fresh machine without dialing it", held.source.URL, reason))
+	slog.WarnContext(ctx, "worker.warm_reclaimed", "worker", held.source.URL, "instance", machine.Instance, "reason", reason, "after", "its idle window")
+
 	return reason, gone
+}
+
+// unproven is a reuse still presumed dead for a step resolved in life.
+func (l *Leases) unproven(reuse *reuse, life int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return !reuse.spent && life == reuse.dialed.life
 }
 
 // Reached is a session on a tag's worker reaching it, which starts its count toward a stall again.
@@ -925,7 +944,6 @@ func (l *Leases) ReleaseAll(ctx context.Context) error {
 
 	l.held = map[string]*entry{}
 	l.retired = nil
-	l.warm = map[string]*entry{}
 	l.reuses = map[*entry]*reuse{}
 	l.resolved = map[string]resolution{}
 	l.mu.Unlock()

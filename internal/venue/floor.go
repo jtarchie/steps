@@ -217,8 +217,8 @@ func (r *Registry) probe() {
 			continue
 		}
 
-		reason, gone := r.gone(r.keepCtx, machine)
-		if gone {
+		reason, gone, err := r.gone(r.keepCtx, machine)
+		if err == nil && gone {
 			r.reclaimed(held, machine, reason)
 		}
 	}

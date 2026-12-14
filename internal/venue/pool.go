@@ -117,7 +117,7 @@ func (l *Leases) claimPool(tag string, worker Worker) (*entry, pending) {
 	l.held[tag] = held
 
 	if warm {
-		l.reusedWarm(tag, held)
+		l.reusedWarm(held)
 	}
 
 	return held, pending{}

@@ -825,10 +825,12 @@ func TestAWarmMachineItsCloudReclaimedIsReplacedWithoutADial(t *testing.T) {
 
 				// Two disks, so the replacement is not the dead machine by identity: Abandon matches by it.
 				fake := &sequenced{machines: []string{"local:" + t.TempDir(), "local:" + t.TempDir()}}
-				registry := venue.NewRegistryWith(fake.acquire).AskingCloud(func(context.Context, venue.Worker) (string, bool) {
+				// Slow enough that the siblings are all waiting on the first ask, so only the shared answer keeps it to one.
+				registry := venue.NewRegistryAsking(fake.acquire, func(context.Context, venue.Worker) (string, bool, error) {
 					asks.Add(1)
+					time.Sleep(100 * time.Millisecond)
 
-					return "EC2 reports the instance terminated (Server.SpotInstanceTermination)", c.gone
+					return "EC2 reports the instance terminated (Server.SpotInstanceTermination)", c.gone, nil
 				})
 
 				ctx := warmRegistryOn(t, worker, registry, true)
