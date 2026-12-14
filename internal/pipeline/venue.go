@@ -169,7 +169,7 @@ func noteUnanswered(ctx context.Context, tag string, err error) {
 		return
 	}
 
-	leases.Unanswered(tag) //nolint:contextcheck // a stall's probe outlives the step that saw the failure, under the registry's own lifetime
+	leases.Unanswered(tag, err) //nolint:contextcheck // a stall's probe outlives the step that saw the failure, under the registry's own lifetime
 }
 
 // WorkerCaused is a run's error that was its worker's doing rather than its steps': one that would not answer, or one reclaimed past its re-placements, with nothing anywhere in it that failed on its own (a sibling's exit 1, a hook's), which the breaker still counts.

@@ -1,8 +1,10 @@
 package venue
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -38,7 +40,7 @@ func stallRegistry(t *testing.T, answers ...error) (*Registry, *atomic.Int64) {
 
 func stall(leases *Leases) {
 	for range stallAfter {
-		leases.Unanswered("box")
+		leases.Unanswered("box", errors.New("dial tcp: connection refused"))
 	}
 }
 
@@ -49,17 +51,17 @@ func TestAWorkerStallsAfterThreeFailuresInARow(t *testing.T) {
 	registry, _ := stallRegistry(t, errors.New("down"))
 	leases := registry.Leases(boxWorker(t, "ssh://box"))
 
-	leases.Unanswered("box")
-	leases.Unanswered("box")
+	leases.Unanswered("box", errors.New("refused"))
+	leases.Unanswered("box", errors.New("refused"))
 	leases.Reached("box")
-	leases.Unanswered("box")
-	leases.Unanswered("box")
+	leases.Unanswered("box", errors.New("refused"))
+	leases.Unanswered("box", errors.New("refused"))
 
 	if _, stalled := registry.Stalled("box"); stalled {
 		t.Fatal("stalled after two failures, an answer, and two more")
 	}
 
-	leases.Unanswered("box")
+	leases.Unanswered("box", errors.New("refused"))
 
 	if _, stalled := registry.Stalled("box"); !stalled {
 		t.Fatal("not stalled after three failures in a row")
@@ -234,4 +236,52 @@ func TestOnlyFailingToReachAWorkerIsUnanswered(t *testing.T) {
 	if !Unanswered(err) || reached != 0 {
 		t.Errorf("a dropped handshake: %v, Unanswered %v, reached %d times; want unanswered and never reached", err, Unanswered(err), reached)
 	}
+}
+
+// A stall names what it failed on, and a probe logs a failed ping only when its error changes, so a broken mapping says why without a line every ping.
+func TestAStallLogsItsCauseAndEachNewPingError(t *testing.T) {
+	var logged bytes.Buffer
+
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	hostKey, down := errors.New("ssh: host key mismatch"), errors.New("dial tcp: connection refused")
+	registry, _ := stallRegistry(t, hostKey, hostKey, down, down, nil, nil, nil)
+	leases := registry.Leases(boxWorker(t, "ssh://box"))
+
+	stall(leases)
+
+	_, err := leases.Resolve(context.Background(), "box")
+	if err != nil {
+		t.Fatalf("Resolve waited and then failed: %v", err)
+	}
+
+	_ = registry.Close(context.Background())
+
+	out := logged.String()
+	if !loggedWith(out, "msg=worker.stalled", `error="dial tcp: connection refused"`) {
+		t.Errorf("the stall does not name its cause:\n%s", out)
+	}
+
+	if got := strings.Count(out, "msg=worker.ping"); got != 2 {
+		t.Errorf("logged %d failed pings, want 2: one per distinct error over four failures:\n%s", got, out)
+	}
+
+	for _, cause := range []string{"host key mismatch", "connection refused"} {
+		if !loggedWith(out, "msg=worker.ping", cause) {
+			t.Errorf("no failed ping names %q:\n%s", cause, out)
+		}
+	}
+}
+
+func loggedWith(out, msg, detail string) bool {
+	for line := range strings.Lines(out) {
+		if strings.Contains(line, msg) && strings.Contains(line, detail) {
+			return true
+		}
+	}
+
+	return false
 }

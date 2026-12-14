@@ -797,9 +797,9 @@ func (l *Leases) Reached(tag string) {
 	l.registry.answered(tag, l.source[tag])
 }
 
-// Unanswered counts a failure to reach a tag's worker toward stalling it.
-func (l *Leases) Unanswered(tag string) {
-	l.registry.unanswered(tag, l.source[tag], !l.own)
+// Unanswered counts err, a failure to reach a tag's worker, toward stalling it.
+func (l *Leases) Unanswered(tag string, err error) {
+	l.registry.unanswered(tag, l.source[tag], !l.own, err)
 }
 
 // ReleaseAll is exhaustive and joins its errors, because one failure must not strand the others while they bill.

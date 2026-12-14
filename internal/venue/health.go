@@ -116,7 +116,7 @@ func (r *Registry) answered(tag string, worker Worker) {
 }
 
 // unanswered counts one more failure to reach the worker, stalling it at stallAfter; probe is false for a registry nothing will Close, which would leak the probe.
-func (r *Registry) unanswered(tag string, worker Worker, probe bool) {
+func (r *Registry) unanswered(tag string, worker Worker, probe bool, err error) {
 	if !tracked(worker) {
 		return
 	}
@@ -135,7 +135,7 @@ func (r *Registry) unanswered(tag string, worker Worker, probe bool) {
 	}
 
 	h.since, h.back = time.Now(), make(chan struct{})
-	slog.Warn("worker.stalled", "tag", tag, "worker", worker.Address(), "failures", h.failures,
+	slog.Warn("worker.stalled", "tag", tag, "worker", worker.Address(), "failures", h.failures, "error", err,
 		"consequence", "nothing is sent to it until it answers "+strconv.Itoa(backAfter)+" pings in a row")
 
 	if probe && !r.closed {
@@ -149,7 +149,7 @@ func (r *Registry) unanswered(tag string, worker Worker, probe bool) {
 func (r *Registry) probeStalled(tag string, worker Worker, times healthTimes) {
 	defer r.keeping.Done()
 
-	pause, streak := times.probeFirst, 0
+	pause, streak, said := times.probeFirst, 0, ""
 
 	for {
 		timer := time.NewTimer(pause)
@@ -168,6 +168,11 @@ func (r *Registry) probeStalled(tag string, worker Worker, times healthTimes) {
 		cancel()
 
 		if err != nil {
+			if msg := err.Error(); msg != said {
+				said = msg
+				slog.Warn("worker.ping", "tag", tag, "worker", worker.Address(), "error", err)
+			}
+
 			// ponytail: a failure after a good ping doubles from probeFirst again rather than from where the backoff had reached.
 			streak, pause = 0, min(pause*2, times.probeCap)
 
