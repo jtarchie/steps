@@ -215,3 +215,46 @@ jobs:
 		t.Errorf("steps run = %v: a worker that answered every handshake was stalled", err)
 	}
 }
+
+// TestEndToEndAFailureBesideAStalledWorkerStillCountsTowardTheBreaker: a run is the worker's doing only when nothing in it failed on its own. Here lint exits 1 while its sibling waits out a stalled worker, so the run is a failure the breaker counts.
+func TestEndToEndAFailureBesideAStalledWorkerStillCountsTowardTheBreaker(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  max_consecutive_failures: 1
+  plan:
+  - try: {task: one, tags: [box], run: echo one}
+  - try: {task: two, tags: [box], run: echo two}
+  - try: {task: three, tags: [box], run: echo three}
+  - in_parallel:
+    - task: lint
+      run: sleep 2; exit 1
+    - task: on-box
+      tags: [box]
+      run: echo on-box
+`)
+
+	served := startWebFor(t, path, "--worker", "box="+worker.URL, "--worker-wait", "1s")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	served.trigger(t, name, "build")
+	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "build"), "failed")
+
+	st, err := sqlite.OpenExisting(served.state, name)
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+
+	defer func() { _ = st.Close() }()
+
+	held, err := st.IsJobHeld(t.Context(), "build")
+	if err != nil || !held {
+		t.Errorf("IsJobHeld(build) = %v, %v: lint failing beside a stalled worker was not counted toward max_consecutive_failures: 1", held, err)
+	}
+}
