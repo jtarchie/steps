@@ -106,8 +106,8 @@ func TestDockerPlusNamesADeadSSHD(t *testing.T) {
 	worker = strings.Replace(worker, server.Addr(), deadAddress(t), 1)
 
 	err := shell.Run(t.Context(), plusRunnerFor(t, worker, t.TempDir()), "true")
-	if err == nil || !errors.Is(err, ErrWorker) || !strings.Contains(err.Error(), "docker+ssh://") {
-		t.Fatalf("want a worker error naming the mapping, got %v", err)
+	if err == nil || !errors.Is(err, ErrUnreachable) || !strings.Contains(err.Error(), "docker+ssh://") {
+		t.Fatalf("want an unreachable worker naming the machine, got %v", err)
 	}
 }
 

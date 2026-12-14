@@ -621,8 +621,16 @@ func observe(ctx context.Context, cfg *config.Config, st PollStore, name string)
 func recordCheckOutcome(ctx context.Context, st PollStore, resourceName string, checkErr error) {
 	var message string
 	if checkErr != nil {
+		message = checkErr.Error()
+
+		// The row already names the resource, so a command's failure is stored as its status and stderr alone.
+		var failure *rsrc.CheckFailure
+		if errors.As(checkErr, &failure) {
+			message = failure.Summary()
+		}
+
 		// Stored and shown on the resource's page: a check that quoted its own credential in a failure must not keep it.
-		message = redact.SecretsFrom(ctx).String(checkErr.Error())
+		message = redact.SecretsFrom(ctx).String(message)
 	}
 
 	err := st.RecordCheckError(ctx, resourceName, message)
@@ -887,8 +895,8 @@ func checkResource(ctx context.Context, cfg *config.Config, st PollStore, resour
 	}
 
 	// Opened before placement, so a worker a check had to start is in the check's trace.
-	ctx, endCheck := events.StartCheck(ctx, resourceName)
-	defer func() { endCheck(err) }()
+	ctx, endCheck := events.StartCheck(ctx, events.Check{Resource: resourceName, Type: call.Resource.Type, Worker: pipeline.ResourceWorker(ctx, cfg, resourceName)})
+	defer func() { endCheck(err, pipeline.ErrorType(ctx, err)) }()
 
 	ctx, err = pipeline.PlaceResource(ctx, cfg, resourceName)
 	if err != nil {

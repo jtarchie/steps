@@ -261,7 +261,7 @@ func TestResolveStepImage(t *testing.T) {
 func TestResolveStepRuntimeCarriesEveryIsolationField(t *testing.T) {
 	t.Parallel()
 
-	limits := &config.ContainerLimits{CPU: 512, Memory: 1 << 20}
+	limits := &config.ContainerLimits{CPU: 512, Memory: 1 << 20, Pids: 300}
 	cfg := &config.Config{
 		Tasks: []config.Task{{Name: "built", Run: "true", Image: "img", User: "uid", Network: "net", ExtraHosts: config.ExtraHosts{"h.test:10.0.0.1"}, Privileged: true, Limits: limits, Sandbox: true}},
 		Agents: []config.Agent{
@@ -293,9 +293,9 @@ func TestResolveStepRuntimeCarriesEveryIsolationField(t *testing.T) {
 func assertCarriesIsolation(t *testing.T, name string, spec shell.RunnerSpec, limits *config.ContainerLimits) {
 	t.Helper()
 
-	if spec.User != "uid" || spec.Network != "net" || !spec.Privileged || !spec.Sandbox || spec.CPUShares != limits.CPUShares() || spec.MemoryBytes != limits.MemoryBytes() {
-		t.Errorf("%s: spec = User %q Network %q Privileged %v Sandbox %v CPUShares %d MemoryBytes %d, want uid net true true %d %d",
-			name, spec.User, spec.Network, spec.Privileged, spec.Sandbox, spec.CPUShares, spec.MemoryBytes, limits.CPUShares(), limits.MemoryBytes())
+	if spec.User != "uid" || spec.Network != "net" || !spec.Privileged || !spec.Sandbox || spec.CPUShares != limits.CPUShares() || spec.MemoryBytes != limits.MemoryBytes() || spec.PidsLimit != limits.PidsLimit() {
+		t.Errorf("%s: spec = User %q Network %q Privileged %v Sandbox %v CPUShares %d MemoryBytes %d PidsLimit %d, want uid net true true %d %d %d",
+			name, spec.User, spec.Network, spec.Privileged, spec.Sandbox, spec.CPUShares, spec.MemoryBytes, spec.PidsLimit, limits.CPUShares(), limits.MemoryBytes(), limits.PidsLimit())
 	}
 
 	if !slices.Equal(spec.ExtraHosts, []string{"h.test:10.0.0.1"}) {

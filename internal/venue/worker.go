@@ -259,6 +259,25 @@ const maxLabelValue = 63
 // ErrWorker is a worker mapping that cannot be reached as written.
 var ErrWorker = errors.New("invalid worker")
 
+// ErrUnreachable is a worker whose mapping is sound that could not be reached or stopped answering: a refused or timed-out dial, a dropped handshake, a docker daemon that did not answer. Disjoint from ErrWorker so neither a person nor a span reads an overloaded machine as a mistyped one.
+var ErrUnreachable = errors.New("unreachable worker")
+
+// writtenWrong marks a failure only the dial can find that is still the mapping's fault (an unreadable key, a host key it does not match), so reachFailure keeps calling it invalid.
+type writtenWrong struct{ error }
+
+func (w writtenWrong) Unwrap() error { return w.error }
+
+func (writtenWrong) Is(target error) bool { return target == ErrWorker }
+
+// reachFailure names why worker could not be used: invalid when the mapping is at fault, unreachable otherwise. By address, never the URL, since this text lands on spans and its query carries ?identity= and ?hostkey=.
+func reachFailure(worker Worker, err error) error {
+	if errors.Is(err, ErrWorker) {
+		return fmt.Errorf("%w %q: %w", ErrWorker, worker.Address(), err)
+	}
+
+	return fmt.Errorf("%w %q: %w", ErrUnreachable, worker.Address(), err)
+}
+
 // ParseWorker reads one --worker mapping.
 //
 // The grammar is deliberately small: a scheme, a host, and a couple of

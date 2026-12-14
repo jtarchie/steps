@@ -63,6 +63,10 @@ func withIsolation(privileged bool, limits *config.ContainerLimits, content map[
 		if limits.Memory > 0 {
 			content["memory_bytes"] = limits.Memory
 		}
+
+		if limits.Pids != 0 {
+			content["pids_limit"] = limits.Pids
+		}
 	}
 }
 

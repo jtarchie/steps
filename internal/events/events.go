@@ -152,6 +152,8 @@ type Event struct {
 	// authenticate, and a record rendered in a browser is the wrong place for
 	// them.
 	Worker string `json:"worker,omitempty"`
+	// ErrorType classes a finished step's error for telemetry (error.type), read by the tracer inline; never serialized, since the transcript already has the error's own text.
+	ErrorType string `json:"-"`
 }
 
 // subscriberBuffer bounds how far behind a subscriber may fall before its

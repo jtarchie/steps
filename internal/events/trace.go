@@ -15,8 +15,8 @@ type Tracer interface {
 	StartRun(ctx context.Context, runID, job string) context.Context
 	// EndRun closes a run's span with the status its job finished on, and anything of it still open.
 	EndRun(ctx context.Context, runID, status, text string)
-	// StartCheck opens a span for a resource check made outside any run (a poll), which would otherwise leave its engine calls as roots with nothing above them; the func ends it with the check's error.
-	StartCheck(ctx context.Context, resource string) (context.Context, func(err error))
+	// StartCheck opens a span for a resource check made outside any run (a poll), which would otherwise leave its engine calls as roots with nothing above them; the func ends it with the check's error and its class (see Event.ErrorType).
+	StartCheck(ctx context.Context, check Check) (context.Context, func(err error, errorType string))
 	// Event is told every event a run publishes, inline and in order, before it reaches the bus.
 	Event(ctx context.Context, event Event)
 	// Scope returns ctx under the span for a run's step (0 for the run itself), so work the step does is traced beneath it.
@@ -101,13 +101,21 @@ func EndRun(ctx context.Context, status, text string) {
 	}
 }
 
-// StartCheck opens a span for a check of resource, when a tracer is installed; the func it returns ends it and is never nil.
-func StartCheck(ctx context.Context, resource string) (context.Context, func(err error)) {
+// Check is one resource check as telemetry keys it.
+type Check struct {
+	Resource string
+	Type     string
+	// Worker is where the check is placed, in Event.Worker's shape and for its reasons.
+	Worker string
+}
+
+// StartCheck opens a span for check, when a tracer is installed; the func it returns ends it and is never nil.
+func StartCheck(ctx context.Context, check Check) (context.Context, func(err error, errorType string)) {
 	if t := currentTracer(); t != nil {
-		return t.StartCheck(ctx, resource)
+		return t.StartCheck(ctx, check)
 	}
 
-	return ctx, func(error) {}
+	return ctx, func(error, string) {}
 }
 
 // RecordChild puts a finished child's CPU and peak memory on the span ctx is under, when a tracer is installed; state is the child's, from its own wait, so it stays right under concurrent steps.

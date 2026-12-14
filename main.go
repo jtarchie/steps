@@ -16,7 +16,11 @@ import (
 func main() {
 	cli.InitLogging(cli.DefaultLogLevel)
 
-	err := cli.Run(os.Args[1:])
+	served, err := cli.SandboxHelperMain(os.Args)
+	if !served {
+		err = cli.Run(os.Args[1:])
+	}
+
 	if err != nil {
 		code := outcome.ExitCode(err)
 

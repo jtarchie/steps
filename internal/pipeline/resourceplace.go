@@ -274,6 +274,11 @@ func PlaceResource(ctx context.Context, cfg *config.Config, name string) (contex
 	return rsrc.Place(ctx, resourceStep(cfg, name)) //nolint:wrapcheck // Place's error names the tag and the resource
 }
 
+// ResourceWorker is where a check of one resource outside any plan is placed, as a step's run record names it.
+func ResourceWorker(ctx context.Context, cfg *config.Config, name string) string {
+	return placementOf(ctx, resourceStep(cfg, name))
+}
+
 // runPlacedStage runs one in: or out: — the whole attempts: loop of it —
 // with its worker re-acquired on eviction, on the same terms as a task's
 // command: outside the attempts, within the step's whole budget. A runner per

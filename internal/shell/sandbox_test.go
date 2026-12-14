@@ -181,3 +181,23 @@ func TestDenyReadNamesTheStateDatabaseAndItsSidecars(t *testing.T) {
 		t.Errorf("a process holding no sqlite database denies %v", paths)
 	}
 }
+
+// A linux fence re-executes os.Executable() as the helper; a binary that never said it handles SandboxHelper (a test binary) would rerun from the top and spawn more, so it is refused instead.
+func TestTheFenceRefusesToReExecuteAnUnregisteredBinary(t *testing.T) {
+	t.Parallel()
+
+	_, err := helperArgv(false)
+	if !errors.Is(err, errNoSandboxHelper) {
+		t.Fatalf("helperArgv(unregistered) = %v; want errNoSandboxHelper, never a copy of this binary", err)
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	argv, err := helperArgv(true)
+	if err != nil || !slices.Equal(argv, []string{self, SandboxHelper}) {
+		t.Fatalf("helperArgv(registered) = %q, %v; want [%s %s]", argv, err, self, SandboxHelper)
+	}
+}

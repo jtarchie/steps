@@ -13,17 +13,21 @@ import (
 type checkTracer struct {
 	events.Tracer
 
-	started []string
+	started []events.Check
 	ended   []error
+	classes []string
 	polled  []bool
 }
 
 type checkSpanKey struct{}
 
-func (c *checkTracer) StartCheck(ctx context.Context, resource string) (context.Context, func(error)) {
-	c.started = append(c.started, resource)
+func (c *checkTracer) StartCheck(ctx context.Context, check events.Check) (context.Context, func(error, string)) {
+	c.started = append(c.started, check)
 
-	return context.WithValue(ctx, checkSpanKey{}, "00-check-of-"+resource), func(err error) { c.ended = append(c.ended, err) }
+	return context.WithValue(ctx, checkSpanKey{}, "00-check-of-"+check.Resource), func(err error, class string) {
+		c.ended = append(c.ended, err)
+		c.classes = append(c.classes, class)
+	}
 }
 
 func (c *checkTracer) Carry(context.Context) func(context.Context) context.Context {
@@ -65,7 +69,7 @@ func TestAPolledCheckRunsUnderItsOwnSpan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(tracer.started) != 1 || tracer.started[0] != "items" {
+	if len(tracer.started) != 1 || tracer.started[0].Resource != "items" {
 		t.Fatalf("checks started = %v, want one for items", tracer.started)
 	}
 
@@ -88,6 +92,14 @@ func TestAFailedCheckEndsItsSpanWithTheError(t *testing.T) {
 
 	if len(tracer.ended) != 1 || tracer.ended[0] == nil || !strings.Contains(tracer.ended[0].Error(), "items") {
 		t.Errorf("checks ended = %v, want the failure naming items", tracer.ended)
+	}
+
+	if len(tracer.classes) != 1 || tracer.classes[0] != "exit_nonzero" {
+		t.Errorf("checks classed %v, want one exit_nonzero: the command ran and said no", tracer.classes)
+	}
+
+	if len(tracer.started) != 1 || tracer.started[0].Type != "feed" || tracer.started[0].Worker != "" {
+		t.Errorf("checks started = %+v, want one of type feed on this machine", tracer.started)
 	}
 }
 

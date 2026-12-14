@@ -16,7 +16,7 @@ func requireSandbox(t *testing.T) {
 	t.Helper()
 
 	if runtime.GOOS != "darwin" {
-		t.Skip("an in-process sandbox: runs only on darwin; linux re-executes the steps binary, which a test binary is not (TestLandlockSandboxFencesAHostTaskOnLinux covers it)")
+		t.Skip("an in-process sandbox: runs only on darwin: some of these assert seatbelt behaviour (network: none, which linux refuses) and none is proven under Landlock in-process yet (TestLandlockSandboxFencesAHostTaskOnLinux covers linux)")
 	}
 }
 

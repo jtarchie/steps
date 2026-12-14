@@ -119,10 +119,15 @@ func runIDFrom(ctx context.Context) string {
 // the mark identifying it — which its finish event reports again, and which a
 // container hands to what it runs (see steptree.go).
 func publishStepStarted(ctx context.Context, jobName string, i int, step config.Step) stepMark {
-	return publishStarted(ctx, jobName, i, eventStepName(step), stepKindName(step))
+	return publishStartedOn(ctx, jobName, i, eventStepName(step), stepKindName(step), placementOf(ctx, step))
 }
 
 func publishStarted(ctx context.Context, jobName string, i int, name, kind string) stepMark {
+	return publishStartedOn(ctx, jobName, i, name, kind, "")
+}
+
+// publishStartedOn names the worker at the start too, so a step still running can be counted where it runs.
+func publishStartedOn(ctx context.Context, jobName string, i int, name, kind, worker string) stepMark {
 	mark := markStep(ctx)
 
 	events.Publish(ctx, events.Event{
@@ -134,6 +139,7 @@ func publishStarted(ctx context.Context, jobName string, i int, name, kind strin
 		StepKind:     kind,
 		StepID:       mark.id,
 		ParentStepID: mark.parent,
+		Worker:       worker,
 	})
 
 	return mark
@@ -181,6 +187,7 @@ func publishFinished(
 		Text:         text,
 		DurationMS:   time.Since(started).Milliseconds(),
 		Worker:       worker,
+		ErrorType:    ErrorType(ctx, err),
 	})
 }
 

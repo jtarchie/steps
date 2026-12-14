@@ -14,9 +14,6 @@ import (
 //nolint:gochecknoglobals // the one sandboxer this OS has
 var hostSandbox sandboxer = landlockBox{}
 
-// SandboxHelper is the hidden steps subcommand a linux fence re-executes steps as: Landlock restricts the process that asks, so steps cannot fence a child without becoming that child first.
-const SandboxHelper = "__sandbox"
-
 // landlockABI is the oldest ABI that restricts every way to change a file: ABI 1 and 2 leave truncate(2) open on any file the operator owns.
 const landlockABI = 3
 
@@ -30,12 +27,10 @@ func (landlockBox) command(policy sandboxPolicy, argv []string) ([]string, error
 		return nil, errLandlockNetwork
 	}
 
-	self, err := os.Executable()
+	args, err := helperArgv(sandboxHelper.Load())
 	if err != nil {
-		return nil, fmt.Errorf("sandbox: cannot name the steps binary to re-execute: %w", err)
+		return nil, err
 	}
-
-	args := []string{self, SandboxHelper}
 
 	for _, dir := range policy.writable {
 		args = append(args, "--write="+dir)
@@ -50,8 +45,16 @@ func (landlockBox) command(policy sandboxPolicy, argv []string) ([]string, error
 	return append(args, argv...), nil
 }
 
-// SandboxAvailable says why this machine cannot keep sandbox: true, or nil when it can.
+// SandboxAvailable says why this machine cannot keep sandbox: true, or nil when it can. An unregistered binary cannot: its guards then run as on a kernel without Landlock, and an explicit sandbox: true is refused.
 func SandboxAvailable() error {
+	if !sandboxHelper.Load() {
+		return errNoSandboxHelper
+	}
+
+	return landlockAvailable()
+}
+
+func landlockAvailable() error {
 	abi, err := llsys.LandlockGetABIVersion()
 	if err != nil {
 		return fmt.Errorf("sandbox: Landlock is not enabled on this kernel (needs Linux 6.2+ with landlock in the lsm= list): %w", err)
@@ -70,7 +73,7 @@ func SandboxExec(writable, hidden, argv []string) error {
 		return errors.New("sandbox: no command to run")
 	}
 
-	err := SandboxAvailable()
+	err := landlockAvailable()
 	if err != nil {
 		return err
 	}

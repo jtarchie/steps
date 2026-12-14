@@ -24,6 +24,31 @@ type sandboxer interface {
 	command(policy sandboxPolicy, argv []string) ([]string, error)
 }
 
+// SandboxHelper is the hidden steps subcommand a linux fence re-executes steps as: Landlock restricts the process that asks, so steps cannot fence a child without becoming that child first.
+const SandboxHelper = "__sandbox"
+
+// sandboxHelper is set once at process start by a binary that handles SandboxHelper (cli.SandboxHelperMain), never by a test toggling it.
+var sandboxHelper atomic.Bool //nolint:gochecknoglobals // a fact about the running binary, fixed before anything runs
+
+var errNoSandboxHelper = errors.New("sandbox: this binary has not registered as the sandbox helper (cli.SandboxHelperMain), and re-executing one that does not handle " + SandboxHelper + " runs it again from the top: a test binary reruns its whole suite, and that one spawns more")
+
+// RegisterSandboxHelper says this binary handles SandboxHelper as its first argument, so a linux fence may re-execute it. Once, at process start; there is no undo.
+func RegisterSandboxHelper() { sandboxHelper.Store(true) }
+
+// helperArgv is how a linux fence starts the helper: this binary, only if it registered as one.
+func helperArgv(registered bool) ([]string, error) {
+	if !registered {
+		return nil, errNoSandboxHelper
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: cannot name the steps binary to re-execute: %w", err)
+	}
+
+	return []string{self, SandboxHelper}, nil
+}
+
 // credentialPaths are the home-relative paths a fenced command may not read. Reads are otherwise open: a host command needs its toolchain wherever the operator installed it, and enumerating that is what makes deny-default reads unusable.
 var credentialPaths = []string{ //nolint:gochecknoglobals // static, read-only list
 	".ssh", ".aws", ".config/gh", ".config/gcloud", ".kube", ".gnupg", ".netrc", ".docker", "Library/Keychains",

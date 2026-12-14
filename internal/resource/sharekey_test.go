@@ -15,7 +15,7 @@ import (
 // not share an answer.
 var shareKeyed = map[string]bool{
 	"Image": true, "Env": true, "User": true, "Network": true, "ExtraHosts": true,
-	"Privileged": true, "CPUShares": true, "MemoryBytes": true, "Sandbox": true,
+	"Privileged": true, "CPUShares": true, "MemoryBytes": true, "PidsLimit": true, "Sandbox": true,
 }
 
 // shareUnkeyed are the fields left out of the key on purpose. A check never
@@ -98,7 +98,7 @@ func TestRunnerSpecSetsOnlyKeyedFields(t *testing.T) {
 
 	rt := config.ResourceType{
 		Image: "alpine", Env: []string{"A"}, User: "1000", Network: "none", Privileged: true,
-		Limits: &config.ContainerLimits{CPU: 512, Memory: 1 << 20},
+		Limits: &config.ContainerLimits{CPU: 512, Memory: 1 << 20, Pids: 300},
 	}
 
 	spec := reflect.ValueOf(runnerSpec(rt, []string{"B"}))
@@ -133,10 +133,10 @@ func perturb(t *testing.T, v reflect.Value) {
 func TestRunnerSpecCarriesTheTypesIsolation(t *testing.T) {
 	t.Parallel()
 
-	limits := &config.ContainerLimits{CPU: 512, Memory: 1 << 20}
+	limits := &config.ContainerLimits{CPU: 512, Memory: 1 << 20, Pids: 300}
 	spec := runnerSpec(config.ResourceType{Image: "img", User: "uid", Network: "net", Privileged: true, Limits: limits, Sandbox: true}, nil)
 
-	if spec.User != "uid" || spec.Network != "net" || !spec.Privileged || !spec.Sandbox || spec.CPUShares != limits.CPUShares() || spec.MemoryBytes != limits.MemoryBytes() {
-		t.Errorf("runnerSpec = User %q Network %q Privileged %v Sandbox %v CPUShares %d MemoryBytes %d", spec.User, spec.Network, spec.Privileged, spec.Sandbox, spec.CPUShares, spec.MemoryBytes)
+	if spec.User != "uid" || spec.Network != "net" || !spec.Privileged || !spec.Sandbox || spec.CPUShares != limits.CPUShares() || spec.MemoryBytes != limits.MemoryBytes() || spec.PidsLimit != limits.PidsLimit() {
+		t.Errorf("runnerSpec = User %q Network %q Privileged %v Sandbox %v CPUShares %d MemoryBytes %d PidsLimit %d", spec.User, spec.Network, spec.Privileged, spec.Sandbox, spec.CPUShares, spec.MemoryBytes, spec.PidsLimit)
 	}
 }
