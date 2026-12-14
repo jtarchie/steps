@@ -353,11 +353,16 @@ func (s *dockerSession) start(ctx context.Context, name string) (string, error) 
 // acquired. It is also what the shape this replaced did, silently.
 func (s *dockerSession) pullAndCreate(ctx context.Context, spec dockerapi.ContainerSpec) (string, error) {
 	slog.DebugContext(ctx, "shell.docker.session_pull", "image", s.image, "host", s.dockerHost)
+	events.Note(ctx, events.NoteInfo, "pulling image: "+s.image)
+
+	started := time.Now()
 
 	err := s.client.Pull(ctx, s.image, events.Stdout(ctx))
 	if err != nil {
 		return "", fmt.Errorf("%w", err)
 	}
+
+	events.Note(ctx, events.NoteInfo, fmt.Sprintf("pulled %s in %s", s.image, time.Since(started).Round(time.Second)))
 
 	id, err := s.client.CreateContainer(ctx, spec)
 	if err != nil {
