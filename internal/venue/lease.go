@@ -784,12 +784,16 @@ func (l *Leases) ReusedWarm(tag string) bool {
 	return warm != nil && warm == l.held[tag]
 }
 
-// Answered forgets a warm reuse once a session on it has finished a handshake: the machine is proven alive, so a later step's refusal is that step's failure, not a machine that died while kept; and its count toward a stall starts again.
+// Answered forgets a warm reuse once a session on it has finished a handshake: the machine is proven alive, so a later step's refusal is that step's failure, not a machine that died while kept.
 func (l *Leases) Answered(tag string) {
 	l.mu.Lock()
-	delete(l.warm, tag)
-	l.mu.Unlock()
+	defer l.mu.Unlock()
 
+	delete(l.warm, tag)
+}
+
+// Reached is a session on a tag's worker reaching it, which starts its count toward a stall again.
+func (l *Leases) Reached(tag string) {
 	l.registry.answered(tag, l.source[tag])
 }
 

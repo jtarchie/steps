@@ -664,7 +664,7 @@ func (s *plusSession) redial(ctx context.Context) error {
 	// A reattachable command (a task's run:, a resource's in:/out:) rides through a drop (steps#306); an exec a drop interrupted is still killed before the next one runs (see the shell runner's orphans).
 	redialed, err := s.conn.redial(ctx, s.dialSSH)
 	if err != nil {
-		return reachFailure(s.worker, fmt.Errorf("dialling again after the connection dropped: %w", err))
+		return reachFailure(s.worker, notAnswering(fmt.Errorf("dialling again after the connection dropped: %w", err)))
 	}
 
 	if redialed {
@@ -715,7 +715,7 @@ func localNamespace(root string) string {
 func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (net.Conn, error), error) {
 	dial, err := s.daemonDialer(ctx)
 	if err != nil {
-		return nil, err
+		return nil, notAnswering(err)
 	}
 
 	s.docker, err = dockerapi.NewDialer(s.daemonName(), dial)
@@ -730,8 +730,10 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	if err != nil {
-		return nil, daemonSilent(ctx, dial, s.socket, err)
+		return nil, notAnswering(daemonSilent(ctx, dial, s.socket, err))
 	}
+
+	reached(s.spec)
 
 	// Containers a dead steps process on this machine left on the worker; nothing else would ever reclaim them.
 	if _, done := swept.LoadOrStore("docker "+s.daemonName(), true); !done {

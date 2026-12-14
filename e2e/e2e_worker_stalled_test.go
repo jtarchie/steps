@@ -186,3 +186,32 @@ func startedRun(t *testing.T, served *webProcess, name, job string) string {
 
 	return ""
 }
+
+// TestEndToEndAWorkerThatAnswersNeverStalls: only failing to reach the worker counts. A worker that answers every handshake and then fails the step's setup (here a root it cannot make) is failing the step, not going away, so the fourth step meets that failure rather than a stall.
+func TestEndToEndAWorkerThatAnswersNeverStalls(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	unmakeable := strings.Replace(worker.URL, worker.Root, "/dev/null/nope", 1)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+  - try: {task: one, tags: [box], run: echo one}
+  - try: {task: two, tags: [box], run: echo two}
+  - try: {task: three, tags: [box], run: echo three}
+  - task: four
+    tags: [box]
+    run: echo four
+`)
+
+	err := stepsRun(t, []string{path, "--worker", "box=" + unmakeable})
+	if err == nil {
+		t.Fatal("steps run succeeded with a worker root that cannot be made")
+	}
+
+	if strings.Contains(err.Error(), "stalled") {
+		t.Errorf("steps run = %v: a worker that answered every handshake was stalled", err)
+	}
+}

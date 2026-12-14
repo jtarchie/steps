@@ -156,7 +156,7 @@ func (s *bareSession) ensure(ctx context.Context) error {
 
 	_, err := s.conn.redial(ctx, s.dial)
 	if err != nil {
-		return reachFailure(s.worker, fmt.Errorf("dialling again after the connection dropped: %w", err))
+		return reachFailure(s.worker, notAnswering(fmt.Errorf("dialling again after the connection dropped: %w", err)))
 	}
 
 	// Before this command, not at close: a retry run beside the command it replaces would race it in the same directory.
@@ -176,10 +176,11 @@ func (s *bareSession) dial(ctx context.Context) (*ssh.Client, error) {
 func (s *bareSession) connect(ctx context.Context) error {
 	client, err := s.dial(ctx)
 	if err != nil {
-		return err
+		return notAnswering(err)
 	}
 
 	s.conn.adopt(client)
+	reached(s.spec)
 
 	// Once per process per worker: what a dead process left does not appear mid-run, and this is an extra round trip per step.
 	if _, done := swept.LoadOrStore("ssh "+s.worker.Address(), true); !done {

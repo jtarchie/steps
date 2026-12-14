@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/shell"
 )
 
 // ErrStalled is work refused because its worker is stalled. It is ErrUnreachable too, so it classes as worker_unreachable; a refusal is never counted as one more failure to reach it.
@@ -251,6 +252,12 @@ func (r *Registry) stall(tag string) (time.Time, <-chan struct{}, time.Duration,
 	}
 
 	return h.since, h.back, r.times.wait, true
+}
+
+func reached(spec shell.RunnerSpec) {
+	if spec.Reached != nil {
+		spec.Reached()
+	}
 }
 
 // ping is one cheap proof the worker answers: sshd's handshake, and on a docker+ssh worker its daemon's ping.

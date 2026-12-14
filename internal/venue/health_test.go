@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/testsshd"
 )
 
@@ -49,7 +51,7 @@ func TestAWorkerStallsAfterThreeFailuresInARow(t *testing.T) {
 
 	leases.Unanswered("box")
 	leases.Unanswered("box")
-	leases.Answered("box")
+	leases.Reached("box")
 	leases.Unanswered("box")
 	leases.Unanswered("box")
 
@@ -192,5 +194,44 @@ func TestThePingGivesUpOnAWorkerThatNeverSpeaks(t *testing.T) {
 	err = ping(context.Background(), live)
 	if err != nil {
 		t.Errorf("a live sshd failed the ping: %v", err)
+	}
+}
+
+// Only failing to reach the worker is marked as it not answering: a session that finished its handshake says so before setup, and setup failing after that is not the worker going away.
+func TestOnlyFailingToReachAWorkerIsUnanswered(t *testing.T) {
+	t.Parallel()
+
+	server := testsshd.New(t)
+
+	run := func(raw string) (int, error) {
+		worker, err := ParseWorker(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		reached := 0
+
+		runner, err := NewRunner(worker, shell.RunnerSpec{Cwd: t.TempDir(), WorkerTag: "box", Reached: func() { reached++ }})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		defer func() { _ = runner.Close() }()
+
+		_, err = runner.Exec(context.Background(), shell.Command{Script: "true"})
+
+		return reached, err //nolint:wrapcheck // the test reads the venue's own error
+	}
+
+	reached, err := run(strings.Replace(server.URL, server.Root, "/dev/null/nope", 1))
+	if err == nil || Unanswered(err) || reached != 1 {
+		t.Errorf("a root it cannot make: %v, Unanswered %v, reached %d times; want a failure that is not unanswered, after one Reached", err, Unanswered(err), reached)
+	}
+
+	server.DropFor(time.Hour)
+
+	reached, err = run(server.URL)
+	if !Unanswered(err) || reached != 0 {
+		t.Errorf("a dropped handshake: %v, Unanswered %v, reached %d times; want unanswered and never reached", err, Unanswered(err), reached)
 	}
 }

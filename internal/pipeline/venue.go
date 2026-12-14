@@ -64,6 +64,16 @@ func claimWorker(ctx context.Context, tag string) error {
 	return nil
 }
 
+// reachedHook is what a placed step's session calls once it has reached its worker.
+func reachedHook(ctx context.Context, step config.Step) func() {
+	leases, tag := leasesFrom(ctx), placementTag(step)
+	if leases == nil || tag == "" {
+		return nil
+	}
+
+	return func() { leases.Reached(tag) }
+}
+
 // reusedWarm is a step whose machine this job took from an idle window, which the venue treats as reclaimed when it will not answer — see shell.RunnerSpec.ReusedWarm.
 func reusedWarm(ctx context.Context, step config.Step) bool {
 	leases := leasesFrom(ctx)
@@ -151,10 +161,10 @@ func withVenueRetry(ctx context.Context, step config.Step, budget time.Duration,
 	}
 }
 
-// noteUnanswered counts a failure to reach the step's worker toward stalling it: never a refusal because it already has, and never work its caller stopped.
+// noteUnanswered counts a failure to reach the step's worker toward stalling it: only one the venue marked as the worker not answering, never work its caller stopped.
 func noteUnanswered(ctx context.Context, tag string, err error) {
 	leases := leasesFrom(ctx)
-	if leases == nil || tag == "" || ctx.Err() != nil || !errors.Is(err, venue.ErrUnreachable) || errors.Is(err, venue.ErrStalled) {
+	if leases == nil || tag == "" || ctx.Err() != nil || !venue.Unanswered(err) {
 		return
 	}
 
