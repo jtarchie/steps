@@ -21,7 +21,7 @@
 #
 # The vars file names the target. One vars file per target. The vars:
 #
-#   repo_uri            https git URL of the target repo (a local clone path is refused: git runs in a container under a fence)
+#   repo_uri            https git URL of the target repo (a local clone path is refused: token_env needs https)
 #   repo_branch         branch to audit
 #   target_name         what prompts and the DM call it
 #   target_description  one phrase for recon, e.g. "a Go HTTP daemon"
@@ -104,7 +104,9 @@
 # ─── Needs on PATH ────────────────────────────────────────────────────────
 #
 # git, claude (no docker binary: steps talks to the daemon's API, and finds colima through its docker context). SLACK_BOT_TOKEN with chat:write for the DM.
-# GH_TOKEN and GHCR_TOKEN from wherever the vars file says.
+# GH_TOKEN, GHCR_TOKEN and the bucket's R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from wherever the vars file says.
+#
+# Not for a daemon under fence: enforce: build-tools' @builtin/oci-build needs a privileged container, which the fence refuses.
 #
 # LOCAL ONLY: @claude/opus is an orchestrator subprocess authed from this
 # user's own credentials. The daemon's machine needs claude logged in.
@@ -126,7 +128,7 @@
 # No settings: on any agent: nothing from the target's .claude/ loads.
 
 resource_types:
-  # The archive, a bucket prefix (root https://<endpoint>/<bucket>/<prefix>) and never the daemon's disk, so it runs fenced and any daemon reads the same runs.
+  # The archive, a bucket prefix (root https://<endpoint>/<bucket>/<prefix>) and never the daemon's disk, so any daemon reads the same runs.
 
   # A version is the run count plus context.md's digest, so a new run or new notes is a new get.
 
@@ -141,7 +143,12 @@ resource_types:
         python3 - {{ .source.root | shellquote }} <<'PY'
         import json, os, re, subprocess, sys, urllib.parse as up, xml.etree.ElementTree as ET
         u = up.urlsplit(sys.argv[1]); bucket, _, pre = u.path.strip("/").partition("/"); base = f"{u.scheme}://{u.netloc}/{bucket}"
-        def curl(path, *a): return subprocess.run(["curl", "-fsS", "--aws-sigv4", "aws:amz:auto:s3", "-H", "x-amz-content-sha256: UNSIGNED-PAYLOAD", "--user", os.environ["R2_ACCESS_KEY_ID"] + ":" + os.environ["R2_SECRET_ACCESS_KEY"], *a, base + path], check=True, capture_output=True).stdout
+        def curl(path, *a):
+            # The key goes in on stdin (-K -), never argv: a failed run's traceback prints argv, and an env: value is not masked.
+            user = (os.environ["R2_ACCESS_KEY_ID"] + ":" + os.environ["R2_SECRET_ACCESS_KEY"]).replace("\\", "\\\\").replace('"', '\\"')
+            r = subprocess.run(["curl", "-fsS", "-K", "-", "--aws-sigv4", "aws:amz:auto:s3", "-H", "x-amz-content-sha256: UNSIGNED-PAYLOAD", *a, base + path], input=f'user = "{user}"\n'.encode(), capture_output=True)
+            if r.returncode: sys.exit(f"curl {path}: exit {r.returncode}: {r.stderr.decode().strip()}")
+            return r.stdout
         def ls():
             ns, out, tok = "{http://s3.amazonaws.com/doc/2006-03-01/}", {}, None
             # sorted query keys: curl 7.88 signs them in the order given, and S3 signs them sorted
@@ -160,7 +167,12 @@ resource_types:
         python3 - {{ .source.root | shellquote }} <<'PY'
         import json, os, re, subprocess, sys, urllib.parse as up, xml.etree.ElementTree as ET
         u = up.urlsplit(sys.argv[1]); bucket, _, pre = u.path.strip("/").partition("/"); base = f"{u.scheme}://{u.netloc}/{bucket}"
-        def curl(path, *a): return subprocess.run(["curl", "-fsS", "--aws-sigv4", "aws:amz:auto:s3", "-H", "x-amz-content-sha256: UNSIGNED-PAYLOAD", "--user", os.environ["R2_ACCESS_KEY_ID"] + ":" + os.environ["R2_SECRET_ACCESS_KEY"], *a, base + path], check=True, capture_output=True).stdout
+        def curl(path, *a):
+            # The key goes in on stdin (-K -), never argv: a failed run's traceback prints argv, and an env: value is not masked.
+            user = (os.environ["R2_ACCESS_KEY_ID"] + ":" + os.environ["R2_SECRET_ACCESS_KEY"]).replace("\\", "\\\\").replace('"', '\\"')
+            r = subprocess.run(["curl", "-fsS", "-K", "-", "--aws-sigv4", "aws:amz:auto:s3", "-H", "x-amz-content-sha256: UNSIGNED-PAYLOAD", *a, base + path], input=f'user = "{user}"\n'.encode(), capture_output=True)
+            if r.returncode: sys.exit(f"curl {path}: exit {r.returncode}: {r.stderr.decode().strip()}")
+            return r.stdout
         def ls():
             ns, out, tok = "{http://s3.amazonaws.com/doc/2006-03-01/}", {}, None
             # sorted query keys: curl 7.88 signs them in the order given, and S3 signs them sorted
@@ -185,7 +197,12 @@ resource_types:
         python3 - {{ .source.root | shellquote }} <<'PY'
         import json, os, re, subprocess, sys, urllib.parse as up, xml.etree.ElementTree as ET
         u = up.urlsplit(sys.argv[1]); bucket, _, pre = u.path.strip("/").partition("/"); base = f"{u.scheme}://{u.netloc}/{bucket}"
-        def curl(path, *a): return subprocess.run(["curl", "-fsS", "--aws-sigv4", "aws:amz:auto:s3", "-H", "x-amz-content-sha256: UNSIGNED-PAYLOAD", "--user", os.environ["R2_ACCESS_KEY_ID"] + ":" + os.environ["R2_SECRET_ACCESS_KEY"], *a, base + path], check=True, capture_output=True).stdout
+        def curl(path, *a):
+            # The key goes in on stdin (-K -), never argv: a failed run's traceback prints argv, and an env: value is not masked.
+            user = (os.environ["R2_ACCESS_KEY_ID"] + ":" + os.environ["R2_SECRET_ACCESS_KEY"]).replace("\\", "\\\\").replace('"', '\\"')
+            r = subprocess.run(["curl", "-fsS", "-K", "-", "--aws-sigv4", "aws:amz:auto:s3", "-H", "x-amz-content-sha256: UNSIGNED-PAYLOAD", *a, base + path], input=f'user = "{user}"\n'.encode(), capture_output=True)
+            if r.returncode: sys.exit(f"curl {path}: exit {r.returncode}: {r.stderr.decode().strip()}")
+            return r.stdout
         def ls():
             ns, out, tok = "{http://s3.amazonaws.com/doc/2006-03-01/}", {}, None
             # sorted query keys: curl 7.88 signs them in the order given, and S3 signs them sorted
@@ -2051,7 +2068,7 @@ jobs:
       - put: archive
         inputs: [archive]
 
-      # After the archive, so the DM never points at a directory that isn't there.
+      # After the archive, so the DM never points at a run that isn't there.
       - put: notify
         inputs: [thread, answer]
 
