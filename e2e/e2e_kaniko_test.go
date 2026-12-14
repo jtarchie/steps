@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/jtarchie/steps/internal/testdocker"
@@ -19,7 +20,10 @@ const kanikoDockerfile = `FROM ` + kanikoBase + ` AS build
 ARG TARGETARCH
 ARG TARGETOS
 ARG TARGETPLATFORM
-RUN test -n "$TARGETARCH" && test "$TARGETPLATFORM" = "$TARGETOS/$TARGETARCH" && echo "$TARGETARCH" > /arch
+ARG BUILDOS
+ARG BUILDARCH
+ARG BUILDPLATFORM
+RUN test -n "$TARGETARCH" && test "$TARGETPLATFORM" = "$TARGETOS/$TARGETARCH" && test "$BUILDPLATFORM" = "$BUILDOS/$BUILDARCH" && test "$BUILDPLATFORM" = "$TARGETPLATFORM" && echo "$TARGETARCH" > /arch
 FROM ` + kanikoBase + `
 COPY --from=build /arch /arch
 COPY hello /hello
@@ -56,6 +60,9 @@ jobs:
     inputs: [src]
     params:
       ` + params + `
+  - task: format
+    inputs: [image]
+    run: tar -tf image/image.tar | grep -qx './oci-layout' && echo "an OCI tarball"
   - put: app
     inputs: [image]
     params:
@@ -80,6 +87,10 @@ func TestEndToEndKanikoBuildPushesAnImageATaskRuns(t *testing.T) {
 	out := captureStdout(t, func() { mustRun(t, "run", path, "--job", "publish") })
 	if !strings.Contains(out, "built hello for "+arch) {
 		t.Errorf("run printed %q, want the smoke task to report hello built for %s", out, arch)
+	}
+
+	if !strings.Contains(out, "an OCI tarball") {
+		t.Errorf("run printed %q, want image/image.tar to be an OCI layout's tarball, as oci-build writes, not docker-save's", out)
 	}
 }
 
@@ -134,7 +145,7 @@ func TestEndToEndKanikoBuildIsReproducibleAndCached(t *testing.T) {
 			t.Errorf("%s build: read its RUN layer from --cache-repo = %t, want %t\n%s", run.name, cached, warm, out)
 		}
 
-		digests[run.name] = registryDigest(t, registry+"/kaniko/"+run.repository+":latest")
+		digests[run.name] = registryDescriptor(t, registry+"/kaniko/"+run.repository+":latest").Digest.String()
 	}
 
 	if digests["cold"] != digests["warm"] || digests["cold"] != digests["cold elsewhere"] {
@@ -142,8 +153,8 @@ func TestEndToEndKanikoBuildIsReproducibleAndCached(t *testing.T) {
 	}
 }
 
-// registryDigest is what testdocker.Registry serves for ref, over a transport closed with the test, which goleak would otherwise find idling.
-func registryDigest(t *testing.T, ref string) string {
+// registryDescriptor is what testdocker.Registry serves for ref, over a transport closed with the test, which goleak would otherwise find idling.
+func registryDescriptor(t *testing.T, ref string) *v1.Descriptor {
 	t.Helper()
 
 	parsed, err := name.ParseReference(ref)
@@ -161,5 +172,5 @@ func registryDigest(t *testing.T, ref string) string {
 		t.Fatalf("HEAD %s: %v", ref, err)
 	}
 
-	return descriptor.Digest.String()
+	return descriptor
 }

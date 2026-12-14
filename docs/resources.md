@@ -2013,7 +2013,7 @@ jobs:
       - put: app-image
         inputs: [image, src]
         params:
-          image: image/image.tar       # a docker-save tarball here, which the put takes as it takes an OCI one
+          image: image/image.tar       # an OCI tarball, as oci-build writes
           additional_tags: src/tags
     assert:
       execution: [source, "@builtin/kaniko-build", app-image]
@@ -2022,9 +2022,10 @@ jobs:
 
 It takes `CONTEXT`, `DOCKERFILE` and `TARGET` as in the table above. What differs from `@builtin/oci-build`:
 
-- **This machine's platform only.** Kaniko builds for the platform it runs on, so `IMAGE_PLATFORM` is refused at load, by name. It sets `TARGETOS`, `TARGETARCH` and `TARGETPLATFORM` from the machine, which kaniko itself does not, so a Dockerfile that branches on `ARG TARGETARCH` builds as it does under BuildKit. It does not set BuildKit's `BUILDOS`, `BUILDARCH` or `BUILDPLATFORM`.
+- **This machine's platform only.** Kaniko builds for the platform it runs on, so `IMAGE_PLATFORM` is refused at load, by name. It sets `TARGETOS`, `TARGETARCH` and `TARGETPLATFORM`, and `BUILDOS`, `BUILDARCH` and `BUILDPLATFORM` to the same platform, from the machine, which kaniko itself does not, so a Dockerfile that branches on `ARG TARGETARCH` builds as it does under BuildKit.
 - **The same digest, from the cache.** `--reproducible` strips timestamps and `SOURCE_DATE_EPOCH=0` is a build arg, so an unchanged context builds the same digest. Two caches live in the task's `caches:` path, neither needing a registry login: base images, which kaniko's warmer fetches into `--cache-dir` before the build, and every `RUN` layer, in an OCI layout kaniko reads back by `--cache-repo oci:`. As with BuildKit, a step whose output is not deterministic gives a new digest when it is rebuilt cold.
 - **`RUN` runs in the step's container.** Kaniko unpacks each stage's base over the root of its own container and runs the stage there, so a `RUN` sees the step's limits ([`container_limits:`](infra.md#container-privileges-and-limits-privileged-container_limits)) and could touch the step's tree, which is mounted under `/tmp/build`: a `RUN rm -rf /tmp/*` empties it. Kaniko keeps what is mounted out of the image.
+- **Memory scales with the image.** Kaniko holds what it builds in memory, where BuildKit streams it: an image of about 1 GB compressed (Ruby, Postgres, Chromium and a scanner's template corpus) took the executor past 7.3 GB and was killed on an 8 GB VM that built it under `@builtin/oci-build`. Give a large build's machine more memory than that.
 - **No init.** Every other container steps starts has an init as PID 1, which docker mounts at `/sbin/docker-init`; kaniko could not lay a base whose `/sbin` is a symlink (any current Debian) over it. The build is the container's one process, so nothing is left for an init to reap. A `tasks:` entry repinning the image keeps this; a task of your own running kaniko's image does not get it.
 - **`RUN --mount` is BuildKit's.** Kaniko accepts the flag, but a `type=secret` mount is never there. Heredocs (`RUN <<EOF`) work.
 

@@ -10,17 +10,23 @@ params:
 run: |
   set -eu
   dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}
-  # Kaniko sets none of BuildKit's platform args, and builds only for the machine it runs on.
+  # Kaniko sets none of BuildKit's platform args, and builds only for the machine it runs on, so BUILD* and TARGET* are one platform.
   case $(uname -m) in
     x86_64) arch=amd64 ;;
     aarch64) arch=arm64 ;;
     *) arch=$(uname -m) ;;
   esac
   # Kaniko expires a cache entry after two weeks by default, and an untouched Dockerfile rebuilt cold pushes a new digest wherever a step is not deterministic; BuildKit's cache never expires.
-  set -- --cache-ttl 876000h --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" --build-arg "TARGETPLATFORM=linux/$arch" --build-arg SOURCE_DATE_EPOCH=0
+  set -- --cache-ttl 876000h --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" --build-arg "TARGETPLATFORM=linux/$arch" --build-arg SOURCE_DATE_EPOCH=0 \
+    --build-arg BUILDOS=linux \
+    --build-arg "BUILDARCH=$arch" \
+    --build-arg "BUILDPLATFORM=linux/$arch"
   # The executor only reads base images from --cache-dir; the warmer is what fills it. Best effort: it fails on a Dockerfile with no base to fetch (FROM scratch), and a base it could not fetch fails the build anyway.
   /kaniko/warmer --cache-dir "$PWD/kaniko/base" --dockerfile "$dockerfile" "$@" || echo "kaniko-build: no base image cached; the build fetches its own" >&2
   if [ -n "${TARGET-}" ]; then set -- "$@" --target "$TARGET"; fi
-  exec /kaniko/executor --context "$PWD/$CONTEXT" --dockerfile "$dockerfile" "$@" \
-    --reproducible --no-push --tar-path image/image.tar \
-    --cache --cache-dir "$PWD/kaniko/base" --cache-repo "oci:$PWD/kaniko/layers"
+  # A layout, tarred, is the OCI tarball oci-build writes, where --tar-path's is docker-save. --compressed-caching=false: compressing each cached layer in memory is what first killed a large build.
+  layout=$(mktemp -d "$PWD/.kaniko-layout.XXXXXX")
+  /kaniko/executor --context "$PWD/$CONTEXT" --dockerfile "$dockerfile" "$@" \
+    --reproducible --no-push --oci-layout-path "$layout" \
+    --cache --cache-dir "$PWD/kaniko/base" --cache-repo "oci:$PWD/kaniko/layers" --compressed-caching=false
+  tar -C "$layout" -cf image/image.tar .
