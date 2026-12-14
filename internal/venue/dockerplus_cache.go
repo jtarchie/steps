@@ -440,6 +440,13 @@ func pullPlus(ctx context.Context, worker Worker, digest, dst string) (int64, er
 	defer func() { _ = s.close() }()
 
 	_, err := s.dialDaemon(ctx)
+
+	// The holder not answering is the holder's outage: unmarked, it cannot stall the consumer this tree was piped to.
+	var marked noAnswer
+	if errors.As(err, &marked) {
+		err = marked.error
+	}
+
 	if err != nil {
 		return 0, err
 	}
