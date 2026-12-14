@@ -172,7 +172,9 @@ func (r *pipelineReads) HeldJobs(ctx context.Context) ([]store.HeldJob, error) {
 }
 
 func (r *pipelineReads) CheckErrors(ctx context.Context) ([]store.CheckError, error) {
-	return r.checkErrors.get(func() ([]store.CheckError, error) { return r.target.Store.CheckErrors(ctx) })
+	rows, err := r.checkErrors.get(func() ([]store.CheckError, error) { return r.target.Store.CheckErrors(ctx) })
+
+	return r.target.unstalled(rows), err
 }
 
 // PendingApprovals is every approval still waiting for a decision.

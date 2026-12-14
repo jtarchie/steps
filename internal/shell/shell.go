@@ -155,8 +155,10 @@ type RunnerSpec struct {
 	Keep bool
 	// Subdir is where the command runs, relative to Cwd, for a step whose working directory is below the tree that has to travel. Only a placed agent with dir: sets it: the venue sends and fetches the whole step directory, so the outputs it declares still resolve, while the container works one level down. Empty runs in Cwd itself.
 	Subdir string
-	// ReusedWarm is a worker taken from its idle window (?idle=) with nothing proving it still alive. Read only by the venue: a first connection it refuses is treated as the machine having been reclaimed, so the step is re-placed rather than failed.
-	ReusedWarm bool
+	// ReusedWarm is set for a worker taken from its idle window (?idle=) with nothing proving it still alive, and asks its cloud whether it was reclaimed while kept: once per reuse, shared by every step dialing it. Read only by the venue: a machine the cloud says is gone is never dialed, and a first connection one refuses is treated as the machine having been reclaimed, so the step is re-placed rather than failed. Nil for any other worker.
+	ReusedWarm func(context.Context) (reason string, reclaimed bool)
+	// Reached is called by the venue once a session has reached its worker (sshd's handshake, and on a docker+ worker its daemon's first ping), before anything of the step's is set up there. Nil for none.
+	Reached func()
 	// DeferFetch keeps the declared outputs (or, with FetchAll, the whole
 	// tree) ON the worker after each command instead of bringing them home:
 	// the worker files them under their digests and reports the digests, and

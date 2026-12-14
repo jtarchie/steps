@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"golang.org/x/crypto/ssh"
@@ -169,6 +170,8 @@ func localSSMWorker(t *testing.T, fake *fakeSSM, cwd string, outputs ...string) 
 	socket := hostDockerSocket(t)
 	seamSSMToSSHD(t, fake, newSSMSSHD(t, fake))
 	seamCloudSocket(t, socket)
+	// A wait SSM ends asks EC2 after the instance (#351), which must never be the real one.
+	describedAWSWorker(t, describedEC2{state: ec2types.InstanceStateNameRunning})
 
 	return placedSpec{RunnerSpec: shell.RunnerSpec{
 		Cwd:   cwd,

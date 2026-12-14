@@ -44,19 +44,30 @@ func goneGCPWorkerWith(t *testing.T, fake *fakeGCE) Worker {
 	return worker
 }
 
-// describedEC2 answers DescribeInstances with one scripted state, or NotFound for "".
+// describedEC2 answers DescribeInstances with one scripted state and its reason code, NotFound for "", or err.
 type describedEC2 struct {
 	ec2API
 
-	state ec2types.InstanceStateName
+	state  ec2types.InstanceStateName
+	reason string
+	err    error
 }
 
 func (d describedEC2) DescribeInstances(context.Context, *ec2.DescribeInstancesInput, ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+
 	if d.state == "" {
 		return nil, &smithy.GenericAPIError{Code: "InvalidInstanceID.NotFound", Message: "gone"}
 	}
 
-	return describeOne(d.state), nil
+	out := describeOne(d.state)
+	if d.reason != "" {
+		out.Reservations[0].Instances[0].StateReason = &ec2types.StateReason{Code: &d.reason}
+	}
+
+	return out, nil
 }
 
 func goneAWSWorker(t *testing.T, state ec2types.InstanceStateName) Worker {

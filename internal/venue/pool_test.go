@@ -206,7 +206,7 @@ func TestPoolCappedJobWaitsThenGetsTheFirstsMachine(t *testing.T) {
 		t.Errorf("notes = %q, want the wait named in the transcript", notes.String())
 	}
 
-	if second.ReusedWarm("box") {
+	if warmReuse(second) {
 		t.Error("a machine handed straight from one job to the next is presumed dead")
 	}
 
@@ -244,8 +244,8 @@ func TestPoolWaiterCanBeAborted(t *testing.T) {
 
 	// Not handed to the job that left: the next job finds it kept warm.
 	next := poolLeases(t, registry, poolTemplate+"?exclusive&max=1&idle=5m")
-	if again := mustResolve(t, next); again.Instance != held.Instance || !next.ReusedWarm("box") {
-		t.Errorf("the next job got %s (warm %v), want %s from its idle window", again.Instance, next.ReusedWarm("box"), held.Instance)
+	if again := mustResolve(t, next); again.Instance != held.Instance || !warmReuse(next) {
+		t.Errorf("the next job got %s (warm %v), want %s from its idle window", again.Instance, warmReuse(next), held.Instance)
 	}
 
 	mustRelease(t, next)

@@ -271,11 +271,11 @@ func authMethods(ctx context.Context, settings connection) ([]ssh.AuthMethod, er
 
 	if len(methods) == 0 {
 		if len(skipped) > 0 {
-			return nil, fmt.Errorf("worker %q: %w — the ssh_config named %s, skipped as ssh would skip it",
-				settings.worker.URL, errNoAuth, strings.Join(skipped, "; "))
+			return nil, fmt.Errorf("worker %s: %w — the ssh_config named %s, skipped as ssh would skip it",
+				settings.worker.Address(), errNoAuth, strings.Join(skipped, "; "))
 		}
 
-		return nil, fmt.Errorf("worker %q: %w", settings.worker.URL, errNoAuth)
+		return nil, fmt.Errorf("worker %s: %w", settings.worker.Address(), errNoAuth)
 	}
 
 	return methods, nil

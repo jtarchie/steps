@@ -147,18 +147,33 @@ func waitForManagedNode(ctx context.Context, api ssmdial.API, worker Worker) (ss
 		// giving up on the first one throws away a machine that is already
 		// launched and billing.
 		if !errors.Is(err, ssmdial.ErrNotManaged) && !ssmdial.Retryable(err) {
+			if deadline.Err() != nil {
+				return "", ssmGaveUp(ctx, worker, err)
+			}
+
 			return "", fmt.Errorf("asking SSM about %s for %q: %w", worker.Instance, worker.URL, err)
 		}
 
 		select {
 		case <-ticker.C:
 		case <-deadline.Done():
-			// The port's own words about what to check, with how long we were
-			// willing to wait for it.
-			return "", fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w",
-				registerTimeout, worker.Instance, worker.URL, err)
+			return "", ssmGaveUp(ctx, worker, err)
 		}
 	}
+}
+
+// ssmGaveUp is the wait's end: the port's own words about what to check, unless EC2 says the instance is gone, when they would send the operator to an instance profile that is fine (#351). A step that ended first waited only until then.
+func ssmGaveUp(ctx context.Context, worker Worker, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("waiting for the SSM agent on %s for %q, until the step ended: %w", worker.Instance, worker.URL, err)
+	}
+
+	reason, gone, askErr := reclaimedNow(ctx, worker)
+	if askErr == nil && gone {
+		return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w: %s", registerTimeout, worker.Instance, worker.URL, ssmdial.ErrNotManaged, reason)
+	}
+
+	return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w", registerTimeout, worker.Instance, worker.URL, err)
 }
 
 // awsInstance matches an EC2 instance id, and awsTemplate a launch template

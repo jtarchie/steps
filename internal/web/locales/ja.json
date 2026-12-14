@@ -460,6 +460,7 @@
  "resource.runversion.title": "このバージョンで %[1]s を実行",
  "resource.search.hint": "バージョンの内容: sha、タグ、時刻",
  "resource.search.label": "バージョンを検索",
+ "resource.stalled": "ポーリングなし：ワーカー %[1]s は %[2]s から停止しています",
  "resource.versions": "バージョン",
  "resource.versions.note": "— 新しい順、上限は %[1]s",
  "resources.count": "リソース %[1]d 件",

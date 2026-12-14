@@ -141,3 +141,24 @@ jobs:
 		t.Error("on_failure fired for a machine the cloud took away")
 	}
 }
+
+// A run that ends on an eviction it could not re-place is the worker's doing, so the daemon's breaker does not count it (#358), as Concourse errors a build whose worker vanished.
+func TestAnExhaustedEvictionIsWorkerCaused(t *testing.T) {
+	reclaimPlacedSteps(t)
+
+	ctx, cfg, provider, st, _ := borrowedRunWith(t, `
+jobs:
+- name: build
+  plan:
+  - task: doomed
+    tags: [gpu]
+    run: echo never-finishes
+`, gpuWorker)
+
+	var err error
+
+	_ = captureStdout(t, func() { err = RunJob(ctx, cfg, &cfg.Jobs[0], st, Run{Provider: provider}) })
+	if !WorkerCaused(err) {
+		t.Fatalf("WorkerCaused(%v) = false: the breaker would count a run its worker ended", err)
+	}
+}

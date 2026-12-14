@@ -341,7 +341,7 @@ func gcpConnect(ctx context.Context, api gceAPI, worker Worker, project, zone st
 		if !isAuthRefusal(err) {
 			forgetInstall()
 
-			return nil, fmt.Errorf("connecting to %s for %q: %w", worker.Instance, worker.URL, err)
+			return nil, fmt.Errorf("connecting to %s for %s: %w", worker.Instance, worker.Address(), err)
 		}
 
 		authRefused = true
@@ -351,7 +351,7 @@ func gcpConnect(ctx context.Context, api gceAPI, worker Worker, project, zone st
 		case <-deadline.Done():
 			forgetInstall()
 
-			return nil, fmt.Errorf("connecting to %s for %q: %w", worker.Instance, worker.URL, err)
+			return nil, fmt.Errorf("connecting to %s for %s: %w", worker.Instance, worker.Address(), err)
 		}
 	}
 }
@@ -383,7 +383,7 @@ func gcpDialRelay(ctx context.Context, api gceAPI, worker Worker, project, zone 
 	for {
 		token, err := gcpToken(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("worker %q: %w", worker.URL, err)
+			return nil, fmt.Errorf("worker %s: %w", worker.Address(), err)
 		}
 
 		conn, err := iapOpen(ctx, target, token)
@@ -392,7 +392,7 @@ func gcpDialRelay(ctx context.Context, api gceAPI, worker Worker, project, zone 
 		}
 
 		if !errors.Is(err, iapdial.ErrBackendNotReached) {
-			return nil, fmt.Errorf("worker %q: %w", worker.URL, err)
+			return nil, fmt.Errorf("worker %s: %w", worker.Address(), err)
 		}
 
 		refusal := gcpBackendRefusal(ctx, api, worker, project, zone)
@@ -418,7 +418,7 @@ func gcpBackendRefusal(ctx context.Context, api gceAPI, worker Worker, project, 
 	status, err := api.Status(ctx, project, zone, worker.Instance)
 	if err != nil {
 		if errors.Is(err, errGCENotFound) {
-			return fmt.Errorf("%w %q: %s does not exist", ErrWorker, worker.URL, worker.Instance)
+			return fmt.Errorf("%w %s: %s does not exist", ErrWorker, worker.Address(), worker.Instance)
 		}
 
 		return nil
@@ -472,7 +472,7 @@ func gcpEnsureKey(ctx context.Context, api gceAPI, worker Worker, project, zone 
 
 	err = api.AddSSHKey(ctx, project, zone, worker.Instance, entry)
 	if err != nil {
-		return nil, fmt.Errorf("installing an SSH key on %s for %q: %w", worker.Instance, worker.URL, err)
+		return nil, fmt.Errorf("installing an SSH key on %s for %s: %w", worker.Instance, worker.Address(), err)
 	}
 
 	gcpInstalled.Store(cacheKey, time.Now())
@@ -539,7 +539,7 @@ func gcpHostKeys(ctx context.Context, api gceAPI, worker Worker, project, zone s
 			// machine a launch rung just paid for — when the next poll would
 			// have connected. The deadline reports the last error if it
 			// never clears.
-			err = fmt.Errorf("reading host keys for %s for %q: %w", worker.Instance, worker.URL, err)
+			err = fmt.Errorf("reading host keys for %s for %s: %w", worker.Instance, worker.Address(), err)
 		}
 
 		select {
@@ -640,7 +640,7 @@ func gcpDockerClient(ctx context.Context, worker Worker) (*ssh.Client, error) {
 	if ctx.Err() != nil {
 		_ = client.Close()
 
-		return nil, fmt.Errorf("waiting for docker on %s for %q: %w", worker.Instance, worker.URL, err)
+		return nil, fmt.Errorf("waiting for docker on %s for %s: %w", worker.Instance, worker.Address(), err)
 	}
 
 	regroup := strings.Contains(out, "regroup")

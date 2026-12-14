@@ -66,7 +66,7 @@ type bareSession struct {
 
 func newBareRunner(worker Worker, spec shell.RunnerSpec) (shell.Runner, error) {
 	if spec.Image != "" {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, errImageOnSSH)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, worker.Address(), errImageOnSSH)
 	}
 
 	return bareRunner{s: &bareSession{worker: worker, spec: spec}}, nil
@@ -136,7 +136,7 @@ func (s *bareSession) ensure(ctx context.Context) error {
 	defer s.mu.Unlock()
 
 	if s.closed {
-		return fmt.Errorf("%w %q: %w", ErrWorker, s.worker.URL, errBareClosed)
+		return fmt.Errorf("%w %s: %w", ErrWorker, s.worker.Address(), errBareClosed)
 	}
 
 	if !s.attempted {
@@ -156,7 +156,7 @@ func (s *bareSession) ensure(ctx context.Context) error {
 
 	_, err := s.conn.redial(ctx, s.dial)
 	if err != nil {
-		return reachFailure(s.worker, fmt.Errorf("dialling again after the connection dropped: %w", err))
+		return reachFailure(s.worker, notAnswering(fmt.Errorf("dialling again after the connection dropped: %w", err)))
 	}
 
 	// Before this command, not at close: a retry run beside the command it replaces would race it in the same directory.
@@ -176,10 +176,11 @@ func (s *bareSession) dial(ctx context.Context) (*ssh.Client, error) {
 func (s *bareSession) connect(ctx context.Context) error {
 	client, err := s.dial(ctx)
 	if err != nil {
-		return err
+		return notAnswering(err)
 	}
 
 	s.conn.adopt(client)
+	reached(s.spec)
 
 	// Once per process per worker: what a dead process left does not appear mid-run, and this is an extra round trip per step.
 	if _, done := swept.LoadOrStore("ssh "+s.worker.Address(), true); !done {
@@ -305,7 +306,7 @@ func (s *bareSession) uploadRemote(ctx context.Context, name string, input shell
 
 	_, err = Pull(ctx, input.Holder, input.Digest, staged)
 	if err != nil {
-		return fmt.Errorf("input %q from %s: %w", name, input.Holder, err)
+		return fmt.Errorf("input %q from %s: %w", name, holderAddress(input.Holder), err)
 	}
 
 	err = s.untar(ctx, s.dir, func(w io.Writer) error { return wire.PackTreeAs(w, staged, name) })
@@ -547,7 +548,7 @@ func (s *bareSession) close() error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("%w %q: removing %s: %w", ErrWorker, s.worker.URL, s.dir, err)
+		return fmt.Errorf("%w %s: removing %s: %w", ErrWorker, s.worker.Address(), s.dir, err)
 	}
 
 	return nil

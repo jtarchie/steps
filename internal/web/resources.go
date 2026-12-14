@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/store"
@@ -29,6 +30,8 @@ func (s *Server) handleResources(c *echo.Context) error {
 		return fmt.Errorf("web: %w", err)
 	}
 
+	failing = pipeline.unstalled(failing)
+
 	loc := s.renderer.localeOf(c)
 	cfg := pipeline.Config()
 	list := newList("/p/"+pipeline.Slug+"/resources", c.Request().URL.Query(), loc.text("resources.search.hint"), loc.text("resources.search.label"))
@@ -46,6 +49,9 @@ func (s *Server) handleResources(c *echo.Context) error {
 	list.searched()
 
 	rows := resourceRows(cfg, checkedByName(checked), failingByName(failing))
+	for i := range rows {
+		rows[i].Stalled = stalledOf(pipeline, rows[i].Name)
+	}
 	total := len(rows)
 
 	rows = slices.DeleteFunc(rows, func(row resourceRow) bool {
@@ -76,6 +82,8 @@ type resourceRow struct {
 	State   string
 	Checked store.CheckedResource
 	Failing store.CheckError
+	// Stalled is a resource not polled because its worker is stalled, nil otherwise.
+	Stalled *stalledView
 	// UsedBy is every job that gets or puts it, so a reader can go from what changed to what it moves.
 	UsedBy []string
 }
@@ -183,10 +191,50 @@ func (s *Server) handleResource(c *echo.Context) error {
 		"Resource":  res,
 		"SHA":       cfg.Revision.SHA,
 		"Checked":   checked,
-		"Failing":   failingByName(failing)[res.Name],
+		"Failing":   failingByName(pipeline.unstalled(failing))[res.Name],
+		"Stalled":   stalledOf(pipeline, res.Name),
 		"List":      list,
 		"Total":     total,
 		"CanCheck":  pipeline.CheckNow != nil,
+	})
+}
+
+// stalledView is a resource's check not attempted because its worker is stalled.
+type stalledView struct {
+	Worker string
+	At     string
+}
+
+func stalledOf(pipeline *Pipeline, resource string) *stalledView {
+	if pipeline.Stalled == nil {
+		return nil
+	}
+
+	worker, since, stalled := pipeline.Stalled(resource)
+	if !stalled {
+		return nil
+	}
+
+	since = since.Local()
+
+	at := since.Format("15:04")
+	if now := time.Now(); since.YearDay() != now.YearDay() || since.Year() != now.Year() {
+		at = since.Format("Jan 2 15:04")
+	}
+
+	return &stalledView{Worker: worker, At: at}
+}
+
+// unstalled drops the check errors of resources whose worker is stalled: their checks are not being attempted, so they are not failing, and their pages say why instead.
+func (p *Pipeline) unstalled(rows []store.CheckError) []store.CheckError {
+	if p.Stalled == nil {
+		return rows
+	}
+
+	return slices.DeleteFunc(slices.Clone(rows), func(row store.CheckError) bool {
+		_, _, stalled := p.Stalled(row.Name)
+
+		return stalled
 	})
 }
 

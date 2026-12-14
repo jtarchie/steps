@@ -478,6 +478,7 @@
  "resource.runversion.title": "ejecutar %[1]s con esta versión",
  "resource.search.hint": "lo que contiene una versión: un sha, una etiqueta, una hora",
  "resource.search.label": "buscar versiones",
+ "resource.stalled": "sin comprobar: el worker %[1]s está detenido desde las %[2]s",
  "resource.versions": "Versiones",
  "resource.versions.note": "— las más nuevas primero, limitadas por %[1]s",
  "resources.count": "%[1]d recursos",

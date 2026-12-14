@@ -44,6 +44,7 @@ var shareUnkeyed = map[string]string{
 	"WorkerTag":      "set only by a venue, and a placed check never shares",
 	"ReusedWarm":     "set only by a venue, and a placed check never shares",
 	"NoInit":         "set only from a task (config's builtinTasksWithoutInit), never a resource type",
+	"Reached":        "set only for a placed step, and a placed check never shares",
 }
 
 // A RunnerSpec field nobody classified would be missing from the share key,

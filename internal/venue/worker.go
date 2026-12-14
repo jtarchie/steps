@@ -132,6 +132,8 @@ type Worker struct {
 	// and this is where that attestation arrives. Host keys are still always
 	// checked -- this says against WHAT rather than against which file.
 	HostKey string
+	// life is which acquisition of its lease a resolved machine came from, zero for one never resolved: a parked instance started again after its eviction is the same machine in a newer life, which a sibling still holding the old one must not abandon. Not part of SameMachine.
+	life int
 }
 
 // Here is the zero Worker: the sentinel for "this machine", which NewRunner hands straight to shell. A parsed worker always has a Scheme, so nothing real is mistaken for it.
@@ -261,6 +263,27 @@ var ErrWorker = errors.New("invalid worker")
 
 // ErrUnreachable is a worker whose mapping is sound that could not be reached or stopped answering: a refused or timed-out dial, a dropped handshake, a docker daemon that did not answer. Disjoint from ErrWorker so neither a person nor a span reads an overloaded machine as a mistyped one.
 var ErrUnreachable = errors.New("unreachable worker")
+
+// noAnswer marks a failure to reach the worker at all: its dial, its handshake, its daemon's first ping. Only that counts toward a stall (#358): what fails once the worker has answered is the step's setup, and another worker's outage reached through this one is not this one's.
+type noAnswer struct{ error }
+
+func (n noAnswer) Unwrap() error { return n.error }
+
+// notAnswering marks err as noAnswer, unless the mapping is at fault.
+func notAnswering(err error) error {
+	if err == nil || errors.Is(err, ErrWorker) {
+		return err
+	}
+
+	return noAnswer{err}
+}
+
+// Unanswered is err a failure to reach its worker at all, rather than one after it answered.
+func Unanswered(err error) bool {
+	var marked noAnswer
+
+	return errors.As(err, &marked)
+}
 
 // writtenWrong marks a failure only the dial can find that is still the mapping's fault (an unreadable key, a host key it does not match), so reachFailure keeps calling it invalid.
 type writtenWrong struct{ error }

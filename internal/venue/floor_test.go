@@ -120,8 +120,8 @@ func TestFloorLaunchesBeforeAnyJobAndKeepsWhatJobsUse(t *testing.T) {
 
 	mustResolve(t, job)
 
-	if !job.ReusedWarm("box") || acquiredBy(fake) != 2 {
-		t.Errorf("warm %v after %d acquisitions, want the job handed a floor machine and nothing launched for it", job.ReusedWarm("box"), acquiredBy(fake))
+	if !warmReuse(job) || acquiredBy(fake) != 2 {
+		t.Errorf("warm %v after %d acquisitions, want the job handed a floor machine and nothing launched for it", warmReuse(job), acquiredBy(fake))
 	}
 
 	mustRelease(t, job)
@@ -434,10 +434,10 @@ func TestFloorRefillsAMachineReclaimedWhileIdle(t *testing.T) {
 
 	reclaimed.Store("i-1", true)
 
-	registry.gone = func(_ context.Context, machine Worker) (string, bool) {
+	registry.gone = func(_ context.Context, machine Worker) (string, bool, error) {
 		_, gone := reclaimed.LoadAndDelete(machine.Instance)
 
-		return "EC2 reports the instance terminated", gone
+		return "EC2 reports the instance terminated", gone, nil
 	}
 
 	registry.Warm(boxWorker(t, floorPool+"&min=1"))

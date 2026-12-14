@@ -803,6 +803,11 @@ func (r *LocalRunner) runAndFinalize(
 		return
 	}
 
+	// An error, not a failure: a worker that would not answer says nothing about the job, and holding it would leave a person releasing it once the worker is back.
+	if pipeline.WorkerCaused(runErr) {
+		return
+	}
+
 	r.recordBreaker(ctx, target, job, runErr)
 }
 

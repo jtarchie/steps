@@ -67,12 +67,12 @@ func TestPlaceAgentSpecDoesNotPresumeAWarmMachineReclaimed(t *testing.T) {
 
 	step := config.Step{Agent: "hand", Tags: []string{"box"}}
 
-	_, err := leasesFrom(ctx).Resolve(ctx, "box")
+	worker, err := leasesFrom(ctx).Resolve(ctx, "box")
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 
-	if !reusedWarm(ctx, step) {
+	if reusedWarm(ctx, step, worker) == nil {
 		t.Fatal("the fixture's machine is not a warm reuse, so this proves nothing")
 	}
 
@@ -81,7 +81,7 @@ func TestPlaceAgentSpecDoesNotPresumeAWarmMachineReclaimed(t *testing.T) {
 		t.Fatalf("placeAgentSpec: %v", err)
 	}
 
-	if got.ReusedWarm {
+	if got.ReusedWarm != nil {
 		t.Error("an agent's spec is marked a warm reuse, and nothing would re-place it")
 	}
 }

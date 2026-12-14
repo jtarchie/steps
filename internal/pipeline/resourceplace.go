@@ -90,7 +90,7 @@ func placedRunner(ctx context.Context, step config.Step, worker venue.Worker, sp
 	// so the tree stays on the worker. An out: fetches nothing.
 	spec.DeferFetch = spec.FetchAll
 	// Recomputed rather than inherited: a check's re-placement copies the spec of the machine that just died.
-	spec.ReusedWarm = reusedWarm(ctx, step)
+	spec.ReusedWarm, spec.Reached = reusedWarm(ctx, step, worker), reachedHook(ctx, step)
 
 	runner, err := newRunner(worker, spec)
 	if err != nil {
