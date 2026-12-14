@@ -121,7 +121,7 @@ Without an `image:`, a command runs on the host instead. There, under `steps web
 Three rules follow from where the dependency lives:
 
 - **It is co-placed by construction.** It runs in the step's own container, so it is wherever the step is — this machine or any [worker](#remote-workers-tags). A dependency in a second container would need a network between the two, and a docker network belongs to one daemon: it could never follow a placed step.
-- **An agent's image runs the command it is given.** The process of the container an agent's tools exec into is steps' keepalive, and an image whose `ENTRYPOINT` does not hand its arguments on (`exec "$@"`) swallows it: the container ends on start and the step fails as one that exited immediately. A task's `run:` runs past the image's `ENTRYPOINT`, but its `when:` guard, `assert:` and `fix:` are execs too. Build a server image you mean to start from a step with `ENTRYPOINT []`, as below.
+- **An image's `ENTRYPOINT` is not run.** As in Concourse, steps runs its own command in the container, past the image's `ENTRYPOINT` and `CMD`: a task's `run:`, and the process an agent's tools, a `when:` guard, `assert:` and `fix:` exec into. A server image's entrypoint does not start the server, so a step starts it, as below. What the image needs is `sh` on its `PATH`.
 - **The build tree is an input, or scratch — never both an input and an output.** Building the dependency in a directory the step lists in both `inputs:` and `outputs:` makes steps work out what the build deleted there, which on a docker+ worker is the overlay's deletion inference ([#299](https://github.com/jtarchie/steps/issues/299)). Keep the source an input, or build in a directory the step does not declare (gone with the container), and return only the small artifacts it declares as outputs of their own.
 
 #### Warm infra: bake it, or run it outside the pipeline
@@ -135,7 +135,6 @@ ENV PGDATA=/var/lib/postgresql/seeded
 COPY schema.sql /tmp/schema.sql
 RUN mkdir -p "$PGDATA" && chown postgres "$PGDATA" \
  && su postgres -c 'initdb && pg_ctl -w start && psql -f /tmp/schema.sql && pg_ctl -w stop'
-ENTRYPOINT []
 ```
 
 ```yaml noexec=docker

@@ -306,3 +306,96 @@ jobs:
 		t.Errorf("params = %v, want %v (null defaults unset)", rt.Params, want)
 	}
 }
+
+// Init is off for kaniko-build alone: kaniko lays each base image over its own root, which a mounted /sbin/docker-init blocks. A tasks: entry repinning its image is still the built-in, and a pipeline's own task, even one running kaniko's image, keeps its init.
+func TestBuiltinKanikoBuildRunsWithoutInit(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		pipeline string
+		noInit   bool
+	}{
+		"as shipped": {pipeline: `
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+`, noInit: true},
+		"repinned": {pipeline: `
+tasks:
+- name: "@builtin/kaniko-build"
+  image: example.com/kaniko:newer
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+`, noInit: true},
+		"oci-build": {pipeline: `
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/oci-build"
+`},
+		"a pipeline's own": {pipeline: `
+tasks:
+- name: kaniko
+  image: ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25-debug
+  run: /kaniko/executor
+jobs:
+- name: j
+  plan:
+  - task: kaniko
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := Parse([]byte(tc.pipeline), "init", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+
+			rt, err := cfg.ResolveTask(cfg.Jobs[0].Plan[0])
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+
+			if rt.NoInit != tc.noInit || rt.Isolation().NoInit != tc.noInit {
+				t.Errorf("NoInit = %t (isolation %t), want %t", rt.NoInit, rt.Isolation().NoInit, tc.noInit)
+			}
+		})
+	}
+}
+
+// IMAGE_PLATFORM is oci-build's, and kaniko cannot honour it: refused by name from a step and from a tasks: entry declaring it for the built-in, rather than read as a typo.
+func TestBuiltinKanikoBuildRefusesAPlatform(t *testing.T) {
+	t.Parallel()
+
+	for name, pipeline := range map[string]string{
+		"step": `
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+    params: {IMAGE_PLATFORM: linux/amd64}
+`,
+		"tasks: entry": `
+tasks:
+- name: "@builtin/kaniko-build"
+  params: {IMAGE_PLATFORM: linux/amd64}
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse([]byte(pipeline), "platform", nil)
+			if err == nil || !strings.Contains(err.Error(), "params.IMAGE_PLATFORM: kaniko builds only for the platform of the machine it runs on") {
+				t.Errorf("parse: err = %v, want IMAGE_PLATFORM refused by name", err)
+			}
+		})
+	}
+}

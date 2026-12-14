@@ -14,6 +14,24 @@ import (
 //nolint:gochecknoglobals // compiled once, read-only
 var paramNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// builtinRefusedParams are a built-in task's names it cannot honour, refused by name: "declares no such param" would read as a typo for a param that means something on its sibling.
+//
+//nolint:gochecknoglobals // read-only table
+var builtinRefusedParams = map[string]map[string]string{
+	"@builtin/kaniko-build": {"IMAGE_PLATFORM": "kaniko builds only for the platform of the machine it runs on; @builtin/oci-build builds for others"},
+}
+
+// refusedParam is the first of params that task cannot honour, and why.
+func refusedParam(task string, params map[string]any) (string, string) {
+	for _, name := range slices.Sorted(maps.Keys(params)) {
+		if why, refused := builtinRefusedParams[task][name]; refused {
+			return name, why
+		}
+	}
+
+	return "", ""
+}
+
 // mergeParams is base with each of over's names replacing base's; nil when both are.
 func mergeParams(base, over map[string]any) map[string]any {
 	if base == nil && over == nil {
@@ -62,6 +80,10 @@ func (c *Config) validateTaskParams() error {
 	for i := range c.Tasks {
 		task := &c.Tasks[i]
 
+		if name, why := refusedParam(task.Name, task.Params); name != "" {
+			return fmt.Errorf("task %q: params.%s: %s", task.Name, name, why)
+		}
+
 		err := checkParamNames(fmt.Sprintf("task %q", task.Name), task.Params, task.Env, task.Secrets)
 		if err != nil {
 			return err
@@ -81,6 +103,10 @@ func (c *Config) validateTaskParams() error {
 func (c *Config) checkStepParams(label string, step *Step) error {
 	if step.Task == "" || step.Params == nil {
 		return nil
+	}
+
+	if name, why := refusedParam(step.Task, step.Params); name != "" {
+		return fmt.Errorf("%s: params.%s: %s", label, name, why)
 	}
 
 	entry := c.taskEntry(*step)

@@ -591,7 +591,7 @@ What stays here: the check, and the requests that fetch `pr.json`, the diff and 
 ```yaml github=checkout-git noexec=docker
 resource_types:
   - name: github-prs
-    image: concourse/git-resource   # git, tar and sh, and no ENTRYPOINT
+    image: concourse/git-resource   # git, tar and sh
 
 resources:
   - name: pr
@@ -612,7 +612,7 @@ jobs:
         run: cd pr && git diff --name-only "$(cat pr.mergebase)" HEAD
 ```
 
-A placed clone needs an image, which needs a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`). The image needs `git`, `sh` and `tar` (the metadata files go into the tree as one archive), and no `ENTRYPOINT` that swallows the command steps runs in it. The default tree checkout and a `checkout: git` with no image are fetched by steps itself and cannot be placed: a tag on them is refused at load. Each placed get clones afresh; a warm worker does not yet reuse the previous clone.
+A placed clone needs an image, which needs a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`). The image needs `git`, `sh` and `tar` (the metadata files go into the tree as one archive); its `ENTRYPOINT` is not run. The default tree checkout and a `checkout: git` with no image are fetched by steps itself and cannot be placed: a tag on them is refused at load. Each placed get clones afresh; a warm worker does not yet reuse the previous clone.
 
 **Being assigned is a trigger.** An assignment brings a pull request into the filtered set, which makes it a version the resource has never seen:
 
@@ -1919,7 +1919,14 @@ Concourse's get downloads the image as a root filesystem by default; here the st
 
 A put pushes an image a build left in the put's inputs, to `source.tag` and any additional tags, and records the pushed digest as the resource's version: the same shape the check finds, so the next build that gets this resource sees what was pushed.
 
-**Building is a task, not a resource**, as in Concourse (its oci-build-task, then a registry-image put). `@builtin/oci-build` is that task: it runs BuildKit in a container of its own, so it needs no docker CLI on this machine and no daemon login, and writes `image/image.tar`, an OCI tarball the put pushes from steps itself:
+**Building is a task, not a resource**, as in Concourse (its oci-build-task, then a registry-image put). steps ships two such tasks. Each runs its builder in a container of its own, so it needs no docker CLI on this machine and no daemon login, and writes `image/image.tar`, which the put pushes from steps itself. Both take `CONTEXT`, `DOCKERFILE` and `TARGET`, so switching builders is one line:
+
+| built-in | builder | `privileged:` | platforms | use it |
+|---|---|---|---|---|
+| `@builtin/oci-build` | BuildKit | yes | any, `IMAGE_PLATFORM` | where the daemon's [fence](web.md#fencing-commands-fence) is `warn` or `off` |
+| [`@builtin/kaniko-build`](#building-without-privilege-builtinkaniko-build) | kaniko | no | this machine's only | under `fence: enforce`, which refuses the other |
+
+`@builtin/oci-build` writes an OCI tarball:
 
 ```yaml registry=publish
 resources:
@@ -1967,7 +1974,7 @@ The put's version is the pushed digest; the next build's get of `app-image` find
 
 - **The same digest, from the cache.** An unchanged Dockerfile and context reuse every cached layer and push the digest they pushed last time: no new version, nothing downstream triggers. `SOURCE_DATE_EPOCH=0` and `rewrite-timestamp=true` pin timestamps, and BuildKit's own exporter writes no provenance or SBOM attestations, but a step whose output is not deterministic (an `apt-get install`) gives a new digest when it is rebuilt cold. The cache is exported to and imported from the `caches:` directory (`type=local`); pointing BuildKit's own `--root` there keeps no layers between builds.
 - **Multi-platform** is `IMAGE_PLATFORM: linux/amd64,linux/arm64` (`--opt platform=...` on a build of your own); the tarball then holds one index, pushed whole, and its digest is the version. A platform other than this machine's runs under emulation, slowly.
-- **`privileged: true` is the price.** BuildKit mounts and unshares, which an unprivileged container may not; a worker that cannot give that (an `ssh://` one, which runs no containers) cannot run this task. A daemon under [`fence: enforce`](web.md#fencing-commands-fence) refuses it, with [no exception](web.md#no-exceptions): build where the fence is `warn` or `off`.
+- **`privileged: true` is the price.** BuildKit mounts and unshares, which an unprivileged container may not; a worker that cannot give that (an `ssh://` one, which runs no containers) cannot run this task. A daemon under [`fence: enforce`](web.md#fencing-commands-fence) refuses it, with [no exception](web.md#no-exceptions): build there with `@builtin/kaniko-build`, or where the fence is `warn` or `off`.
 
 | `params:` field | required | meaning |
 |---|---|---|
@@ -1975,6 +1982,51 @@ The put's version is the pushed digest; the next build's get of `app-image` find
 | `additional_tags` | no | a file of whitespace-separated tags the image also gets, beside `source.tag` |
 
 Both paths are refused at load when they name an artifact the put does not list in its `inputs:`, and at run when one leads out of the build's tree.
+
+### Building without privilege: `@builtin/kaniko-build`
+
+`@builtin/kaniko-build` builds with [kaniko](https://github.com/chainguard-forks/kaniko), which runs each `RUN` in its own container rather than in a sandbox it would need privileges to make. Nothing it does needs `privileged:`, so a daemon under `fence: enforce` runs it. The step is the one above with its task's name changed:
+
+```yaml registry=publish
+resources:
+  - name: app-image
+    type: registry-image
+    source:
+      repository: ghcr.io/acme/app
+      username: robot
+      password_env: REGISTRY_TOKEN
+
+jobs:
+  - name: publish
+    plan:
+      - task: source
+        outputs: [src]
+        run: |
+          mkdir src/app
+          printf 'FROM scratch\nCOPY hello /hello\n' > src/app/Dockerfile
+          echo hello > src/app/hello
+          echo v1 > src/tags
+      - task: "@builtin/kaniko-build"  # the one line that differs
+        inputs: [src]
+        params:
+          CONTEXT: src/app
+      - put: app-image
+        inputs: [image, src]
+        params:
+          image: image/image.tar       # a docker-save tarball here, which the put takes as it takes an OCI one
+          additional_tags: src/tags
+    assert:
+      execution: [source, "@builtin/kaniko-build", app-image]
+      outcome: succeeded
+```
+
+It takes `CONTEXT`, `DOCKERFILE` and `TARGET` as in the table above. What differs from `@builtin/oci-build`:
+
+- **This machine's platform only.** Kaniko builds for the platform it runs on, so `IMAGE_PLATFORM` is refused at load, by name. It sets `TARGETOS`, `TARGETARCH` and `TARGETPLATFORM` from the machine, which kaniko itself does not, so a Dockerfile that branches on `ARG TARGETARCH` builds as it does under BuildKit. It does not set BuildKit's `BUILDOS`, `BUILDARCH` or `BUILDPLATFORM`.
+- **The same digest, from the cache.** `--reproducible` strips timestamps and `SOURCE_DATE_EPOCH=0` is a build arg, so an unchanged context builds the same digest. Two caches live in the task's `caches:` path, neither needing a registry login: base images, which kaniko's warmer fetches into `--cache-dir` before the build, and every `RUN` layer, in an OCI layout kaniko reads back by `--cache-repo oci:`. As with BuildKit, a step whose output is not deterministic gives a new digest when it is rebuilt cold.
+- **`RUN` runs in the step's container.** Kaniko unpacks each stage's base over the root of its own container and runs the stage there, so a `RUN` sees the step's limits ([`container_limits:`](infra.md#container-privileges-and-limits-privileged-container_limits)) and could touch the step's tree, which is mounted under `/tmp/build`: a `RUN rm -rf /tmp/*` empties it. Kaniko keeps what is mounted out of the image.
+- **No init.** Every other container steps starts has an init as PID 1, which docker mounts at `/sbin/docker-init`; kaniko could not lay a base whose `/sbin` is a symlink (any current Debian) over it. The build is the container's one process, so nothing is left for an init to reap. A `tasks:` entry repinning the image keeps this; a task of your own running kaniko's image does not get it.
+- **`RUN --mount` is BuildKit's.** Kaniko accepts the flag, but a `type=secret` mount is never there. Heredocs (`RUN <<EOF`) work.
 
 ### Building on a tracked base image
 

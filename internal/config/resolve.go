@@ -61,6 +61,8 @@ type ResolvedTask struct {
 	Caches []TaskCache
 	// Params are the task's params: as the environment its commands see, a declared default overridden by the step's own, null dropped (taskparams.go).
 	Params map[string]string
+	// NoInit runs the task's containers with no init; only a built-in sets it (builtinTasksWithoutInit). Never hashed: what runs as PID 1 changes nothing the task produces.
+	NoInit bool
 }
 
 // ResolveTask resolves step into a ResolvedTask: a step carrying its own
@@ -114,7 +116,7 @@ func (c *Config) ResolveTask(step Step) (ResolvedTask, error) {
 		Image: runtime.Image, Env: runtime.Env, Secrets: secrets, User: runtime.User, Network: runtime.Network, ExtraHosts: runtime.ExtraHosts,
 		Privileged: runtime.Privileged, Limits: runtime.Limits, Sandbox: runtime.Sandbox, Timeout: timeout,
 		InputMapping: step.InputMapping, OutputMapping: step.OutputMapping, Assert: step.Assert,
-		Caches: resolveCaches(task.Caches, step), Params: paramEnv(mergeParams(task.Params, step.Params)),
+		Caches: resolveCaches(task.Caches, step), Params: paramEnv(mergeParams(task.Params, step.Params)), NoInit: task.noInit,
 	}, nil
 }
 

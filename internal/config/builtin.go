@@ -159,10 +159,12 @@ func (c *Config) registerBuiltinTasks() {
 		}
 
 		task.Name = "@builtin/" + name
+		task.noInit = builtinTasksWithoutInit[name]
 
 		existing := slices.IndexFunc(c.Tasks, func(t Task) bool { return t.Name == task.Name })
 		if existing >= 0 {
 			mergeTaskDocument(&c.Tasks[existing], task)
+			c.Tasks[existing].noInit = task.noInit
 
 			continue
 		}
@@ -170,6 +172,11 @@ func (c *Config) registerBuiltinTasks() {
 		c.Tasks = append(c.Tasks, task)
 	}
 }
+
+// builtinTasksWithoutInit run with no init as PID 1. Kaniko unpacks each base image over its own root, and docker's init is bind-mounted at /sbin/docker-init, so a base whose /sbin is a symlink (any usrmerge Debian) cannot replace it; the build is the container's one process and leaves nothing for an init to reap.
+//
+//nolint:gochecknoglobals // read-only table
+var builtinTasksWithoutInit = map[string]bool{"kaniko-build": true}
 
 // namedTasks are the task names a step runs or a tasks: entry declares.
 func (c *Config) namedTasks() map[string]bool {
@@ -324,7 +331,7 @@ func (c *Config) registerYAMLTypes() {
 	}
 }
 
-// DefaultGitImage is where the built-in git type runs on a worker that runs containers (local: and docker+ kinds): Docker's official image with git and ssh and no ENTRYPOINT (alpine/git's would swallow the keepalive), so nobody builds one to move a git resource off this machine.
+// DefaultGitImage is where the built-in git type runs on a worker that runs containers (local: and docker+ kinds): Docker's official image with git and ssh, so nobody builds one to move a git resource off this machine.
 const DefaultGitImage = "buildpack-deps:bookworm-scm"
 
 // builtinContainerImages gives a YAML built-in its ContainerImage, by name.

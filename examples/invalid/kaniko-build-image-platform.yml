@@ -1,0 +1,9 @@
+# kaniko builds only for the machine it runs on, so a platform asked of it is refused by name rather than ignored, or reported as a param it has never heard of.
+# expect: params.IMAGE_PLATFORM: kaniko builds only for the platform of the machine it runs on
+
+jobs:
+  - name: publish
+    plan:
+      - task: "@builtin/kaniko-build"
+        params:
+          IMAGE_PLATFORM: linux/amd64

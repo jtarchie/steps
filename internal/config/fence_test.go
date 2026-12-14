@@ -837,3 +837,19 @@ jobs:
 		t.Errorf("sandbox: false on a task: err = %v, want the block-only refusal", err)
 	}
 }
+
+// The two built-in builders sit on either side of the fence: oci-build's BuildKit needs privileged: true, kaniko-build builds without it, which is what lets a daemon under fence: enforce build an image at all.
+func TestBuiltinBuildersAgainstTheFence(t *testing.T) {
+	t.Parallel()
+
+	for builder, fenced := range map[string]bool{"@builtin/oci-build": false, "@builtin/kaniko-build": true} {
+		cfg, err := Parse([]byte("jobs:\n- name: j\n  plan:\n  - task: \""+builder+"\"\n"), "fence", nil)
+		if err != nil {
+			t.Fatalf("%s: %v", builder, err)
+		}
+
+		if unfenced := cfg.Unfenced(false); (len(unfenced) == 0) != fenced {
+			t.Errorf("%s: unfenced = %+v, want fenced %t", builder, unfenced, fenced)
+		}
+	}
+}

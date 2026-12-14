@@ -192,7 +192,7 @@ func TestExecStatePersistsBetweenCommands(t *testing.T) {
 // session start depends on.
 //
 // Creating and starting a container reports whether it STARTED, not whether it
-// is still up: an image whose entrypoint swallows the keepalive exits a
+// is still up: an image that cannot run the keepalive exits a
 // millisecond later and reports success. Taking that at face value left every
 // later exec saying the container did not exist, which names neither the image
 // nor the reason.

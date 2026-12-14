@@ -7,6 +7,8 @@ type Isolation struct {
 	Privileged    bool
 	Limits        *ContainerLimits
 	Sandbox       bool
+	// NoInit is a task's only: see ResolvedTask.NoInit.
+	NoInit bool
 }
 
 // Isolation collects the invocation's container-shaping settings.
@@ -16,7 +18,7 @@ func (ri ResolvedInvocation) Isolation() Isolation {
 
 // Isolation collects the task's container-shaping settings.
 func (rt ResolvedTask) Isolation() Isolation {
-	return Isolation{User: rt.User, Network: rt.Network, ExtraHosts: rt.ExtraHosts, Privileged: rt.Privileged, Limits: rt.Limits, Sandbox: rt.Sandbox}
+	return Isolation{User: rt.User, Network: rt.Network, ExtraHosts: rt.ExtraHosts, Privileged: rt.Privileged, Limits: rt.Limits, Sandbox: rt.Sandbox, NoInit: rt.NoInit}
 }
 
 // Isolation collects the resource type's container-shaping settings.

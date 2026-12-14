@@ -117,6 +117,8 @@ type dockerSession struct {
 	extraHosts []string
 	// privileged adds --privileged.
 	privileged bool
+	// noInit is for the command container alone, which is where a run: executes; the session's keepalive still wants an init to reap what execs leave.
+	noInit bool
 	// cpuShares/memoryBytes are --cpu-shares and --memory; zero omits each.
 	cpuShares   int
 	memoryBytes int64
@@ -220,12 +222,10 @@ func (s *dockerSession) ensure(ctx context.Context) (*dockerapi.Client, string, 
 	}
 
 	// Starting reports that the container STARTED, not that it is still up:
-	// it succeeds for one that died a millisecond later. That is the normal
-	// outcome for an image with an ENTRYPOINT, since the keepalive becomes
-	// arguments TO that entrypoint rather than replacing it — alpine/git runs
-	// `git sh -c ...` and exits. Taking success at face value left every later
-	// exec reporting a container that does not exist, which says nothing about
-	// the actual cause.
+	// it succeeds for one that died a millisecond later, as one with no shell
+	// to run the keepalive does under init. Taking success at face value left
+	// every later exec reporting a container that does not exist, which says
+	// nothing about the actual cause.
 	deadErr := s.checkAlive(ctx, containerID)
 	if deadErr != nil {
 		s.startOut = deadErr.Error()
@@ -290,8 +290,10 @@ const dockerDaemonRefusedCode = 125
 // start creates and starts the session's container.
 func (s *dockerSession) start(ctx context.Context, name string) (string, error) {
 	spec := dockerapi.ContainerSpec{
-		Image:      s.image,
-		Cmd:        []string{"sh", "-c", keepAliveCommand()},
+		Image: s.image,
+		// Past the image's ENTRYPOINT, as Concourse runs a task's command: an entrypoint handed the keepalive as arguments (kaniko's executor, buildkitd) ends the container before it serves anything.
+		Entrypoint: []string{"sh", "-c"},
+		Cmd:        []string{keepAliveCommand()},
 		Name:       name,
 		WorkingDir: s.workingDir(),
 		Volumes:    s.volumes,
@@ -433,15 +435,15 @@ func (s *dockerSession) diagnose(ctx context.Context, client *dockerapi.Client, 
 }
 
 func (s *dockerSession) postmortem(ctx context.Context, client *dockerapi.Client, id string, exitCode int) string {
-	return fmt.Sprintf("container for image %q exited immediately with code %d (its command was %q; an image with an ENTRYPOINT receives that as arguments rather than replacing it): %s",
-		s.image, exitCode, keepAliveCommand(), logTailOrNothing(client.ContainerLogTail(ctx, id, dockerLogTailLines)))
+	return fmt.Sprintf("container for image %q exited immediately with code %d (its command was %q, which needs sh on the image's PATH): %s",
+		s.image, exitCode, "sh -c "+keepAliveCommand(), logTailOrNothing(client.ContainerLogTail(ctx, id, dockerLogTailLines)))
 }
 
 // dockerSettleBound is how long a container is given to die at birth before
 // it is taken to be up.
 //
 // Short, because every healthy containerized step pays it once. Long enough
-// that an image whose entrypoint swallows the keepalive — which exits in
+// that an image that cannot run the keepalive — which exits in
 // single-digit milliseconds — is reliably caught, since the alternative is
 // every later command reporting a container that does not exist and naming
 // neither the image nor the reason.

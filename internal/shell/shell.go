@@ -115,6 +115,8 @@ type RunnerSpec struct {
 	// Privileged runs the container privileged. Ignored
 	// for host execution, which config rejects at load time.
 	Privileged bool
+	// NoInit runs a Reattach command's container with no init as PID 1, for a built-in that lays images over its own root (config's builtinTasksWithoutInit).
+	NoInit bool
 	// Sandbox fences a HOST command with the OS sandbox (see newHostFence); with it, Network "none" cuts the host command off too. Config refuses it beside Image and on a placed step.
 	Sandbox bool
 	// CPUShares is a relative weight, not a core
@@ -264,6 +266,7 @@ func NewRunner(spec RunnerSpec) (Runner, error) {
 			network:     spec.Network,
 			extraHosts:  spec.ExtraHosts,
 			privileged:  spec.Privileged,
+			noInit:      spec.NoInit,
 			cpuShares:   spec.CPUShares,
 			memoryBytes: spec.MemoryBytes,
 			pidsLimit:   spec.PidsLimit,

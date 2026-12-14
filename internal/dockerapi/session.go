@@ -30,10 +30,7 @@ import (
 // travels in a request body that no process list can show.
 type ContainerSpec struct {
 	Image string
-	// Cmd is the container's command, passed as an argv. It is subject to the
-	// image's own ENTRYPOINT exactly as `docker run` would be — deliberately,
-	// because an image that swallows the command is a real misconfiguration
-	// and overriding the entrypoint here would hide it.
+	// Cmd is the container's command, passed as an argv, and subject to the image's own ENTRYPOINT unless Entrypoint replaces it.
 	Cmd []string
 	// Entrypoint replaces the image's ENTRYPOINT when set, for a container whose command must run as an exec would: never as arguments to the image's own program.
 	Entrypoint []string
@@ -277,9 +274,9 @@ func (c *Client) StartContainer(ctx context.Context, id string) error {
 // did and with what status.
 //
 // This is the question "did it die AT BIRTH", and it cannot be answered by
-// looking: starting a container reports that it STARTED, and an image whose
-// entrypoint swallows the keepalive is still running at the instant the start
-// returns — it exits a few milliseconds later. Inspecting immediately says
+// looking: starting a container reports that it STARTED, and one that cannot
+// run its command (no shell, under an init) is still running at the instant
+// the start returns — it exits a few milliseconds later. Inspecting immediately says
 // "running" and is simply wrong, after which every exec reports a container
 // that does not exist, naming neither the image nor the reason.
 //
