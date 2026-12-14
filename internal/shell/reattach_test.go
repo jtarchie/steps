@@ -280,3 +280,26 @@ func TestCommandContainerRunsPastTheImagesEntrypoint(t *testing.T) {
 		t.Errorf("code %d stdout %q err %v; want the script's own 5 and output", res.Code, res.Stdout, err)
 	}
 }
+
+// A command container has docker's init as PID 1 unless its runner says otherwise: kaniko-build's, whose base images lay /sbin over the init docker mounts there.
+func TestCommandContainerInitIsTheRunnersChoice(t *testing.T) {
+	testdocker.Require(t)
+
+	for noInit, want := range map[bool]string{false: "docker-init", true: "sh"} {
+		runner, err := NewRunner(RunnerSpec{Image: testImage, NoInit: noInit})
+		if err != nil {
+			t.Fatalf("NewRunner: %v", err)
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+
+		// A second command, so sh cannot exec cat in its own place.
+		res, err := runner.Exec(ctx, Command{Script: "cat /proc/1/comm; true", Capture: true, ExitAsData: true, Reattach: true})
+		if err != nil || strings.TrimSpace(res.Stdout) != want {
+			t.Errorf("NoInit %t: PID 1 is %q (err %v), want %s", noInit, strings.TrimSpace(res.Stdout), err, want)
+		}
+
+		cancel()
+		CloseRunner(runner, "test")
+	}
+}

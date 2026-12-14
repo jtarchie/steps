@@ -334,7 +334,7 @@ func (d DockerRunner) createCommand(ctx context.Context, client *dockerapi.Clien
 		CPUShares:   int64(s.cpuShares),
 		MemoryBytes: s.memoryBytes,
 		PidsLimit:   s.pidsLimit,
-		Init:        true,
+		Init:        !s.noInit,
 		OpenStdin:   cmd.Input != "",
 		LogDriver:   dockerapi.JSONFileLogs,
 	}

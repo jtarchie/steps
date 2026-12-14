@@ -1349,8 +1349,9 @@ with the machine's own `gh` login, a build that needs `privileged: true`)
 belongs on a daemon whose `fence:` is `warn` or `off`, not in an exception the
 pipeline or the operator grants: an exception list is a fence with a hole that
 grows a line at a time. Fence the command instead: give it an `image:` and the
-credential as a variable through `env:`, or `sandbox: true` where reading the
-machine's files is what it needs and its writes stay in its workspace.
+credential as a variable through `env:`, `sandbox: true` where reading the
+machine's files is what it needs and its writes stay in its workspace, or, for
+an image build, [`@builtin/kaniko-build`](resources.md#building-without-privilege-builtinkaniko-build).
 
 An earlier release had one, `unfenced: "<reason>"` on the pipeline's entity
 and `allow-unfenced:` in the daemon's config file. Both are refused by name

@@ -1,0 +1,45 @@
+# oci-build's contract without its privilege, so a daemon under fence: enforce can build. -debug: the plain executor image has no shell to run this in.
+image: ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25-debug@sha256:0414dcec737cd711e6ff3a32c45e598064eeffb51e7001d56c83353d91e57395
+outputs: [image]
+caches:
+  - path: kaniko
+params:
+  # No default: the step root holds the cache and image/, which a COPY . would build into the image (config refuses it).
+  CONTEXT: ~
+  DOCKERFILE: ~
+  TARGET: ~
+run: |
+  set -eu
+  # With no init the shell is PID 1, which ignores a TERM it has no handler for: a cancel would wait out the grace. Exiting PID 1 ends every process the build left.
+  trap 'exit 143' TERM
+  build() {
+    : "${CONTEXT:?kaniko-build: CONTEXT is required: the source directory to build}"
+    dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}
+    # Kaniko sets none of BuildKit's platform args, and builds only for the machine it runs on, so BUILD* and TARGET* are one platform.
+    case $(uname -m) in
+      x86_64) arch=amd64 ;;
+      aarch64) arch=arm64 ;;
+      ppc64le | s390x) arch=$(uname -m) ;;
+      *)
+        echo "kaniko-build: no Go name for this machine's architecture, $(uname -m), to pass as TARGETARCH" >&2
+        exit 1
+        ;;
+    esac
+    # Kaniko expires a cache entry after two weeks by default, and an untouched Dockerfile rebuilt cold pushes a new digest wherever a step is not deterministic; BuildKit's cache never expires.
+    set -- --cache-ttl 876000h --build-arg TARGETOS=linux --build-arg "TARGETARCH=$arch" --build-arg "TARGETPLATFORM=linux/$arch" --build-arg SOURCE_DATE_EPOCH=0 \
+      --build-arg BUILDOS=linux \
+      --build-arg "BUILDARCH=$arch" \
+      --build-arg "BUILDPLATFORM=linux/$arch"
+    # The executor only reads base images from --cache-dir; the warmer is what fills it. Best effort: it fails on a Dockerfile with no base to fetch (FROM scratch), and a base it could not fetch fails the build anyway.
+    /kaniko/warmer --cache-dir "$PWD/kaniko/base" --dockerfile "$dockerfile" "$@" || echo "kaniko-build: no base image cached; the build fetches its own" >&2
+    if [ -n "${TARGET-}" ]; then set -- "$@" --target "$TARGET"; fi
+    # A layout, tarred, is the OCI tarball oci-build writes, where --tar-path's is docker-save. --compressed-caching=false: compressing each cached layer in memory is what first killed a large build.
+    # Under /kaniko, which kaniko keeps out of every image, rather than in a tree a context could hold.
+    layout=$(mktemp -d /kaniko/layout.XXXXXX)
+    /kaniko/executor --context "$PWD/$CONTEXT" --dockerfile "$dockerfile" "$@" \
+      --reproducible --no-push --oci-layout-path "$layout" \
+      --cache --cache-dir "$PWD/kaniko/base" --cache-repo "oci:$PWD/kaniko/layers" --compressed-caching=false
+    tar -C "$layout" -cf image/image.tar .
+  }
+  # In the background, since sh runs a trap only once a foreground command returns, and wait returns at once on a signal.
+  build & wait $!

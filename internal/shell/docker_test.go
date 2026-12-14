@@ -396,27 +396,33 @@ func TestDockerRunnerRunCaptureLogsStderrOnFailure(t *testing.T) {
 	}
 }
 
-// entrypointImage builds an image whose ENTRYPOINT swallows any command given
-// to it, which is the shape that makes a session container die at birth.
+// noShellImage builds an image with no sh to run the keepalive, which is the shape that makes a session container die at birth: its init starts, then cannot exec the command.
+func noShellImage(t *testing.T) string {
+	t.Helper()
+
+	return fixtureImage(t, "steps-test-noshell", "RUN rm /bin/sh")
+}
+
+// fixtureImage builds testImage plus one Dockerfile line.
 //
 // Tagged per test and removed afterwards, following the fixture in
 // internal/venue: a fixed tag would let a stale image from an older Dockerfile
 // be reused silently, which is a test passing for a reason nobody wrote.
-func entrypointImage(t *testing.T) string {
+func fixtureImage(t *testing.T, repository, line string) string {
 	t.Helper()
 
-	name := "steps-test-entrypoint:" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))
+	name := repository + ":" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
 	//nolint:gosec // name is derived from this test's own name
 	cmd := exec.CommandContext(ctx, "docker", "build", "-q", "-t", name, "-")
-	cmd.Stdin = strings.NewReader("FROM " + testImage + "\nENTRYPOINT [\"/bin/echo\"]\n")
+	cmd.Stdin = strings.NewReader("FROM " + testImage + "\n" + line + "\n")
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Skipf("cannot build the entrypoint fixture image: %v\n%s", err, out)
+		t.Skipf("cannot build the fixture image: %v\n%s", err, out)
 	}
 
 	t.Cleanup(func() {
@@ -430,6 +436,18 @@ func entrypointImage(t *testing.T) string {
 	})
 
 	return name
+}
+
+// An image's ENTRYPOINT does not see the keepalive, as Concourse runs a task's command past it: one that took it as arguments (kaniko's executor, which rejects them and exits) left no container for the step's commands to run in.
+func TestDockerRunnerRunsPastTheImagesEntrypoint(t *testing.T) {
+	testdocker.Require(t)
+
+	runner := newTestRunner(t, RunnerSpec{Image: fixtureImage(t, "steps-test-entrypoint", `ENTRYPOINT ["/bin/false"]`)})
+
+	stdout, _, code, err := RunCaptureFull(t.Context(), runner, "echo ran; echo again")
+	if err != nil || code != 0 || stdout != "ran\nagain\n" {
+		t.Errorf("stdout %q, code %d, err %v; want the command run in the image as if it had no ENTRYPOINT", stdout, code, err)
+	}
 }
 
 // awaitExited blocks until the daemon itself says the container is gone, so what follows is not a race with it.
@@ -459,7 +477,7 @@ func TestDockerRunnerDiagnosesAContainerThatOutlivedTheSettleWindow(t *testing.T
 
 	t.Cleanup(func() { dockerSettleBound = previous })
 
-	image := entrypointImage(t)
+	image := noShellImage(t)
 	runner := newTestRunner(t, RunnerSpec{Image: image})
 
 	docker, ok := runner.(DockerRunner)
@@ -490,7 +508,7 @@ func TestDockerRunnerDiagnosesAContainerThatOutlivedTheSettleWindow(t *testing.T
 	}
 }
 
-// The same question asked later has a different answer: a container that ran a command and was then killed (an OOM, an operator, a daemon restart) did not die at birth, and telling its owner about ENTRYPOINTs would send them looking in the wrong place.
+// The same question asked later has a different answer: a container that ran a command and was then killed (an OOM, an operator, a daemon restart) did not die at birth, and telling its owner the image cannot run the keepalive would send them looking in the wrong place.
 func TestDockerRunnerSaysAContainerKilledMidStepStoppedRatherThanNeverStarted(t *testing.T) {
 	testdocker.Require(t)
 
@@ -532,14 +550,13 @@ func TestDockerRunnerSaysAContainerKilledMidStepStoppedRatherThanNeverStarted(t 
 
 // TestDockerRunnerDetectsAContainerThatDiedAtBirth is the case starting a
 // container cannot report: it succeeds for one that stopped a millisecond
-// later, which is the NORMAL outcome for an image with an ENTRYPOINT, since
-// the keepalive becomes arguments to that entrypoint instead of replacing it.
-// Trusting that success left every later exec saying the container did not
-// exist, which names neither the image nor the reason.
+// later, as one with no sh does under its init. Trusting that success left
+// every later exec saying the container did not exist, which names neither
+// the image nor the reason.
 func TestDockerRunnerDetectsAContainerThatDiedAtBirth(t *testing.T) {
 	testdocker.Require(t)
 
-	image := entrypointImage(t)
+	image := noShellImage(t)
 	runner := newTestRunner(t, RunnerSpec{Image: image})
 
 	_, _, _, err := RunCaptureFull(t.Context(), runner, "anything")
@@ -547,8 +564,8 @@ func TestDockerRunnerDetectsAContainerThatDiedAtBirth(t *testing.T) {
 		t.Fatal("expected an error when the container did not stay up")
 	}
 
-	// What the entrypoint echoed is the image's own account of why it died.
-	for _, want := range []string{image, "exited immediately", "sh -c " + keepAliveCommand()} {
+	// What the init logged is the container's own account of why it died.
+	for _, want := range []string{image, "exited immediately", "sh -c " + keepAliveCommand(), "exec sh failed"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want it to mention %q", err, want)
 		}
@@ -575,7 +592,7 @@ func TestDockerRunnerDetectsAContainerThatDiedAtBirth(t *testing.T) {
 func TestRunOnAContainerThatDiedAtBirthIsNotAnExitError(t *testing.T) {
 	testdocker.Require(t)
 
-	runner := newTestRunner(t, RunnerSpec{Image: entrypointImage(t)})
+	runner := newTestRunner(t, RunnerSpec{Image: noShellImage(t)})
 
 	runErr := Run(t.Context(), runner, "true")
 	if runErr == nil {
@@ -609,7 +626,7 @@ func TestDockerRunnerRemovesAContainerThatDiedAtBirth(t *testing.T) {
 
 	t.Cleanup(func() { dockerSettleBound = previous })
 
-	image := entrypointImage(t)
+	image := noShellImage(t)
 	// Of this image only: under a loaded daemon another test's container can still be on its way out, and a process-wide count reads it as this one.
 	before := ourContainerCountOf(t, image)
 	runner := newTestRunner(t, RunnerSpec{Image: image})

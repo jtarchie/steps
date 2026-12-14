@@ -321,7 +321,7 @@ func blockNode(t *testing.T, st store.Store, kind merkle.NodeKind) store.NodeRow
 	return store.NodeRow{}
 }
 
-// Like in_parallel, a matrix takes its worst cell's class: one cell saying no and another unable to run is errored, so on_error fires rather than on_failure, which is Concourse's answer for across too. The errored cell's image swallows the keepalive, so its container dies at birth — caught only inside the settle window, which a loaded daemon outlasts at 300ms and the cell then reads failed.
+// Like in_parallel, a matrix takes its worst cell's class: one cell saying no and another unable to run is errored, so on_error fires rather than on_failure, which is Concourse's answer for across too. The errored cell's image has no sh for the keepalive, so its container dies at birth — caught only inside the settle window, which a loaded daemon outlasts at 300ms and the cell then reads failed.
 func TestAcrossClassifiesByItsWorstCell(t *testing.T) {
 	testdocker.Require(t)
 	t.Cleanup(shell.WidenSettleBoundForTest(5 * time.Second))
@@ -329,7 +329,7 @@ func TestAcrossClassifiesByItsWorstCell(t *testing.T) {
 	dies := "steps-test-dies-at-birth:" + strconv.Itoa(os.Getpid())
 
 	build := exec.CommandContext(t.Context(), "docker", "build", "-q", "-t", dies, "-") //nolint:gosec // a tag this test made
-	build.Stdin = strings.NewReader("FROM alpine:3\nENTRYPOINT [\"/bin/echo\"]\n")
+	build.Stdin = strings.NewReader("FROM alpine:3\nRUN rm /bin/sh\n")
 
 	out, err := build.CombinedOutput()
 	if err != nil {

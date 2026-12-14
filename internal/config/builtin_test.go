@@ -306,3 +306,174 @@ jobs:
 		t.Errorf("params = %v, want %v (null defaults unset)", rt.Params, want)
 	}
 }
+
+// Init is off for kaniko-build alone: kaniko lays each base image over its own root, which a mounted /sbin/docker-init blocks. A tasks: entry repinning its image is still the built-in, and a pipeline's own task, even one running kaniko's image, keeps its init.
+func TestBuiltinKanikoBuildRunsWithoutInit(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		pipeline string
+		noInit   bool
+	}{
+		"as shipped": {pipeline: `
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+    params: {CONTEXT: src}
+`, noInit: true},
+		"repinned": {pipeline: `
+tasks:
+- name: "@builtin/kaniko-build"
+  image: example.com/kaniko:newer
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+    params: {CONTEXT: src}
+`, noInit: true},
+		"oci-build": {pipeline: `
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/oci-build"
+`},
+		"a pipeline's own": {pipeline: `
+tasks:
+- name: kaniko
+  image: ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25-debug
+  run: /kaniko/executor
+jobs:
+- name: j
+  plan:
+  - task: kaniko
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := Parse([]byte(tc.pipeline), "init", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+
+			rt, err := cfg.ResolveTask(cfg.Jobs[0].Plan[0])
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+
+			if rt.NoInit != tc.noInit || rt.Isolation().NoInit != tc.noInit {
+				t.Errorf("NoInit = %t (isolation %t), want %t", rt.NoInit, rt.Isolation().NoInit, tc.noInit)
+			}
+		})
+	}
+}
+
+// IMAGE_PLATFORM is oci-build's, and kaniko cannot honour it: refused by name from a step and from a tasks: entry declaring it for the built-in, rather than read as a typo.
+func TestBuiltinKanikoBuildRefusesAPlatform(t *testing.T) {
+	t.Parallel()
+
+	for name, pipeline := range map[string]string{
+		"step": `
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+    params: {CONTEXT: src, IMAGE_PLATFORM: linux/amd64}
+`,
+		"tasks: entry": `
+tasks:
+- name: "@builtin/kaniko-build"
+  params: {IMAGE_PLATFORM: linux/amd64}
+jobs:
+- name: j
+  plan:
+  - task: "@builtin/kaniko-build"
+    params: {CONTEXT: src}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse([]byte(pipeline), "platform", nil)
+			if err == nil || !strings.Contains(err.Error(), "params.IMAGE_PLATFORM: kaniko builds only for the platform of the machine it runs on") {
+				t.Errorf("parse: err = %v, want IMAGE_PLATFORM refused by name", err)
+			}
+		})
+	}
+}
+
+// CONTEXT has no default: the step root holds kaniko's cache and image/, so a context of it, or above it, COPYs them into the image and no two builds share a digest. Refused by name, wherever the value comes from, and so is a context inside either.
+func TestBuiltinKanikoBuildRefusesAContextHoldingItsOwnTrees(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ entry, step, want string }{
+		"no params":      {want: "params.CONTEXT: required"},
+		"null":           {step: "{CONTEXT: null}", want: "params.CONTEXT: required"},
+		"empty":          {step: `{CONTEXT: ""}`, want: "params.CONTEXT: required"},
+		"the step root":  {step: "{CONTEXT: .}", want: `params.CONTEXT: "." holds`},
+		"spelled ./":     {step: "{CONTEXT: ./}", want: `params.CONTEXT: "./" holds`},
+		"back to it":     {step: "{CONTEXT: src/..}", want: `params.CONTEXT: "src/.." holds`},
+		"absolute":       {step: "{CONTEXT: /}", want: `params.CONTEXT: "/" holds`},
+		"above it":       {step: "{CONTEXT: ../x}", want: `params.CONTEXT: "../x" holds`},
+		"the cache":      {step: "{CONTEXT: kaniko/base}", want: `params.CONTEXT: "kaniko/base" holds`},
+		"the output":     {step: "{CONTEXT: image}", want: `params.CONTEXT: "image" holds`},
+		"from an entry":  {entry: "{CONTEXT: .}", want: `params.CONTEXT: "." holds`},
+		"an input":       {step: "{CONTEXT: src}"},
+		"an entry's own": {entry: "{CONTEXT: src/app}"},
+		"one named like": {step: "{CONTEXT: images/app}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pipeline := "jobs:\n- name: j\n  plan:\n  - task: \"@builtin/kaniko-build\"\n"
+			if tc.step != "" {
+				pipeline += "    params: " + tc.step + "\n"
+			}
+
+			if tc.entry != "" {
+				pipeline = "tasks:\n- name: \"@builtin/kaniko-build\"\n  params: " + tc.entry + "\n" + pipeline
+			}
+
+			_, err := Parse([]byte(pipeline), "context", nil)
+
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("parse: %v, want it accepted", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "point CONTEXT at the source directory")):
+				t.Errorf("parse: err = %v, want %q and where to point it", err, tc.want)
+			}
+		})
+	}
+}
+
+// A Dockerfile's RUN runs in the step's own container, where BuildKit's runs in a sandbox: it can read the step's environment, so env: and secrets: are refused, from a step and from a tasks: entry.
+func TestBuiltinKanikoBuildRefusesEnvAndSecrets(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ entry, step, want string }{
+		"env: on the step":         {step: "    env: [TOKEN]\n", want: "env: a Dockerfile's RUN can read"},
+		"secrets: on the step":     {step: "    secrets: {TOKEN: ((op:token))}\n", want: "secrets: a Dockerfile's RUN can read"},
+		"env: on an entry":         {entry: "  env: [TOKEN]\n", want: "env: a Dockerfile's RUN can read"},
+		"secrets: on an entry":     {entry: "  secrets: {TOKEN: ((op:token))}\n", want: "secrets: a Dockerfile's RUN can read"},
+		"an entry's, emptied here": {entry: "  env: [TOKEN]\n", step: "    env: []\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pipeline := "jobs:\n- name: j\n  plan:\n  - task: \"@builtin/kaniko-build\"\n    params: {CONTEXT: src}\n" + tc.step
+			if tc.entry != "" {
+				pipeline = "tasks:\n- name: \"@builtin/kaniko-build\"\n" + tc.entry + pipeline
+			}
+
+			_, err := Parse([]byte(pipeline), "env", nil)
+
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("parse: %v, want it accepted", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("parse: err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

@@ -81,6 +81,8 @@ type Task struct {
 	Caches []TaskCache `yaml:"caches,omitempty"`
 	// Params declares the variables this task reads, each with its default (nil for none); a referencing step's own params: override per name and may name no other (taskparams.go).
 	Params map[string]any `yaml:"params,omitempty"`
+	// noInit is a built-in's, never a pipeline's (unexported, so no YAML reaches it); see builtinTasksWithoutInit.
+	noInit bool
 }
 
 // FixSpec is a task step's fix: — the agent to invoke when a run misses the
