@@ -5,6 +5,8 @@ package venue
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -77,9 +79,13 @@ func goneAway(ctx context.Context, worker Worker) (string, bool) {
 	}
 }
 
-// reclaimedNow asks once, for a machine kept warm with no connection to have dropped: nothing lags behind a drop, so there is nothing to wait out.
+// reclaimedNow asks once, for a machine kept warm with no connection to have dropped: nothing lags behind a drop, so there is nothing to wait out. DigitalOcean is asked here and not in goneAway: with no spot capacity, a drop mid-command on a droplet is almost never a deletion, and not worth goneWindow's wait.
 func reclaimedNow(ctx context.Context, worker Worker) (string, bool) {
 	ask := goneAsk(worker)
+	if worker.Scheme == SchemeDO && worker.Instance != "" {
+		ask = doGone
+	}
+
 	if ask == nil {
 		return "", false
 	}
@@ -159,8 +165,40 @@ func ec2GoneAway(ctx context.Context, worker Worker) (string, bool) {
 	switch state {
 	case ec2types.InstanceStateNameShuttingDown, ec2types.InstanceStateNameTerminated,
 		ec2types.InstanceStateNameStopping, ec2types.InstanceStateNameStopped:
-		return "EC2 reports the instance " + string(state), true
+		return "EC2 reports the instance " + string(state) + spotReason(out), true
 	case ec2types.InstanceStateNamePending, ec2types.InstanceStateNameRunning:
+	}
+
+	return "", false
+}
+
+// spotReason names spot when EC2's reason for the last state change does (Server.SpotInstanceTermination, Server.SpotInstanceShutdown). Wording only, never the verdict: a parked spot instance steps started again may still carry the reason it was stopped for.
+func spotReason(out *ec2.DescribeInstancesOutput) string {
+	for _, reservation := range out.Reservations {
+		for _, instance := range reservation.Instances {
+			if instance.StateReason != nil && instance.StateReason.Code != nil && strings.HasPrefix(*instance.StateReason.Code, "Server.Spot") {
+				return " (" + *instance.StateReason.Code + ")"
+			}
+		}
+	}
+
+	return ""
+}
+
+func doGone(ctx context.Context, worker Worker) (string, bool) {
+	id, err := strconv.Atoi(worker.Instance)
+	if err != nil {
+		return "", false
+	}
+
+	api, err := doFor(worker)
+	if err != nil {
+		return "", false
+	}
+
+	_, err = api.get(ctx, id)
+	if errors.Is(err, errDONotFound) {
+		return "DigitalOcean no longer has droplet " + worker.Instance, true
 	}
 
 	return "", false

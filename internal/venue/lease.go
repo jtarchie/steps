@@ -95,6 +95,13 @@ func NewRegistry(owner string) *Registry {
 	return registry
 }
 
+// AskingCloud stands gone in for the cloud's word on a machine kept warm, for a registry NewRegistryWith made, whose machines no cloud knows.
+func (r *Registry) AskingCloud(gone func(context.Context, Worker) (string, bool)) *Registry {
+	r.gone = gone
+
+	return r
+}
+
 // Owner is the id this registry stamps on the machines it starts.
 func (r *Registry) Owner() string { return r.owner }
 
@@ -159,7 +166,7 @@ func NewRegistryWith(acquirer Acquirer) *Registry {
 
 // Leases opens one job's scope over the registry: on an exclusive mapping it holds a machine of its own.
 func (r *Registry) Leases(workers map[string]Worker) *Leases {
-	return &Leases{registry: r, held: map[string]*entry{}, source: maps.Clone(workers), warm: map[string]*entry{}, claiming: map[string]chan struct{}{}}
+	return &Leases{registry: r, held: map[string]*entry{}, source: maps.Clone(workers), warm: map[string]*entry{}, reuses: map[*entry]*reuse{}, resolved: map[string]resolution{}, claiming: map[string]chan struct{}{}}
 }
 
 // CheckLeases opens a poll's scope, which rides along on any live machine of an exclusive pool, busy or not, as Concourse exempts check, get and put from limit-active-tasks.
@@ -463,6 +470,10 @@ type Leases struct {
 	source  map[string]Worker
 	// warm are the machines this scope took from an idle window, by tag, until one answers or is abandoned: see ReusedWarm.
 	warm map[string]*entry
+	// reuses are this scope's warm takes, kept past an Abandon so a sibling that resolved the machine first still reads the answer its cloud gave: see KeptWarm.
+	reuses map[*entry]*reuse
+	// resolved is each tag's latest machine, as Resolve answered it.
+	resolved map[string]resolution
 	// rides is a check's scope: see CheckLeases.
 	rides bool
 	// claiming is closed when this scope's claim on a pool, by registryKey, settles, so its parallel steps join the one machine rather than queueing for a second.
@@ -603,7 +614,18 @@ func (l *Leases) Resolve(ctx context.Context, tag string) (Worker, error) {
 		return Worker{}, err
 	}
 
-	return dialOf(worker, machine), nil
+	dialed := dialOf(worker, machine)
+
+	l.mu.Lock()
+	l.resolved[tag] = resolution{held, dialed}
+
+	if reuse := l.reuses[held]; reuse != nil {
+		reuse.dialed = dialed
+	}
+
+	l.mu.Unlock()
+
+	return dialed, nil
 }
 
 // Claim takes this scope's place on a tag's machine without acquiring it, so a job waiting its turn on a capped pool waits before a step's timeout: starts rather than inside it.
@@ -680,7 +702,7 @@ func (l *Leases) claim(tag string, worker Worker) (*entry, pending, string) {
 	l.held[tag] = held
 
 	if warm {
-		l.warm[tag] = held
+		l.reusedWarm(tag, held)
 	}
 
 	// source is written once, under r.mu, before the hold that just returned it.
@@ -740,6 +762,11 @@ func (l *Leases) Abandon(tag string, dialed Worker) {
 	// Once: a parked machine's replacement is this same entry, and a second dead dial on it is no longer a warm machine's first.
 	l.mu.Lock()
 	delete(l.warm, tag)
+
+	if reuse := l.reuses[held]; reuse != nil && held.parked() {
+		reuse.spent = true
+	}
+
 	l.mu.Unlock()
 
 	if held.parked() {
@@ -789,7 +816,90 @@ func (l *Leases) Answered(tag string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if reuse := l.reuses[l.warm[tag]]; reuse != nil {
+		reuse.spent = true
+	}
+
 	delete(l.warm, tag)
+}
+
+// reuse is one warm take's question to its cloud.
+type reuse struct {
+	// dialed is the machine as Resolve answered it, under Leases.mu.
+	dialed Worker
+	asked  slotLock
+	done   bool
+	reason string
+	gone   bool
+	// spent is a machine no longer presumed dead: one a step reached, or a parked one started again as the same instance after its eviction, which would otherwise be re-placed as often as it is asked about. Under Leases.mu.
+	spent bool
+}
+
+// reusedWarm records a take from an idle window; the caller holds l.mu.
+func (l *Leases) reusedWarm(tag string, held *entry) {
+	l.warm[tag] = held
+	l.reuses[held] = &reuse{}
+}
+
+type resolution struct {
+	held   *entry
+	dialed Worker
+}
+
+// KeptWarm asks after dialed, the machine a tag resolved to, when this scope took it from an idle window and nothing has proved it alive since; nil otherwise. A machine the tag no longer resolves to is matched among this scope's warm takes, so a step a sibling's eviction overtook between its resolve and its dial does not dial the dead machine blind.
+func (l *Leases) KeptWarm(tag string, dialed Worker) func(context.Context) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if latest := l.resolved[tag]; latest.held != nil && latest.dialed.SameMachine(dialed) {
+		return l.keptCheck(latest.held, l.reuses[latest.held])
+	}
+
+	for held, reuse := range l.reuses {
+		if reuse.dialed.SameMachine(dialed) {
+			return l.keptCheck(held, reuse)
+		}
+	}
+
+	return nil
+}
+
+// keptCheck is the ask for one unproven warm take, nil for anything else; the caller holds l.mu.
+func (l *Leases) keptCheck(held *entry, reuse *reuse) func(context.Context) (string, bool) {
+	if reuse == nil || reuse.spent {
+		return nil
+	}
+
+	machine := reuse.dialed
+
+	return func(ctx context.Context) (string, bool) { return l.askKept(ctx, held, machine, reuse) }
+}
+
+// askKept is one ask of the cloud per reuse, the floor's own (#317), which every other step of the scope waits on rather than asking again; an ask its caller abandoned answers nothing for the next.
+func (l *Leases) askKept(ctx context.Context, held *entry, machine Worker, reuse *reuse) (string, bool) {
+	err := reuse.asked.lockContext(ctx)
+	if err != nil {
+		return "", false
+	}
+	defer reuse.asked.Unlock()
+
+	if reuse.done {
+		return reuse.reason, reuse.gone
+	}
+
+	reason, gone := l.registry.gone(ctx, machine)
+	if ctx.Err() != nil {
+		return "", false
+	}
+
+	reuse.done, reuse.reason, reuse.gone = true, reason, gone
+
+	if gone {
+		events.Note(ctx, events.NoteWarn, fmt.Sprintf("worker %s: kept warm, reclaimed while idle (%s); re-placing its steps on a fresh machine without dialing it", held.source.URL, reason))
+		slog.WarnContext(ctx, "worker.warm_reclaimed", "worker", held.source.URL, "instance", machine.Instance, "reason", reason, "after", "its idle window")
+	}
+
+	return reason, gone
 }
 
 // Reached is a session on a tag's worker reaching it, which starts its count toward a stall again.
@@ -816,6 +926,8 @@ func (l *Leases) ReleaseAll(ctx context.Context) error {
 	l.held = map[string]*entry{}
 	l.retired = nil
 	l.warm = map[string]*entry{}
+	l.reuses = map[*entry]*reuse{}
+	l.resolved = map[string]resolution{}
 	l.mu.Unlock()
 
 	failures := make([]error, len(held))

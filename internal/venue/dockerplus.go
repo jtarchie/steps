@@ -316,14 +316,33 @@ func (s *plusSession) daemonName() string { return s.worker.Address() + ":" + s.
 
 // unanswered reads a failed dial. A machine handed out from its idle window with nothing proving it alive that no longer answers was most likely reclaimed while kept warm, so it is re-placed rather than failed; never under a context already ended, which is the job stopping.
 func (s *plusSession) unanswered(ctx context.Context, err error) error {
-	if s.spec.ReusedWarm && ctx.Err() == nil {
+	if s.spec.ReusedWarm != nil && ctx.Err() == nil {
 		return fmt.Errorf("%w (the machine kept warm did not answer): %w", ErrEvicted, err)
 	}
 
 	return err
 }
 
+// reclaimedWhileKept is a warm reuse its cloud says was taken while idle, which is not dialed: an aws:// one would wait out SSM's whole registration bound (#351). Not marked as unanswered, since the cloud answered.
+func (s *plusSession) reclaimedWhileKept(ctx context.Context) error {
+	if s.spec.ReusedWarm == nil {
+		return nil
+	}
+
+	reason, reclaimed := s.spec.ReusedWarm(ctx)
+	if !reclaimed {
+		return nil
+	}
+
+	return fmt.Errorf("%w (kept warm, reclaimed while idle: %s)", ErrEvicted, reason)
+}
+
 func (s *plusSession) connect(ctx context.Context) error {
+	err := s.reclaimedWhileKept(ctx)
+	if err != nil {
+		return err
+	}
+
 	dial, err := s.dialDaemon(ctx)
 	if err != nil {
 		return s.unanswered(ctx, err)

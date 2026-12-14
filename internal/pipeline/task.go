@@ -247,7 +247,7 @@ func taskRunner(ctx context.Context, step config.Step, rt config.ResolvedTask, s
 	}
 
 	runner, err := newRunner(worker, withIsolation(shell.RunnerSpec{Image: rt.Image, Cwd: workspaceDir, Workdir: shell.BuildDir(step.Task), Env: rt.Env,
-		WorkerTag: placementTag(step), Fetch: rt.Outputs, ReusedWarm: reusedWarm(ctx, step), Reached: reachedHook(ctx, step),
+		WorkerTag: placementTag(step), Fetch: rt.Outputs, ReusedWarm: reusedWarm(ctx, step, worker), Reached: reachedHook(ctx, step),
 		// Untagged too: an image: step runs on the implicit local: worker, and whatever reads an output on this machine pulls it home then (steps#259).
 		DeferFetch:   deferrable(step, rt),
 		RemoteInputs: remote,
