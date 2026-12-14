@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/testsshd"
 )
@@ -284,4 +285,34 @@ func loggedWith(out, msg, detail string) bool {
 	}
 
 	return false
+}
+
+// The waiting line names the wait the step will actually get: the job's timeout: when that ends first, not an hour of --worker-wait it will never see.
+func TestTheWaitingLineNamesTheBoundedWait(t *testing.T) {
+	t.Parallel()
+
+	registry, _ := stallRegistry(t, errors.New("down"))
+	registry.SetStalledWait(time.Hour)
+
+	leases := registry.Leases(boxWorker(t, "ssh://box"))
+	stall(leases)
+
+	var said []string
+
+	bus := events.New(nil)
+	defer bus.Close()
+
+	stop := bus.Observe(func(event events.Event) { said = append(said, event.Text) })
+	defer stop()
+
+	ctx := WithJobDeadline(events.WithBus(context.Background(), bus), time.Now().Add(50*time.Millisecond))
+
+	err := leases.Claim(ctx, "box")
+	if !errors.Is(err, ErrStalled) {
+		t.Fatalf("Claim = %v, want ErrStalled when the job's timeout ran out", err)
+	}
+
+	if len(said) != 1 || strings.Contains(said[0], "1h0m0s") || !strings.Contains(said[0], "waiting up to") {
+		t.Errorf("the waiting line = %q, want one naming the job's timeout rather than the hour of --worker-wait", said)
+	}
 }

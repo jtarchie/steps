@@ -232,9 +232,9 @@ func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker
 		return refused
 	}
 
-	events.Note(ctx, events.NoteWarn, fmt.Sprintf("waiting for worker %s: it stopped answering at %s; waiting up to %s for it to answer again", tag, since.Format(time.TimeOnly), wait))
-
 	wait, gaveUp := waitBound(ctx, wait, refused)
+
+	events.Note(ctx, events.NoteWarn, fmt.Sprintf("waiting for worker %s: it stopped answering at %s; waiting up to %s for it to answer again", tag, since.Format(time.TimeOnly), shown(wait)))
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -254,6 +254,15 @@ func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker
 			return nil
 		}
 	}
+}
+
+// shown is a wait as a person reads it: a job deadline leaves one like 29m59.998s, which says nothing the seconds do not.
+func shown(wait time.Duration) time.Duration {
+	if wait < time.Second {
+		return wait.Round(time.Millisecond)
+	}
+
+	return wait.Round(time.Second)
 }
 
 // waitBound is how long a step may wait, the job's timeout: being the nearer bound when it ends first, and the error to give up with.
