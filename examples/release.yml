@@ -142,7 +142,9 @@ tasks:
     privileged: true                   # the docker-backed tests need a daemon inside this container, and dind only runs privileged
     user: root                         # dind's daemon will not start unprivileged
     network: bridge                    # modules, toolchain, the tests' images
-    timeout: 40m                       # module, build and image caches start cold every run
+    container_limits:
+      memory: 10737418240              # 10 GiB of popos's 13: uncapped, race shards + e2e drove it into a global OOM and swap thrash that hung sshd for a day; a cap fails the gate with 137 instead
+    timeout: 40m                      # module, build and image caches start cold every run
     run: |
       set -e
       case "$(uname -m)" in
