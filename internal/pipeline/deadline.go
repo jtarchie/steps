@@ -27,6 +27,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -42,6 +43,7 @@ type jobDeadlineKey struct{}
 type jobDeadline struct {
 	at      time.Time
 	timeout time.Duration
+	job     string
 }
 
 // withJobDeadline scopes a job's wall-clock ceiling to its run. A job with no
@@ -62,7 +64,22 @@ func withJobDeadline(ctx context.Context, job *config.Job) context.Context {
 
 	at := time.Now().Add(timeout)
 
-	return venue.WithJobDeadline(context.WithValue(ctx, jobDeadlineKey{}, jobDeadline{at: at, timeout: timeout}), at)
+	return venue.WithJobDeadline(context.WithValue(ctx, jobDeadlineKey{}, jobDeadline{at: at, timeout: timeout, job: job.Name}), at)
+}
+
+// stalledPastDeadline is a stall wait the job's timeout: ended, as that timeout's failure: the job's verdict, whatever it was waiting on.
+func stalledPastDeadline(ctx context.Context, err error) error {
+	deadline, ok := ctx.Value(jobDeadlineKey{}).(jobDeadline)
+	if !ok || !errors.Is(err, venue.ErrStalled) {
+		return err
+	}
+
+	failed := jobDeadlinePassed(ctx, deadline.job)
+	if failed == nil {
+		return err
+	}
+
+	return fmt.Errorf("%w, while a step waited: %w", failed, err)
 }
 
 // jobDeadlinePassed reports whether the job's wall-clock ceiling has been

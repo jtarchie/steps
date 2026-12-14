@@ -327,3 +327,49 @@ func TestEndToEndAStalledResourceIsNotFailingAnywhere(t *testing.T) {
 		t.Errorf("the overview still counts feed as failing its check:\n%s", overview)
 	}
 }
+
+// TestEndToEndAJobTimeoutDuringAStallWaitIsTheJobsFailure: a job's timeout: is its verdict whatever it was waiting on, so a single step that runs it out waiting for a stalled worker fails the run and counts toward the breaker, as any other job timeout does.
+func TestEndToEndAJobTimeoutDuringAStallWaitIsTheJobsFailure(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: prime
+  plan:
+  - try: {task: one, tags: [box], run: echo one}
+  - try: {task: two, tags: [box], run: echo two}
+  - try: {task: three, tags: [box], run: echo three}
+- name: build
+  timeout: 1s
+  max_consecutive_failures: 1
+  plan:
+  - task: on-box
+    tags: [box]
+    run: echo on-box
+`)
+
+	served := startWebFor(t, path, "--worker", "box="+worker.URL, "--worker-wait", "1h")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	served.trigger(t, name, "prime")
+	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "prime"), "succeeded")
+
+	served.trigger(t, name, "build")
+	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "build"), "failed")
+
+	st, err := sqlite.OpenExisting(served.state, name)
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+
+	defer func() { _ = st.Close() }()
+
+	held, err := st.IsJobHeld(t.Context(), "build")
+	if err != nil || !held {
+		t.Errorf("IsJobHeld(build) = %v, %v: a job timeout while waiting for a stalled worker was not counted toward max_consecutive_failures: 1", held, err)
+	}
+}

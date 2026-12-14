@@ -44,7 +44,7 @@ func workerFor(ctx context.Context, step config.Step) (venue.Worker, error) {
 
 	worker, err := leases.Resolve(ctx, tag)
 	if err != nil {
-		return venue.Worker{}, fmt.Errorf("worker for tag %q: %w", tag, err)
+		return venue.Worker{}, stalledPastDeadline(ctx, fmt.Errorf("worker for tag %q: %w", tag, err))
 	}
 
 	return worker, nil
@@ -59,7 +59,7 @@ func claimWorker(ctx context.Context, tag string) error {
 
 	err := leases.Claim(ctx, tag)
 	if err != nil {
-		return fmt.Errorf("worker for tag %q: %w", tag, err)
+		return stalledPastDeadline(ctx, fmt.Errorf("worker for tag %q: %w", tag, err))
 	}
 
 	return nil
