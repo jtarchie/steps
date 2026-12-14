@@ -59,7 +59,8 @@ func newLive(ctx context.Context, out io.Writer, st store.Usage) (context.Contex
 	}
 
 	// Log records go above the region too, or the first warning a step logs tears it. Through ctx, not slog.SetDefault: the default is the process's, and swapping it took the lines of every invocation already running beside this one.
-	ctx = context.WithValue(ctx, logKey{}, telemetry.LogHandler(events.LogHandler(tint.NewTextHandler(live.Log(), &tint.Options{
+	// events outside telemetry, as logHandler has it: the export is a copy, and one taken before the run's scrub shipped what it masks.
+	ctx = context.WithValue(ctx, logKey{}, events.LogHandler(telemetry.LogHandler(tint.NewTextHandler(live.Log(), &tint.Options{
 		Level:     levelOf(ctx, slog.Default().Handler()),
 		AddSource: true,
 		NoColor:   !live.Color,

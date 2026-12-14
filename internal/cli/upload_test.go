@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -175,11 +176,29 @@ func waitSucceeded(t *testing.T, held *daemon, name string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for status := finishedRun(t, held, name); status != "succeeded"; status = finishedRun(t, held, name) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the resumed one-off's run %s, want succeeded on its upload", status)
+			t.Fatalf("the resumed one-off's run %s, want succeeded on its upload\n%s", status, queueStory(t, held, name))
 		}
 
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// queueStory is every queue row of the pipeline, for a failure to say which way an interrupted run was lost: once on linux this test saw aborted for 30s (#371), which the run row alone cannot explain — a row the first process completed rather than left running, or a resume claim that ended before ResumeRun, each leave a different row here.
+func queueStory(t *testing.T, held *daemon, name string) string {
+	t.Helper()
+
+	rows, err := served(t, held, name).Store.ListTriggerQueue(t.Context(), 20)
+	if err != nil {
+		return "queue unread: " + err.Error()
+	}
+
+	var story strings.Builder
+
+	for _, row := range rows {
+		fmt.Fprintf(&story, "queue row %d %s: %s run=%q reason=%q error=%q\n", row.ID, row.JobName, row.Status, row.RunID, row.Reason, row.Error)
+	}
+
+	return story.String()
 }
 
 // newestRunOf waits for the run's row, because the runner reports a job running before the run has recorded itself: under load the two are a few milliseconds apart.

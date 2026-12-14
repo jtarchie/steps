@@ -15,6 +15,7 @@ import (
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -165,13 +166,17 @@ func publishFinished(
 ) {
 	status := events.StatusSucceeded
 	text := ""
+	logged := []any{"duration", time.Since(started)}
 
 	if err != nil {
 		status = string(outcome.Classify(ctx, err))
-		text = err.Error()
+		// Masked here, once, for the event and the log alike: a handler that exports before it scrubs would otherwise ship it raw.
+		text = redact.Command(redact.SecretsFrom(ctx).String(err.Error()))
+		// The log is the one record `steps test` leaves of an error its outcome: assertion accepted: a guard that could not run read only status=errored on the release gate (#371).
+		logged = append(logged, "error", text)
 	}
 
-	slog.InfoContext(ctx, "job.step.finished", "status", status, "duration", time.Since(started))
+	slog.InfoContext(ctx, "job.step.finished", append([]any{"status", status}, logged...)...)
 
 	events.Publish(ctx, events.Event{
 		Type:         events.TypeStepFinished,
