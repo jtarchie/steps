@@ -149,7 +149,7 @@ func newPlusRunner(worker Worker, spec shell.RunnerSpec) (shell.Runner, error) {
 	}
 
 	if spec.Image == "" {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, errNoImageOnDocker)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, worker.Address(), errNoImageOnDocker)
 	}
 
 	return plusRunner{s: newPlusSession(worker, spec)}, nil
@@ -271,7 +271,7 @@ func (s *plusSession) ensure(ctx context.Context) (shell.Runner, error) {
 	defer s.mu.Unlock()
 
 	if s.closed {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, s.worker.URL, errPlusClosed)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, s.worker.Address(), errPlusClosed)
 	}
 
 	if !s.attempted {
@@ -493,7 +493,7 @@ func (s *plusSession) adopt(ctx context.Context, holder string, adoptable bool) 
 		s.uppers = layout.Uppers
 	}
 
-	slog.InfoContext(ctx, "venue.docker.adopted", "worker", s.worker.String(), "holder", holder)
+	slog.InfoContext(ctx, "venue.docker.adopted", "worker", s.worker.Address(), "holder", holder)
 
 	return layout.Mounts, true, nil
 }
@@ -679,7 +679,7 @@ func (s *plusSession) refetch(ctx context.Context) error {
 	// Replaced whether or not it looks gone: a connection that survived a sleep can answer a keepalive and still not carry a transfer, and nothing else is using it now.
 	client, err := s.reachWaiting(ctx)
 	if err != nil {
-		return fmt.Errorf("%w %q: dialling again after the connection dropped: %w", ErrWorker, s.worker.URL, err)
+		return fmt.Errorf("%w %s: dialling again after the connection dropped: %w", ErrWorker, s.worker.Address(), err)
 	}
 
 	s.conn.adopt(client)
@@ -1045,7 +1045,7 @@ func (s *plusSession) close() error {
 
 	err = errors.Join(errs...)
 	if err != nil {
-		return fmt.Errorf("%w %q: releasing: %w", ErrWorker, s.worker.URL, err)
+		return fmt.Errorf("%w %s: releasing: %w", ErrWorker, s.worker.Address(), err)
 	}
 
 	return nil

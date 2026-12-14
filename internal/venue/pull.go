@@ -18,12 +18,12 @@ func Pull(ctx context.Context, holder, digest, dst string) (int64, error) {
 	}
 
 	if !worker.dockerPlus() {
-		return 0, fmt.Errorf("worker %q: %w", holder, errHoldsNothing)
+		return 0, fmt.Errorf("worker %s: %w", worker.Address(), errHoldsNothing)
 	}
 
 	received, err := pullPlus(ctx, worker, digest, dst)
 	if err != nil {
-		return 0, fmt.Errorf("worker %q: %w", holder, err)
+		return 0, fmt.Errorf("worker %s: %w", worker.Address(), err)
 	}
 
 	return received, nil

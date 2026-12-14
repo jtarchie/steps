@@ -45,7 +45,7 @@ func (s *plusSession) reapTaskCaches(ctx context.Context) {
 
 	volumes, err := s.docker.ListVolumes(ctx, map[string]string{taskCachePipelineLabel: live.pipeline})
 	if err != nil {
-		slog.WarnContext(ctx, "venue.docker.task_cache_reap_failed", "worker", s.worker.String(), "error", err)
+		slog.WarnContext(ctx, "venue.docker.task_cache_reap_failed", "worker", s.worker.Address(), "error", err)
 
 		return
 	}
@@ -60,7 +60,7 @@ func (s *plusSession) reapTaskCaches(ctx context.Context) {
 		// Refused while mounted, which is what keeps a step still running an older config whole.
 		err = s.docker.RemoveVolume(ctx, volume.Name)
 		if err == nil {
-			slog.InfoContext(ctx, "venue.docker.task_cache_reaped", "worker", s.worker.String(), "volume", volume.Name)
+			slog.InfoContext(ctx, "venue.docker.task_cache_reaped", "worker", s.worker.Address(), "volume", volume.Name)
 		}
 	}
 }

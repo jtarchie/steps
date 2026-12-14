@@ -111,7 +111,7 @@ func Claim(ctx context.Context, holder, digest, runID string) error {
 	}
 
 	if !worker.dockerPlus() {
-		return fmt.Errorf("worker %q: %w", holder, errHoldsNothing)
+		return fmt.Errorf("worker %s: %w", worker.Address(), errHoldsNothing)
 	}
 
 	s, hangUp, err := dialOnly(ctx, worker)

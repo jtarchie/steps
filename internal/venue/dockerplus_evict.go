@@ -31,7 +31,7 @@ var sessionPrefixes = []string{"steps-d-", "steps-out-", "steps-work-", "steps-i
 func (s *plusSession) evict(ctx context.Context) {
 	volumes, err := s.docker.ListVolumes(ctx, evictScope)
 	if err != nil {
-		slog.WarnContext(ctx, "venue.docker.evict_failed", "worker", s.worker.String(), "error", err)
+		slog.WarnContext(ctx, "venue.docker.evict_failed", "worker", s.worker.Address(), "error", err)
 
 		return
 	}

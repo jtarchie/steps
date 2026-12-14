@@ -66,7 +66,7 @@ type bareSession struct {
 
 func newBareRunner(worker Worker, spec shell.RunnerSpec) (shell.Runner, error) {
 	if spec.Image != "" {
-		return nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, errImageOnSSH)
+		return nil, fmt.Errorf("%w %s: %w", ErrWorker, worker.Address(), errImageOnSSH)
 	}
 
 	return bareRunner{s: &bareSession{worker: worker, spec: spec}}, nil
@@ -136,7 +136,7 @@ func (s *bareSession) ensure(ctx context.Context) error {
 	defer s.mu.Unlock()
 
 	if s.closed {
-		return fmt.Errorf("%w %q: %w", ErrWorker, s.worker.URL, errBareClosed)
+		return fmt.Errorf("%w %s: %w", ErrWorker, s.worker.Address(), errBareClosed)
 	}
 
 	if !s.attempted {
@@ -306,7 +306,7 @@ func (s *bareSession) uploadRemote(ctx context.Context, name string, input shell
 
 	_, err = Pull(ctx, input.Holder, input.Digest, staged)
 	if err != nil {
-		return fmt.Errorf("input %q from %s: %w", name, input.Holder, err)
+		return fmt.Errorf("input %q from %s: %w", name, holderAddress(input.Holder), err)
 	}
 
 	err = s.untar(ctx, s.dir, func(w io.Writer) error { return wire.PackTreeAs(w, staged, name) })
@@ -548,7 +548,7 @@ func (s *bareSession) close() error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("%w %q: removing %s: %w", ErrWorker, s.worker.URL, s.dir, err)
+		return fmt.Errorf("%w %s: removing %s: %w", ErrWorker, s.worker.Address(), s.dir, err)
 	}
 
 	return nil

@@ -59,7 +59,7 @@ func (s *bareSession) attachCaches(ctx context.Context) error {
 
 	// A cache is a speed-up, so one that cannot be put back is an empty cache, as on this machine, never a failed step.
 	if len(s.attached) < len(s.spec.Caches) {
-		slog.WarnContext(ctx, "venue.ssh.task_cache_restore_failed", "worker", s.worker.String(), "restored", len(s.attached), "caches", len(s.spec.Caches), "stderr", strings.TrimSpace(stderr.String()))
+		slog.WarnContext(ctx, "venue.ssh.task_cache_restore_failed", "worker", s.worker.Address(), "restored", len(s.attached), "caches", len(s.spec.Caches), "stderr", strings.TrimSpace(stderr.String()))
 	}
 
 	return nil
