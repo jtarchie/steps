@@ -5,7 +5,7 @@ description: Write or rewrite GitHub release notes for a steps tag — inventory
 
 # Release notes
 
-GoReleaser (`.github/workflows/release.yml`) publishes a raw commit list as each release body; written notes replace it via `gh release edit <tag> --notes-file`. Recipe:
+`examples/release.yml` is the only publisher: its `release-notes` agent follows this recipe and goreleaser publishes the result, or a raw commit list when the agent failed. Notes written or rewritten by hand replace a body via `gh release edit <tag> --notes-file`. Recipe:
 
 - **What exists:** `gh release list` vs `git tag --sort=creatordate`. A tag with no GitHub release (v0.2.0, v0.2.1 — no "Brew cask update" commit follows them) folds into the next published release, saying so in one line.
 - **Inventory from diffs, not subjects:** `git diff A B -- steps.schema.json` is the DSL change list (schema == config is enforced, so add-then-revert inside a range cancels out); `git diff A B -- docs/` for CLI/daemon features, but a doc edit may be catch-up for an older feature, so `git grep <term> A` before calling it new. Then `git log --no-merges --format='%h %s' A..B` and read the BODIES of headline commits: subjects are written as invariants, bodies say the user impact and flag `(behavior change)`.

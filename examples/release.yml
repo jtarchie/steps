@@ -72,7 +72,7 @@ resources:
       branch: main
       token_env: GH_TOKEN # public, but a credential is what keeps the operator's git config out
 
-  # Oldest first, and the commit is in the version, so a moved tag re-runs — and goreleaser then refuses the existing release.
+  # Oldest first, and the commit is in the version, so a moved tag re-runs — and goreleaser then refuses the existing release: its first asset upload answers 422 (replace_existing_artifacts unset), which stops before the cask commit.
   - name: tag
     type: git
     secrets:
@@ -239,6 +239,7 @@ jobs:
     assert:
       outcome: succeeded
 
+  # The only publisher of a tag, as Concourse publishes only from its own pipeline: a second one (GitHub Actions, removed) raced past the gate.
   - name: release
     serial: true
     timeout: 90m                       # the gate's 40m, goreleaser, and verify
