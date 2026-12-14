@@ -161,9 +161,9 @@ func noteUnanswered(ctx context.Context, tag string, err error) {
 	leases.Unanswered(tag) //nolint:contextcheck // a stall's probe outlives the step that saw the failure, under the registry's own lifetime
 }
 
-// WorkerCaused is a run's error that was its worker's doing rather than its steps': not a failure the breaker counts.
+// WorkerCaused is a run's error that was its worker's doing rather than its steps': one that would not answer, or one reclaimed past its re-placements. Not a failure the breaker counts.
 func WorkerCaused(err error) bool {
-	return errors.Is(err, venue.ErrUnreachable)
+	return errors.Is(err, venue.ErrUnreachable) || errors.Is(err, venue.ErrEvicted)
 }
 
 // replacementRefusal says why this step will not be re-placed, or empty when
