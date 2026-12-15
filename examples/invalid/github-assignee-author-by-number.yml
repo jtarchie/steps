@@ -1,0 +1,17 @@
+# author is read from the input that names the pull request, and a put by number has no input to read it from, so the put is refused at load rather than failing mid-build.
+
+# expect: params.number: author is read from the input
+
+resources:
+  - name: assignee
+    type: github-assignee
+    source:
+      repo: acme/app
+
+jobs:
+  - name: hand-back
+    plan:
+      - put: assignee
+        params:
+          number: "42"
+          add: [author]

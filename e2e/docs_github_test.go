@@ -173,6 +173,21 @@ var docGitHubFixtures = map[string]docGitHubFixture{ //nolint:gochecknoglobals /
 			}
 		},
 	},
+	"assignee": {
+		prs:           []fakePR{docPR()},
+		labeledIssues: map[int][]string{12: {"release"}},
+		check: func(t *testing.T, fake *fakeGitHub) {
+			t.Helper()
+
+			if got, want := fake.assigneesOn(42), []string{"alice"}; !slices.Equal(got, want) {
+				t.Errorf("assignees on #42 = %v, want %v: handed from the token's user to the author", got, want)
+			}
+
+			if got, want := fake.assigneesOn(12), []string{"octocat"}; !slices.Equal(got, want) {
+				t.Errorf("assignees on #12 = %v, want %v", got, want)
+			}
+		},
+	},
 	"issues": {
 		check: func(t *testing.T, fake *fakeGitHub) {
 			t.Helper()

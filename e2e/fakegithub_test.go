@@ -177,6 +177,8 @@ type fakeGitHub struct {
 	releases []fakeRelease
 	// statuses are the commit statuses puts set, in order (fakegithub_status_test.go).
 	statuses []fakeStatus
+	// unassignable are logins GitHub leaves off an assignment without saying so: not collaborators on the repository.
+	unassignable []string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -359,6 +361,7 @@ func (f *fakeGitHub) routes() http.Handler {
 	handle("POST "+repo+"/pulls", f.createPull)
 	handle("PATCH "+repo+"/pulls/{number}", func(w http.ResponseWriter, r *http.Request) { f.patchPull(w, r, atoi(r.PathValue("number"))) })
 	handle("POST "+repo+"/issues/{number}/assignees", func(w http.ResponseWriter, r *http.Request) { f.addAssignees(w, r, atoi(r.PathValue("number"))) })
+	handle("DELETE "+repo+"/issues/{number}/assignees", func(w http.ResponseWriter, r *http.Request) { f.removeAssignees(w, r, atoi(r.PathValue("number"))) })
 	handle("GET /user", func(w http.ResponseWriter, _ *http.Request) {
 		respondJSON(w, http.StatusOK, map[string]any{"login": f.login})
 	})
@@ -1532,7 +1535,29 @@ func (f *fakeGitHub) patchPull(w http.ResponseWriter, r *http.Request, number in
 	respondJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
 }
 
+// addAssignees assigns as GitHub does: someone already on it stays once, and a login in unassignable is left off with no error, the answer's assignees being the only sign.
 func (f *fakeGitHub) addAssignees(w http.ResponseWriter, r *http.Request, number int) {
+	f.editAssignees(w, r, number, http.StatusCreated, func(on []string, logins []string) []string {
+		for _, login := range logins {
+			if !slices.Contains(f.unassignable, login) && !slices.ContainsFunc(on, func(have string) bool { return strings.EqualFold(have, login) }) {
+				on = append(on, login)
+			}
+		}
+
+		return on
+	})
+}
+
+// removeAssignees takes logins off; one not on it is no error, as GitHub answers.
+func (f *fakeGitHub) removeAssignees(w http.ResponseWriter, r *http.Request, number int) {
+	f.editAssignees(w, r, number, http.StatusOK, func(on []string, logins []string) []string {
+		return slices.DeleteFunc(on, func(have string) bool {
+			return slices.ContainsFunc(logins, func(login string) bool { return strings.EqualFold(have, login) })
+		})
+	})
+}
+
+func (f *fakeGitHub) editAssignees(w http.ResponseWriter, r *http.Request, number, status int, edit func(on, logins []string) []string) {
 	var body struct {
 		Assignees []string `json:"assignees"`
 	}
@@ -1544,16 +1569,48 @@ func (f *fakeGitHub) addAssignees(w http.ResponseWriter, r *http.Request, number
 		return
 	}
 
+	var on *[]string
+
 	for i := range f.prs {
 		if f.prs[i].Number == number {
-			f.prs[i].Assignees = append(f.prs[i].Assignees, body.Assignees...)
-			respondJSON(w, http.StatusCreated, map[string]any{"number": number})
-
-			return
+			on = &f.prs[i].Assignees
 		}
 	}
 
-	respondJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+	if issue := f.issue(number); on == nil && issue != nil {
+		on = &issue.Assignees
+	}
+
+	if on == nil {
+		respondJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+
+		return
+	}
+
+	*on = edit(*on, body.Assignees)
+
+	assignees := make([]map[string]any, 0, len(*on))
+	for _, login := range *on {
+		assignees = append(assignees, map[string]any{"login": login})
+	}
+
+	respondJSON(w, status, map[string]any{"number": number, "assignees": assignees})
+}
+
+// assigneesOn is who an issue or pull request is assigned to, in the order they went on.
+func (f *fakeGitHub) assigneesOn(number int) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if pr, ok := f.pr(number); ok {
+		return slices.Clone(pr.Assignees)
+	}
+
+	if issue := f.issue(number); issue != nil {
+		return slices.Clone(issue.Assignees)
+	}
+
+	return nil
 }
 
 // serveGraphQL is the search github-prs sends, or the one mutation a github-pr put sends.

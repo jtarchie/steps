@@ -426,13 +426,13 @@ Besides `version.json`, `thread.json` and `user` (who wrote the reacted message)
 
 ## The built-in GitHub types
 
-Eleven built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-issue`, `github-pr` and `github-status` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
+Twelve built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-assignee`, `github-issue`, `github-pr` and `github-status` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
 
 steps talks to GitHub itself. Nothing needs `gh`, `git` or `curl`, on this machine or any other, and the tree a get fetches is an ordinary artifact here: a task under [`image:`](infra.md#container-execution-image) or [`tags:`](infra.md#remote-workers-tags) reads it the way it reads any other. That also means none of the eleven can be placed with `tags:` themselves, as for every type that runs inside this process. The one exception is the clone of a [`checkout: git` in an image](#on-a-worker), which is a command and goes where the get is placed.
 
 All eleven read a token from `GH_TOKEN`, the variable `gh` reads first, so `export GH_TOKEN=$(gh auth token)` is the whole setup on a machine where `gh` is logged in. `source.token_env` names a different variable, for a second identity. The token is required, not optional: GitHub gives an unauthenticated caller sixty requests an hour, which a poller spends in minutes. `steps validate` refuses a pipeline whose token variable is unset, before anything runs.
 
-Each reports [facts](#facts-what-a-get-or-put-says-about-its-version) from the answers GitHub already sends, at no extra request: a `github-prs` get the pull request's `url`, `title` and `author`; a `github-comments` get the comment's `url` and `author`; a `github-issues` get the issue's `url`, `title` and `author`; a `github-releases` get the release's `url`, `tag`, `name` and `commit_sha`; a `github-pr-comment` or `github-pr-review` put the new comment's or review's `url`; a `github-issue` put the new issue's `url` and `title`; a `github-pr` put the pull request's `url` and `title`; a `github-status` put the status's `state` and `context`. `github-reaction` and `github-label` create nothing with a page of its own and report none.
+Each reports [facts](#facts-what-a-get-or-put-says-about-its-version) from the answers GitHub already sends, at no extra request: a `github-prs` get the pull request's `url`, `title` and `author`; a `github-comments` get the comment's `url` and `author`; a `github-issues` get the issue's `url`, `title` and `author`; a `github-releases` get the release's `url`, `tag`, `name` and `commit_sha`; a `github-pr-comment` or `github-pr-review` put the new comment's or review's `url`; a `github-issue` put the new issue's `url` and `title`; a `github-pr` put the pull request's `url` and `title`; a `github-status` put the status's `state` and `context`. `github-reaction`, `github-label` and `github-assignee` create nothing with a page of its own and report none.
 
 ### `github-prs`: open pull requests
 
@@ -1198,6 +1198,59 @@ At least one of `add` and `remove` is required, and both are lists even for one 
 **`add` goes before `remove`**, so a swap from `factory:queued` to `factory:building` that fails halfway leaves both labels rather than neither, and an issue with no state label has fallen off the board. **Adding a label the repository has never had creates it**, in GitHub's default color: GitHub does that, and steps does not fight it, so a misspelt state shows up as a new label on the repository's label page rather than as an error. **Removing a label that is not there is not an error**: it is the issue in the state asked for, which a replay or a resume always finds. GitHub answers that with a 404 saying `Label does not exist`, and it answers an issue or repository that is not there with a 404 too, saying `Not Found`; the message is all that tells them apart, so only the first counts as success. Every label anybody else put on stays where it is. Any other answer fails the put with GitHub's status, its words and the route.
 
 A put's version is `{number, add, remove}`, each list joined with commas, and a side the put did not ask for left out, as for `github-reaction`. It lands in the label resource's own history, so a label put cannot trigger anything by itself.
+
+### `github-assignee`: whose move it is
+
+An assignee says who a pull request or issue is waiting on. `github-assignee` assigns people, takes them off, or both in one put, on the issue or pull request an input names, so a pipeline that approves a pull request can hand it back to whoever opened it:
+
+```yaml github=assignee
+resources:
+  - name: pr
+    type: github-prs
+    source:
+      repo: acme/app
+      checkout: false
+
+  - name: assignee
+    type: github-assignee
+    source:
+      repo: acme/app
+
+jobs:
+  - name: hand-back
+    plan:
+      - get: pr
+        trigger: true
+        version: every
+      - put: handback
+        resource: assignee
+        inputs: [pr]
+        params:
+          add: [author]        # whoever opened it, read from pr/pr.json
+          remove: ["@me"]      # the token's own user
+          from: pr             # optional here: pr is the only input naming one
+      - put: release
+        resource: assignee
+        params:
+          number: "12"         # the release issue, which no input names
+          add: [octocat]
+    assert:
+      execution: [pr, handback, release]
+      outcome: succeeded
+```
+
+| `params:` field | meaning |
+|---|---|
+| `add` | a list of logins to assign it to |
+| `remove` | a list of logins to take off it |
+| `from` | the get whose version names the issue or pull request, when more than one input names one |
+| `number` | the issue or pull request, when no input names it; not with `from` |
+
+Each entry is a GitHub login, **`@me`** for the token's own user, or **`author`** for whoever opened the issue or pull request; `author` is reserved, so a person whose login is `author` cannot be named here. `author` is read from the `pr.json` or `issue.json` the input's get wrote (a `github-prs`, `github-comments` or `github-issues` get, or a get after a `github-pr` or `github-issue` put), so it costs no request; it is refused at load beside `number`, which has no input to read it from, and fails the put when the input wrote neither file. `@me` asks GitHub once who the token is. Quote `"@me"`: an unquoted `@` cannot start a YAML value.
+
+At least one of `add` and `remove` is required, a login in both is a load error (compared without regard to case, as GitHub compares logins), and a put with no get among its inputs and no `number` is refused at load, as for [`github-label`](#github-label-state-labels-on-an-issue-or-pull-request). **`add` goes before `remove`**, so a hand-back that fails halfway leaves both people on it rather than nobody. When `author` and `@me` turn out to be the same person, the add wins and that person stays assigned. **Assigning someone already on it, or removing someone who is not, is not an error**: it is the world as asked, which a replay or a resume always finds, and everybody else assigned stays where they are. GitHub can answer an assignment to a login it cannot assign, such as one with no access to the repository, with success and leave the login off, so the put reads the assignees GitHub answers with and fails naming any login missing from them rather than go green on a hand-back that went nowhere. Any other refusal fails the put with GitHub's status, its words and the route.
+
+A put's version is `{number, add, remove}` with each list of resolved logins joined with commas and a side the put did not ask for left out, as for `github-label`. It reports no facts.
 
 ### `github-issue`: opening an issue
 

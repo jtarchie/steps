@@ -62,6 +62,7 @@ var githubTypes = map[string]githubStages{
 	config.GitHubPRReviewType:  {out: githubReviewOut},
 	config.GitHubReactionType:  {out: githubReactionOut},
 	config.GitHubLabelType:     {out: githubLabelOut},
+	config.GitHubAssigneeType:  {out: githubAssigneeOut},
 	config.GitHubIssueType:     {in: githubIssueIn, out: githubIssueOut},
 	config.GitHubPRType:        {in: githubPRIn, out: githubPROut},
 	config.GitHubStatusType:    {out: githubStatusOut},

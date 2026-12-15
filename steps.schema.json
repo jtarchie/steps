@@ -106,6 +106,10 @@
       "then": {"properties": {"resources": {"items": {"if": {"properties": {"type": {"const": "github-label"}}, "required": ["type"]}, "then": {"properties": {"source": {"$ref": "#/$defs/githubPostSource"}}}}}}}
     },
     {
+      "if": {"not": {"properties": {"resource_types": {"contains": {"properties": {"name": {"const": "github-assignee"}}, "required": ["name"]}}}, "required": ["resource_types"]}},
+      "then": {"properties": {"resources": {"items": {"if": {"properties": {"type": {"const": "github-assignee"}}, "required": ["type"]}, "then": {"properties": {"source": {"$ref": "#/$defs/githubPostSource"}}}}}}}
+    },
+    {
       "if": {"not": {"properties": {"resource_types": {"contains": {"properties": {"name": {"const": "github-issue"}}, "required": ["name"]}}}, "required": ["resource_types"]}},
       "then": {"properties": {"resources": {"items": {"if": {"properties": {"type": {"const": "github-issue"}}, "required": ["type"]}, "then": {"properties": {"source": {"$ref": "#/$defs/githubPostSource"}}}}}}}
     },

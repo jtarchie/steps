@@ -68,14 +68,19 @@ func checkLabelStep(step *Step, gets []string) error {
 		return err
 	}
 
+	return checkNumberedInput(step, gets, params.From, params.Number)
+}
+
+// checkNumberedInput is checkLabelStep's rule for any put that names an issue or pull request by an input's number or params.number.
+func checkNumberedInput(step *Step, gets []string, from, number string) error {
 	visible := visibleGets(step, gets)
 
-	if params.Number == "" && len(visible) == 0 {
+	if number == "" && len(visible) == 0 {
 		return errors.New("no get among its inputs names the issue or pull request; list that get in the put's inputs, or set params.number")
 	}
 
-	if params.From != "" && !slices.Contains(visible, params.From) {
-		return fmt.Errorf("params.from: %q is not a get among this put's inputs (%s)", params.From, strings.Join(visible, ", "))
+	if from != "" && !slices.Contains(visible, from) {
+		return fmt.Errorf("params.from: %q is not a get among this put's inputs (%s)", from, strings.Join(visible, ", "))
 	}
 
 	return nil
@@ -142,6 +147,8 @@ func checkGitHubPut(kind string, step *Step, comments, gets []string) error {
 		return checkReactionStep(step, comments)
 	case GitHubLabelType:
 		return checkLabelStep(step, gets)
+	case GitHubAssigneeType:
+		return checkAssigneeStep(step, gets)
 	case GitHubIssueType:
 		_, err := ParseGitHubIssueParams(step.Params)
 

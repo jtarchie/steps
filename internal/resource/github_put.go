@@ -479,6 +479,8 @@ func postExpecting(ctx context.Context, client *githubClient, path string, paylo
 type pullRequestTarget struct {
 	number string
 	sha    string
+	// input is the put input whose version named it; empty for params.number.
+	input string
 }
 
 // resolvePullRequest finds which pull request a put is about: params.number
@@ -498,7 +500,7 @@ func resolvePullRequest(params config.GitHubPostParams, inputs PutInputs) (pullR
 				params.From, strings.Join(inputs.Names, ", "))
 		}
 
-		return targetOf(version), nil
+		return targetOf(params.From, version), nil
 	}
 
 	var carrying []string
@@ -513,7 +515,7 @@ func resolvePullRequest(params config.GitHubPostParams, inputs PutInputs) (pullR
 
 	switch len(carrying) {
 	case 1:
-		return targetOf(inputs.Versions[carrying[0]]), nil
+		return targetOf(carrying[0], inputs.Versions[carrying[0]]), nil
 	case 0:
 		return pullRequestTarget{}, errors.New("no input names a pull request: give this put its github-prs, github-issues or github-comments get as an input, or set params.number")
 	default:
@@ -531,8 +533,8 @@ func numberedTarget(number string) (pullRequestTarget, error) {
 }
 
 // targetOf reads a version as a pull request. A comment's version carries the head it was first seen at, which is the tree its build fetched, so a review answering a comment lands on that commit too. A version recorded before comments carried one has none, and its review goes on the head.
-func targetOf(version map[string]any) pullRequestTarget {
-	return pullRequestTarget{number: versionNumber(version, "number"), sha: versionField(version, "sha")}
+func targetOf(input string, version map[string]any) pullRequestTarget {
+	return pullRequestTarget{number: versionNumber(version, "number"), sha: versionField(version, "sha"), input: input}
 }
 
 // readPostBody reads the text to post from inside the put's own tree. An

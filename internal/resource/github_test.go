@@ -738,9 +738,9 @@ func TestResolvePullRequest(t *testing.T) {
 		want   pullRequestTarget
 		err    string
 	}{
-		"the one input":             {inputs: PutInputs{Names: []string{"pr", "notes"}, Versions: map[string]map[string]any{"pr": pr}}, want: pullRequestTarget{number: "7", sha: "abc"}},
-		"a comment's has no commit": {inputs: PutInputs{Versions: map[string]map[string]any{"said": comment}}, want: pullRequestTarget{number: "8"}},
-		"from picks":                {params: config.GitHubPostParams{From: "said"}, inputs: PutInputs{Versions: map[string]map[string]any{"pr": pr, "said": comment}}, want: pullRequestTarget{number: "8"}},
+		"the one input":             {inputs: PutInputs{Names: []string{"pr", "notes"}, Versions: map[string]map[string]any{"pr": pr}}, want: pullRequestTarget{number: "7", sha: "abc", input: "pr"}},
+		"a comment's has no commit": {inputs: PutInputs{Versions: map[string]map[string]any{"said": comment}}, want: pullRequestTarget{number: "8", input: "said"}},
+		"from picks":                {params: config.GitHubPostParams{From: "said"}, inputs: PutInputs{Versions: map[string]map[string]any{"pr": pr, "said": comment}}, want: pullRequestTarget{number: "8", input: "said"}},
 		"number wins":               {params: config.GitHubPostParams{Number: "12"}, inputs: PutInputs{Versions: map[string]map[string]any{"pr": pr}}, want: pullRequestTarget{number: "12"}},
 		"a number that is a path":   {params: config.GitHubPostParams{Number: "12/../13"}, err: `params.number: "12/../13" is not`},
 		"none":                      {inputs: PutInputs{Names: []string{"notes"}}, err: "github-prs, github-issues or github-comments get"},
@@ -1660,12 +1660,12 @@ func TestGitHubTokenComesFromTheResourcesSecretsFirst(t *testing.T) {
 }
 
 func TestAReviewAnsweringACommentLandsOnTheHeadTheCommentWasSeenAt(t *testing.T) {
-	got := targetOf(map[string]any{"kind": "issue", "id": "9", "number": "7", "sha": "abc123"})
+	got := targetOf("command", map[string]any{"kind": "issue", "id": "9", "number": "7", "sha": "abc123"})
 	if got.number != "7" || got.sha != "abc123" {
 		t.Errorf("%+v; want #7 at abc123", got)
 	}
 
-	if old := targetOf(map[string]any{"kind": "issue", "id": "9", "number": "7"}); old.sha != "" {
+	if old := targetOf("command", map[string]any{"kind": "issue", "id": "9", "number": "7"}); old.sha != "" {
 		t.Errorf("%+v; a version with no recorded head names no commit", old)
 	}
 }
