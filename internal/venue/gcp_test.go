@@ -64,8 +64,9 @@ type fakeGCE struct {
 	running []ownedInstance
 	// calls is every mutating call in order, as "verb name".
 	calls []string
-	// reclaimOp is what Reclaimed answers: an operation taking the instance away.
+	// reclaimOp is what Reclaimed answers: an operation taking the instance away, logged at reclaimAt (zero for just now).
 	reclaimOp string
+	reclaimAt time.Time
 	// hidden is how many more Status reads deny an instance that exists, GCE's read lag after a create; while it lasts, Delete answers as a 404 does: nil, and nothing deleted.
 	hidden int
 	// onInsert runs as the insert is accepted; insertCtxErr is what the insert's context said then.
@@ -1771,9 +1772,13 @@ func TestGCELaunchLabelsTheInstanceItCreates(t *testing.T) {
 	}
 }
 
-func (f *fakeGCE) Reclaimed(context.Context, string, string, string, time.Time) (string, error) {
+func (f *fakeGCE) Reclaimed(_ context.Context, _, _, _ string, since time.Time) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	if !f.reclaimAt.IsZero() && f.reclaimAt.Before(since) {
+		return "", nil
+	}
 
 	return f.reclaimOp, nil
 }

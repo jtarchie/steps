@@ -185,7 +185,7 @@ func executeTask(
 			// host, print a "(attempt N/M)" line for it, and bill the author
 			// for a flakiness that is not theirs — which is the whole thing
 			// the venue retry exists to prevent.
-			if errors.Is(err, venue.ErrEvicted) {
+			if endsAttempts(ctx, step, err) {
 				return retry.Stop(err)
 			}
 

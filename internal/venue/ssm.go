@@ -115,6 +115,8 @@ var ssmForward = func(ctx context.Context, api ssmdial.API, instance string, por
 var (
 	registerTimeout = 4 * time.Minute
 	registerPoll    = 5 * time.Second
+	// registerAsk is how often the wait asks EC2 whether there is still an instance to wait for.
+	registerAsk = 30 * time.Second
 )
 
 // waitForManagedNode waits for SSM to admit it can reach the instance.
@@ -136,7 +138,10 @@ func waitForManagedNode(ctx context.Context, api ssmdial.API, worker Worker) (ss
 	ticker := time.NewTicker(registerPoll)
 	defer ticker.Stop()
 
-	for {
+	started := time.Now()
+	askEvery := max(1, int(registerAsk/registerPoll))
+
+	for polls := 1; ; polls++ {
 		platform, err := ssmdial.PlatformOf(deadline, api, worker.Instance)
 		if err == nil {
 			return platform, nil
@@ -154,12 +159,30 @@ func waitForManagedNode(ctx context.Context, api ssmdial.API, worker Worker) (ss
 			return "", fmt.Errorf("asking SSM about %s for %q: %w", worker.Instance, worker.URL, err)
 		}
 
+		// A spot reclaim before the agent registers would otherwise wait out the whole bound (#381). Never on the first poll, so a launch EC2 only just admitted is past its eventual consistency.
+		if polls%askEvery == 0 {
+			err = goneWhileWaiting(deadline, worker, started)
+			if err != nil {
+				return "", err
+			}
+		}
+
 		select {
 		case <-ticker.C:
 		case <-deadline.Done():
 			return "", ssmGaveUp(ctx, worker, err)
 		}
 	}
+}
+
+// goneWhileWaiting ends the wait when EC2 says the instance is gone; an ask that fails is no answer.
+func goneWhileWaiting(ctx context.Context, worker Worker, started time.Time) error {
+	reason, gone, err := reclaimedNow(ctx, worker)
+	if err != nil || !gone {
+		return nil //nolint:nilerr // a failed ask is no answer, and the wait goes on
+	}
+
+	return fmt.Errorf("waited %s for the SSM agent on %s for %q: %w", time.Since(started).Round(time.Second), worker.Instance, worker.URL, cloudGone{reason})
 }
 
 // ssmGaveUp is the wait's end: the port's own words about what to check, unless EC2 says the instance is gone, when they would send the operator to an instance profile that is fine (#351). A step that ended first waited only until then.
@@ -170,10 +193,10 @@ func ssmGaveUp(ctx context.Context, worker Worker, err error) error {
 
 	reason, gone, askErr := reclaimedNow(ctx, worker)
 	if askErr == nil && gone {
-		return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w: %s", registerTimeout, worker.Instance, worker.URL, ssmdial.ErrNotManaged, reason)
+		return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w: %w", registerTimeout, worker.Instance, worker.URL, ssmdial.ErrNotManaged, cloudGone{reason})
 	}
 
-	return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w", registerTimeout, worker.Instance, worker.URL, err)
+	return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w", registerTimeout, worker.Instance, worker.URL, cloudAsked{err})
 }
 
 // awsInstance matches an EC2 instance id, and awsTemplate a launch template

@@ -80,6 +80,16 @@ func goneAway(ctx context.Context, worker Worker) (string, bool) {
 	}
 }
 
+// cloudGone is the cloud's word, heard while reaching a machine, that it is gone. Not ErrEvicted itself: only a step's own first connection may be re-placed over it, never a pull from a holder or a redial.
+type cloudGone struct{ reason string }
+
+func (g cloudGone) Error() string { return g.reason }
+
+// cloudAsked is a failure whose cloud was already asked about the machine and did not say gone, so asking again after it is one more call for the same answer.
+type cloudAsked struct{ error }
+
+func (a cloudAsked) Unwrap() error { return a.error }
+
 // reclaimedNow asks once, for a machine kept warm with no connection to have dropped: nothing lags behind a drop, so there is nothing to wait out. err is no answer (a throttle, a refusal, the bound running out), which nothing may remember as "still running". DigitalOcean is asked here and not in goneAway: with no spot capacity, a drop mid-command on a droplet is almost never a deletion, and not worth goneWindow's wait.
 func reclaimedNow(ctx context.Context, worker Worker) (string, bool, error) {
 	ask := goneAsk(worker)
@@ -127,7 +137,14 @@ func gceGoneAway(ctx context.Context, worker Worker) (string, bool, error) {
 	}
 
 	// The operations log first: it names a reclaim at once, while the instance can read RUNNING for minutes after its guest went quiet.
-	operation, err := api.Reclaimed(ctx, project, zone, worker.Instance, time.Now().Add(-gceReclaimLookback))
+	// Never before the instance's last start: a parked machine steps restarted after a preemption still has that preemption in the log, and it is the previous life's.
+	since := time.Now().Add(-gceReclaimLookback)
+	owned, ownerErr := api.Owner(ctx, project, zone, worker.Instance)
+	if ownerErr == nil && owned.started.After(since) {
+		since = owned.started
+	}
+
+	operation, err := api.Reclaimed(ctx, project, zone, worker.Instance, since)
 	if err == nil && operation != "" {
 		return "GCE recorded " + operation + " on the instance", true, nil
 	}
