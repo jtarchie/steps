@@ -100,36 +100,45 @@ func TestPlaceAgentSpecLeavesAWarmMachineItsCloudCallsGone(t *testing.T) {
 		"running": {starts: 1},
 		"failed":  {gone: true, err: errors.New("RequestLimitExceeded"), starts: 1},
 	} {
-		t.Run(name, func(t *testing.T) {
-			var asks atomic.Int32
-
-			// Two disks, so the replacement is not the dead machine by identity: Abandon matches by it.
-			fake := &sequenced{machines: []string{"local:" + t.TempDir(), "local:" + t.TempDir()}}
-			registry := venue.NewRegistryAsking(fake.acquire, func(context.Context, venue.Worker) (string, bool, error) {
-				asks.Add(1)
-
-				return "EC2 reports the instance terminated", c.gone, c.err
+		for rung, mapping := range warmRungs {
+			t.Run(rung+"/"+name, func(t *testing.T) {
+				placeAgentOnWarm(t, mapping, c.gone, c.err, c.starts)
 			})
+		}
+	}
+}
 
-			ctx, release := withJobLeases(warmRegistryOn(t, warmRungs["launch"], registry, true))
-			t.Cleanup(func() { release(context.WithoutCancel(ctx)) })
+// placeAgentOnWarm places an agent on mapping's machine, left warm by an earlier job, whose cloud answers gone and askErr; starts is how many machines that should take.
+func placeAgentOnWarm(t *testing.T, mapping string, gone bool, askErr error, starts int) {
+	t.Helper()
 
-			worker, got, err := placeAgentSpec(ctx, config.Step{Agent: "hand", Tags: []string{"box"}}, shell.RunnerSpec{Image: "alpine:3", Cwd: t.TempDir()})
-			if err != nil {
-				t.Fatalf("placeAgentSpec: %v", err)
-			}
+	var asks atomic.Int32
 
-			if starts, _ := fake.counts(); starts != c.starts {
-				t.Errorf("%d acquisitions, want %d", starts, c.starts)
-			}
+	// Two disks, so the replacement is not the dead machine by identity: Abandon matches by it.
+	fake := &sequenced{machines: []string{"local:" + t.TempDir(), "local:" + t.TempDir()}}
+	registry := venue.NewRegistryAsking(fake.acquire, func(context.Context, venue.Worker) (string, bool, error) {
+		asks.Add(1)
 
-			if want := fake.machines[c.starts-1]; worker.URL != want {
-				t.Errorf("placed on %q, want %q", worker.URL, want)
-			}
+		return "EC2 reports the instance terminated", gone, askErr
+	})
 
-			if asks.Load() != 1 || got.ReusedWarm != nil {
-				t.Errorf("asked %d times, ReusedWarm set %v; want one ask before the conversation and none after", asks.Load(), got.ReusedWarm != nil)
-			}
-		})
+	ctx, release := withJobLeases(warmRegistryOn(t, mapping, registry, true))
+	t.Cleanup(func() { release(context.WithoutCancel(ctx)) })
+
+	worker, spec, err := placeAgentSpec(ctx, config.Step{Agent: "hand", Tags: []string{"box"}}, shell.RunnerSpec{Image: "alpine:3", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatalf("placeAgentSpec: %v", err)
+	}
+
+	if got, _ := fake.counts(); got != starts {
+		t.Errorf("%d acquisitions, want %d", got, starts)
+	}
+
+	if want := fake.machines[starts-1]; worker.URL != want {
+		t.Errorf("placed on %q, want %q", worker.URL, want)
+	}
+
+	if asks.Load() != 1 || spec.ReusedWarm != nil {
+		t.Errorf("asked %d times, ReusedWarm set %v; want one ask before the conversation and none after", asks.Load(), spec.ReusedWarm != nil)
 	}
 }
