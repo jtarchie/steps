@@ -314,10 +314,28 @@ func (s *plusSession) isUp() bool {
 
 func (s *plusSession) daemonName() string { return s.worker.Address() + ":" + s.socket }
 
-// unanswered reads a failed dial. A machine handed out from its idle window with nothing proving it alive that no longer answers was most likely reclaimed while kept warm, so it is re-placed rather than failed; never under a context already ended, which is the job stopping.
+// unanswered reads a failed dial, never under a context already ended, which is the job stopping. A machine its cloud calls gone is re-placed: what the dial heard, or one ask after it failed, which is how a joiner on a machine that died under its holder is found (#381) without asking before every join; never over a mapping at fault, which no machine dying explains. A machine handed out from its idle window with nothing proving it alive that no longer answers was most likely reclaimed while kept warm, so it is re-placed too.
 func (s *plusSession) unanswered(ctx context.Context, err error) error {
-	if s.spec.ReusedWarm != nil && ctx.Err() == nil {
+	if ctx.Err() != nil {
+		return err
+	}
+
+	var heard cloudGone
+	if errors.As(err, &heard) {
+		return fmt.Errorf("%w (%s): %w", ErrEvicted, heard.reason, err)
+	}
+
+	if s.spec.ReusedWarm != nil {
 		return fmt.Errorf("%w (the machine kept warm did not answer): %w", ErrEvicted, err)
+	}
+
+	if errors.Is(err, ErrWorker) {
+		return err
+	}
+
+	reason, gone, askErr := reclaimedNow(ctx, s.worker)
+	if askErr == nil && gone {
+		return fmt.Errorf("%w (%s): %w", ErrEvicted, reason, err)
 	}
 
 	return err
