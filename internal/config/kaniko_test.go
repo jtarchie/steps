@@ -50,7 +50,7 @@ func kanikoArchMapping(t *testing.T) string {
 	}
 
 	start := strings.Index(task.Run, "case $(uname -m) in")
-	end := strings.Index(task.Run, "esac")
+	end := strings.Index(task.Run[max(start, 0):], "esac") + max(start, 0)
 
 	if start < 0 || end < start {
 		t.Fatalf("no case over uname -m in the task's run:\n%s", task.Run)

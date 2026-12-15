@@ -1,0 +1,7 @@
+# The step's root holds BuildKit's cache and the image/ output, so CONTEXT has no default: a COPY . from the root would build both into the image.
+# expect: params.CONTEXT: required; point CONTEXT at the source directory
+
+jobs:
+  - name: publish
+    plan:
+      - task: "@builtin/oci-build"

@@ -110,7 +110,7 @@ func (c *Config) checkStepParams(label string, step *Step) error {
 		return fmt.Errorf("%s: params.%s: %s", label, name, why)
 	}
 
-	err := c.checkKanikoBuild(label, step)
+	err := c.checkBuiltinBuild(label, step)
 	if err != nil || step.Params == nil {
 		return err
 	}
@@ -132,9 +132,15 @@ func (c *Config) checkStepParams(label string, step *Step) error {
 	return checkParamNames(label, step.Params, rt.Env, rt.Secrets)
 }
 
-// checkKanikoBuild refuses what kaniko's RUN, running in the step's own container, would leak or bake in: the step's environment, and a CONTEXT holding the step's cache and image/ output.
-func (c *Config) checkKanikoBuild(label string, step *Step) error {
-	if step.Task != "@builtin/kaniko-build" || step.Run != "" {
+// builtinBuilderCaches is each built-in builder's cache directory, as its run: names it, which a CONTEXT must stay out of.
+//
+//nolint:gochecknoglobals // read-only table
+var builtinBuilderCaches = map[string]string{"@builtin/oci-build": "buildkit", "@builtin/kaniko-build": "kaniko"}
+
+// checkBuiltinBuild refuses a CONTEXT holding the step's cache and image/ output, which a COPY would bake in, and for kaniko, whose RUN runs in the step's own container, the step's environment.
+func (c *Config) checkBuiltinBuild(label string, step *Step) error {
+	cache, builder := builtinBuilderCaches[step.Task]
+	if !builder || step.Run != "" {
 		return nil
 	}
 
@@ -143,6 +149,28 @@ func (c *Config) checkKanikoBuild(label string, step *Step) error {
 		return nil //nolint:nilerr // an unresolvable task is validateStepReferences' to report
 	}
 
+	// A tasks: entry replacing run: is a build of the pipeline's own; what follows is the shipped script's contract.
+	if shipped := builtinTaskRun(step.Task); shipped != "" && rt.Run != shipped {
+		return nil
+	}
+
+	if step.Task == "@builtin/kaniko-build" {
+		err = kanikoEnvProblem(label, &rt)
+		if err != nil {
+			return err
+		}
+	}
+
+	problem := builderContextProblem(rt.Params["CONTEXT"], cache)
+	if problem != "" {
+		return fmt.Errorf("%s: params.CONTEXT: %s; point CONTEXT at the source directory, an input such as src/app", label, problem)
+	}
+
+	return nil
+}
+
+// kanikoEnvProblem refuses the step's environment, which kaniko's RUN, running in the step's own container, can read.
+func kanikoEnvProblem(label string, rt *ResolvedTask) error {
 	const leak = "a Dockerfile's RUN can read the step's environment, which BuildKit's sandbox keeps from it; a build that needs a credential needs @builtin/oci-build"
 
 	switch {
@@ -152,24 +180,38 @@ func (c *Config) checkKanikoBuild(label string, step *Step) error {
 		return fmt.Errorf("%s: secrets: %s", label, leak)
 	}
 
-	problem := kanikoContextProblem(rt.Params["CONTEXT"])
-	if problem != "" {
-		return fmt.Errorf("%s: params.CONTEXT: %s; point CONTEXT at the source directory, an input such as src/app", label, problem)
-	}
-
 	return nil
 }
 
-// kanikoContextProblem is why context cannot be kaniko-build's, or "".
-func kanikoContextProblem(context string) string {
+// builtinTaskRun is the run: the built-in task name ships with, or "" when there is none.
+func builtinTaskRun(name string) string {
+	short, _ := strings.CutPrefix(name, "@builtin/")
+
+	data, err := builtinFS.ReadFile("tasks/" + short + ".yml")
+	if err != nil {
+		return ""
+	}
+
+	var task Task
+
+	err = strictUnmarshal(data, &task)
+	if err != nil {
+		return ""
+	}
+
+	return task.Run
+}
+
+// builderContextProblem is why context cannot be the build context of a builder caching in cache, or "".
+func builderContextProblem(context, cache string) string {
 	if context == "" {
 		return "required"
 	}
 
-	// The executor is handed $PWD/$CONTEXT, so a leading / is still the step root.
+	// Both scripts hand the builder $PWD/$CONTEXT, so a leading / is still the step root.
 	top, _, _ := strings.Cut(path.Clean(strings.TrimLeft(context, "/")), "/")
-	if top == "." || top == ".." || top == "kaniko" || top == "image" {
-		return fmt.Sprintf("%q holds the step's kaniko cache or its image/ output, which a COPY would build into the image, a new digest every build", context)
+	if top == "." || top == ".." || top == cache || top == "image" {
+		return fmt.Sprintf("%q holds the step's build cache or its image/ output, which a COPY would build into the image, a new digest every build", context)
 	}
 
 	return ""

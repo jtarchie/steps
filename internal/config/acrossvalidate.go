@@ -74,9 +74,24 @@ func (c *Config) validateAcrossStep(label string, step *Step) error {
 		return validateAcrossTemplates(label, *step)
 	}
 
-	_, expandErr := ExpandAcross(label, *step)
+	cells, err := ExpandAcross(label, *step)
+	if err != nil {
+		return err
+	}
 
-	return expandErr
+	return c.checkBuiltinBuildCells(label, cells)
+}
+
+// checkBuiltinBuildCells judges each cell's builder CONTEXT: a cell's params are rendered only here, where the template's are judged unrendered.
+func (c *Config) checkBuiltinBuildCells(label string, cells []Step) error {
+	for i := range cells {
+		err := c.checkBuiltinBuild(label, &cells[i])
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // validateAcrossConcurrency checks max_in_flight: — that it describes a matrix

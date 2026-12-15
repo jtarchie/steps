@@ -14,7 +14,22 @@ run: |
   trap 'exit 143' TERM
   build() {
     : "${CONTEXT:?kaniko-build: CONTEXT is required: the source directory to build}"
-    dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}
+    # The load cannot see a CONTEXT filled in at run time or one reached through a symlink; judged here on the path it resolves to, and that path is what kaniko gets.
+    root=$(pwd -P)
+    ctx=$(cd "$root/$CONTEXT" && pwd -P) || { echo "kaniko-build: CONTEXT $CONTEXT is not a directory; point CONTEXT at the source directory" >&2; exit 1; }
+    case "$ctx/" in
+      "$root/" | "$root/kaniko/"* | "$root/image/"*)
+        echo "kaniko-build: CONTEXT $CONTEXT is $ctx, which holds the step's build cache or its image/ output; point CONTEXT at the source directory" >&2
+        exit 1
+        ;;
+      "$root/"*) ;;
+      *)
+        echo "kaniko-build: CONTEXT $CONTEXT is $ctx, outside the step; point CONTEXT at the source directory" >&2
+        exit 1
+        ;;
+    esac
+    dockerfile=${DOCKERFILE:+$root/$DOCKERFILE}
+    dockerfile=${dockerfile:-$ctx/Dockerfile}
     # Kaniko sets none of BuildKit's platform args, and builds only for the machine it runs on, so BUILD* and TARGET* are one platform.
     case $(uname -m) in
       x86_64) arch=amd64 ;;
@@ -36,7 +51,7 @@ run: |
     # A layout, tarred, is the OCI tarball oci-build writes, where --tar-path's is docker-save. --compressed-caching=false: compressing each cached layer in memory is what first killed a large build.
     # Under /kaniko, which kaniko keeps out of every image, rather than in a tree a context could hold.
     layout=$(mktemp -d /kaniko/layout.XXXXXX)
-    /kaniko/executor --context "$PWD/$CONTEXT" --dockerfile "$dockerfile" "$@" \
+    /kaniko/executor --context "$ctx" --dockerfile "$dockerfile" "$@" \
       --reproducible --no-push --oci-layout-path "$layout" \
       --cache --cache-dir "$PWD/kaniko/base" --cache-repo "oci:$PWD/kaniko/layers" --compressed-caching=false
     tar -C "$layout" -cf image/image.tar .

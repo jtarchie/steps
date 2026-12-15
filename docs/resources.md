@@ -1963,8 +1963,8 @@ jobs:
 
 | `@builtin/oci-build` param | default | meaning |
 |---|---|---|
-| `CONTEXT` | `.` | the build context, a path from the step's root (an input's name, and below it) |
-| `DOCKERFILE` | `$CONTEXT/Dockerfile` | the Dockerfile, when it is not the context's own |
+| `CONTEXT` | required | the build context, a path from the step's root (an input's name, and below it) |
+| `DOCKERFILE` | `$CONTEXT/Dockerfile` | the Dockerfile, when it is not the context's own; a path from the step's root, so a leading `/` still starts there |
 | `IMAGE_PLATFORM` | this machine's | platforms to build, comma-separated (`linux/arm64,linux/amd64`); more than one makes one multi-platform index |
 | `TARGET` | the last stage | the Dockerfile stage to build |
 
@@ -1972,6 +1972,7 @@ The names are oci-build-task's. A step sets them in its [`params:`](infra.md#tas
 
 The put's version is the pushed digest; the next build's get of `app-image` finds it, and a [get after the put](#a-get-after-a-put-fetches-what-the-put-recorded) in the same plan fetches exactly that digest.
 
+- **`CONTEXT` is required, and cannot be the step's root.** The step's root holds the task's cache and its `image/` output, so a `COPY .` from it would build the last build's cache and tarball into the image, and every build would push a new digest. A `CONTEXT` that is the root or above it (`.`, `./`, `src/..`, `/`, `../x`), or inside `buildkit/` or `image/`, is refused at load, by name, and so is each [`across:`](control-flow.md#across--one-step-once-per-combination) cell's; point it at the source directory, an input. What the load cannot see, a `((.:var))` filled in when the step runs or a directory that is a symlink, the task's script refuses before BuildKit starts, judging the path it resolves to, and one outside the step too. A `tasks:` entry that replaces `run:` is a build of your own, and none of this applies to it.
 - **The same digest, from the cache.** An unchanged Dockerfile and context reuse every cached layer and push the digest they pushed last time: no new version, nothing downstream triggers. `SOURCE_DATE_EPOCH=0` and `rewrite-timestamp=true` pin timestamps, and BuildKit's own exporter writes no provenance or SBOM attestations, but a step whose output is not deterministic (an `apt-get install`) gives a new digest when it is rebuilt cold. The cache is exported to and imported from the `caches:` directory (`type=local`); pointing BuildKit's own `--root` there keeps no layers between builds.
 - **Multi-platform** is `IMAGE_PLATFORM: linux/amd64,linux/arm64` (`--opt platform=...` on a build of your own); the tarball then holds one index, pushed whole, and its digest is the version. A platform other than this machine's runs under emulation, slowly.
 - **`privileged: true` is the price.** BuildKit mounts and unshares, which an unprivileged container may not; a worker that cannot give that (an `ssh://` one, which runs no containers) cannot run this task. A daemon under [`fence: enforce`](web.md#fencing-commands-fence) refuses it, with [no exception](web.md#no-exceptions): build there with `@builtin/kaniko-build`, or where the fence is `warn` or `off`.
@@ -2020,10 +2021,10 @@ jobs:
       outcome: succeeded
 ```
 
-It takes `CONTEXT`, `DOCKERFILE` and `TARGET` as in the table above, except that `CONTEXT` has no default. What differs from `@builtin/oci-build`:
+It takes `CONTEXT`, `DOCKERFILE` and `TARGET` as in the table above. What differs from `@builtin/oci-build`:
 
 - **This machine's platform only.** Kaniko builds for the platform it runs on, so `IMAGE_PLATFORM` is refused at load, by name. It sets `TARGETOS`, `TARGETARCH` and `TARGETPLATFORM`, and `BUILDOS`, `BUILDARCH` and `BUILDPLATFORM` to the same platform, from the machine, which kaniko itself does not, so a Dockerfile that branches on `ARG TARGETARCH` builds as it does under BuildKit. A machine whose architecture has no such name here (anything but amd64, arm64, ppc64le and s390x) fails the build, naming it.
-- **`CONTEXT` is required, and never the step's root.** The step's root holds the task's cache and its `image/` output, so a `COPY .` from it would build them into the image, and every build would push a new digest. A `CONTEXT` that is the root or above it (`.`, `./`, `src/..`, `/`, `../x`), or inside `kaniko/` or `image/`, is refused at load, by name; point it at the source directory, an input.
+- **Its cache is `kaniko/`.** The same `CONTEXT` rule as `@builtin/oci-build`'s holds, with `kaniko/` in place of `buildkit/`.
 - **The same digest, from the cache.** `--reproducible` strips timestamps and `SOURCE_DATE_EPOCH=0` is a build arg, so the same Dockerfile and context build the same digest wherever every `RUN` is deterministic, from a warm cache or a cold one. Two caches live in the task's `caches:` path, neither needing a registry login: base images, which kaniko's warmer fetches into `--cache-dir` before the build, and every `RUN` layer, in an OCI layout kaniko reads back by `--cache-repo oci:`. As with BuildKit, a step whose output is not deterministic gives a new digest when it is rebuilt cold.
 - **`RUN` runs in the step's container.** Kaniko unpacks each stage's base over the root of its own container and runs the stage there, so a `RUN` sees the step's limits ([`container_limits:`](infra.md#container-privileges-and-limits-privileged-container_limits)) and could touch the step's tree, which is mounted under `/tmp/build`: a `RUN rm -rf /tmp/*` empties it. Kaniko keeps what is mounted out of the image.
 - **A Dockerfile is trusted with the step.** A `RUN` can read the step's environment and write its tree and its cache, which later builds of the same step read back, so `env:` and `secrets:` are refused at load, by name; `params:` are only the three above. A build arg that needs a credential needs `@builtin/oci-build`, whose `RUN` runs in a sandbox. Never build an untrusted Dockerfile (a pull request's branch) in a step whose later builds you trust: give it its own job or step name, since the cache is keyed by pipeline, job and step.
