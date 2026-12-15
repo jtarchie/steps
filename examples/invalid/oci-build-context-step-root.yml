@@ -1,0 +1,9 @@
+# A context of the step's root builds the last build's cache and tarball into the next image, so no two builds share a digest: refused by name.
+# expect: params.CONTEXT: "." holds the step's build cache or its image/ output
+
+jobs:
+  - name: publish
+    plan:
+      - task: "@builtin/oci-build"
+        params:
+          CONTEXT: .

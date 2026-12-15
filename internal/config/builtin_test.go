@@ -337,6 +337,7 @@ jobs:
 - name: j
   plan:
   - task: "@builtin/oci-build"
+    params: {CONTEXT: src}
 `},
 		"a pipeline's own": {pipeline: `
 tasks:
@@ -403,47 +404,103 @@ jobs:
 	}
 }
 
-// CONTEXT has no default: the step root holds kaniko's cache and image/, so a context of it, or above it, COPYs them into the image and no two builds share a digest. Refused by name, wherever the value comes from, and so is a context inside either.
-func TestBuiltinKanikoBuildRefusesAContextHoldingItsOwnTrees(t *testing.T) {
+// CONTEXT has no default on either builder: the step root holds the builder's cache and image/, so a context of it, or above it, COPYs them into the image and no two builds share a digest. Refused by name, wherever the value comes from, and so is a context inside either; another builder's cache directory is only a name.
+func TestBuiltinBuildersRefuseAContextHoldingTheirOwnTrees(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct{ entry, step, want string }{
-		"no params":      {want: "params.CONTEXT: required"},
-		"null":           {step: "{CONTEXT: null}", want: "params.CONTEXT: required"},
-		"empty":          {step: `{CONTEXT: ""}`, want: "params.CONTEXT: required"},
-		"the step root":  {step: "{CONTEXT: .}", want: `params.CONTEXT: "." holds`},
-		"spelled ./":     {step: "{CONTEXT: ./}", want: `params.CONTEXT: "./" holds`},
-		"back to it":     {step: "{CONTEXT: src/..}", want: `params.CONTEXT: "src/.." holds`},
-		"absolute":       {step: "{CONTEXT: /}", want: `params.CONTEXT: "/" holds`},
-		"above it":       {step: "{CONTEXT: ../x}", want: `params.CONTEXT: "../x" holds`},
-		"the cache":      {step: "{CONTEXT: kaniko/base}", want: `params.CONTEXT: "kaniko/base" holds`},
-		"the output":     {step: "{CONTEXT: image}", want: `params.CONTEXT: "image" holds`},
-		"from an entry":  {entry: "{CONTEXT: .}", want: `params.CONTEXT: "." holds`},
-		"an input":       {step: "{CONTEXT: src}"},
-		"an entry's own": {entry: "{CONTEXT: src/app}"},
-		"one named like": {step: "{CONTEXT: images/app}"},
+	for builder, cache := range map[string]string{"@builtin/oci-build": "buildkit", "@builtin/kaniko-build": "kaniko"} {
+		other := map[string]string{"buildkit": "kaniko", "kaniko": "buildkit"}[cache]
+
+		for name, tc := range map[string]struct{ entry, step, want string }{
+			"no params":                {want: "params.CONTEXT: required"},
+			"null":                     {step: "{CONTEXT: null}", want: "params.CONTEXT: required"},
+			"empty":                    {step: `{CONTEXT: ""}`, want: "params.CONTEXT: required"},
+			"the step root":            {step: "{CONTEXT: .}", want: `params.CONTEXT: "." holds`},
+			"spelled ./":               {step: "{CONTEXT: ./}", want: `params.CONTEXT: "./" holds`},
+			"back to it":               {step: "{CONTEXT: src/..}", want: `params.CONTEXT: "src/.." holds`},
+			"absolute":                 {step: "{CONTEXT: /}", want: `params.CONTEXT: "/" holds`},
+			"above it":                 {step: "{CONTEXT: ../x}", want: `params.CONTEXT: "../x" holds`},
+			"the cache":                {step: "{CONTEXT: " + cache + "/base}", want: `params.CONTEXT: "` + cache + `/base" holds`},
+			"the output":               {step: "{CONTEXT: image}", want: `params.CONTEXT: "image" holds`},
+			"from an entry":            {entry: "{CONTEXT: .}", want: `params.CONTEXT: "." holds`},
+			"an input":                 {step: "{CONTEXT: src}"},
+			"an input, spelled /":      {step: "{CONTEXT: /src}"},
+			"an entry's own":           {entry: "{CONTEXT: src/app}"},
+			"one named like":           {step: "{CONTEXT: images/app}"},
+			"one named like its cache": {step: "{CONTEXT: " + cache + "-src}"},
+			"the other's cache":        {step: "{CONTEXT: " + other + "}"},
+		} {
+			t.Run(builder+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				_, err := Parse([]byte(builderPipeline(builder, tc.entry, tc.step)), "context", nil)
+
+				switch {
+				case tc.want == "" && err != nil:
+					t.Errorf("parse: %v, want it accepted", err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "point CONTEXT at the source directory")):
+					t.Errorf("parse: err = %v, want %q and where to point it", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// builderPipeline is one step of builder, with entry as its tasks: entry's params and step as its own, each left out when empty.
+func builderPipeline(builder, entry, step string) string {
+	pipeline := "jobs:\n- name: j\n  plan:\n  - task: \"" + builder + "\"\n"
+	if step != "" {
+		pipeline += "    params: " + step + "\n"
+	}
+
+	if entry != "" {
+		pipeline = "tasks:\n- name: \"" + builder + "\"\n  params: " + entry + "\n" + pipeline
+	}
+
+	return pipeline
+}
+
+// BuildKit runs a Dockerfile's RUN in its own sandbox, so oci-build keeps env: and secrets: (a build secret is the reason to choose it), where kaniko-build refuses both.
+func TestBuiltinOCIBuildKeepsEnvAndSecrets(t *testing.T) {
+	t.Parallel()
+
+	for name, extra := range map[string]string{
+		"env:":     "    env: [TOKEN]\n",
+		"secrets:": "    secrets: {TOKEN: ((op:token))}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			pipeline := "jobs:\n- name: j\n  plan:\n  - task: \"@builtin/kaniko-build\"\n"
-			if tc.step != "" {
-				pipeline += "    params: " + tc.step + "\n"
-			}
-
-			if tc.entry != "" {
-				pipeline = "tasks:\n- name: \"@builtin/kaniko-build\"\n  params: " + tc.entry + "\n" + pipeline
-			}
-
-			_, err := Parse([]byte(pipeline), "context", nil)
-
-			switch {
-			case tc.want == "" && err != nil:
+			_, err := Parse([]byte("jobs:\n- name: j\n  plan:\n  - task: \"@builtin/oci-build\"\n    params: {CONTEXT: src}\n"+extra), "env", nil)
+			if err != nil {
 				t.Errorf("parse: %v, want it accepted", err)
-			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "point CONTEXT at the source directory")):
-				t.Errorf("parse: err = %v, want %q and where to point it", err, tc.want)
 			}
 		})
+	}
+}
+
+// The script's own backstop, for a CONTEXT that reaches it empty, and its context anchored to the step root as kaniko's is, so an absolute path is not a way around the load check.
+func TestBuiltinOCIBuildScriptRequiresARelativeContext(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := Parse([]byte("jobs:\n- name: j\n  plan:\n  - task: \"@builtin/oci-build\"\n    params: {CONTEXT: src}\n"), "script", nil)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+
+	task, err := cfg.FindTask("@builtin/oci-build")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+
+	for _, want := range []string{`"${CONTEXT:?`, `--local "context=$PWD/$CONTEXT"`, `dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}`} {
+		if !strings.Contains(task.Run, want) {
+			t.Errorf("oci-build's run: lacks %s", want)
+		}
+	}
+
+	if task.Params["CONTEXT"] != nil {
+		t.Errorf("oci-build's CONTEXT defaults to %v, want none", task.Params["CONTEXT"])
 	}
 }
 
