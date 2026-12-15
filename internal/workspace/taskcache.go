@@ -257,3 +257,36 @@ func ClearTaskCaches(ws *Settings, keys []string) (map[string]bool, error) {
 
 	return found, nil
 }
+
+// TrashTaskCaches moves the caches keyed by keys under root into one new directory and returns it, "" when none was there, for the caller to remove where waiting costs nothing: a rename is instant at any size, a removal is not. Named as a build directory, so one a crash left before its removal goes with the next start's stale-build sweep.
+func TrashTaskCaches(root string, keys []string) (string, error) {
+	caches := &entryStore{dir: filepath.Join(root, taskCacheDirName)}
+
+	var trash string
+
+	for _, key := range keys {
+		entry, usable := caches.path(key)
+		if !usable {
+			continue
+		}
+
+		_, err := os.Lstat(entry)
+		if err != nil {
+			continue
+		}
+
+		if trash == "" {
+			trash, err = os.MkdirTemp(root, buildDirPrefix+"trash-")
+			if err != nil {
+				return "", fmt.Errorf("making room to remove the caches: %w", err)
+			}
+		}
+
+		err = os.Rename(entry, filepath.Join(trash, key))
+		if err != nil {
+			return trash, fmt.Errorf("moving cache %s aside: %w", entry, err)
+		}
+	}
+
+	return trash, nil
+}

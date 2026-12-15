@@ -116,6 +116,8 @@ type plusSession struct {
 	filled []string
 	// volumeBytes is weighed with the last held output, after each command; nil for a step that held none, since weighing alone would cost a container of its own.
 	volumeBytes atomic.Pointer[int64]
+	// reapBound, when set, replaces taskCacheReapBound.
+	reapBound time.Duration
 }
 
 // newPlusSession picks how the worker's sshd is reached, and for a machine steps provisioned, how it hears of its own reclamation.
@@ -572,15 +574,25 @@ func (s *plusSession) cacheMounts(ctx context.Context) ([]dockerapi.Bind, error)
 	mounts := make([]dockerapi.Bind, 0, len(s.spec.Caches))
 
 	for rel, key := range s.spec.Caches {
-		volume, err := s.docker.CreateVolume(ctx, taskCacheVolume(s.namespace, key), taskCacheLabels(ctx, key), nil)
+		mount := s.taskCacheMount(ctx, key, path.Join(s.workdir(), rel))
+
+		_, err := s.docker.CreateVolume(ctx, mount.Source, mount.Labels, nil)
 		if err != nil {
 			return nil, fmt.Errorf("cache %q: %w", rel, err)
 		}
 
-		mounts = append(mounts, volumeMount(volume.Name, path.Join(s.workdir(), rel), false))
+		mounts = append(mounts, mount)
 	}
 
 	return mounts, nil
+}
+
+// taskCacheMount is one cache's volume at target, labelled at the mount too: a reap between the CreateVolume above and the container's create leaves docker to make the volume there, and only labels it carries let a later reap find it.
+func (s *plusSession) taskCacheMount(ctx context.Context, key, target string) dockerapi.Bind {
+	mount := volumeMount(taskCacheVolume(s.namespace, key), target, false)
+	mount.Labels = taskCacheLabels(ctx, key)
+
+	return mount
 }
 
 // taskCacheVolume names a step's cache on this worker. Not in sessionPrefixes, so neither a session's teardown nor eviction ever removes it; reapTaskCaches does, once its pipeline stops naming it. ponytail: no size bound on the worker, as Concourse has none; a per-worker ?task_cache_max= evicting by last use (run_placements) is the upgrade.

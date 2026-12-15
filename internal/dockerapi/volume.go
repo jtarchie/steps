@@ -101,11 +101,13 @@ func (c *Client) CreateHolder(ctx context.Context, name, image string, labels ma
 		return "", err
 	}
 
+	binds, labelled := splitLabelled(mounts)
+
 	created, err := c.createContainer(ctx, client.ContainerCreateOptions{
 		Name: name,
 		// An image only because the client refuses a create without one (the daemon would not); never started, so never run.
 		Config:     &container.Config{Image: image, Cmd: []string{"true"}, Labels: labels},
-		HostConfig: &container.HostConfig{Binds: bindStrings(mounts)},
+		HostConfig: &container.HostConfig{Binds: binds, Mounts: labelled},
 	})
 	if err != nil {
 		return "", fmt.Errorf("creating holder %s on %s: %w", name, c.host, err)

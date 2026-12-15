@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/steps/internal/cli"
 	"github.com/jtarchie/steps/internal/dockerapi"
@@ -154,6 +155,19 @@ func (d *gcDaemon) spoof(t *testing.T, pipeline string) string {
 	return name
 }
 
+// reaped waits for the reap a destroy leaves running after it answers to remove volume, and reports whether it did.
+func (d *gcDaemon) reaped(t *testing.T, volume string) bool {
+	t.Helper()
+
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if !d.exists(t, volume) {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (d *gcDaemon) exists(t *testing.T, volume string) bool {
 	t.Helper()
 
@@ -181,12 +195,13 @@ func TestEndToEndDestroyReapsItsTaskCaches(t *testing.T) {
 
 	d.served.pipeline(t, "destroy", "-p", name, "-n")
 
-	if d.exists(t, boxed) {
-		t.Errorf("the destroyed pipeline's cache volume %s is still there", boxed)
+	// placed first: its worker is reaped after the implicit local:, so once it is gone every volume that one had to judge has been judged.
+	if !d.reaped(t, placed) {
+		t.Errorf("the destroyed pipeline's cache volume on a local: worker (%s) is still there", placed)
 	}
 
-	if d.exists(t, placed) {
-		t.Errorf("the destroyed pipeline's cache volume on a local: worker (%s) is still there", placed)
+	if !d.reaped(t, boxed) {
+		t.Errorf("the destroyed pipeline's cache volume %s is still there", boxed)
 	}
 
 	if d.hostCacheKept(name) {
@@ -226,7 +241,7 @@ func TestEndToEndRenameReapsTheOldNamesTaskCaches(t *testing.T) {
 
 	d.served.pipeline(t, "rename", "-p", name, "--to", name+"-renamed")
 
-	if d.exists(t, boxed) || d.hostCacheKept(name) {
+	if !d.reaped(t, boxed) || d.hostCacheKept(name) {
 		t.Errorf("the old name's caches are still there after the rename (volume %v, host %v)", d.exists(t, boxed), d.hostCacheKept(name))
 	}
 }
@@ -257,7 +272,7 @@ func TestEndToEndDestroyOfABrokenPipelineReapsItsDockerCaches(t *testing.T) {
 
 	restarted.pipeline(t, "destroy", "-p", name, "-n")
 
-	if d.exists(t, boxed) {
+	if !d.reaped(t, boxed) {
 		t.Errorf("the broken pipeline's cache volume %s is still there", boxed)
 	}
 }

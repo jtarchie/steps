@@ -3,12 +3,14 @@ package venue
 // Reaping the task caches a pipeline's current config no longer names, what Concourse's set-pipeline does to its task_caches rows.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jtarchie/steps/internal/shell"
 )
@@ -71,7 +73,13 @@ func ReapTaskCaches(ctx context.Context, raw, pipeline string, live []string) er
 	return s.reapVolumes(ctx, liveCaches{pipeline: pipeline, keys: live})
 }
 
+// taskCacheReapBound holds one worker's reap: a docker that never answers costs this, not a daemon shutdown waiting on it.
+const taskCacheReapBound = 30 * time.Second
+
 func (s *plusSession) reapVolumes(ctx context.Context, live liveCaches) error {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.reapBound, taskCacheReapBound))
+	defer cancel()
+
 	volumes, err := s.docker.ListVolumes(ctx, map[string]string{taskCachePipelineLabel: live.pipeline})
 	if err != nil {
 		return fmt.Errorf("%w", err)
