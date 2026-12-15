@@ -51,7 +51,6 @@
 #   tools_context       directory in that repository holding the tools image's Dockerfile, e.g. images/audit-tools; examples/audit-tools here is a reference one to copy
 #   tools_repository    where build-tools pushes it, e.g. ghcr.io/you/audit-tools
 #   registry_username   the registry login that goes with GHCR_TOKEN
-#   tools_platform      linux/arm64, linux/amd64, or both comma-separated
 #   output_root         where runs land, as run-<N>/ under it: https://<endpoint>/<bucket>/<prefix> of an R2 (or other S3) bucket
 #   archive_env         list of env var names for the bucket's key: [R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY] when the daemon's environment holds it, else []
 #   archive_secrets     map of the bucket's key: {} with archive_env, else R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY onto references
@@ -105,7 +104,7 @@
 # git, claude (no docker binary: steps talks to the daemon's API, and finds colima through its docker context).
 # GH_TOKEN, GHCR_TOKEN and the bucket's R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from wherever the vars file says.
 #
-# Not for a daemon under fence: enforce: build-tools' @builtin/oci-build needs a privileged container, which the fence refuses.
+# Runs under fence: enforce: git runs in a container (the git type below), and build-tools uses @builtin/kaniko-build, which needs no privileged container.
 #
 # LOCAL ONLY: @claude/opus is an orchestrator subprocess authed from this
 # user's own credentials. The daemon's machine needs claude logged in.
@@ -127,6 +126,10 @@
 # No settings: on any agent: nothing from the target's .claude/ loads.
 
 resource_types:
+  # The built-in git in a public image, pinned by digest, so a daemon under fence: enforce runs it fenced; elsewhere it is what a default worker would run anyway.
+  - name: git
+    image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
+
   # The archive, a bucket prefix (root https://<endpoint>/<bucket>/<prefix>) and never the daemon's disk, so any daemon reads the same runs.
 
   # A version is the run count plus context.md's digest, so a new run or new notes is a new get.
@@ -135,7 +138,7 @@ resource_types:
 
   # curl --aws-sigv4 and python3 are both in the image, so nothing is installed per poll; the key reaches only this container.
   - name: audit-archive-r2
-    image: buildpack-deps:bookworm-scm
+    image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
     network: bridge
     config:
       check: |
@@ -705,7 +708,7 @@ agents:
 # prior and summary read the archive's get (store), so they run in a container like every other step.
 tasks:
   - name: prior
-    image: buildpack-deps:bookworm-scm
+    image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
     network: none
     inputs: [store]
     outputs: [operator, prior]
@@ -724,7 +727,7 @@ tasks:
       cp -R store/prior/. prior/
 
   - name: summary
-    image: buildpack-deps:bookworm-scm
+    image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
     network: none
     inputs: [store, repo, plan, status, findings, report, counts, operator]
     outputs: [archive]
@@ -781,11 +784,14 @@ jobs:
     plan:
       - get: src
         trigger: true
-      - task: "@builtin/oci-build"
+      # Kaniko, not BuildKit's oci-build: it needs no privileged container, so fence: enforce allows it. It builds only for
+      # the architecture of the machine it runs on, so the image is that machine's (and the probes run on the same daemon).
+      # It builds stages one after another, so a target image with its own runtimes (Ruby, Node) is hours on a cold cache.
+      - task: "@builtin/kaniko-build"
+        timeout: 4h
         inputs: [src]
         params:
           CONTEXT: src/((tools_context))
-          IMAGE_PLATFORM: ((tools_platform))
       - put: tools-image
         inputs: [image]
         params:
@@ -1228,7 +1234,7 @@ jobs:
       - try:
           do:
             - task: stash-sweep
-              image: buildpack-deps:bookworm-scm
+              image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, plan, candidates0, spot, rounds]
               outputs: [archive]
@@ -1515,7 +1521,7 @@ jobs:
       - try:
           do:
             - task: stash-round
-              image: buildpack-deps:bookworm-scm
+              image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, plan, candidates0, spot, rounds]
               outputs: [archive]
@@ -1663,7 +1669,7 @@ jobs:
       - try:
           do:
             - task: stash-verified
-              image: buildpack-deps:bookworm-scm
+              image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, queue, verdicts]
               outputs: [archive]
@@ -1763,7 +1769,7 @@ jobs:
       - try:
           do:
             - task: stash-findings
-              image: buildpack-deps:bookworm-scm
+              image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, findings]
               outputs: [archive]

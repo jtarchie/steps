@@ -27,7 +27,6 @@ tools_repo_branch: main
 tools_context: examples/audit-tools
 target_dir: examples/audit-target
 tools_repository: ghcr.io/you/audit-tools
-tools_platform: linux/amd64
 registry_username: you
 
 # Where runs land: a bucket prefix. The key from the daemon's environment here; from a secret source instead, archive_env [] and archive_secrets {R2_ACCESS_KEY_ID: ((op:r2_access_key_id)), R2_SECRET_ACCESS_KEY: ((op:r2_secret_access_key))}.
