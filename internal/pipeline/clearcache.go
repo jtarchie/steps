@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path"
 	"slices"
@@ -196,6 +197,33 @@ func (m *matchedSteps) visit(_ string, s *config.Step) error {
 	m.implicit = m.implicit || (tag == "" && image != "")
 
 	return nil
+}
+
+// ReapTaskCaches removes the caches of a pipeline nothing holds under this name any more, as Concourse's task_caches rows cascade off a destroyed pipeline's jobs: under root the ones cfg (its last config; nil when none loaded) declares, and every volume in this machine's docker labelled as its, for the implicit local: worker and each local: one registered. Best effort: a cache left behind costs only disk. ponytail: a placed worker's (ssh, docker+ssh, cloud) copies stay until something reaches it with this name; reaching every worker on a destroy is the upgrade.
+func ReapTaskCaches(ctx context.Context, root, pipeline string, cfg *config.Config) {
+	if cfg != nil && root != "" {
+		_, err := workspace.ClearTaskCaches(&workspace.Settings{Root: root}, liveTaskCacheKeys(cfg))
+		if err != nil {
+			slog.WarnContext(ctx, "pipeline.task_cache_reap_failed", "pipeline", pipeline, "where", root, "error", err)
+		}
+	}
+
+	locals := []string{"local:"}
+
+	for _, worker := range workersFrom(ctx) {
+		if worker.Scheme == venue.SchemeLocal {
+			locals = append(locals, worker.URL)
+		}
+	}
+
+	slices.Sort(locals)
+
+	for _, raw := range slices.Compact(locals) {
+		err := venue.ReapTaskCaches(ctx, raw, pipeline, nil)
+		if err != nil {
+			slog.WarnContext(ctx, "pipeline.task_cache_reap_failed", "pipeline", pipeline, "where", raw, "error", err)
+		}
+	}
 }
 
 // liveTaskCacheKeys is every cache cfg declares, across all its jobs: what a worker keeps of this pipeline, and nothing else.

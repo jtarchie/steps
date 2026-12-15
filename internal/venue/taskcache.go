@@ -4,6 +4,7 @@ package venue
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -43,11 +44,37 @@ func (s *plusSession) reapTaskCaches(ctx context.Context) {
 		return
 	}
 
-	volumes, err := s.docker.ListVolumes(ctx, map[string]string{taskCachePipelineLabel: live.pipeline})
+	err := s.reapVolumes(ctx, live)
 	if err != nil {
 		slog.WarnContext(ctx, "venue.docker.task_cache_reap_failed", "worker", s.worker.Address(), "error", err)
+	}
+}
 
-		return
+// ReapTaskCaches removes, from the docker+ worker raw names, every cache volume of pipeline that live does not name; nil live is every one, for a pipeline the daemon no longer holds. A volume a container mounts is refused and kept.
+func ReapTaskCaches(ctx context.Context, raw, pipeline string, live []string) error {
+	if pipeline == "" {
+		return nil
+	}
+
+	worker, err := ParseWorker(raw)
+	if err != nil {
+		return err
+	}
+
+	s, hangUp, err := dialOnly(ctx, worker)
+	if err != nil {
+		return reachFailure(worker, err)
+	}
+
+	defer hangUp()
+
+	return s.reapVolumes(ctx, liveCaches{pipeline: pipeline, keys: live})
+}
+
+func (s *plusSession) reapVolumes(ctx context.Context, live liveCaches) error {
+	volumes, err := s.docker.ListVolumes(ctx, map[string]string{taskCachePipelineLabel: live.pipeline})
+	if err != nil {
+		return fmt.Errorf("%w", err)
 	}
 
 	for _, volume := range volumes {
@@ -63,6 +90,8 @@ func (s *plusSession) reapTaskCaches(ctx context.Context) {
 			slog.InfoContext(ctx, "venue.docker.task_cache_reaped", "worker", s.worker.Address(), "volume", volume.Name)
 		}
 	}
+
+	return nil
 }
 
 // reaped remembers which worker has been reaped against which config, so a job's every step does not pay a daemon round trip (over a tunnel, for a cloud worker) for an answer that only a new config changes.

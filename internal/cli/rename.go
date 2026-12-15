@@ -85,6 +85,9 @@ func (d *daemon) Rename(ctx context.Context, from, to string) error {
 
 	d.start(to, cfg, st, provider, setFrom, false)
 
+	// A cache is keyed by the pipeline's name, so the new one starts cold and the old one's are kept for nobody. Concourse keys them by job id and keeps them; a docker volume cannot be renamed.
+	d.reapTaskCaches(from, served.target.Config())
+
 	if moveErr != nil {
 		stay, _ := stepsmcp.LoginsExist(oldLogins)
 		dest, _ := stepsmcp.LoginsExist(cfg.Name)

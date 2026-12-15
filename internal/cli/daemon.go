@@ -732,6 +732,8 @@ func (d *daemon) destroyLocked(ctx context.Context, name string) error {
 		return fmt.Errorf("could not destroy %q: %w", name, err)
 	}
 
+	d.reapTaskCaches(name, served.target.Config()) //nolint:contextcheck // the daemon's context carries its local: workers, which the request's does not
+
 	return d.forgetPipeline(ctx, name, served.target.Config().Name)
 }
 
@@ -756,6 +758,7 @@ func (d *daemon) destroyBroken(ctx context.Context, name string) error {
 	}
 
 	d.server.ClearBroken(name)
+	d.reapTaskCaches(name, nil)
 
 	// The slug is the name a served pipeline's Config().Name would have been.
 	return d.forgetPipeline(ctx, name, name)
@@ -781,6 +784,14 @@ func (d *daemon) forgetPipeline(ctx context.Context, name, loginsOf string) erro
 	slog.InfoContext(ctx, "web.pipeline.destroyed", "pipeline", name)
 
 	return nil
+}
+
+// reapTaskCaches drops the caches of a name no pipeline holds any more, after the rows are gone so a refused destroy keeps them. The daemon's context, which carries its local: workers; detached and bounded, since a docker that hangs must not hold d.mu.
+func (d *daemon) reapTaskCaches(name string, cfg *config.Config) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.base), daemonWriteBound)
+	defer cancel()
+
+	pipeline.ReapTaskCaches(ctx, d.exec.workspace(daemonWorkspaceRoot(d.state)).Root, name, cfg)
 }
 
 // detach waits for the loops before returning, so nothing is still reading a handle its caller is about to close.
