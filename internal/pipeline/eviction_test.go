@@ -191,7 +191,15 @@ func unreachedEviction(t *testing.T) error {
 		t.Fatal(err)
 	}
 
-	worker, err := venue.ParseWorker(deadWorker + "&identity=" + url.QueryEscape(identity))
+	// An empty known_hosts of its own: without it the dial reads ~/.ssh/known_hosts, which a clean machine (the linux release gate) lacks, and fails as a misnamed worker before it ever reaches port 1.
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+
+	err = os.WriteFile(knownHosts, nil, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	worker, err := venue.ParseWorker(deadWorker + "&identity=" + url.QueryEscape(identity) + "&known_hosts=" + url.QueryEscape(knownHosts))
 	if err != nil {
 		t.Fatal(err)
 	}
