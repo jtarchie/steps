@@ -1151,7 +1151,8 @@ func (f *fakeGitHub) createReview(w http.ResponseWriter, r *http.Request, number
 		return
 	}
 
-	if state == "PENDING" && f.hasOwnDraft(number) {
+	// Any event, as GitHub refuses it: a user with a draft on the pull request can post no other review until it is submitted or deleted.
+	if f.hasOwnDraft(number) {
 		respondJSON(w, http.StatusUnprocessableEntity, map[string]any{"message": "User can only have one pending review per pull request"})
 
 		return

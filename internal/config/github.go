@@ -325,8 +325,9 @@ type GitHubReviewParams struct {
 	From     string `yaml:"from,omitempty"`
 	Number   string `yaml:"number,omitempty"`
 	// Event is comment (the default), approve, request_changes, or pending:
-	// a draft only the token's user can see until they submit it, which
-	// replaces that user's own earlier draft.
+	// a draft only the token's user can see until they submit it. Every
+	// event first discards that user's own earlier draft, which GitHub
+	// would otherwise refuse the new review beside.
 	Event string `yaml:"event,omitempty"`
 	// CommentsFile is a JSON array of comments on lines of the diff, posted
 	// as part of the same review: [{path, line, body}], with start_line for

@@ -174,9 +174,23 @@ jobs:
 // TestEndToEndGitHubPendingReviewReplacesOnlyYourOwn: a pending review is a
 // draft only its author sees, GitHub allows one per user per PR, so a new
 // push replaces the pipeline's own draft — and never touches anybody
-// else's.
+// else's. A submitted review lands over the draft the same way: GitHub
+// refuses any review from a user with a draft, so an approval given after a
+// review job drafted would otherwise fail.
 func TestEndToEndGitHubPendingReviewReplacesOnlyYourOwn(t *testing.T) {
 	t.Parallel()
+
+	for event, state := range map[string]string{"pending": "PENDING", "approve": "APPROVED", "comment": "COMMENTED", "request_changes": "CHANGES_REQUESTED"} {
+		t.Run(event, func(t *testing.T) {
+			t.Parallel()
+
+			reviewOverOwnDraft(t, event, state)
+		})
+	}
+}
+
+func reviewOverOwnDraft(t *testing.T, event, state string) {
+	t.Helper()
 
 	fake := newFakeGitHub(t)
 	fake.addPR(reviewablePR())
@@ -208,7 +222,7 @@ jobs:
     inputs: [pr, draft]
     params:
       body_file: draft/body.md
-      event: pending
+      event: `+event+`
 `)
 
 	mustRun(t, "run", path, "--job", "draft")
@@ -225,14 +239,19 @@ jobs:
 	}
 
 	fresh := reviews[len(reviews)-1]
-	if fresh.State != "PENDING" || fresh.Body != "fresh draft\n" || fresh.CommitID != reviewablePR().SHA {
-		t.Errorf("new review = %+v, want a pending draft on the fetched commit", fresh)
+	if fresh.State != state || fresh.Body != "fresh draft\n" || fresh.CommitID != reviewablePR().SHA {
+		t.Errorf("new review = %+v, want a %s review on the fetched commit", fresh, state)
 	}
 }
 
 // reviewWithComments is a pending review whose task writes its comments
 // file with the given JSON.
 func reviewWithComments(fake *fakeGitHub, comments string) string {
+	return reviewWithCommentsAs(fake, comments, "pending")
+}
+
+// reviewWithCommentsAs is reviewWithComments posting event.
+func reviewWithCommentsAs(fake *fakeGitHub, comments, event string) string {
 	return `
 resources:
 - name: pr
@@ -262,7 +281,7 @@ jobs:
     params:
       body_file: draft/body.md
       comments_file: draft/comments.json
-      event: pending
+      event: ` + event + `
 `
 }
 
@@ -295,18 +314,19 @@ func TestEndToEndGitHubReviewCarriesInlineComments(t *testing.T) {
 }
 
 // TestEndToEndGitHubReviewRefusesABadCommentBeforeDeletingTheDraft: a
-// pending put replaces the last draft by deleting it first, so a comments
-// file that cannot be posted must fail before that, or the next review is
-// lost and the last one with it.
+// review put replaces the last draft by deleting it first, whatever its
+// event, so a comments file that cannot be posted must fail before that, or
+// the next review is lost and the last one with it.
 func TestEndToEndGitHubReviewRefusesABadCommentBeforeDeletingTheDraft(t *testing.T) {
 	t.Parallel()
 
-	for name, comments := range map[string]string{
-		"misnamed field": `[{"file": "app/a.rb", "line": 12, "body": "x"}]`,
-		"no line":        `[{"path": "app/a.rb", "body": "x"}]`,
-		"empty body":     `[{"path": "app/a.rb", "line": 12, "body": " "}]`,
-		"range reversed": `[{"path": "app/a.rb", "start_line": 9, "line": 4, "body": "x"}]`,
-		"not an array":   `{"path": "app/a.rb", "line": 12, "body": "x"}`,
+	for name, tc := range map[string]struct{ comments, event string }{
+		"misnamed field":          {`[{"file": "app/a.rb", "line": 12, "body": "x"}]`, "pending"},
+		"no line":                 {`[{"path": "app/a.rb", "body": "x"}]`, "pending"},
+		"empty body":              {`[{"path": "app/a.rb", "line": 12, "body": " "}]`, "pending"},
+		"range reversed":          {`[{"path": "app/a.rb", "start_line": 9, "line": 4, "body": "x"}]`, "pending"},
+		"not an array":            {`{"path": "app/a.rb", "line": 12, "body": "x"}`, "pending"},
+		"misnamed field, approve": {`[{"file": "app/a.rb", "line": 12, "body": "x"}]`, "approve"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pr := reviewablePR()
@@ -316,7 +336,7 @@ func TestEndToEndGitHubReviewRefusesABadCommentBeforeDeletingTheDraft(t *testing
 			fake.addPR(pr)
 			fake.addReview(8, fakeReview{ID: 1, User: fake.login, State: "PENDING", Body: "last draft"})
 
-			path := writePipeline(t, t.TempDir(), reviewWithComments(fake, comments))
+			path := writePipeline(t, t.TempDir(), reviewWithCommentsAs(fake, tc.comments, tc.event))
 
 			err := stepsRun(t, []string{"run", path, "--job", "draft"})
 			if err == nil {

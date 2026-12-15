@@ -108,9 +108,9 @@ func githubReviewOut(ctx context.Context, raw, rawParams map[string]any, inputs 
 		return nil, err
 	}
 
-	// Read and checked before anything is sent: a pending put deletes the
-	// last draft first, and a malformed comment found after that would leave
-	// no draft at all.
+	// Read and checked before anything is sent: every put deletes the token
+	// user's last draft first, and a malformed comment found after that would
+	// leave no draft at all.
 	payload, err := reviewPayload(srcDir, params)
 	if err != nil {
 		return nil, err
@@ -129,12 +129,15 @@ func githubReviewOut(ctx context.Context, raw, rawParams map[string]any, inputs 
 		payload["commit_id"] = target.sha
 	}
 
-	if params.Event == "pending" {
-		err = discardOwnPendingReview(ctx, client, reviews)
-		if err != nil {
-			return nil, err
-		}
-	} else {
+	// Before any event, not only pending: GitHub refuses every new review
+	// from a user who has a draft on the pull request, so an approval would
+	// fail on the draft an earlier review job left.
+	err = discardOwnPendingReview(ctx, client, reviews)
+	if err != nil {
+		return nil, err
+	}
+
+	if params.Event != "pending" {
 		payload["event"] = strings.ToUpper(cmpOr(params.Event, "comment"))
 	}
 
@@ -173,7 +176,8 @@ func cmpOr(value, fallback string) string {
 
 // discardOwnPendingReview deletes the token user's own draft review, which
 // GitHub allows one of per pull request — so a new push's draft replaces the
-// last one rather than failing beside it. Anybody else's draft is theirs.
+// last one, and a submitted review lands over it, rather than failing beside
+// it. Anybody else's draft is theirs.
 func discardOwnPendingReview(ctx context.Context, client *githubClient, reviews string) error {
 	login, err := client.login(ctx)
 	if err != nil {
