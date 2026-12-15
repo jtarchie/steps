@@ -404,7 +404,7 @@ jobs:
 	}
 }
 
-// CONTEXT has no default on either builder: the step root holds the builder's cache and image/, so a context of it, or above it, COPYs them into the image and no two builds share a digest. Refused by name, wherever the value comes from, and so is a context inside either; another builder's cache directory is only a name.
+// CONTEXT has no default on either builder: the step root holds the builder's cache and image/, so a context of it, or above it, COPYs them into the image and no two builds share a digest. Refused by name at load, from the step's params or a tasks: entry's, and so is a context inside either; another builder's cache directory is only a name.
 func TestBuiltinBuildersRefuseAContextHoldingTheirOwnTrees(t *testing.T) {
 	t.Parallel()
 
@@ -440,6 +440,65 @@ func TestBuiltinBuildersRefuseAContextHoldingTheirOwnTrees(t *testing.T) {
 					t.Errorf("parse: %v, want it accepted", err)
 				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "point CONTEXT at the source directory")):
 					t.Errorf("parse: err = %v, want %q and where to point it", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// A static matrix is expanded at load, so a cell whose CONTEXT renders to the step root or the builder's own trees is refused there, as a literal one is.
+func TestBuiltinBuildersRefuseAnAcrossCellsContext(t *testing.T) {
+	t.Parallel()
+
+	for builder, cache := range map[string]string{"@builtin/oci-build": "buildkit", "@builtin/kaniko-build": "kaniko"} {
+		for name, tc := range map[string]struct{ values, context, want string }{
+			"a cell of the cache":    {values: "[src, " + cache + "]", context: `"{{ .vars.ctx }}"`, want: `"` + cache + `" holds`},
+			"a cell of the output":   {values: "[src, image]", context: `"{{ .vars.ctx }}"`, want: `"image" holds`},
+			"a template rendering .": {values: "[x]", context: "'{{ if .vars.ctx }}.{{ end }}'", want: `"." holds`},
+			"every cell an input":    {values: "[src, app]", context: `"{{ .vars.ctx }}"`},
+		} {
+			t.Run(builder+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				pipeline := "jobs:\n- name: j\n  plan:\n  - task: \"" + builder + "\"\n    across:\n    - var: ctx\n      values: " + tc.values + "\n    outputs: [image]\n    params: {CONTEXT: " + tc.context + "}\n"
+
+				_, err := Parse([]byte(pipeline), "across", nil)
+
+				switch {
+				case tc.want == "" && err != nil:
+					t.Errorf("parse: %v, want it accepted", err)
+				case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "point CONTEXT at the source directory")):
+					t.Errorf("parse: err = %v, want %q and where to point it", err, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// The CONTEXT rule is the shipped script's: a tasks: entry replacing run: is a build of the pipeline's own, which the rule does not reach, while one repinning only the image keeps the script and the rule.
+func TestBuiltinBuildersContextRuleFollowsTheScript(t *testing.T) {
+	t.Parallel()
+
+	for _, builder := range []string{"@builtin/oci-build", "@builtin/kaniko-build"} {
+		for name, tc := range map[string]struct {
+			entry  string
+			refuse bool
+		}{
+			"its own run:":     {entry: "  run: echo mine\n"},
+			"a repinned image": {entry: "  image: example.com/builder:newer\n", refuse: true},
+		} {
+			t.Run(builder+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				pipeline := "tasks:\n- name: \"" + builder + "\"\n" + tc.entry + "jobs:\n- name: j\n  plan:\n  - task: \"" + builder + "\"\n"
+
+				_, err := Parse([]byte(pipeline), "script", nil)
+
+				switch {
+				case !tc.refuse && err != nil:
+					t.Errorf("parse: %v, want it accepted", err)
+				case tc.refuse && (err == nil || !strings.Contains(err.Error(), "params.CONTEXT: required")):
+					t.Errorf("parse: err = %v, want CONTEXT required", err)
 				}
 			})
 		}
@@ -493,7 +552,7 @@ func TestBuiltinOCIBuildScriptRequiresARelativeContext(t *testing.T) {
 		t.Fatalf("find: %v", err)
 	}
 
-	for _, want := range []string{`"${CONTEXT:?`, `--local "context=$PWD/$CONTEXT"`, `dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}`} {
+	for _, want := range []string{`"${CONTEXT:?`, `--local "context=$ctx"`, `dockerfile=${DOCKERFILE:+$root/$DOCKERFILE}`} {
 		if !strings.Contains(task.Run, want) {
 			t.Errorf("oci-build's run: lacks %s", want)
 		}

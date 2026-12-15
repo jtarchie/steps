@@ -13,10 +13,25 @@ params:
 run: |
   set -eu
   : "${CONTEXT:?oci-build: CONTEXT is required: the source directory to build}"
-  dockerfile=$PWD/${DOCKERFILE:-$CONTEXT/Dockerfile}
+  # The load cannot see a CONTEXT filled in at run time or one reached through a symlink, which BuildKit follows; judged here on the path it resolves to, and that path is what BuildKit gets.
+  root=$(pwd -P)
+  ctx=$(cd "$root/$CONTEXT" && pwd -P) || { echo "oci-build: CONTEXT $CONTEXT is not a directory; point CONTEXT at the source directory" >&2; exit 1; }
+  case "$ctx/" in
+    "$root/" | "$root/buildkit/"* | "$root/image/"*)
+      echo "oci-build: CONTEXT $CONTEXT is $ctx, which holds the step's build cache or its image/ output; point CONTEXT at the source directory" >&2
+      exit 1
+      ;;
+    "$root/"*) ;;
+    *)
+      echo "oci-build: CONTEXT $CONTEXT is $ctx, outside the step; point CONTEXT at the source directory" >&2
+      exit 1
+      ;;
+  esac
+  dockerfile=${DOCKERFILE:+$root/$DOCKERFILE}
+  dockerfile=${dockerfile:-$ctx/Dockerfile}
   set -- \
     --frontend dockerfile.v0 \
-    --local "context=$PWD/$CONTEXT" \
+    --local "context=$ctx" \
     --local "dockerfile=$(dirname "$dockerfile")" \
     --opt "filename=$(basename "$dockerfile")" \
     --opt build-arg:SOURCE_DATE_EPOCH=0

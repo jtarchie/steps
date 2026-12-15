@@ -149,15 +149,16 @@ func (c *Config) checkBuiltinBuild(label string, step *Step) error {
 		return nil //nolint:nilerr // an unresolvable task is validateStepReferences' to report
 	}
 
-	const leak = "a Dockerfile's RUN can read the step's environment, which BuildKit's sandbox keeps from it; a build that needs a credential needs @builtin/oci-build"
-
-	kaniko := step.Task == "@builtin/kaniko-build"
-	if kaniko && len(rt.Env) > 0 {
-		return fmt.Errorf("%s: env: %s", label, leak)
+	// A tasks: entry replacing run: is a build of the pipeline's own; what follows is the shipped script's contract.
+	if shipped := builtinTaskRun(step.Task); shipped != "" && rt.Run != shipped {
+		return nil
 	}
 
-	if kaniko && len(rt.Secrets) > 0 {
-		return fmt.Errorf("%s: secrets: %s", label, leak)
+	if step.Task == "@builtin/kaniko-build" {
+		err = kanikoEnvProblem(label, &rt)
+		if err != nil {
+			return err
+		}
 	}
 
 	problem := builderContextProblem(rt.Params["CONTEXT"], cache)
@@ -166,6 +167,39 @@ func (c *Config) checkBuiltinBuild(label string, step *Step) error {
 	}
 
 	return nil
+}
+
+// kanikoEnvProblem refuses the step's environment, which kaniko's RUN, running in the step's own container, can read.
+func kanikoEnvProblem(label string, rt *ResolvedTask) error {
+	const leak = "a Dockerfile's RUN can read the step's environment, which BuildKit's sandbox keeps from it; a build that needs a credential needs @builtin/oci-build"
+
+	switch {
+	case len(rt.Env) > 0:
+		return fmt.Errorf("%s: env: %s", label, leak)
+	case len(rt.Secrets) > 0:
+		return fmt.Errorf("%s: secrets: %s", label, leak)
+	}
+
+	return nil
+}
+
+// builtinTaskRun is the run: the built-in task name ships with, or "" when there is none.
+func builtinTaskRun(name string) string {
+	short, _ := strings.CutPrefix(name, "@builtin/")
+
+	data, err := builtinFS.ReadFile("tasks/" + short + ".yml")
+	if err != nil {
+		return ""
+	}
+
+	var task Task
+
+	err = strictUnmarshal(data, &task)
+	if err != nil {
+		return ""
+	}
+
+	return task.Run
 }
 
 // builderContextProblem is why context cannot be the build context of a builder caching in cache, or "".
