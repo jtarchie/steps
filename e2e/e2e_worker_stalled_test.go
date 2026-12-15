@@ -246,17 +246,7 @@ jobs:
 	served.trigger(t, name, "build")
 	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "build"), "failed")
 
-	st, err := sqlite.OpenExisting(served.state, name)
-	if err != nil {
-		t.Fatalf("open state store: %v", err)
-	}
-
-	defer func() { _ = st.Close() }()
-
-	held, err := st.IsJobHeld(t.Context(), "build")
-	if err != nil || !held {
-		t.Errorf("IsJobHeld(build) = %v, %v: lint failing beside a stalled worker was not counted toward max_consecutive_failures: 1", held, err)
-	}
+	waitForJobHeld(t, served.state, name, "build", "lint failing beside a stalled worker was not counted toward max_consecutive_failures: 1")
 }
 
 // TestEndToEndAJobTimeoutBoundsTheWaitForAStalledWorker: the job's timeout: still applies to a step waiting for its worker, though the plan walk reads it only between steps, so a 1s job is not left waiting out an hour of --worker-wait.
@@ -361,15 +351,32 @@ jobs:
 	served.trigger(t, name, "build")
 	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "build"), "failed")
 
-	st, err := sqlite.OpenExisting(served.state, name)
+	waitForJobHeld(t, served.state, name, "build", "a job timeout while waiting for a stalled worker was not counted toward max_consecutive_failures: 1")
+}
+
+// The runner records a run's status before its breaker outcome, so a hold read the moment the run reads failed can precede the write.
+func waitForJobHeld(t *testing.T, state, name, job, why string) {
+	t.Helper()
+
+	st, err := sqlite.OpenExisting(state, name)
 	if err != nil {
 		t.Fatalf("open state store: %v", err)
 	}
 
 	defer func() { _ = st.Close() }()
 
-	held, err := st.IsJobHeld(t.Context(), "build")
-	if err != nil || !held {
-		t.Errorf("IsJobHeld(build) = %v, %v: a job timeout while waiting for a stalled worker was not counted toward max_consecutive_failures: 1", held, err)
+	deadline := time.Now().Add(30 * time.Second)
+
+	for {
+		held, err := st.IsJobHeld(t.Context(), job)
+		if err == nil && held {
+			return
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("IsJobHeld(%s) = %v, %v: %s", job, held, err, why)
+		}
+
+		time.Sleep(50 * time.Millisecond)
 	}
 }
