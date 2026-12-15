@@ -249,7 +249,33 @@ jobs:
 - **Never hashed, never an artifact.** A warm cache must not make identical work look different, so it reaches neither the merkle hash nor the step cache's key, is not passed to other steps, and is never captured or mirrored to the artifact store.
 - **Paths**: relative, inside the working directory. A cache may sit inside an input (`src/node_modules`), shadowing that part of it; it may not be or contain an input, overlap an output, or overlap another cache — a load error each.
 - **Concurrent runs of one step**: the first takes the cache, a second starts empty, and whichever finishes last is kept. (Concourse starts both warm from a copy; steps moves the directory rather than copying it, so a multi-GB cache costs nothing to attach.)
-- **Lifetime**: here, under a durable root they outlive the run, least-recently-used evicted past 50; without one they last only the run, like everything else in a temp root. On a worker they are not bounded yet — as Concourse's are not without a `ttl:` — so a long-lived worker's disk is yours to watch.
+- **Lifetime**: here, under a durable root they outlive the run, least-recently-used evicted past 50; without one they last only the run, like everything else in a temp root. On a worker they are bounded only by a `ttl:` (below) — as Concourse's are — so a long-lived worker's disk is yours to watch.
+- **Expiring (`ttl:`)**: a cache with a `ttl:` (a Go duration of at least 1s) that went unused longer than that is emptied when a step next mounts it, so that step starts cold — Concourse v8.3's task cache `ttl`. Without one a cache never expires. `@builtin/kaniko-build` and `@builtin/oci-build` set `ttl: 720h` on theirs ([resources.md](resources.md#the-built-in-registry-image-type)); redeclaring `caches:` on a `tasks:` entry or a step replaces that, and an entry with no `ttl:` turns it off. Under `1s`, zero and negative included, is a load error, as in Concourse. Last use is when steps filed the cache back (this machine, `ssh://`) or mounted it (a docker volume), measured by the clock of the machine that holds the cache, never the daemon's against a worker's: the entry's mtime here, a `<key>.used` file stamped by the worker's `date` on an `ssh://` one, and the creation time of an empty stamp volume the worker's docker remakes at each mount. A cache from before its `ttl:` was set, or with no readable stamp, counts as used now. Never one a running step holds: here and on `ssh://` it has moved into that step's directory, and docker refuses to remove a mounted volume, so that step's mount keeps it warm. The reap below also drops an `ssh://` worker's expired caches when a step connects.
+
+```yaml
+jobs:
+  - name: build
+    plan:
+      - task: compile
+        caches:
+          - path: .gocache
+            ttl: 720h         # emptied when next mounted after 30 days unused
+        run: |
+          if [ -e .gocache/built ]; then echo warm; else echo cold; fi
+          touch .gocache/built
+      - task: compile
+        caches:
+          - path: .gocache
+            ttl: 720h
+        run: |
+          if [ -e .gocache/built ]; then echo warm; else echo cold; fi
+        assert:
+          stdout: warm
+    assert:
+      execution: [compile, compile]
+      outcome: succeeded
+```
+
 - **Reaped when the pipeline stops naming it**, as Concourse's `set-pipeline` reaps the caches of removed jobs and steps: when a placed step connects to its worker, that pipeline's caches there that its current config no longer declares (a renamed or removed job, step or path) are removed. Only that pipeline's, only on that worker, and never one a running step has mounted. A worker is only reached when a step is placed on it, so a worker nothing runs on keeps what it has; this machine's own caches under the root are bounded instead, least-recently-used past 50.
 - **Reaped when the pipeline goes**, as Concourse's go with a destroyed pipeline's jobs: `steps pipeline destroy` removes the pipeline's caches on the daemon's machine: the ones its last config declares under the workspace root, and every cache volume labelled as the pipeline's on the daemon's docker endpoint (untagged `image:` steps and `local:` workers). The destroy answers first; the removal runs behind it. `steps pipeline rename` does the same for the old name: a cache is keyed by the pipeline's name, so the renamed pipeline starts cold (Concourse keys them by job and keeps them). A one-off from `steps run --target` is destroyed once it is trimmed, so its caches go with it. Still never one a running step has mounted, and never a volume steps did not name as that pipeline's cache, whatever its labels say. Untagged `image:` steps share one cache namespace on a docker endpoint, so a `steps run`, or a second daemon, pointed at the same docker with a pipeline of the same name uses those same volumes, and loses them to the destroy too. A placed worker (`ssh://`, `docker+ssh://`, cloud) keeps a destroyed pipeline's caches: the daemon does not reach it to remove them.
 - **Clearing**: `steps clear-task-cache pipeline.yml -j build -s compile` empties the step's caches so its next run starts cold — Concourse's `fly clear-task-cache`. `-c .gocache` clears one path (compared cleaned, so `./.gocache/` is the same path). It clears this machine's copy under `--workspace-root` (pass the one the runs used; a daemon's is `workspace/` beside its state database), and for a placed step the worker's too, which takes the same `--worker <tag>=<url>` a run does; an unmapped tag is refused before anything is removed. A cache a running step is using is refused by the worker's docker daemon: reported, the rest still cleared, and the command exits nonzero. On this machine and on an `ssh://` worker a running step has moved its cache into its own directory, so a clear then finds nothing to remove, and the run files the cache back when it ends; as Concourse leaves a cache in use alone, clear again once the run is done. A `launch` worker took its caches with it when the job ended, so there is nothing to clear; a `stopped` one keeps them on a disk only a start reaches, so it takes `--start`, which starts it, clears and stops it again.

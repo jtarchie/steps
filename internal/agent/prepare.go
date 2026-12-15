@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jtarchie/steps/internal/agent/llmclient"
 
@@ -210,7 +211,8 @@ func prepareAgentStep(ctx context.Context, cfg *config.Config, step config.Step,
 
 	// Before anything reads the directory (prompt files, context_paths:, a stdio MCP server's cwd), as Concourse mounts a cache before the task starts.
 	caches := workspace.TaskCacheKeys(meta.PipelineName, meta.JobName, step.Agent, ri.Caches)
-	detachCaches := attachAgentCaches(ctx, bw, step, ri.Image, space.Dir(), caches)
+	ttls := workspace.TaskCacheTTLs(meta.PipelineName, meta.JobName, step.Agent, ri.Caches)
+	detachCaches := attachAgentCaches(ctx, bw, step, ri.Image, space.Dir(), caches, ttls)
 	label := step.Agent
 	abandon := func() {
 		detachCaches()
@@ -259,7 +261,7 @@ func prepareAgentStep(ctx context.Context, cfg *config.Config, step config.Step,
 
 	// Cwd is the whole step directory and Subdir is where the model works, even though dir: is the only thing that makes them differ. The step's outputs: are named relative to the SPACE, so a placed agent that sent only its subdirectory would fetch them from a path that does not exist and come home with nothing.
 	spec := containerSpec(ri.Image, space.Dir(), ri.Env, ri.Isolation())
-	spec.Subdir, spec.Caches, spec.Fetch, spec.Keep = step.Dir, caches, step.Outputs, workspace.Kept(space)
+	spec.Subdir, spec.Caches, spec.CacheTTLs, spec.Fetch, spec.Keep = step.Dir, caches, ttls, step.Outputs, workspace.Kept(space)
 	spec.Workdir = shell.BuildDir(step.Agent)
 	spec.InputDigests, _ = space.(shell.InputDigests)
 	spec.RemoteInputs = remote
@@ -408,12 +410,12 @@ func topInput(rel string) string {
 }
 
 // attachAgentCaches puts the step's caches: in its directory, unless the step is placed or has an image: its worker (the implicit local: one for an untagged image) holds them, and one attached here would be packed into the tree sent over. resolveTags stamped the effective placement onto step.Tags at load.
-func attachAgentCaches(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, image, dir string, caches map[string]string) func() {
+func attachAgentCaches(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, image, dir string, caches map[string]string, ttls map[string]time.Duration) func() {
 	if len(step.Tags) > 0 || image != "" {
 		return func() {}
 	}
 
-	return bw.AttachCaches(ctx, dir, caches)
+	return bw.AttachCaches(ctx, dir, caches, ttls)
 }
 
 // applyQuestionBudget binds max_questions: to the ask_user grant, if the step

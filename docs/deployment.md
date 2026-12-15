@@ -46,7 +46,7 @@ No machine in this picture accepts an inbound connection. The workers are reache
 
 Build the worker side exactly as [aws-workers.md](aws-workers.md) does, steps 1 to 3: the worker's IAM role with `AmazonSSMManagedInstanceCore` and nothing else, a security group with no inbound rules, and a launch template. Keep the template's id (`lt-…`). That page uses a `t4g.small`, which is right for trying it and wrong for builds: pick the shape here.
 
-**Size.** One build gets the whole machine, so size it for your slowest test suite with full parallelism, and give it a root disk big enough for the images, the build's trees and the worker's cache of them (bounded at 8 GiB per worker, [infra.md](infra.md#what-travels-and-what-stays)) plus [task caches](workspace.md#task-caches-caches), which are not bounded on a worker. A new launch template version carries the change; steps' `?version=` names which one the pool launches from:
+**Size.** One build gets the whole machine, so size it for your slowest test suite with full parallelism, and give it a root disk big enough for the images, the build's trees and the worker's cache of them (bounded at 8 GiB per worker, [infra.md](infra.md#what-travels-and-what-stays)) plus [task caches](workspace.md#task-caches-caches), which are not bounded on a worker unless they set a `ttl:`. A new launch template version carries the change; steps' `?version=` names which one the pool launches from:
 
 ```bash
 aws ec2 create-launch-template-version --launch-template-id "$LT" --source-version 1 \

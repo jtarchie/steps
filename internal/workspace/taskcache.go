@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 )
@@ -52,8 +53,21 @@ func TaskCacheKeys(pipeline, job, step string, caches []config.TaskCache) map[st
 	return keyed
 }
 
+// TaskCacheTTLs is each of a step's caches' ttl by its key, only those that set one.
+func TaskCacheTTLs(pipeline, job, step string, caches []config.TaskCache) map[string]time.Duration {
+	ttls := map[string]time.Duration{}
+
+	for _, c := range caches {
+		if ttl := c.Expiry(); ttl > 0 {
+			ttls[TaskCacheKey(pipeline, job, step, c.Path)] = ttl
+		}
+	}
+
+	return ttls
+}
+
 // AttachCaches moves each kept cache into dir at its path, by rename, and returns what moves them back. A rename rather than a mount or a copy: the cache and every step directory share the root's filesystem, so it costs nothing at any size and works the same for every host command. A concurrent run of the same step finds the entry gone and starts empty (in Concourse both start warm); whichever finishes last is kept, as there.
-func (b *isolatingBuild) AttachCaches(ctx context.Context, dir string, caches map[string]string) func() {
+func (b *isolatingBuild) AttachCaches(ctx context.Context, dir string, caches map[string]string, ttls map[string]time.Duration) func() {
 	type attached struct{ entry, dir, rel string }
 
 	var done []attached
@@ -76,7 +90,15 @@ func (b *isolatingBuild) AttachCaches(ctx context.Context, dir string, caches ma
 			continue
 		}
 
+		// Judged before the move, which may touch the directory; emptied after it, once this step alone holds the cache, so a concurrent run's attach never sees it half removed.
+		stale := ok && expired(entry, ttls[key])
+
 		attach(ctx, entry, dst, ok)
+
+		if stale {
+			slog.InfoContext(ctx, "workspace.task_cache_expired", "dir", dst, "ttl", ttls[key])
+			emptyDir(ctx, dst)
+		}
 
 		if ok {
 			done = append(done, attached{entry: entry, dir: dir, rel: rel})
@@ -119,6 +141,31 @@ func attach(ctx context.Context, entry, dst string, ok bool) {
 	err = os.MkdirAll(dst, 0o750)
 	if err != nil {
 		slog.WarnContext(ctx, "workspace.task_cache_create_failed", "dir", dst, "error", err)
+	}
+}
+
+// expired reports that entry was last filed back longer than ttl ago: detach stamps its mtime, after the step, so a step cannot set it. No ttl, or no entry, never expires.
+func expired(entry string, ttl time.Duration) bool {
+	if ttl <= 0 {
+		return false
+	}
+
+	info, err := os.Lstat(entry)
+	if err != nil || info == nil {
+		return false
+	}
+
+	return time.Since(info.ModTime()) > ttl
+}
+
+func emptyDir(ctx context.Context, dir string) {
+	err := os.RemoveAll(dir)
+	if err == nil {
+		err = os.MkdirAll(dir, 0o750)
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "workspace.task_cache_expire_failed", "dir", dir, "error", err)
 	}
 }
 

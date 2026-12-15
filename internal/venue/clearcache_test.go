@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/steps/internal/dockerapi"
 	"github.com/jtarchie/steps/internal/shell"
@@ -119,4 +120,41 @@ func holdVolume(t *testing.T, docker *dockerapi.Client, volume string) {
 	}
 
 	t.Cleanup(func() { _ = docker.RemoveContainer(context.WithoutCancel(t.Context()), holder) })
+}
+
+// TestAnExpiredCacheInUseIsKept: a cache past its ttl that a container mounts is refused by the daemon, so a running step's files stay whole; the same cache unmounted is removed.
+func TestAnExpiredCacheInUseIsKept(t *testing.T) {
+	testdocker.Require(t)
+
+	docker, err := dockerapi.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = docker.Close() })
+
+	suffix := strconv.Itoa(os.Getpid()) + "-" + t.Name()
+	busy, free := "busy-"+suffix, "free-"+suffix
+
+	makeCacheVolumes(t, docker, busy, free)
+	holdVolume(t, docker, taskCacheVolume("", busy))
+
+	s := &plusSession{worker: Worker{URL: "local:", Scheme: SchemeLocal}, docker: docker}
+
+	for _, key := range []string{busy, free} {
+		s.expireCache(t.Context(), key, taskCacheVolume("", key), time.Second)
+		t.Cleanup(func() { _ = docker.RemoveVolume(context.WithoutCancel(t.Context()), taskCacheStamp("", key)) })
+	}
+
+	// The engine stamps to the second, so past the ttl by its clock.
+	time.Sleep(2100 * time.Millisecond)
+
+	for key, kept := range map[string]bool{busy: true, free: false} {
+		s.expireCache(t.Context(), key, taskCacheVolume("", key), time.Second)
+
+		_, err = docker.InspectVolume(t.Context(), taskCacheVolume("", key))
+		if (err == nil) != kept {
+			t.Errorf("%s: kept = %v, want %v (%v)", key, err == nil, kept, err)
+		}
+	}
 }

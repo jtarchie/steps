@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 )
@@ -123,7 +124,8 @@ type BuildWorkspace interface {
 	// empty directory, for a collecting across: (see isolatingBuild's).
 	ResetArtifact(ctx context.Context, name string) error
 	// AttachCaches puts each cache (path relative to dir → TaskCacheKey) in place before a step runs; the func it returns files them back and must run before the space closes.
-	AttachCaches(ctx context.Context, dir string, caches map[string]string) func()
+	// A cache whose key has a ttl in ttls and went unused longer than it starts empty.
+	AttachCaches(ctx context.Context, dir string, caches map[string]string, ttls map[string]time.Duration) func()
 	// Shelve files a failed build's artifacts into the store and keeps only the record of their digests, which a resume clones back from; a no-op under --keep-workspace or with no store.
 	Shelve(ctx context.Context) error
 	// HasArtifact reports whether name is in the build store, or held by a

@@ -595,6 +595,10 @@ func (s *plusSession) cacheMounts(ctx context.Context) ([]dockerapi.Bind, error)
 	for rel, key := range s.spec.Caches {
 		mount := s.taskCacheMount(ctx, key, path.Join(s.workdir(), rel))
 
+		if ttl := s.spec.CacheTTLs[key]; ttl > 0 {
+			s.expireCache(ctx, key, mount.Source, ttl)
+		}
+
 		_, err := s.docker.CreateVolume(ctx, mount.Source, mount.Labels, nil)
 		if err != nil {
 			return nil, fmt.Errorf("cache %q: %w", rel, err)
@@ -612,6 +616,49 @@ func (s *plusSession) taskCacheMount(ctx context.Context, key, target string) do
 	mount.Labels = taskCacheLabels(ctx, key)
 
 	return mount
+}
+
+// expireCache restamps key's last use and, when the stamp it replaces is older than ttl, removes the cache volume, so the CreateVolume after it makes the cache empty. A stamp is an empty volume remade at each mount, and its age is the gap between the two stamps' CreatedAt: both set by the engine's own clock, so neither the daemon's clock nor anything a container can write judges it. Best effort: a stamp that cannot be read or made keeps the cache warm.
+func (s *plusSession) expireCache(ctx context.Context, key, volume string, ttl time.Duration) {
+	stamp := taskCacheStamp(s.namespace, key)
+
+	last, err := s.docker.InspectVolume(ctx, stamp)
+	if err == nil || dockerapi.IsNotFound(err) {
+		err = s.docker.RemoveVolume(ctx, stamp)
+	}
+
+	var now dockerapi.Volume
+	if err == nil {
+		now, err = s.docker.CreateVolume(ctx, stamp, taskCacheLabels(ctx, key), nil)
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "venue.docker.task_cache_stamp_failed", "worker", s.worker.Address(), "volume", volume, "error", err)
+
+		return
+	}
+
+	// No earlier stamp is a cache from before its ttl, or a first use: fresh, as Concourse's migration stamped every existing cache now().
+	if last.CreatedAt.IsZero() || now.CreatedAt.Sub(last.CreatedAt) <= ttl {
+		return
+	}
+
+	// Never forced: a volume a container mounts is refused, which keeps a running step's cache whole and this step's warm.
+	err = s.docker.RemoveVolume(ctx, volume)
+	if err != nil {
+		slog.InfoContext(ctx, "venue.docker.task_cache_expiry_refused", "worker", s.worker.Address(), "volume", volume, "error", err)
+
+		return
+	}
+
+	slog.InfoContext(ctx, "venue.docker.task_cache_expired", "worker", s.worker.Address(), "volume", volume, "ttl", ttl)
+}
+
+// taskCacheStamp names the empty volume whose CreatedAt is a cache's last use on this worker, for a cache with a ttl.
+func taskCacheStamp(namespace, key string) string {
+	sum := sha256.Sum256([]byte(namespace + "\x00" + key + "\x00used"))
+
+	return "steps-tc-used-" + hex.EncodeToString(sum[:16])
 }
 
 // taskCacheVolume names a step's cache on this worker. Not in sessionPrefixes, so neither a session's teardown nor eviction ever removes it; reapTaskCaches does, once its pipeline stops naming it. ponytail: no size bound on the worker, as Concourse has none; a per-worker ?task_cache_max= evicting by last use (run_placements) is the upgrade.

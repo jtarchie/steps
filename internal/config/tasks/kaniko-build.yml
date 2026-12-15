@@ -2,7 +2,9 @@
 image: ghcr.io/kaniko-build/dist/chainguard-forks-kaniko/executor:v1.25.25-debug@sha256:0414dcec737cd711e6ff3a32c45e598064eeffb51e7001d56c83353d91e57395
 outputs: [image]
 caches:
+  # A month unused, then a cold build: the layers of every Dockerfile edit and base digest pile up here, and a cache idle that long is mostly stale ones. Weekly and daily builds never reach it.
   - path: kaniko
+    ttl: 720h
 params:
   # No default: the step root holds the cache and image/, which a COPY . would build into the image (config refuses it).
   CONTEXT: ~

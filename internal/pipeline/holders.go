@@ -283,13 +283,19 @@ func attachTaskCaches(ctx context.Context, bw workspace.BuildWorkspace, step con
 		return func() {}
 	}
 
-	return bw.AttachCaches(ctx, space.Dir(), taskCacheKeys(ctx, step.Task, rt.Caches))
+	return bw.AttachCaches(ctx, space.Dir(), taskCacheKeys(ctx, step.Task, rt.Caches), taskCacheTTLs(ctx, step.Task, rt.Caches))
 }
 
 func taskCacheKeys(ctx context.Context, name string, caches []config.TaskCache) map[string]string {
 	meta := shell.MetadataFrom(ctx)
 
 	return workspace.TaskCacheKeys(meta.PipelineName, meta.JobName, name, caches)
+}
+
+func taskCacheTTLs(ctx context.Context, name string, caches []config.TaskCache) map[string]time.Duration {
+	meta := shell.MetadataFrom(ctx)
+
+	return workspace.TaskCacheTTLs(meta.PipelineName, meta.JobName, name, caches)
 }
 
 // inputDigests is the space's view of the build's digest memo; a space without one (a test double) walks every input.

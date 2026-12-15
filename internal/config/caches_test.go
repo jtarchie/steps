@@ -18,6 +18,10 @@ func TestCachesLoadErrors(t *testing.T) {
 		{"is an output", "outputs: [bin]\n    caches: [{path: bin}]", `cache path "bin" overlaps output "bin"`},
 		{"inside an output", "outputs: [bin]\n    caches: [{path: bin/obj}]", `cache path "bin/obj" overlaps output "bin"`},
 		{"is an input", "inputs: [src]\n    caches: [{path: src}]", `cache path "src" would replace input "src"`},
+		{"zero ttl", "caches: [{path: c, ttl: 0s}]", `cache "c": ttl "0s" must be a duration of at least 1s`},
+		{"negative ttl", "caches: [{path: c, ttl: -1h}]", `cache "c": ttl "-1h" must be a duration of at least 1s`},
+		{"ttl under Concourse's floor", "caches: [{path: c, ttl: 500ms}]", `cache "c": ttl "500ms" must be a duration of at least 1s`},
+		{"ttl not a duration", "caches: [{path: c, ttl: weekly}]", `cache "c": ttl "weekly" must be a duration of at least 1s`},
 	}
 
 	for _, tc := range cases {

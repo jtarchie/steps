@@ -593,3 +593,53 @@ func TestBuiltinKanikoBuildRefusesEnvAndSecrets(t *testing.T) {
 		})
 	}
 }
+
+// The builders' caches expire after a month unused; a tasks: entry or a step redeclaring caches: replaces the default, and one with no ttl turns it off.
+func TestBuiltinBuildCachesExpireUnlessRedeclared(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, entry, step, want string }{
+		{"kaniko default", "", "", "kaniko 720h0m0s"},
+		{"oci default", "", "", "buildkit 720h0m0s"},
+		{"a tasks: entry's ttl", "caches: [{path: kaniko, ttl: 48h}]", "", "kaniko 48h0m0s"},
+		{"a step's ttl", "", "caches: [{path: kaniko, ttl: 24h}]", "kaniko 24h0m0s"},
+		{"a step turns it off", "", "caches: [{path: kaniko}]", "kaniko 0s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			task := "@builtin/kaniko-build"
+			if strings.HasPrefix(tc.want, "buildkit") {
+				task = "@builtin/oci-build"
+			}
+
+			cfg, err := Parse([]byte(fmt.Sprintf(`
+tasks:
+- name: %[1]q
+  %[2]s
+jobs:
+- name: j
+  plan:
+  - task: %[1]q
+    params: {CONTEXT: src}
+    %[3]s
+`, task, tc.entry, tc.step)), "ttl", nil)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+
+			rt, err := cfg.ResolveTask(cfg.Jobs[0].Plan[0])
+			if err != nil {
+				t.Fatalf("resolve: %v", err)
+			}
+
+			if len(rt.Caches) != 1 {
+				t.Fatalf("caches = %v, want one", rt.Caches)
+			}
+
+			if got := rt.Caches[0].Path + " " + rt.Caches[0].Expiry().String(); got != tc.want {
+				t.Errorf("cache = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
