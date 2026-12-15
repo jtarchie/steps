@@ -426,13 +426,13 @@ Besides `version.json`, `thread.json` and `user` (who wrote the reacted message)
 
 ## The built-in GitHub types
 
-Twelve built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-assignee`, `github-issue`, `github-pr` and `github-status` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
+Thirteen built-ins, split by what they do, the way the Slack ones are. `github-prs`, `github-comments`, `github-issues` and `github-releases` **find work**: they have a check and an in, and no out. `github-pr-comment`, `github-pr-review`, `github-reaction`, `github-label`, `github-assignee`, `github-issue`, `github-pr`, `github-pr-merge` and `github-status` **publish**: they have an out and nothing else. The split is not tidiness. A put records its version in its own resource's history, so one type that both watched pull requests and commented on them would put every comment it posted into the history it triggers from.
 
 steps talks to GitHub itself. Nothing needs `gh`, `git` or `curl`, on this machine or any other, and the tree a get fetches is an ordinary artifact here: a task under [`image:`](infra.md#container-execution-image) or [`tags:`](infra.md#remote-workers-tags) reads it the way it reads any other. That also means none of the eleven can be placed with `tags:` themselves, as for every type that runs inside this process. The one exception is the clone of a [`checkout: git` in an image](#on-a-worker), which is a command and goes where the get is placed.
 
 All eleven read a token from `GH_TOKEN`, the variable `gh` reads first, so `export GH_TOKEN=$(gh auth token)` is the whole setup on a machine where `gh` is logged in. `source.token_env` names a different variable, for a second identity. The token is required, not optional: GitHub gives an unauthenticated caller sixty requests an hour, which a poller spends in minutes. `steps validate` refuses a pipeline whose token variable is unset, before anything runs.
 
-Each reports [facts](#facts-what-a-get-or-put-says-about-its-version) from the answers GitHub already sends, at no extra request: a `github-prs` get the pull request's `url`, `title` and `author`; a `github-comments` get the comment's `url` and `author`; a `github-issues` get the issue's `url`, `title` and `author`; a `github-releases` get the release's `url`, `tag`, `name` and `commit_sha`; a `github-pr-comment` or `github-pr-review` put the new comment's or review's `url`; a `github-issue` put the new issue's `url` and `title`; a `github-pr` put the pull request's `url` and `title`; a `github-status` put the status's `state` and `context`. `github-reaction`, `github-label` and `github-assignee` create nothing with a page of its own and report none.
+Each reports [facts](#facts-what-a-get-or-put-says-about-its-version) from the answers GitHub already sends, at no extra request: a `github-prs` get the pull request's `url`, `title` and `author`; a `github-comments` get the comment's `url` and `author`; a `github-issues` get the issue's `url`, `title` and `author`; a `github-releases` get the release's `url`, `tag`, `name` and `commit_sha`; a `github-pr-comment` or `github-pr-review` put the new comment's or review's `url`; a `github-issue` put the new issue's `url` and `title`; a `github-pr` put the pull request's `url` and `title`; a `github-pr-merge` put the pull request's `url` and the `merge_sha` it made; a `github-status` put the status's `state` and `context`. `github-reaction`, `github-label` and `github-assignee` create nothing with a page of its own and report none.
 
 ### `github-prs`: open pull requests
 
@@ -1386,6 +1386,57 @@ The put's version is `{number, sha}`: the pull request's number and its head com
 **This put is idempotent, which `github-issue` is not.** A title is no identity, so an issue put that runs twice opens two. A head branch is one: GitHub allows one open pull request per head and base, so a retried or repeated put finds the pull request it opened and updates it. A closed or merged one is not found, so pushing the branch again after a merge and putting opens a new one. A head with several open pull requests (onto different bases) is refused rather than guessed at.
 
 Marking ready is a GraphQL mutation, since REST cannot do it; the token needs the same write access to pull requests as for the rest.
+
+### `github-pr-merge`: merging at the commit that was checked
+
+`github-pr-merge` merges the pull request an input names, **at the commit that input fetched**: the put sends that commit with the merge, so GitHub refuses it if anybody pushed since. A merge of code nobody checked is the failure this type exists to prevent, so it never merges the head as it is now:
+
+```yaml github=merge
+resources:
+  - name: pr
+    type: github-prs
+    source:
+      repo: acme/app
+      checkout: false
+
+  - name: merge
+    type: github-pr-merge
+    source:
+      repo: acme/app
+
+jobs:
+  - name: merge
+    plan:
+      - get: pr
+        trigger: true
+        version: every
+      - task: checks
+        inputs: [pr]
+        run: |
+          echo "checked #$(cat pr/pr.number) at $(cat pr/pr.sha)"
+        assert:
+          stdout: "checked #42 at 4242424242424242424242424242424242424242"
+      - put: merged
+        resource: merge
+        inputs: [pr]
+        params:
+          method: squash       # merge (the default), squash or rebase
+          from: pr             # optional here: pr is the only input naming one
+    assert:
+      execution: [pr, checks, merged]
+      outcome: succeeded
+```
+
+| `params:` field | meaning |
+|---|---|
+| `method` | `merge` (the default), `squash` or `rebase` |
+| `from` | the get whose version names the pull request, when more than one input names one |
+
+There is no `number`: a merge needs the commit that was checked, and only an input's version carries one, a `github-prs` get's or a `github-comments` get's on a pull request. A put with no get among its inputs is refused at load, and one whose input names a number but no commit (a `github-issues` get, a type of your own) fails before asking GitHub anything.
+
+**The put reads the pull request first.** Already merged with that commit as its head is success, which is what a replay or a resume finds; merged at another commit fails naming both, and closed without a merge fails saying so. Otherwise it asks GitHub to merge, and **any refusal is GitHub's to word**: a required check still pending, a review still required, a conflict, or a head that moved since the fetch fail the put with GitHub's status, its words and the route. Whether the checks are green is the pipeline's call, in a step before the put; GitHub enforces the branch's protection rules on the merge either way.
+
+A put's version is `{number, sha}`, where `sha` is the merge commit GitHub made, and it reports the pull request's `url` and that `merge_sha` as [facts](#facts-what-a-get-or-put-says-about-its-version).
 
 ### `github-status`: a build's result on the commit
 

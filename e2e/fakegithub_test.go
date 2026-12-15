@@ -62,6 +62,8 @@ type fakePR struct {
 	Opened bool
 	// AheadBy and BehindBy are what a compare of base...SHA counts: commits since the merge base on each side.
 	AheadBy, BehindBy int
+	// MergeSHA is the commit a merge made, and MergeMethod how; a merged pull request is also Closed.
+	MergeSHA, MergeMethod string
 }
 
 type fakeIssue struct {
@@ -177,6 +179,10 @@ type fakeGitHub struct {
 	releases []fakeRelease
 	// statuses are the commit statuses puts set, in order (fakegithub_status_test.go).
 	statuses []fakeStatus
+	// refuseMerge, when set, is the message every merge is refused with, as GitHub refuses one its branch protection holds back.
+	refuseMerge string
+	// merges counts merge requests, so a test can tell a replay that found its merge done from one that merged again.
+	merges int
 	// unassignable are logins GitHub leaves off an assignment without saying so: not collaborators on the repository.
 	unassignable []string
 }
@@ -372,6 +378,7 @@ func (f *fakeGitHub) routes() http.Handler {
 	handle("POST "+repo+"/pulls/{number}/comments/{id}/replies", func(w http.ResponseWriter, r *http.Request) {
 		f.replyInThread(w, r, atoi(r.PathValue("number")), int64(atoi(r.PathValue("id"))))
 	})
+	handle("PUT "+repo+"/pulls/{number}/merge", func(w http.ResponseWriter, r *http.Request) { f.mergePull(w, r, atoi(r.PathValue("number"))) })
 	handle("POST "+repo+"/pulls/{number}/reviews", func(w http.ResponseWriter, r *http.Request) { f.createReview(w, r, atoi(r.PathValue("number"))) })
 	handle("DELETE "+repo+"/pulls/{number}/reviews/{id}", func(w http.ResponseWriter, r *http.Request) {
 		f.deleteReview(w, atoi(r.PathValue("number")), int64(atoi(r.PathValue("id"))))
@@ -641,8 +648,14 @@ func (f *fakeGitHub) pullJSON(pr fakePR) map[string]any {
 		state = "closed"
 	}
 
+	var mergeSHA any
+	if pr.MergeSHA != "" {
+		mergeSHA = pr.MergeSHA
+	}
+
 	return map[string]any{
 		"number": pr.Number, "title": pr.Title, "body": pr.Body, "draft": pr.Draft, "html_url": f.html("pull", pr.Number), "state": state,
+		"merged": pr.MergeSHA != "", "merge_commit_sha": mergeSHA,
 		"node_id": fmt.Sprintf("PR_node_%d", pr.Number),
 		"user":    map[string]any{"login": pr.Author},
 		"head":    map[string]any{"sha": pr.SHA, "ref": pr.Head, "repo": map[string]any{"full_name": f.repo}},
@@ -1611,6 +1624,41 @@ func (f *fakeGitHub) assigneesOn(number int) []string {
 	}
 
 	return nil
+}
+
+// mergePull merges as GitHub's merge route does: only an open pull request, only at the head the request names, and 409 when the head moved.
+func (f *fakeGitHub) mergePull(w http.ResponseWriter, r *http.Request, number int) {
+	f.merges++
+
+	var body struct {
+		SHA         string `json:"sha"`
+		MergeMethod string `json:"merge_method"`
+	}
+
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if err != nil {
+		respondJSON(w, http.StatusBadRequest, map[string]any{"message": err.Error()})
+
+		return
+	}
+
+	i := slices.IndexFunc(f.prs, func(pr fakePR) bool { return pr.Number == number })
+
+	switch {
+	case i < 0:
+		respondJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+	case f.prs[i].Closed:
+		respondJSON(w, http.StatusMethodNotAllowed, map[string]any{"message": "Pull Request is not mergeable"})
+	case f.refuseMerge != "":
+		respondJSON(w, http.StatusMethodNotAllowed, map[string]any{"message": f.refuseMerge})
+	case body.SHA != "" && body.SHA != f.prs[i].SHA:
+		respondJSON(w, http.StatusConflict, map[string]any{"message": "Head branch was modified. Review and try the merge again."})
+	default:
+		f.prs[i].Closed = true
+		f.prs[i].MergeMethod = body.MergeMethod
+		f.prs[i].MergeSHA = fmt.Sprintf("%040x", 0xfeed0000+number)
+		respondJSON(w, http.StatusOK, map[string]any{"sha": f.prs[i].MergeSHA, "merged": true, "message": "Pull Request successfully merged"})
+	}
 }
 
 // serveGraphQL is the search github-prs sends, or the one mutation a github-pr put sends.

@@ -159,6 +159,8 @@ func checkGitHubPut(kind string, step *Step, comments, gets []string) error {
 		return err
 	case GitHubStatusType:
 		return checkStatusStep(step, gets)
+	case GitHubPRMergeType:
+		return checkPRMergeStep(step, gets)
 	}
 
 	return nil

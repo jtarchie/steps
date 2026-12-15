@@ -173,6 +173,16 @@ var docGitHubFixtures = map[string]docGitHubFixture{ //nolint:gochecknoglobals /
 			}
 		},
 	},
+	"merge": {
+		prs: []fakePR{docPR()},
+		check: func(t *testing.T, fake *fakeGitHub) {
+			t.Helper()
+
+			if merged := fake.prNamed(42); merged.MergeSHA == "" || merged.MergeMethod != "squash" {
+				t.Errorf("pull request = %+v, want #42 squash-merged", merged)
+			}
+		},
+	},
 	"assignee": {
 		prs:           []fakePR{docPR()},
 		labeledIssues: map[int][]string{12: {"release"}},

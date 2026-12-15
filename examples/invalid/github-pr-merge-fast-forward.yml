@@ -1,0 +1,23 @@
+# GitHub merges a pull request three ways and fast-forward is not one of them, so a put asking for it is refused at load rather than answered with a 422 mid-build.
+
+# expect: params.method: "fast-forward" is not a merge method
+
+resources:
+  - name: pr
+    type: github-prs
+    source:
+      repo: acme/app
+
+  - name: merge
+    type: github-pr-merge
+    source:
+      repo: acme/app
+
+jobs:
+  - name: merge
+    plan:
+      - get: pr
+      - put: merge
+        inputs: [pr]
+        params:
+          method: fast-forward
