@@ -476,7 +476,7 @@ jobs:
       outcome: succeeded
 ```
 
-A version is `{number, sha}`: the pull request and its head commit, so a push is a new build and a wording change to the title is not. The check reports them by number, oldest first. Every filter narrows, and a pull request is a version only while it is open and matches all of them:
+A version is `{number, sha, base}`: the pull request, its head commit and the merge base of that commit with the branch it is into, so a push is a new build and a wording change to the title is not. `base` is there because the change *is* the diff from it to the head: when the branch underneath moves while the head stays put, a stacked pull request whose parent branch was pushed or one retargeted, the diff GitHub shows changes, and so does the version. The base branch's tip would not do, since every merge into it would rebuild every open pull request; the merge base moves only when the change does. That costs one compare per pull request per check, beside the one search, and a compare GitHub refuses fails the check rather than leaving the pull request out. A version minted before `base` existed has none and is fetched against the base branch as it is at the get. The check reports them by number, oldest first. Every filter narrows, and a pull request is a version only while it is open and matches all of them:
 
 | `source:` field | required | meaning |
 |---|---|---|
@@ -497,14 +497,14 @@ A version is `{number, sha}`: the pull request and its head commit, so a push is
 | file | what it holds |
 |---|---|
 | `pr.json` | the pull request, as GitHub's API describes it |
-| `pr.diff` | the change as of the version's commit, against where it branched from `base` |
+| `pr.diff` | the change as of the version's commit, from the version's merge base |
 | `pr.number`, `pr.sha` | the version |
-| `pr.mergebase` | the commit it branched from, for a step that wants to stage the change onto it |
+| `pr.mergebase` | the version's merge base, the commit it branched from, for a step that wants to stage the change onto it |
 | `pr.url` | its page |
 | `pr.reviews.json` | with `include: [reviews]`: the submitted reviews, oldest first |
 | `pr.pending_review.json` | with `include: [reviews]`: the token user's own unsubmitted draft, and only when there is one |
 
-The diff and the merge base are computed against the version's commit rather than read from the pull request, whose own diff is always of its *current* head, so a pinned or replayed version sees the change as it was. A repository that has a file of one of those names at its root is refused by name rather than overwritten; set `checkout: false` and fetch the tree with a `git` resource there.
+The diff is computed from the version's merge base to its commit rather than read from the pull request, whose own diff is always of its *current* head and base, so a pinned or replayed version, or a build that waited while the base branch moved, sees the change as it was when the check found it. A review whose comments sit on lines of that diff is one GitHub can place: one taken against a later base can name a file the pull request no longer changes, and GitHub refuses the whole review over it. A repository that has a file of one of those names at its root is refused by name rather than overwritten; set `checkout: false` and fetch the tree with a `git` resource there.
 
 #### `include: [reviews]`: what reviewers have said
 
@@ -1381,7 +1381,7 @@ jobs:
 | `labels`, `assignees` | as for `github-issue`, applied when the put opens the pull request |
 | `ready` | when true and the pull request is a draft, marks it ready for review. Default false |
 
-The put's version is `{number, sha}`: the pull request's number and its head commit as GitHub reports it, the same shape `github-prs` uses, in the `github-pr` resource's own history. A [get after the put](#a-get-after-a-put-fetches-what-the-put-recorded) reads that pull request back with one request, writing `pr.number`, `pr.sha` (the head the put recorded), `pr.title`, `pr.url` and `pr.json` — no checkout, since the branch is the one just pushed; any other get of a `github-pr` resource is refused at load, as for every publisher.
+The put's version is `{number, sha}`: the pull request's number and its head commit as GitHub reports it, `github-prs`' shape without its merge base, in the `github-pr` resource's own history. A [get after the put](#a-get-after-a-put-fetches-what-the-put-recorded) reads that pull request back with one request, writing `pr.number`, `pr.sha` (the head the put recorded), `pr.title`, `pr.url` and `pr.json` — no checkout, since the branch is the one just pushed; any other get of a `github-pr` resource is refused at load, as for every publisher.
 
 **This put is idempotent, which `github-issue` is not.** A title is no identity, so an issue put that runs twice opens two. A head branch is one: GitHub allows one open pull request per head and base, so a retried or repeated put finds the pull request it opened and updates it. A closed or merged one is not found, so pushing the branch again after a merge and putting opens a new one. A head with several open pull requests (onto different bases) is refused rather than guessed at.
 

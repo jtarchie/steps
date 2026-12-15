@@ -25,7 +25,7 @@ const fakeRepo = "acme/app"
 func reviewablePR() fakePR {
 	return fakePR{
 		Number: 7, SHA: "abc1234def5678abc1234def5678abc1234def56", Title: "Add a greeting",
-		Author: "alice", Base: "main", MergeBase: "base000",
+		Author: "alice", Base: "main", MergeBase: "ba5e000000000000000000000000000000000000",
 		Diff: "diff --git a/README.md b/README.md\n+hello\n",
 		Files: []fakeFile{
 			{Path: "README.md", Body: "hello\n"},
@@ -74,7 +74,7 @@ func assertReviewed(t *testing.T, fake *fakeGitHub, where string) {
 	t.Helper()
 
 	posted := fake.postedComments()
-	want := "reviewed #7 at " + reviewablePR().SHA + " on base000 from " + where + "\n1\n"
+	want := "reviewed #7 at " + reviewablePR().SHA + " on ba5e000000000000000000000000000000000000 from " + where + "\n1\n"
 
 	if len(posted) != 1 || posted[0].Number != 7 || posted[0].Body != want {
 		t.Errorf("posted = %+v, want one comment on #7 reading %q", posted, want)

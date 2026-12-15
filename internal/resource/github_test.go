@@ -785,19 +785,169 @@ func TestReadPostBodyRefusesEmptyAndOutside(t *testing.T) {
 	}
 }
 
+const (
+	prHead      = "b000000000000000000000000000000000000000"
+	prMergeBase = "ba5e000000000000000000000000000000000000"
+)
+
+// prsServer answers a search with nodes and each compare with mergeBase, recording the compares asked.
+func prsServer(t *testing.T, nodes, mergeBase string, compares *[]string) config.GitHubConnection {
+	t.Helper()
+
+	return githubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			_, _ = w.Write([]byte(`{"data":{"search":{"nodes":` + nodes + `}}}`))
+
+			return
+		}
+
+		*compares = append(*compares, r.URL.Path+"?"+r.URL.RawQuery)
+
+		if mergeBase == "" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+
+			return
+		}
+
+		_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"` + mergeBase + `"},"ahead_by":1,"behind_by":0}`))
+	})
+}
+
 // TestGitHubPRsCheckSkipsANodeWithoutBoth: a search hit that is not a pull request comes back as an empty node, and a version with no commit could never be fetched.
 func TestGitHubPRsCheckSkipsANodeWithoutBoth(t *testing.T) {
-	connection := githubServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"data":{"search":{"nodes":[{},{"number":3},{"headRefOid":"c"},{"number":2,"headRefOid":"b"}]}}}`))
-	})
+	var compares []string
+
+	connection := prsServer(t, `[{},{"number":3},{"headRefOid":"c"},{"number":2,"headRefOid":"`+prHead+`","baseRefName":"main"}]`, prMergeBase, &compares)
 
 	versions, err := githubPRsCheck(context.Background(), map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len(versions) != 1 || versions[0]["number"] != "2" || versions[0]["sha"] != "b" {
-		t.Errorf("versions = %v, want only #2 at b", versions)
+	if len(versions) != 1 || versions[0]["number"] != "2" || versions[0]["sha"] != prHead {
+		t.Errorf("versions = %v, want only #2 at %s", versions, prHead)
+	}
+}
+
+// TestGitHubPRsCheckNamesTheMergeBase: the merge base is in the version, so a base branch that moves under an unchanged head (a stacked pull request's parent pushed) is a new version, and a get of the old one still sees the old diff. BackerKit #23678 reviewed 50 files where GitHub then showed 9.
+func TestGitHubPRsCheckNamesTheMergeBase(t *testing.T) {
+	var compares []string
+
+	connection := prsServer(t, `[{"number":2,"headRefOid":"`+prHead+`","baseRefName":"stack/parent"}]`, prMergeBase, &compares)
+
+	versions, err := githubPRsCheck(context.Background(), map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(versions) != 1 || versions[0]["base"] != prMergeBase {
+		t.Errorf("versions = %v, want #2 with base %s", versions, prMergeBase)
+	}
+
+	if want := []string{"/repos/acme/app/compare/stack/parent..." + prHead + "?per_page=1"}; !slices.Equal(compares, want) {
+		t.Errorf("compares = %v, want %v", compares, want)
+	}
+}
+
+// TestGitHubPRsCheckFailsOnAFailedCompare: a pull request whose merge base GitHub would not give is a failed check, never a version without one or a pull request quietly left out.
+func TestGitHubPRsCheckFailsOnAFailedCompare(t *testing.T) {
+	noBackoff(t)
+
+	var compares []string
+
+	connection := prsServer(t, `[{"number":2,"headRefOid":"`+prHead+`","baseRefName":"main"}]`, "", &compares)
+
+	versions, err := githubPRsCheck(context.Background(), map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint})
+	if err == nil || !strings.Contains(err.Error(), "#2") {
+		t.Errorf("versions = %v, err = %v; want the check failed naming #2", versions, err)
+	}
+}
+
+func readGot(t *testing.T, dir, name string) string {
+	t.Helper()
+
+	body, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // a t.TempDir() file the get under test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(body)
+}
+
+// TestGitHubPRsGetDiffsFromTheVersionsMergeBase: a version naming a merge base is fetched from it, not from wherever the base branch has gone since, and pr.mergebase says so. One without (minted before the field existed) still compares against the branch.
+func TestGitHubPRsGetDiffsFromTheVersionsMergeBase(t *testing.T) {
+	var compares []string
+
+	connection := githubServer(t, stackedPR(&compares))
+
+	source := map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint, "checkout": false}
+
+	dir := t.TempDir()
+
+	err := githubPRsIn(context.Background(), source, map[string]any{"number": "2", "sha": prHead, "base": prMergeBase}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := readGot(t, dir, "pr.diff"); got != "diff from "+prMergeBase+"\n" {
+		t.Errorf("pr.diff = %q, want the diff from the version's merge base", got)
+	}
+
+	if got := readGot(t, dir, "pr.mergebase"); got != prMergeBase {
+		t.Errorf("pr.mergebase = %q, want %s", got, prMergeBase)
+	}
+
+	compares = nil
+	old := t.TempDir()
+
+	err = githubPRsIn(context.Background(), source, map[string]any{"number": "2", "sha": prHead}, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(compares) == 0 || compares[0] != "stack/parent" {
+		t.Errorf("compares = %v, want the base branch for a version naming no merge base", compares)
+	}
+}
+
+// TestGitHubPRsGetRefusesABaseThatIsNoCommit: the merge base is spliced into the compare route, so one spelled as a path is refused before GitHub is asked.
+func TestGitHubPRsGetRefusesABaseThatIsNoCommit(t *testing.T) {
+	var compares []string
+
+	connection := githubServer(t, stackedPR(&compares))
+	source := map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint, "checkout": false}
+
+	err := githubPRsIn(context.Background(), source, map[string]any{"number": "2", "sha": prHead, "base": "../../x"}, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "not a commit id") || len(compares) != 0 {
+		t.Errorf("err = %v, compares = %v; want a base that is no commit refused unasked", err, compares)
+	}
+}
+
+// stackedPR serves #2, into stack/parent, whose merge base with that branch is now 01d0... but was prMergeBase when its version was minted; each compare's from side is recorded.
+func stackedPR(compares *[]string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pulls/2") {
+			_, _ = w.Write([]byte(`{"html_url":"https://github.com/acme/app/pull/2","base":{"ref":"stack/parent"}}`))
+
+			return
+		}
+
+		from, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/repos/acme/app/compare/"), "...")
+		*compares = append(*compares, from)
+
+		if r.Header.Get("Accept") == "application/vnd.github.diff" {
+			_, _ = w.Write([]byte("diff from " + from + "\n")) //nolint:gosec // a test server answering its own client, never a browser
+
+			return
+		}
+
+		mergeBase := prMergeBase
+		if from == "stack/parent" {
+			mergeBase = "01d0000000000000000000000000000000000000"
+		}
+
+		_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"` + mergeBase + `"}}`))
 	}
 }
 

@@ -26,7 +26,7 @@ import (
 const githubPRSearch = `query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number headRefOid } }
+    nodes { ... on PullRequest { number headRefOid baseRefName } }
   }
 }`
 
@@ -76,6 +76,32 @@ func githubPRsCheck(ctx context.Context, raw map[string]any) ([]map[string]any, 
 		return nil, err
 	}
 
+	// The merge base is part of what a version names, because it is half of
+	// what the change IS: pr.diff runs from it to the head. Without it, a base
+	// branch that moves under an unchanged head (a stacked pull request whose
+	// parent branch is pushed, or a retarget) is the same version, so nothing
+	// re-runs, and a get made before the move hands the job a diff GitHub no
+	// longer shows. BackerKit #23678: the parent branch was pushed between the
+	// get and the review's put, the review covered 50 files where the pull
+	// request now had 9, and GitHub refused the whole review (422, "Path could
+	// not be resolved") over one comment on a file only the parent changed.
+	// The base branch's tip would be cheaper (it is in the search) and wrong:
+	// it moves on every merge to it, and every open pull request would re-run
+	// each time. The merge base moves only when the change itself does.
+	for number, pr := range found {
+		comparison, err := compareBase(ctx, client, source.Repo, pr.base, pr.sha)
+		if err != nil {
+			return nil, fmt.Errorf("pull request #%d: %w", number, err)
+		}
+
+		if !config.GitHubCommitPattern.MatchString(comparison.MergeBase.SHA) {
+			return nil, fmt.Errorf("pull request #%d: github named no merge base of %s and %s", number, pr.base, pr.sha)
+		}
+
+		pr.mergeBase = comparison.MergeBase.SHA
+		found[number] = pr
+	}
+
 	numbers := make([]int, 0, len(found))
 	for number := range found {
 		numbers = append(numbers, number)
@@ -87,24 +113,29 @@ func githubPRsCheck(ctx context.Context, raw map[string]any) ([]map[string]any, 
 
 	versions := make([]map[string]any, 0, len(numbers))
 	for _, number := range numbers {
-		versions = append(versions, map[string]any{"number": strconv.Itoa(number), "sha": found[number]})
+		versions = append(versions, map[string]any{"number": strconv.Itoa(number), "sha": found[number].sha, "base": found[number].mergeBase})
 	}
 
 	return versions, nil
 }
 
-// collectPRs pages through one search, number to head commit.
-func (c *githubClient) collectPRs(ctx context.Context, query string) (map[int]string, error) {
+// searchedPR is one pull request a search found: its head commit and the branch it is into, and the merge base of the two once the check has asked.
+type searchedPR struct {
+	sha, base, mergeBase string
+}
+
+// collectPRs pages through one search, number to head commit and base branch.
+func (c *githubClient) collectPRs(ctx context.Context, query string) (map[int]searchedPR, error) {
 	nodes, err := c.searchAll(ctx, githubPRSearch, query)
 	if err != nil {
 		return nil, err
 	}
 
-	found := map[int]string{}
+	found := map[int]searchedPR{}
 
 	for _, node := range nodes {
-		if node.Number > 0 && node.HeadRefOid != "" {
-			found[node.Number] = node.HeadRefOid
+		if node.Number > 0 && node.HeadRefOid != "" && node.BaseRefName != "" {
+			found[node.Number] = searchedPR{sha: node.HeadRefOid, base: node.BaseRefName}
 		}
 	}
 
@@ -148,6 +179,7 @@ type githubSearchPage struct {
 type githubSearchNode struct {
 	Number        int    `json:"number"`
 	HeadRefOid    string `json:"headRefOid"`
+	BaseRefName   string `json:"baseRefName"`
 	TimelineItems struct {
 		Nodes []githubLabeledEvent `json:"nodes"`
 	} `json:"timelineItems"`
@@ -227,7 +259,13 @@ func githubPRsIn(ctx context.Context, raw, version map[string]any, destDir strin
 		}
 	}
 
-	return fetchPullRequest(ctx, client, source.Repo, number, sha, source.Checkout, extra, destDir)
+	// A version from before the merge base was part of one has none, and is fetched against the base branch as it is now, as it always was.
+	mergeBase := versionField(version, "base")
+	if mergeBase != "" && !config.GitHubCommitPattern.MatchString(mergeBase) {
+		return fmt.Errorf("version %v: base %q is not a commit id", version, mergeBase)
+	}
+
+	return fetchPullRequestAt(ctx, client, source.Repo, number, sha, mergeBase, source.Checkout, extra, destDir)
 }
 
 // pullRequestReviews is a pull request's reviews as the files a get writes:
@@ -294,6 +332,11 @@ func pullRequestReviews(ctx context.Context, client *githubClient, repo, number 
 // repository file of the same name is a loud collision rather than a silent
 // overwrite.
 func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, sha string, checkout config.GitHubCheckout, extra map[string][]byte, destDir string) error {
+	return fetchPullRequestAt(ctx, client, repo, number, sha, "", checkout, extra, destDir)
+}
+
+// fetchPullRequestAt is fetchPullRequest with the diff taken from mergeBase, the one the version names, rather than from wherever the base branch is now; "" is now.
+func fetchPullRequestAt(ctx context.Context, client *githubClient, repo, number, sha, mergeBase string, checkout config.GitHubCheckout, extra map[string][]byte, destDir string) error {
 	// The commit is spliced into the tarball and compare routes, so one spelled with a slash would steer a request carrying the token at another endpoint.
 	if !config.GitHubCommitPattern.MatchString(sha) {
 		return fmt.Errorf("github: %q is not a commit id", sha)
@@ -325,7 +368,7 @@ func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, s
 		return err
 	}
 
-	comparison, diff, err := compareWithBase(ctx, client, repo, pull.Base.Ref, sha)
+	comparison, depths, diff, err := compareForGet(ctx, client, repo, pull.Base.Ref, mergeBase, sha, checkout)
 	if err != nil {
 		return err
 	}
@@ -343,7 +386,7 @@ func fetchPullRequest(ctx context.Context, client *githubClient, repo, number, s
 	if checkout == config.GitHubCheckoutGit {
 		err = checkoutGit(ctx, gitClone{
 			url: pull.Base.Repo.CloneURL, token: client.token, number: number, sha: sha, base: pull.Base.Ref,
-			ahead: comparison.AheadBy, behind: comparison.BehindBy, dir: destDir, files: files,
+			ahead: depths.AheadBy, behind: depths.BehindBy, dir: destDir, files: files,
 		})
 		if err != nil {
 			return err
@@ -371,9 +414,7 @@ type baseComparison struct {
 func compareWithBase(ctx context.Context, client *githubClient, repo, base, sha string) (baseComparison, []byte, error) {
 	compare := "/repos/" + repo + "/compare/" + escapeRef(base) + "..." + sha
 
-	var comparison baseComparison
-
-	_, err := client.getJSON(ctx, compare, &comparison)
+	comparison, err := compareBase(ctx, client, repo, base, sha)
 	if err != nil {
 		return comparison, nil, err
 	}
@@ -388,6 +429,37 @@ func compareWithBase(ctx context.Context, client *githubClient, repo, base, sha 
 	}
 
 	return comparison, diff.body, nil
+}
+
+// compareForGet is the diff from the merge base the version names, so a get made after the base branch moved (a replay, a pin, a build that waited) sees the change the version was minted for; with none, from the base branch as it is now. depths are what checkout: git fetches by: it fetches the base branch as it is now, so they come from a compare against that branch, not against a commit that may have left it.
+func compareForGet(ctx context.Context, client *githubClient, repo, base, mergeBase, sha string, checkout config.GitHubCheckout) (baseComparison, baseComparison, []byte, error) {
+	if mergeBase == "" {
+		comparison, diff, err := compareWithBase(ctx, client, repo, base, sha)
+
+		return comparison, comparison, diff, err
+	}
+
+	comparison, diff, err := compareWithBase(ctx, client, repo, mergeBase, sha)
+	if err != nil || checkout != config.GitHubCheckoutGit {
+		return comparison, comparison, diff, err
+	}
+
+	depths, err := compareBase(ctx, client, repo, base, sha)
+
+	return comparison, depths, diff, err
+}
+
+// compareBase is the merge base and the counts on each side, without the diff. per_page=1: the answer lists the commits between too, and only the counts are read.
+func compareBase(ctx context.Context, client *githubClient, repo, base, sha string) (baseComparison, error) {
+	if !config.GitHubCommitPattern.MatchString(sha) {
+		return baseComparison{}, fmt.Errorf("github: %q is not a commit id", sha)
+	}
+
+	var comparison baseComparison
+
+	_, err := client.getJSON(ctx, "/repos/"+repo+"/compare/"+escapeRef(base)+"..."+sha+"?per_page=1", &comparison)
+
+	return comparison, err
 }
 
 // escapeRef keeps a branch's slashes, which the compare route reads as part

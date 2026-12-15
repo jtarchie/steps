@@ -66,6 +66,15 @@ type fakePR struct {
 	MergeSHA, MergeMethod string
 }
 
+// mergeBase is the test's MergeBase, or one made up from the number for a test that does not care: a check needs some commit to put in the version.
+func (pr fakePR) mergeBase() string {
+	if pr.MergeBase != "" {
+		return pr.MergeBase
+	}
+
+	return fmt.Sprintf("%040x", pr.Number)
+}
+
 type fakeIssue struct {
 	Number    int
 	Title     string
@@ -146,6 +155,8 @@ type fakeGitHub struct {
 	reviews  map[int][]fakeReview
 	posted   []postedComment
 	queries  []string
+	// compares is each compare's base...head, in order: a check asks one per pull request for its merge base.
+	compares []string
 	nextID   int64
 	requests int
 	// inlineListings counts reads of a pull request's inline comment listing.
@@ -491,7 +502,7 @@ func (f *fakeGitHub) serveSearch(w http.ResponseWriter, r *http.Request) {
 		if f.matches(searchedPR(pr), searchQualifiers(q)) {
 			node := map[string]any{}
 			if asksPRs {
-				node = map[string]any{"number": pr.Number, "headRefOid": pr.SHA}
+				node = map[string]any{"number": pr.Number, "headRefOid": pr.SHA, "baseRefName": pr.Base}
 			}
 
 			nodes = append(nodes, node)
@@ -667,11 +678,15 @@ func (f *fakeGitHub) serveCompare(w http.ResponseWriter, r *http.Request, basehe
 	base, head, ok := strings.Cut(basehead, "...")
 
 	pr, found := f.prBySHA(head)
-	if !ok || !found || pr.Base != base {
+	// The base branch by name, or the merge base itself, as a get of a version naming one asks: from there the base side is empty.
+	fromMergeBase := found && base == pr.mergeBase()
+	if !ok || !found || (pr.Base != base && !fromMergeBase) {
 		respondJSON(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
 
 		return
 	}
+
+	f.compares = append(f.compares, basehead)
 
 	if r.Header.Get("Accept") == "application/vnd.github.diff" {
 		_, _ = io.WriteString(w, pr.Diff)
@@ -679,7 +694,12 @@ func (f *fakeGitHub) serveCompare(w http.ResponseWriter, r *http.Request, basehe
 		return
 	}
 
-	respondJSON(w, http.StatusOK, map[string]any{"merge_base_commit": map[string]any{"sha": pr.MergeBase}, "ahead_by": pr.AheadBy, "behind_by": pr.BehindBy})
+	behind := pr.BehindBy
+	if fromMergeBase {
+		behind = 0
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{"merge_base_commit": map[string]any{"sha": pr.mergeBase()}, "ahead_by": pr.AheadBy, "behind_by": behind})
 }
 
 // serveTarball builds the archive GitHub would: every path under one
