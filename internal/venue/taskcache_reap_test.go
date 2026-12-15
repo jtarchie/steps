@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,5 +136,117 @@ func TestACacheMountCarriesItsLabels(t *testing.T) {
 
 	if mount.Source != taskCacheVolume("ns-", "k") || mount.Labels[taskCacheLabel] != "k" || mount.Labels[taskCachePipelineLabel] != "p" {
 		t.Errorf("cache mount = %+v, want %s labelled with key k and pipeline p", mount, taskCacheVolume("ns-", "k"))
+	}
+}
+
+// stampEngine answers a stamp's inspect with last (404 when zero) and its create with now, and records every volume removed.
+func stampEngine(t *testing.T, last, now time.Time) (*plusSession, func() []string) {
+	t.Helper()
+
+	var (
+		mu      sync.Mutex
+		removed []string
+	)
+
+	stamp := taskCacheStamp("", "k")
+
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.Header().Set("Api-Version", "1.44")
+		case r.Method == http.MethodGet && name == stamp && !last.IsZero():
+			_ = json.NewEncoder(w).Encode(map[string]any{"Name": stamp, "CreatedAt": last.Format(time.RFC3339)})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/volumes/create"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"Name": stamp, "CreatedAt": now.Format(time.RFC3339)})
+		case r.Method == http.MethodDelete:
+			mu.Lock()
+			removed = append(removed, name)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(engine.Close)
+
+	client, err := dockerapi.New("tcp://" + engine.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = client.Close() })
+
+	return &plusSession{worker: Worker{URL: "local:", Scheme: SchemeLocal}, docker: client}, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(removed)
+	}
+}
+
+// TestACacheVolumeExpiresByTheEnginesClock: the gap between the stamp a mount replaces and the one it makes, both the engine's CreatedAt, judges the ttl; no earlier stamp is a fresh cache.
+func TestACacheVolumeExpiresByTheEnginesClock(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	cache := taskCacheVolume("", "k")
+
+	for _, tc := range []struct {
+		name    string
+		last    time.Time
+		removed bool
+	}{
+		{"past its ttl", now.Add(-2 * time.Hour), true},
+		{"within its ttl", now.Add(-30 * time.Minute), false},
+		{"never stamped", time.Time{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s, removed := stampEngine(t, tc.last, now)
+			s.expireCache(t.Context(), "k", cache, time.Hour)
+
+			if got := slices.Contains(removed(), cache); got != tc.removed {
+				t.Errorf("cache removed = %v, want %v (removed %v)", got, tc.removed, removed())
+			}
+
+			if !slices.Contains(removed(), taskCacheStamp("", "k")) {
+				t.Error("the old stamp was not replaced")
+			}
+		})
+	}
+}
+
+// TestReapRemovesAGoneCachesStamp: a stamp is named and labelled with its cache, so it goes when the cache does and stays while the cache is live.
+func TestReapRemovesAGoneCachesStamp(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu      sync.Mutex
+		removed []string
+	)
+
+	s := cacheEngine(t, []map[string]any{
+		cacheVolume(taskCacheStamp("", "gone"), "gone"),
+		cacheVolume(taskCacheStamp("", "live"), "live"),
+	}, nil, func(name string) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		removed = append(removed, name)
+	})
+
+	err := s.reapVolumes(t.Context(), liveCaches{pipeline: "p", keys: []string{"live"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(removed) != 1 || removed[0] != taskCacheStamp("", "gone") {
+		t.Errorf("removed %v, want only the gone cache's stamp", removed)
 	}
 }

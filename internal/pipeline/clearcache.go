@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/venue"
@@ -233,6 +234,22 @@ func LiveTaskCacheKeys(cfg *config.Config) []string {
 	}
 
 	return keys
+}
+
+// LiveTaskCacheTTLs is the ttl of every cache cfg declares that sets one, by key.
+func LiveTaskCacheTTLs(cfg *config.Config) map[string]time.Duration {
+	ttls := map[string]time.Duration{}
+
+	for i := range cfg.Jobs {
+		_ = cfg.Jobs[i].VisitSteps(func(_ string, s *config.Step) error {
+			caches, name, _, _ := cachesFor(cfg, *s)
+			maps.Copy(ttls, workspace.TaskCacheTTLs(cfg.Name, cfg.Jobs[i].Name, name, caches))
+
+			return nil
+		})
+	}
+
+	return ttls
 }
 
 // cachesFor is a step's resolved caches, the name they are keyed by and its image, for a task or agent step.

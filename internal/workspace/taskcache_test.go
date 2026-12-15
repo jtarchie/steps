@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // renameRefusing stands in for a rename that answers errno for any entry that exists, and ENOENT, as a real one does, for one that does not.
@@ -41,7 +42,7 @@ func TestTaskCacheShadowsTheInputItSitsIn(t *testing.T) {
 
 	mustWrite(t, filepath.Join(dir, "src/node_modules/from-input"), "x")
 
-	detach := bw.AttachCaches(t.Context(), dir, map[string]string{"src/node_modules": key})
+	detach := bw.AttachCaches(t.Context(), dir, map[string]string{"src/node_modules": key}, nil)
 
 	_, err := os.Stat(filepath.Join(dir, "src/node_modules/from-input"))
 	if !os.IsNotExist(err) {
@@ -52,7 +53,7 @@ func TestTaskCacheShadowsTheInputItSitsIn(t *testing.T) {
 	detach()
 
 	next := t.TempDir()
-	bw.AttachCaches(t.Context(), next, map[string]string{"src/node_modules": key})
+	bw.AttachCaches(t.Context(), next, map[string]string{"src/node_modules": key}, nil)
 
 	_, err = os.Stat(filepath.Join(next, "src/node_modules/cached"))
 	if err != nil {
@@ -69,13 +70,13 @@ func TestTaskCacheConcurrentRunsLastFinisherWins(t *testing.T) {
 	caches := map[string]string{"c": key}
 
 	seed := t.TempDir()
-	detachSeed := bw.AttachCaches(t.Context(), seed, caches)
+	detachSeed := bw.AttachCaches(t.Context(), seed, caches, nil)
 	mustWrite(t, filepath.Join(seed, "c/seed"), "0")
 	detachSeed()
 
 	first, second := t.TempDir(), t.TempDir()
-	detachFirst := bw.AttachCaches(t.Context(), first, caches)
-	detachSecond := bw.AttachCaches(t.Context(), second, caches)
+	detachFirst := bw.AttachCaches(t.Context(), first, caches, nil)
+	detachSecond := bw.AttachCaches(t.Context(), second, caches, nil)
 
 	_, err := os.Stat(filepath.Join(second, "c/seed"))
 	if !os.IsNotExist(err) {
@@ -88,7 +89,7 @@ func TestTaskCacheConcurrentRunsLastFinisherWins(t *testing.T) {
 	detachSecond()
 
 	next := t.TempDir()
-	bw.AttachCaches(t.Context(), next, caches)
+	bw.AttachCaches(t.Context(), next, caches, nil)
 
 	got, err := os.ReadFile(filepath.Join(next, "c/who")) //nolint:gosec // a path under t.TempDir()
 	if err != nil || string(got) != "second" {
@@ -127,7 +128,7 @@ func TestTaskCacheEmptyIsNotKept(t *testing.T) {
 	key := TaskCacheKey("p", "j", "s", "c")
 
 	dir := t.TempDir()
-	bw.AttachCaches(t.Context(), dir, map[string]string{"c": key})()
+	bw.AttachCaches(t.Context(), dir, map[string]string{"c": key}, nil)()
 
 	entry, _ := build.taskCaches.path(key)
 
@@ -152,7 +153,7 @@ func TestTaskCacheSurvivesARenameAcrossFilesystems(t *testing.T) {
 	caches := map[string]string{"src/node_modules": key}
 
 	first := t.TempDir()
-	detach := bw.AttachCaches(t.Context(), first, caches)
+	detach := bw.AttachCaches(t.Context(), first, caches, nil)
 	mustWrite(t, filepath.Join(first, "src/node_modules/pkg/index.js"), "x")
 	detach()
 
@@ -162,7 +163,7 @@ func TestTaskCacheSurvivesARenameAcrossFilesystems(t *testing.T) {
 	}
 
 	second := t.TempDir()
-	bw.AttachCaches(t.Context(), second, caches)
+	bw.AttachCaches(t.Context(), second, caches, nil)
 
 	restored := filepath.Join(second, "src/node_modules/pkg/index.js")
 
@@ -187,7 +188,7 @@ func TestTaskCacheNeverCopiesARefusedRename(t *testing.T) {
 	caches := map[string]string{"c": TaskCacheKey("p", "j", "s", "c")}
 
 	dir := t.TempDir()
-	detach := bw.AttachCaches(t.Context(), dir, caches)
+	detach := bw.AttachCaches(t.Context(), dir, caches, nil)
 	mustWrite(t, filepath.Join(dir, "c/mine"), "x")
 
 	rename = renameRefusing(syscall.ENOTEMPTY)
@@ -197,7 +198,7 @@ func TestTaskCacheNeverCopiesARefusedRename(t *testing.T) {
 
 	rename = os.Rename
 	next := t.TempDir()
-	bw.AttachCaches(t.Context(), next, caches)
+	bw.AttachCaches(t.Context(), next, caches, nil)
 
 	_, err := os.Stat(filepath.Join(next, "c/mine"))
 	if !os.IsNotExist(err) {
@@ -221,10 +222,10 @@ func TestTaskCacheNeverFollowsASymlinkOutOfTheStep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bw.AttachCaches(t.Context(), planted, caches)()
+	bw.AttachCaches(t.Context(), planted, caches, nil)()
 
 	dir := t.TempDir()
-	detach := bw.AttachCaches(t.Context(), dir, caches)
+	detach := bw.AttachCaches(t.Context(), dir, caches, nil)
 
 	err = os.RemoveAll(filepath.Join(dir, "src"))
 	if err == nil {
@@ -254,7 +255,7 @@ func TestTaskCacheNeverFilesASymlinkAsTheEntry(t *testing.T) {
 	mustWrite(t, filepath.Join(outside, "precious"), "x")
 
 	dir := t.TempDir()
-	detach := bw.AttachCaches(t.Context(), dir, caches)
+	detach := bw.AttachCaches(t.Context(), dir, caches, nil)
 
 	err := os.RemoveAll(filepath.Join(dir, "c"))
 	if err == nil {
@@ -294,7 +295,7 @@ func TestTaskCacheRetriesAnEntryFiledConcurrently(t *testing.T) {
 	caches := map[string]string{"c": TaskCacheKey("p", "j", "s", "c")}
 
 	dir := t.TempDir()
-	detach := bw.AttachCaches(t.Context(), dir, caches)
+	detach := bw.AttachCaches(t.Context(), dir, caches, nil)
 	mustWrite(t, filepath.Join(dir, "c/mine"), "x")
 
 	raced := false
@@ -313,10 +314,70 @@ func TestTaskCacheRetriesAnEntryFiledConcurrently(t *testing.T) {
 
 	rename = os.Rename
 	next := t.TempDir()
-	bw.AttachCaches(t.Context(), next, caches)
+	bw.AttachCaches(t.Context(), next, caches, nil)
 
 	_, err := os.Stat(filepath.Join(next, "c/mine"))
 	if err != nil {
 		t.Errorf("the last finisher's cache was dropped: %v", err)
+	}
+}
+
+// TestTaskCacheExpiresByItsLastFiling: an entry filed back longer ago than its ttl starts the step empty; within it, or with no ttl, warm. Its mtime is the last use, which detach stamps after the step, so a step setting it changes nothing.
+func TestTaskCacheExpiresByItsLastFiling(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		ttl  time.Duration
+		warm bool
+	}{
+		{"past its ttl", time.Hour, false},
+		{"within its ttl", 3 * time.Hour, true},
+		{"no ttl", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			bw := newBuild(t)
+			build, _ := bw.(*isolatingBuild)
+			key := TaskCacheKey("p", "j", "s", "c")
+			caches := map[string]string{"c": key}
+			ttls := map[string]time.Duration{key: tc.ttl}
+
+			dir := t.TempDir()
+			detach := bw.AttachCaches(t.Context(), dir, caches, ttls)
+			mustWrite(t, filepath.Join(dir, "c/warm"), "x")
+			// The step's own attempt to look recently used: detach must stamp over it.
+			future := time.Now().Add(24 * time.Hour)
+			_ = os.Chtimes(filepath.Join(dir, "c"), future, future)
+			detach()
+
+			entry, _ := build.taskCaches.path(key)
+
+			info, err := os.Stat(entry)
+			if err != nil || time.Since(info.ModTime()) > time.Minute || time.Until(info.ModTime()) > time.Minute {
+				t.Fatalf("detach left the last use at %v (%v), want now", info, err)
+			}
+
+			old := time.Now().Add(-2 * time.Hour)
+
+			err = os.Chtimes(entry, old, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			next := t.TempDir()
+			bw.AttachCaches(t.Context(), next, caches, ttls)
+
+			_, err = os.Stat(filepath.Join(next, "c/warm"))
+			if warm := err == nil; warm != tc.warm {
+				t.Errorf("warm = %v, want %v", warm, tc.warm)
+			}
+
+			info, err = os.Stat(filepath.Join(next, "c"))
+			if err != nil || !info.IsDir() {
+				t.Errorf("the step was not given its cache directory: %v", err)
+			}
+		})
 	}
 }

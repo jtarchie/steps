@@ -2753,6 +2753,11 @@
           "type": "string",
           "minLength": 1,
           "description": "Directory relative to the working directory. May sit inside an input (shadowing it); may not be or contain an input, nor overlap an output."
+        },
+        "ttl": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Go duration of at least 1s, e.g. 720h. A step mounting the cache after it went unused this long starts it empty, as Concourse v8.3's task cache ttl. Omitted: never expires."
         }
       }
     },

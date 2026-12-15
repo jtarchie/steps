@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -25,11 +26,13 @@ type liveCachesKey struct{}
 type liveCaches struct {
 	pipeline string
 	keys     []string
+	// ttls is each live key's ttl, only those that set one.
+	ttls map[string]time.Duration
 }
 
 // WithLiveTaskCaches names every cache pipeline's current config declares (workspace.TaskCacheKey); a worker a step under ctx connects to drops that pipeline's others. Concourse reaps when the pipeline is set; a worker is only reachable when a step is placed on it, so here is when. A run of an older config still in flight can reap a cache the newer one just made, which costs that cache one cold run.
-func WithLiveTaskCaches(ctx context.Context, pipeline string, keys []string) context.Context {
-	return context.WithValue(ctx, liveCachesKey{}, liveCaches{pipeline: pipeline, keys: keys})
+func WithLiveTaskCaches(ctx context.Context, pipeline string, keys []string, ttls map[string]time.Duration) context.Context {
+	return context.WithValue(ctx, liveCachesKey{}, liveCaches{pipeline: pipeline, keys: keys, ttls: ttls})
 }
 
 // liveTaskCachesFrom is false with nothing to judge by: no pipeline means no scope, and reaping without one would reach every pipeline's caches.
@@ -87,8 +90,8 @@ func (s *plusSession) reapVolumes(ctx context.Context, live liveCaches) error {
 
 	for _, volume := range volumes {
 		key := volume.Labels[taskCacheLabel]
-		// A name that is not this namespace's for its key is another local: worker's cache on the same daemon.
-		if slices.Contains(live.keys, key) || volume.Name != taskCacheVolume(s.namespace, key) {
+		// A name that is not this namespace's for its key is another local: worker's cache on the same daemon. A stamp goes with its cache.
+		if slices.Contains(live.keys, key) || (volume.Name != taskCacheVolume(s.namespace, key) && volume.Name != taskCacheStamp(s.namespace, key)) {
 			continue
 		}
 
@@ -132,6 +135,16 @@ func reapScript(ctx context.Context, root string) string {
 	}
 
 	// The keys are hex digests, so the space-joined list needs no quoting inside the case word.
-	return `c=` + root + `/steps-task-caches; for f in "$c"/*.pipeline; do [ -f "$f" ] && [ "$(cat "$f")" = ` + shellQuote(live.pipeline) +
-		` ] || continue; k=${f##*/}; k=${k%.pipeline}; case " ` + strings.Join(live.keys, " ") + ` " in *" $k "*) ;; *) rm -rf "$c/$k" "$f" ;; esac; done; `
+	var script strings.Builder
+
+	script.WriteString(`c=` + root + `/steps-task-caches; for f in "$c"/*.pipeline; do [ -f "$f" ] && [ "$(cat "$f")" = ` + shellQuote(live.pipeline) +
+		` ] || continue; k=${f##*/}; k=${k%.pipeline}; case " ` + strings.Join(live.keys, " ") + ` " in *" $k "*) ;; *) rm -rf "$c/$k" "$f" "$c/$k.used" ;; esac; done; `)
+
+	// A live cache past its ttl goes too. A running step has moved its cache into its own directory, so this never reaches one in use.
+	for _, key := range slices.Sorted(maps.Keys(live.ttls)) {
+		kept := `"$c"/` + shellQuote(key)
+		script.WriteString(staleTest(kept, live.ttls[key]) + `; if [ -n "$stale" ]; then rm -rf ` + kept + ` ` + kept + `.pipeline ` + kept + `.used; fi; `)
+	}
+
+	return script.String()
 }

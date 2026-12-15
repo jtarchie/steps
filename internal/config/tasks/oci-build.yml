@@ -3,7 +3,9 @@ image: moby/buildkit:v0.17.3@sha256:b2498ea62630c147e98f96145c2988a74720700b250e
 privileged: true
 outputs: [image]
 caches:
+  # A month unused, then a cold build: the layers of every Dockerfile edit and base digest pile up here, and a cache idle that long is mostly stale ones. Weekly and daily builds never reach it.
   - path: buildkit
+    ttl: 720h
 params:
   # No default: the step root holds the cache and image/, which a COPY . would build into the image (config refuses it).
   CONTEXT: ~

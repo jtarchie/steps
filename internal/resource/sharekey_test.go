@@ -35,6 +35,7 @@ var shareUnkeyed = map[string]string{
 	"RemoteInputs":   "a check has no tree",
 	"InputDigests":   "a check has no tree",
 	"Caches":         "a check has no tree, and resources take no caches:",
+	"CacheTTLs":      "resources take no caches:",
 	"Volumes":        "a check has no tree",
 	"DockerHost":     "set only by a venue, and a placed check never shares",
 	"ContainerImage": "only s3 sets it, on a get or put: its check runs no command",
