@@ -23,7 +23,7 @@
 #
 #   repo_uri            https git URL of the target repo (a local clone path is refused: token_env needs https)
 #   repo_branch         branch to audit
-#   target_name         what prompts and the DM call it
+#   target_name         what prompts and the summary call it
 #   target_description  one phrase for recon, e.g. "a Go HTTP daemon"
 #   tools_repo_uri      git URL of the repository holding the tools image's Dockerfile and the target's own scripts
 #   tools_repo_branch   its branch
@@ -58,7 +58,6 @@
 #   github_env          list of env var names for GH_TOKEN: [GH_TOKEN] when the daemon's environment holds it, else []
 #   github_secrets      map of secret names for GH_TOKEN: {} with github_env, else {GH_TOKEN: ((op:gh_token))}
 #   ghcr_secrets        map of secret names for GHCR_TOKEN: {} when the daemon's environment supplies it, else {GHCR_TOKEN: ((op:ghcr_token))}
-#   slack_user          your Slack user id (U...), where the DM goes
 #
 # The target's own notes: if the build leaves ../bin/TARGET.md, every probe agent reads it first: how to boot, which
 # accounts exist, what is faked. Nothing else about a target is in this file.
@@ -103,7 +102,7 @@
 #
 # ─── Needs on PATH ────────────────────────────────────────────────────────
 #
-# git, claude (no docker binary: steps talks to the daemon's API, and finds colima through its docker context). SLACK_BOT_TOKEN with chat:write for the DM.
+# git, claude (no docker binary: steps talks to the daemon's API, and finds colima through its docker context).
 # GH_TOKEN, GHCR_TOKEN and the bucket's R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from wherever the vars file says.
 #
 # Not for a daemon under fence: enforce: build-tools' @builtin/oci-build needs a privileged container, which the fence refuses.
@@ -114,9 +113,9 @@
 # ─── Where findings end up ────────────────────────────────────────────────
 #
 # The archive puts write ((output_root))/run-<N> in the bucket: raw/*.tar.gz as the run goes, so a
-# run that stops early keeps what its workers found, and the report files last. The DM carries
-# counts and that path, never a finding's text. Nothing posted to GitHub,
-# Linear, or a channel.
+# run that stops early keeps what its workers found, and the report files last. The summary
+# task's log carries counts and that path. Nothing is posted anywhere: no
+# GitHub, Linear, or chat.
 #
 # The daemon's machine keeps copies too, whichever worker the steps ran on (jtarchie/steps#347):
 # an agent step's inputs and outputs, and a task output that is also its input, are copied there,
@@ -252,11 +251,6 @@ resources:
     secrets: ((archive_secrets))
     source:
       root: ((output_root))
-
-  # Built-in type, default bot token. Channel is the user id = DM.
-  - name: notify
-    type: slack-reply
-    source: {}
 
   # ── build-tools job resources ──────────────────────────────────────────
   # The repository holding the tools image and the target's scripts, narrowed
@@ -733,10 +727,10 @@ tasks:
     image: buildpack-deps:bookworm-scm
     network: none
     inputs: [store, repo, plan, status, findings, report, counts, operator]
-    outputs: [archive, thread, answer]
+    outputs: [archive]
     run: |
       set -eu
-      # N is the get's, so the DM and the archive agree; max_in_flight: 1 keeps two runs from taking the same one, and the put refuses if one somehow did.
+      # N is the get's, so the summary and the archive agree; max_in_flight: 1 keeps two runs from taking the same one, and the put refuses if one somehow did.
       n=$(cat store/next); root=$(cat store/location)
       printf '%s' "$n" > archive/n
 
@@ -753,7 +747,7 @@ tasks:
       bysev=$(cat counts/bysev)
       nv=$(cat counts/needs_validation)
       unverified=$(cat counts/unverified)
-      # A resume whose count finished before these files existed must still reach the archive put and the DM.
+      # A resume whose count finished before these files existed must still reach the archive put and the summary.
       silent=$(cat counts/sweep_silent 2>/dev/null || echo 0); cells=$(cat counts/sweep_cells 2>/dev/null || echo 0)
       spotmiss=$(cat counts/spot_unchecked 2>/dev/null || echo 0); lost=$(cat counts/rounds_lost 2>/dev/null || echo 0)
 
@@ -762,7 +756,6 @@ tasks:
       claims=$(cat counts/claims)
       unreached=$((total - clean - claims))
 
-      printf '%s' '((slack_user))' > thread/channel
       {
         printf 'Security audit of %s at `%s` is done. ' '((target_name))' "$sha"
         printf '%s confirmed' "$confirmed"
@@ -777,7 +770,7 @@ tasks:
             "$silent" "$cells" "$spotmiss" "$lost"
         fi
         printf 'Report is in `%s/run-%s/REPORT.md`.\n' "$root" "$n"
-      } | tee answer/reply.md
+      }
 
 jobs:
   # ── build-tools: build and push the probe image ────────────────────────
@@ -1507,7 +1500,7 @@ jobs:
             fresh.length || open.length ? `again: round ${n} found ${fresh.length} new fingerprints and ${open.length} open units are untried` :
             `stop: round ${n} found nothing new`;
           fs.writeFileSync("rounds/n", `${n}\n`);
-          // ponytail: lost round workers are only counted for the DM; a round that lost most of them can still read as "found nothing new". Upgrade: a threshold here like sweep-gate's.
+          // ponytail: lost round workers are only counted for the summary; a round that lost most of them can still read as "found nothing new". Upgrade: a threshold here like sweep-gate's.
           fs.writeFileSync("rounds/lost.json", JSON.stringify((Number(tryRead("rounds/lost.json")) || 0) + ids.length - reported));
           fs.writeFileSync("rounds/fingerprints.json", JSON.stringify([...known], null, 2));
           fs.writeFileSync("rounds/open-units.json", JSON.stringify(open, null, 2));
@@ -2018,7 +2011,7 @@ jobs:
         assert:
           files: [report/REPORT.md, report/FINDINGS-DETAIL.md, report/NEEDS-VALIDATION.md]
 
-      # ── count and notify ────────────────────────────────────────────────
+      # ── count and summarize ────────────────────────────────────────────────
       - task: count
         image: node:24-slim
         network: none
@@ -2068,11 +2061,7 @@ jobs:
       - put: archive
         inputs: [archive]
 
-      # After the archive, so the DM never points at a run that isn't there.
-      - put: notify
-        inputs: [thread, answer]
-
-      # Last, so a partial run still archives its report and DMs before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green. One loss never fails a run by itself: on a queue under ten, one in ten rounds to none.
+      # Last, so a partial run still archives its report and logs its summary before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green. One loss never fails a run by itself: on a queue under ten, one in ten rounds to none.
       - task: verify-gate
         image: alpine:3.21
         network: none
@@ -2094,7 +2083,7 @@ jobs:
           echo "verify gate: $((queued - unverified)) of $queued candidates verified"
 
     # Hooks run in an empty workspace with no inputs and no ((var)), so they
-    # cannot DM or name the run. A pointer to the command that knows is the
+    # cannot name the run. A pointer to the command that knows is the
     # honest most.
     on_failure:
       task: say-failed

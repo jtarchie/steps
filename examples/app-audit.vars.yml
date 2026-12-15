@@ -35,9 +35,6 @@ output_root: https://ACCOUNT.r2.cloudflarestorage.com/audits/steps
 archive_env: [R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY]
 archive_secrets: {}
 
-# The Slack user the DM goes to.
-slack_user: U0000000000
-
 # Credentials from the daemon's environment. From a secret source instead: github_env [] and github_secrets {GH_TOKEN: ((op:gh_token))}, likewise ghcr_secrets. Unquoted: a list or map here lands as that structure.
 github_env: [GH_TOKEN]
 github_secrets: {}
