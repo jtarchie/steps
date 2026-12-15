@@ -808,24 +808,22 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	argv := []string{"sh", "-c", cmd.Script}
 	env := h.environ(ctx)
 
+	var started *startSignal
+
 	if h.fence != nil {
-		err := h.fence.ready(ctx)
+		var err error
+
+		argv, env, started, err = h.fence.wrap(ctx, argv, env)
 		if err != nil {
 			return Result{Code: -1}, err
 		}
-
-		argv, err = h.fence.box.command(h.fence.policy, argv)
-		if err != nil {
-			return Result{Code: -1}, err
-		}
-
-		env = h.fence.env(env)
 	}
 
 	proc := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // executing pipeline-defined commands is this tool's entire purpose
 	proc.WaitDelay = cancelWaitDelay
 	proc.Dir = h.cwd
 	proc.Env = env
+	proc.ExtraFiles = started.files()
 
 	switch {
 	case cmd.Input != "":
@@ -835,7 +833,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	out := cmd.Output(ctx, h.label)
-	proc.Stdout, proc.Stderr = out.Stdout, out.Stderr
+	proc.Stdout, proc.Stderr = out.Stdout, started.stderr(out.Stderr)
 
 	release, runErr := Start(ctx, proc)
 	if runErr == nil {
@@ -849,6 +847,11 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 
 	res := out.Result(exitCodeOf(runErr))
 	logFinished(ctx, "shell.exec", cmd, res, "cwd", h.cwd)
+
+	err := started.check(ctx, cmd, runErr)
+	if err != nil {
+		return Result{Code: -1}, err
+	}
 
 	if cmd.ExitAsData {
 		if !processStarted(runErr) {

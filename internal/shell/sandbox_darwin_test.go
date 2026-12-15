@@ -316,3 +316,20 @@ func TestSandboxRunsWhenTheStateDatabaseIsMissing(t *testing.T) {
 
 	checkRead(t, fencedRunner(t, t.TempDir(), ""), root+"/notes", true)
 }
+
+// sandbox-exec reports its own failures as exit 65 or 71, which a command may choose too; one that cannot exec after the probe passed (sh gone from PATH) is the fence breaking, not the command's verdict (#376).
+func TestSeatbeltFailingAfterTheProbeIsAnErrorNotAnExit(t *testing.T) {
+	runner := fencedRunner(t, t.TempDir(), "")
+
+	_, err := runner.Exec(context.Background(), Command{Script: "true"})
+	if err != nil {
+		t.Fatalf("the probe and a first command should pass: %v", err)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+
+	res, err := runner.Exec(context.Background(), Command{Script: "true", Capture: true, ExitAsData: true})
+	if err == nil || IsExitError(err) || !strings.Contains(err.Error(), "execvp") {
+		t.Errorf("Exec = exit %d, %v; want an infrastructure error carrying sandbox-exec's own reason", res.Code, err)
+	}
+}
