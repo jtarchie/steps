@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -62,8 +63,10 @@ type daemon struct {
 	oneOffInputMax int64
 	// chains is each copied one-off's chain by name, read by its loop: not under mu, which a destroy holds while it waits for that loop to end.
 	chains sync.Map
-	// reaping is every one-off trim in flight, which runs outside the loops it tears down; Close waits for them.
+	// reaping is every one-off trim and task-cache reap in flight, each running outside the verbs' lock; Close waits for them.
 	reaping sync.WaitGroup
+	// reapDocker removes a gone pipeline's cache volumes from this machine's docker; a test seam, pipeline.ReapDockerTaskCaches otherwise.
+	reapDocker func(ctx context.Context, pipeline string)
 	// Embedded so the daemon IS a web.Authorizer, which is how the server finds one; see daemon_login.go and daemon_mcp.go.
 	*logins
 	*probes
@@ -158,6 +161,7 @@ func newDaemon(
 		served:         map[string]*servedPipeline{},
 		swept:          map[string]bool{},
 		releaseWorkers: releaseWorkers,
+		reapDocker:     pipeline.ReapDockerTaskCaches,
 		logins:         newLogins(base),
 		probes:         newProbes(base),
 	}
@@ -732,6 +736,8 @@ func (d *daemon) destroyLocked(ctx context.Context, name string) error {
 		return fmt.Errorf("could not destroy %q: %w", name, err)
 	}
 
+	d.reapTaskCaches(name, served.target.Config()) //nolint:contextcheck // the daemon's context carries its local: workers, and the reap outlives the request
+
 	return d.forgetPipeline(ctx, name, served.target.Config().Name)
 }
 
@@ -756,6 +762,7 @@ func (d *daemon) destroyBroken(ctx context.Context, name string) error {
 	}
 
 	d.server.ClearBroken(name)
+	d.reapTaskCaches(name, nil)
 
 	// The slug is the name a served pipeline's Config().Name would have been.
 	return d.forgetPipeline(ctx, name, name)
@@ -781,6 +788,37 @@ func (d *daemon) forgetPipeline(ctx context.Context, name, loginsOf string) erro
 	slog.InfoContext(ctx, "web.pipeline.destroyed", "pipeline", name)
 
 	return nil
+}
+
+// reapTaskCaches drops the caches of a name no pipeline holds any more, after the rows are gone so a refused destroy keeps them. Under d.mu it only moves the root's caches aside, a rename, so a set of the same name cannot find them; their removal and the docker reap run after, outside the lock and the request, which a large cache or a slow docker would otherwise hold past the CLI's own timeout. Detached from the request, on the daemon's context, which carries its local: workers.
+func (d *daemon) reapTaskCaches(name string, cfg *config.Config) {
+	var trash string
+
+	if root := d.exec.workspace(daemonWorkspaceRoot(d.state)).Root; cfg != nil && root != "" {
+		var err error
+
+		trash, err = workspace.TrashTaskCaches(root, pipeline.LiveTaskCacheKeys(cfg))
+		if err != nil {
+			slog.WarnContext(d.base, "web.task_cache_reap_failed", "pipeline", name, "error", err)
+		}
+	}
+
+	ctx := context.WithoutCancel(d.base)
+
+	d.reaping.Add(1)
+
+	go func() {
+		defer d.reaping.Done()
+
+		if trash != "" {
+			err := os.RemoveAll(trash)
+			if err != nil {
+				slog.WarnContext(ctx, "web.task_cache_reap_failed", "pipeline", name, "error", err)
+			}
+		}
+
+		d.reapDocker(ctx, name)
+	}()
 }
 
 // detach waits for the loops before returning, so nothing is still reading a handle its caller is about to close.

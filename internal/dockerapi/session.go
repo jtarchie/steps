@@ -17,6 +17,7 @@ import (
 
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
@@ -101,8 +102,11 @@ func (c *Client) CreateContainer(ctx context.Context, spec ContainerSpec) (strin
 		StdinOnce:  spec.OpenStdin,
 	}
 
+	_, labelled := splitLabelled(slices.Concat(spec.Volumes, spec.Mounts))
+
 	hostConfig := &container.HostConfig{
 		Binds:       spec.binds(),
+		Mounts:      labelled,
 		NetworkMode: container.NetworkMode(spec.Network),
 		Privileged:  spec.Privileged,
 		CapAdd:      spec.CapAdd,
@@ -241,9 +245,11 @@ func (c *Client) PublishedPort(ctx context.Context, id, port string) (string, er
 // container that is not running.
 var errNotPublished = errors.New("the port is not published")
 
-// binds are the volumes, then whatever else the caller mounted.
+// binds are the volumes, then whatever else the caller mounted, but for a labelled bind, which only a mount can carry.
 func (spec ContainerSpec) binds() []string {
-	return bindStrings(slices.Concat(spec.Volumes, spec.Mounts))
+	binds, _ := splitLabelled(slices.Concat(spec.Volumes, spec.Mounts))
+
+	return binds
 }
 
 // errHostPath is a mount naming a path on a filesystem rather than a volume.
@@ -510,6 +516,8 @@ type Bind struct {
 	ReadOnly bool   `json:"read_only"`
 	// NoCopy stops docker filling an empty named volume from the image's content at Target.
 	NoCopy bool `json:"no_copy"`
+	// Labels, when set, are the labels docker gives Source if it has to create it at the mount: a volume removed between its create and the container's comes back as steps' own, where a plain bind would make it unlabelled and so unfindable by any reap.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 func (b Bind) String() string {
@@ -523,6 +531,29 @@ func (b Bind) String() string {
 	}
 
 	return b.Source + ":" + b.Target
+}
+
+// splitLabelled leaves the plain binds as strings and turns a labelled one into a volume mount, whose options carry labels; docker sorts every mount by its target, so the split does not change what is mounted over what.
+func splitLabelled(binds []Bind) ([]string, []mount.Mount) {
+	var (
+		plain  []Bind
+		mounts []mount.Mount
+	)
+
+	for _, bind := range binds {
+		if len(bind.Labels) == 0 {
+			plain = append(plain, bind)
+
+			continue
+		}
+
+		mounts = append(mounts, mount.Mount{
+			Type: mount.TypeVolume, Source: bind.Source, Target: bind.Target, ReadOnly: bind.ReadOnly,
+			VolumeOptions: &mount.VolumeOptions{NoCopy: bind.NoCopy, Labels: bind.Labels},
+		})
+	}
+
+	return bindStrings(plain), mounts
 }
 
 func bindStrings(binds []Bind) []string {

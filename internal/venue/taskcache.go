@@ -3,11 +3,14 @@ package venue
 // Reaping the task caches a pipeline's current config no longer names, what Concourse's set-pipeline does to its task_caches rows.
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jtarchie/steps/internal/shell"
 )
@@ -43,11 +46,43 @@ func (s *plusSession) reapTaskCaches(ctx context.Context) {
 		return
 	}
 
-	volumes, err := s.docker.ListVolumes(ctx, map[string]string{taskCachePipelineLabel: live.pipeline})
+	err := s.reapVolumes(ctx, live)
 	if err != nil {
 		slog.WarnContext(ctx, "venue.docker.task_cache_reap_failed", "worker", s.worker.Address(), "error", err)
+	}
+}
 
-		return
+// ReapTaskCaches removes, from the docker+ worker raw names, every cache volume of pipeline that live does not name; nil live is every one, for a pipeline the daemon no longer holds. A volume a container mounts is refused and kept.
+func ReapTaskCaches(ctx context.Context, raw, pipeline string, live []string) error {
+	if pipeline == "" {
+		return nil
+	}
+
+	worker, err := ParseWorker(raw)
+	if err != nil {
+		return err
+	}
+
+	s, hangUp, err := dialOnly(ctx, worker)
+	if err != nil {
+		return reachFailure(worker, err)
+	}
+
+	defer hangUp()
+
+	return s.reapVolumes(ctx, liveCaches{pipeline: pipeline, keys: live})
+}
+
+// taskCacheReapBound holds one worker's reap: a docker that never answers costs this, not a daemon shutdown waiting on it.
+const taskCacheReapBound = 30 * time.Second
+
+func (s *plusSession) reapVolumes(ctx context.Context, live liveCaches) error {
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.reapBound, taskCacheReapBound))
+	defer cancel()
+
+	volumes, err := s.docker.ListVolumes(ctx, map[string]string{taskCachePipelineLabel: live.pipeline})
+	if err != nil {
+		return fmt.Errorf("%w", err)
 	}
 
 	for _, volume := range volumes {
@@ -63,6 +98,8 @@ func (s *plusSession) reapTaskCaches(ctx context.Context) {
 			slog.InfoContext(ctx, "venue.docker.task_cache_reaped", "worker", s.worker.Address(), "volume", volume.Name)
 		}
 	}
+
+	return nil
 }
 
 // reaped remembers which worker has been reaped against which config, so a job's every step does not pay a daemon round trip (over a tunnel, for a cloud worker) for an answer that only a new config changes.
