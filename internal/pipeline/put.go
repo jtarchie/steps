@@ -4,7 +4,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/jtarchie/steps/internal/merkle"
 	rsrc "github.com/jtarchie/steps/internal/resource"
 	"github.com/jtarchie/steps/internal/retry"
-	"github.com/jtarchie/steps/internal/venue"
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
@@ -144,7 +142,7 @@ func executePut(ctx context.Context, cfg *config.Config, step config.Step, bw wo
 			if runErr != nil {
 				// An eviction ends the attempts loop rather than spending
 				// it — the machine is gone, and the venue retry re-places.
-				if errors.Is(runErr, venue.ErrEvicted) {
+				if endsAttempts(ctx, step, runErr) {
 					return retry.Stop(runErr)
 				}
 

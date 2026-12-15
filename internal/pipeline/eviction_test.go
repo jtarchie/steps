@@ -4,10 +4,16 @@ package pipeline
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -162,3 +168,162 @@ jobs:
 		t.Fatalf("WorkerCaused(%v) = false: the breaker would count a run its worker ended", err)
 	}
 }
+
+// unreachedEviction is the shape venue gives a machine its cloud called gone before the step reached it (#381): a real failed dial, read as an eviction.
+func unreachedEviction(t *testing.T) error {
+	t.Helper()
+
+	// A key, so the dial gets as far as the refused port rather than being refused as a mapping with no credentials.
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	identity := filepath.Join(t.TempDir(), "id_ed25519")
+
+	err = os.WriteFile(identity, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	worker, err := venue.ParseWorker(deadWorker + "&identity=" + url.QueryEscape(identity))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner, err := venue.NewRunner(worker, shell.RunnerSpec{Cwd: t.TempDir(), Image: "alpine:3", WorkerTag: "gpu"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = runner.Close() })
+
+	err = shell.Run(t.Context(), runner, "true")
+	if !venue.Unanswered(err) {
+		t.Fatalf("the dead worker's dial = %v, want a failure to reach it", err)
+	}
+
+	return fmt.Errorf("%w (EC2 reports the instance stopped): %w", venue.ErrEvicted, err)
+}
+
+// A static machine the cloud called gone at the dial has nowhere else to go, so attempts: waits it out as it waited out an unreachable one before #381 asked; one steps acquires is re-placed instead, and a drain mid-command never spends attempts.
+func TestOnlyAnEvictionSomethingCanReplaceOrADrainEndsTheAttempts(t *testing.T) {
+	t.Parallel()
+
+	unreached := unreachedEviction(t)
+
+	acquired := map[string]string{"gpu": "aws://stopped/i-0abc123def456789?idle=0"}
+
+	for name, c := range map[string]struct {
+		workers map[string]string
+		err     error
+		ends    bool
+	}{
+		"static, gone at the dial":    {gpuWorker, unreached, false},
+		"static, drained mid-command": {gpuWorker, reclaimedRunner{new(atomic.Int32)}.evicted(), true},
+		"acquired, gone at the dial":  {acquired, unreached, true},
+	} {
+		ctx, err := WithWorkers(t.Context(), c.workers)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := endsAttempts(ctx, taggedStep(), c.err); got != c.ends {
+			t.Errorf("%s: endsAttempts = %v, want %v", name, got, c.ends)
+		}
+	}
+}
+
+func TestAStaticMachineGoneAtTheDialSpendsItsAttempts(t *testing.T) {
+	unreached := unreachedEviction(t)
+
+	resource := `
+resource_types:
+- name: probe
+  config:
+    check: printf '[{"ref":"1"}]'
+    in: 'true'
+    out: printf '{"ref":"pushed"}'
+
+resources:
+- name: repo
+  type: probe
+  tags: [gpu]
+  source: {}
+`
+
+	for kind, yaml := range map[string]string{
+		"task": `
+jobs:
+- name: build
+  plan:
+  - task: doomed
+    tags: [gpu]
+    attempts: 3
+    run: echo never-finishes
+`,
+		"put": resource + `
+jobs:
+- name: build
+  plan:
+  - put: repo
+    attempts: 3
+`,
+		"get": strings.Replace(resource, "  tags: [gpu]\n", "", 1) + `
+jobs:
+- name: build
+  plan:
+  - get: repo
+    tags: [gpu]
+    version: {ref: "1"}
+    attempts: 3
+`,
+	} {
+		t.Run(kind, func(t *testing.T) {
+			var commands atomic.Int32
+
+			previous := newRunner
+			newRunner = func(worker venue.Worker, spec shell.RunnerSpec) (shell.Runner, error) {
+				if worker.Here() {
+					return previous(worker, spec)
+				}
+
+				return failingRunner{&commands, unreached}, nil
+			}
+
+			t.Cleanup(func() { newRunner = previous })
+
+			ctx, cfg, provider, st, _ := borrowedRunWith(t, yaml, gpuWorker)
+
+			var err error
+
+			_ = captureStdout(t, func() { err = RunJob(ctx, cfg, &cfg.Jobs[0], st, Run{Provider: provider}) })
+			if err == nil {
+				t.Fatal("RunJob succeeded on a machine that is gone")
+			}
+
+			if got := commands.Load(); got != 3 {
+				t.Errorf("the gone machine was dialled %d times, want all 3 attempts: %v", got, err)
+			}
+		})
+	}
+}
+
+// failingRunner fails every command with err, counting them.
+type failingRunner struct {
+	commands *atomic.Int32
+	err      error
+}
+
+func (r failingRunner) Exec(context.Context, shell.Command) (shell.Result, error) {
+	r.commands.Add(1)
+
+	return shell.Result{}, r.err
+}
+func (r failingRunner) WithLabel(string) shell.Runner { return r }
+func (failingRunner) Close() error                    { return nil }

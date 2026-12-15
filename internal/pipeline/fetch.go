@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -12,7 +11,6 @@ import (
 	rsrc "github.com/jtarchie/steps/internal/resource"
 	"github.com/jtarchie/steps/internal/retry"
 	"github.com/jtarchie/steps/internal/store"
-	"github.com/jtarchie/steps/internal/venue"
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
@@ -72,7 +70,7 @@ func fetchGetStepWithStep(ctx context.Context, cfg *config.Config, st fetchStore
 
 			// An eviction ends the attempts loop rather than spending it —
 			// the machine is gone, and the venue retry is what re-places.
-			if errors.Is(err, venue.ErrEvicted) {
+			if endsAttempts(ctx, step, err) {
 				return retry.Stop(err)
 			}
 

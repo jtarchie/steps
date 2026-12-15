@@ -165,6 +165,11 @@ func withVenueRetry(ctx context.Context, step config.Step, budget time.Duration,
 	}
 }
 
+// endsAttempts is an eviction the attempts: loop stops on rather than spends: withVenueRetry re-places it, or the machine went mid-command. One found at the dial on a machine steps cannot replace is left to attempts:, which waited out a stopped static instance before its cloud was asked (#381).
+func endsAttempts(ctx context.Context, step config.Step, err error) bool {
+	return errors.Is(err, venue.ErrEvicted) && (acquiredOnDemand(ctx, placementTag(step)) || !venue.Unanswered(err))
+}
+
 // noteUnanswered counts a failure to reach the step's worker toward stalling it: only one the venue marked as the worker not answering, never work its caller stopped.
 func noteUnanswered(ctx context.Context, tag string, err error) {
 	leases := leasesFrom(ctx)
