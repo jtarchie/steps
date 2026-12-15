@@ -196,7 +196,7 @@ func ssmGaveUp(ctx context.Context, worker Worker, err error) error {
 		return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w: %w", registerTimeout, worker.Instance, worker.URL, ssmdial.ErrNotManaged, cloudGone{reason})
 	}
 
-	return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w", registerTimeout, worker.Instance, worker.URL, err)
+	return fmt.Errorf("waiting %s for the SSM agent on %s for %q: %w", registerTimeout, worker.Instance, worker.URL, cloudAsked{err})
 }
 
 // awsInstance matches an EC2 instance id, and awsTemplate a launch template

@@ -329,7 +329,8 @@ func (s *plusSession) unanswered(ctx context.Context, err error) error {
 		return fmt.Errorf("%w (the machine kept warm did not answer): %w", ErrEvicted, err)
 	}
 
-	if errors.Is(err, ErrWorker) {
+	var asked cloudAsked
+	if errors.Is(err, ErrWorker) || errors.As(err, &asked) {
 		return err
 	}
 

@@ -133,7 +133,7 @@ func TestTheSSMWaitGivingUpOnAGoneInstanceIsEvicted(t *testing.T) {
 				t.Errorf("err = %v, want evicted %v", err, c.evicted)
 			}
 
-			if c.evicted && asks.Load() != 1 {
+			if asks.Load() != 1 {
 				t.Errorf("EC2 was asked %d times, want once: the wait's answer carries through", asks.Load())
 			}
 		})
@@ -186,5 +186,28 @@ func TestAMappingAtFaultIsNeverEvicted(t *testing.T) {
 	err := shell.Run(t.Context(), runner, "true")
 	if !errors.Is(err, ErrWorker) || errors.Is(err, ErrEvicted) {
 		t.Errorf("err = %v, want the mapping's refusal and no eviction", err)
+	}
+}
+
+// A parked GCE machine preempted and then started again by steps is a new life: the preemption still in the operations log is the old one's, and reading it as gone re-placed the step onto the same instance until venueRetries ran out.
+func TestAReclaimBeforeTheLastStartIsNotGone(t *testing.T) {
+	now := time.Now()
+
+	for name, c := range map[string]struct {
+		lastStart time.Time
+		gone      bool
+	}{
+		"restarted since":   {now.Add(-time.Minute), false},
+		"not started since": {now.Add(-time.Hour), true},
+		"start unknown":     {time.Time{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker := goneGCPWorkerWith(t, &fakeGCE{statuses: []string{"RUNNING"}, reclaimOp: "compute.instances.preempted", reclaimAt: now.Add(-5 * time.Minute), lastStart: c.lastStart})
+
+			_, gone, err := reclaimedNow(t.Context(), worker)
+			if err != nil || gone != c.gone {
+				t.Errorf("reclaimedNow = %v, %v; want gone %v", gone, err, c.gone)
+			}
+		})
 	}
 }
