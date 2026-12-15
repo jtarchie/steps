@@ -833,7 +833,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	out := cmd.Output(ctx, h.label)
-	proc.Stdout, proc.Stderr = out.Stdout, out.Stderr
+	proc.Stdout, proc.Stderr = out.Stdout, started.stderr(out.Stderr)
 
 	release, runErr := Start(ctx, proc)
 	if runErr == nil {
@@ -848,7 +848,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	res := out.Result(exitCodeOf(runErr))
 	logFinished(ctx, "shell.exec", cmd, res, "cwd", h.cwd)
 
-	err := started.check(ctx, cmd, res, runErr)
+	err := started.check(ctx, cmd, runErr)
 	if err != nil {
 		return Result{Code: -1}, err
 	}

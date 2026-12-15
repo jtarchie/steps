@@ -1,9 +1,11 @@
 package shell
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/jtarchie/steps/internal/redact"
 )
@@ -205,7 +206,7 @@ func (f *hostFence) probe(ctx context.Context) error {
 	return nil
 }
 
-// startedShim runs first inside the fence: it writes one byte to fd 3 and closes it, then becomes argv. A sandbox that fails to apply exits with a status of its own (the linux helper's 2, sandbox-exec's 65 or 71) that a command may also choose, so only the byte says the command ran (#376). A positive byte rather than an error written on failure: a helper that dies before writing anything reads as broken too.
+// startedShim runs first inside the fence: it writes one byte to fd 3 and closes it, then becomes argv, which must start with a command, never a dash: bash's exec takes a leading -c as its own option. A sandbox that fails to apply exits with a status of its own (the linux helper's 2, sandbox-exec's 65 or 71) that a command may also choose, so only the byte says the command ran (#376). A positive byte rather than an error written on failure: a helper that dies before writing anything reads as broken too.
 func startedShim(argv []string) []string {
 	return append([]string{"sh", "-c", `printf . >&3 && exec 3>&- "$@"`, "sh"}, argv...)
 }
@@ -230,8 +231,26 @@ func (f *hostFence) wrap(ctx context.Context, argv, env []string) ([]string, []s
 	return argv, f.env(env), &startSignal{r: r, w: w}, nil
 }
 
-// startSignal is the pipe the shim reports on. Nil for an unfenced command, which has no shim.
-type startSignal struct{ r, w *os.File }
+// startSignal is the pipe the shim reports on, and the start of what the fence printed. Nil for an unfenced command, which has no shim.
+type startSignal struct {
+	r, w *os.File
+	// said keeps the head of stderr, where a fence that never started the command put its reason, so a run: that was never captured still names it.
+	said headWriter
+	// beforeRead stalls the read in tests: a loaded machine can, and the answer must not change.
+	beforeRead func()
+}
+
+// sent reports whether the shim wrote its byte, and closes the pipe. Asked after Wait, so the byte is in the pipe already or never coming.
+func (s *startSignal) sent() bool {
+	_ = s.w.Close()
+	defer func() { _ = s.r.Close() }()
+
+	if s.beforeRead != nil {
+		s.beforeRead()
+	}
+
+	return readyByte(s.r)
+}
 
 // files is what the command inherits from fd 3 on: the write end.
 func (s *startSignal) files() []*os.File {
@@ -242,30 +261,56 @@ func (s *startSignal) files() []*os.File {
 	return []*os.File{s.w}
 }
 
-// check is an infrastructure error when the fence exited without the shim reporting, and closes the pipe either way. Asked after Wait, so the byte, if any, is already in the pipe; the read's bound is for a fence that left a process holding fd 3.
-func (s *startSignal) check(ctx context.Context, cmd Command, res Result, runErr error) error {
+// stderr is w, and for a fenced command the head of it too.
+func (s *startSignal) stderr(w io.Writer) io.Writer {
+	if s == nil {
+		return w
+	}
+
+	return io.MultiWriter(w, &s.said)
+}
+
+// check is an infrastructure error when the fence ended without the shim reporting, and closes the pipe either way.
+func (s *startSignal) check(ctx context.Context, cmd Command, runErr error) error {
 	if s == nil {
 		return nil
 	}
 
-	_ = s.w.Close()
-	defer func() { _ = s.r.Close() }()
-
-	_ = s.r.SetReadDeadline(time.Now().Add(time.Second))
-
-	var b [1]byte
-	if n, _ := s.r.Read(b[:]); n == 1 || !processStarted(runErr) {
+	if s.sent() || !processStarted(runErr) {
 		return nil
 	}
 
-	// runErr stays out of the chain: the fence's exit is not the command's, and an *exec.ExitError there makes IsExitError call it the step saying no.
-	err := fmt.Errorf("sandbox: the fence exited %d without starting command %q", res.Code, redact.Command(cmd.Script))
-	if said := strings.TrimSpace(redact.Command(res.Stderr)); said != "" {
+	// "exit status 2" or "signal: killed" as text; runErr stays out of the chain, since an *exec.ExitError there makes IsExitError call it the step saying no.
+	how := "exit status 0"
+
+	var exitErr *exec.ExitError
+	if errors.As(runErr, &exitErr) {
+		how = exitErr.String()
+	}
+
+	err := fmt.Errorf("sandbox: the fence ended (%s) without starting command %q", how, redact.Command(cmd.Script))
+	if said := strings.TrimSpace(redact.Command(redact.SecretsFrom(ctx).String(s.said.String()))); said != "" {
 		err = fmt.Errorf("%w: %s", err, said)
 	}
 
 	return wrapIfCanceled(ctx, err)
 }
+
+// headWriterMax bounds what a fence's reason may take: it is a line or two, and a command that did start may print without end.
+const headWriterMax = 4096
+
+// headWriter keeps the first headWriterMax bytes written to it and accepts the rest unkept.
+type headWriter struct{ buf bytes.Buffer }
+
+func (h *headWriter) Write(p []byte) (int, error) {
+	if room := headWriterMax - h.buf.Len(); room > 0 {
+		h.buf.Write(p[:min(len(p), room)])
+	}
+
+	return len(p), nil
+}
+
+func (h *headWriter) String() string { return h.buf.String() }
 
 // env points every temp-dir variable at the private TMPDIR. os/exec keeps the last duplicate, so appending overrides the allowlisted ones.
 func (f *hostFence) env(base []string) []string {
