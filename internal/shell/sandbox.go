@@ -8,8 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/jtarchie/steps/internal/redact"
 )
 
 // sandboxPolicy is what a fenced host command may touch. Paths are symlink-resolved, because an OS sandbox matches the real path: a rule naming /var never matches a write to /private/var.
@@ -199,6 +203,68 @@ func (f *hostFence) probe(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// startedShim runs first inside the fence: it writes one byte to fd 3 and closes it, then becomes argv. A sandbox that fails to apply exits with a status of its own (the linux helper's 2, sandbox-exec's 65 or 71) that a command may also choose, so only the byte says the command ran (#376). A positive byte rather than an error written on failure: a helper that dies before writing anything reads as broken too.
+func startedShim(argv []string) []string {
+	return append([]string{"sh", "-c", `printf . >&3 && exec 3>&- "$@"`, "sh"}, argv...)
+}
+
+// wrap probes the fence once, then puts argv inside it behind startedShim, env on the private TMPDIR, and opens the pipe the shim reports on.
+func (f *hostFence) wrap(ctx context.Context, argv, env []string) ([]string, []string, *startSignal, error) {
+	err := f.ready(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	argv, err = f.box.command(f.policy, startedShim(argv))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("sandbox: start signal: %w", err)
+	}
+
+	return argv, f.env(env), &startSignal{r: r, w: w}, nil
+}
+
+// startSignal is the pipe the shim reports on. Nil for an unfenced command, which has no shim.
+type startSignal struct{ r, w *os.File }
+
+// files is what the command inherits from fd 3 on: the write end.
+func (s *startSignal) files() []*os.File {
+	if s == nil {
+		return nil
+	}
+
+	return []*os.File{s.w}
+}
+
+// check is an infrastructure error when the fence exited without the shim reporting, and closes the pipe either way. Asked after Wait, so the byte, if any, is already in the pipe; the read's bound is for a fence that left a process holding fd 3.
+func (s *startSignal) check(ctx context.Context, cmd Command, res Result, runErr error) error {
+	if s == nil {
+		return nil
+	}
+
+	_ = s.w.Close()
+	defer func() { _ = s.r.Close() }()
+
+	_ = s.r.SetReadDeadline(time.Now().Add(time.Second))
+
+	var b [1]byte
+	if n, _ := s.r.Read(b[:]); n == 1 || !processStarted(runErr) {
+		return nil
+	}
+
+	// runErr stays out of the chain: the fence's exit is not the command's, and an *exec.ExitError there makes IsExitError call it the step saying no.
+	err := fmt.Errorf("sandbox: the fence exited %d without starting command %q", res.Code, redact.Command(cmd.Script))
+	if said := strings.TrimSpace(redact.Command(res.Stderr)); said != "" {
+		err = fmt.Errorf("%w: %s", err, said)
+	}
+
+	return wrapIfCanceled(ctx, err)
 }
 
 // env points every temp-dir variable at the private TMPDIR. os/exec keeps the last duplicate, so appending overrides the allowlisted ones.

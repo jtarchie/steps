@@ -115,6 +115,61 @@ func TestLandlockSandboxRefusesWhereTheKernelHasNone(t *testing.T) {
 	}
 }
 
+// plantedShPipeline puts an executable inp/sh in the fenced step's directory. Under a PATH naming inp, the helper's lookup of sh there is Go's ErrDot, so the helper fails after a probe that ran from steps' own directory passed: the shape of #376.
+const plantedShPipeline = `
+jobs:
+- name: build
+  plan:
+  - task: plant
+    outputs: [inp]
+    run: printf '#!/bin/sh\necho planted sh ran\n' > inp/sh && chmod +x inp/sh
+  - task: gated
+    sandbox: true
+    inputs: [inp]
+    %s
+    run: echo gated ran
+  on_failure:
+    task: said-failed
+    run: echo HOOK-FAILED
+  on_error:
+    task: said-errored
+    run: echo HOOK-ERRORED
+`
+
+// A sandbox helper that fails after the probe is the machinery breaking, never the command's exit: a guard reading it as "no" skipped the step green (#376), and a task reading it as exit 2 fired on_failure.
+func TestLandlockHelperFailureAfterTheProbeErrors(t *testing.T) {
+	t.Parallel()
+
+	testdocker.Require(t)
+	dockerSlot(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	box := startLandlockBox(ctx, t)
+
+	box.put(ctx, t, "guarded.yml", fmt.Sprintf(plantedShPipeline, "when: \"true\""))
+	box.put(ctx, t, "task.yml", fmt.Sprintf(plantedShPipeline, ""))
+
+	const relativePath = "PATH=inp:/usr/local/bin:/usr/bin:/bin"
+
+	// The control: with an ordinary PATH the same fenced guard and task run, so what follows is the planted sh and nothing else.
+	out, err := box.steps(ctx, "run", "guarded.yml", "--job", "build")
+	if err != nil || !strings.Contains(out, "gated ran") {
+		t.Fatalf("the control did not run the gated task: %v\n%s", err, out)
+	}
+
+	out, err = box.stepsEnv(ctx, relativePath, "run", "guarded.yml", "--job", "build")
+	if err == nil || strings.Contains(out, "HOOK-FAILED") || !strings.Contains(out, "HOOK-ERRORED") || !strings.Contains(out, "relative to current directory") {
+		t.Errorf("a guard whose sandbox helper failed did not error naming why: %v\n%s", err, out)
+	}
+
+	out, err = box.stepsEnv(ctx, relativePath, "run", "task.yml", "--job", "build")
+	if err == nil || strings.Contains(out, "HOOK-FAILED") || !strings.Contains(out, "HOOK-ERRORED") {
+		t.Errorf("a task whose sandbox helper failed read as the task failing, not erroring: %v\n%s", err, out)
+	}
+}
+
 // landlockBox is an ubuntu:24.04 container holding a linux steps binary, a planted ~/.ssh key, and a work dir owned by its non-root ubuntu user.
 type landlockBox struct{ name string }
 
@@ -171,7 +226,11 @@ func (b landlockBox) exec(ctx context.Context, args ...string) error {
 }
 
 func (b landlockBox) steps(ctx context.Context, args ...string) (string, error) {
-	argv := append([]string{"exec", "-u", "ubuntu", "-w", "/home/ubuntu/work", "-e", "HOME=/home/ubuntu", b.name, "steps"}, args...)
+	return b.stepsEnv(ctx, "HOME=/home/ubuntu", args...)
+}
+
+func (b landlockBox) stepsEnv(ctx context.Context, env string, args ...string) (string, error) {
+	argv := append([]string{"exec", "-u", "ubuntu", "-w", "/home/ubuntu/work", "-e", "HOME=/home/ubuntu", "-e", env, b.name, "steps"}, args...)
 	out, err := b.docker(ctx, "", argv...).CombinedOutput()
 
 	return string(out), err

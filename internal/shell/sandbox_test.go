@@ -12,6 +12,8 @@ import (
 
 type fakeSandbox struct {
 	argv []string
+	// wrap goes in front of the command, as a real sandbox's own argv does.
+	wrap []string
 	err  error
 }
 
@@ -24,7 +26,7 @@ func (f fakeSandbox) command(_ sandboxPolicy, argv []string) ([]string, error) {
 		return f.argv, nil
 	}
 
-	return argv, nil
+	return append(slices.Clone(f.wrap), argv...), nil
 }
 
 // A fence that will not apply exits nonzero on EVERY command, which the pipeline would read as the step saying no; the probe turns it into the infrastructure error it is, even for a caller that takes exits as data, and Close still removes the private TMPDIR.
@@ -199,5 +201,63 @@ func TestTheFenceRefusesToReExecuteAnUnregisteredBinary(t *testing.T) {
 	argv, err := helperArgv(true)
 	if err != nil || !slices.Equal(argv, []string{self, SandboxHelper}) {
 		t.Fatalf("helperArgv(registered) = %q, %v; want [%s %s]", argv, err, self, SandboxHelper)
+	}
+}
+
+// breaksAfterProbe is a fence that applies once, for the probe, then exits 2 without starting anything, as the linux helper does when its grants or its exec fail on a later command (#376).
+func breaksAfterProbe(t *testing.T) fakeSandbox {
+	t.Helper()
+
+	applied := filepath.Join(t.TempDir(), "applied")
+	script := `if [ -e "$0" ]; then echo sandbox: apply Landlock: broke >&2; exit 2; fi; : > "$0"; exec "$@"`
+
+	return fakeSandbox{wrap: []string{"sh", "-c", script, applied}}
+}
+
+// The fence failing after its probe exits with a code a command could choose, so the exit alone cannot say which: a guard read it as "no" and skipped green, a task as failed. Either way of asking, it is an infrastructure error.
+func TestAFenceThatBreaksAfterItsProbeIsAnErrorNotAnExit(t *testing.T) {
+	t.Parallel()
+
+	for _, asData := range []bool{true, false} {
+		fence, err := newHostFence(breaksAfterProbe(t), "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		runner := HostRunner{fence: fence}
+		t.Cleanup(func() { _ = runner.Close() })
+
+		err = fence.ready(context.Background())
+		if err != nil {
+			t.Fatalf("the probe should pass: %v", err)
+		}
+
+		res, err := runner.Exec(context.Background(), Command{Script: "exit 0", Capture: true, ExitAsData: asData})
+		if err == nil || IsExitError(err) || res.Code != -1 || !strings.Contains(err.Error(), "apply Landlock: broke") {
+			t.Errorf("ExitAsData=%v: Exec = exit %d, %v; want an infrastructure error carrying what the fence said", asData, res.Code, err)
+		}
+	}
+}
+
+// The command's own exit stays data, nonzero included, and the descriptor the fence reports on is closed before it runs: nothing it inherits is the parent's.
+func TestAFencedCommandsExitIsDataAndItCannotReachTheStartSignal(t *testing.T) {
+	t.Parallel()
+
+	fence, err := newHostFence(fakeSandbox{}, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := HostRunner{fence: fence}
+	t.Cleanup(func() { _ = runner.Close() })
+
+	res, err := runner.Exec(context.Background(), Command{Script: "if printf x >&3 2>/dev/null; then exit 9; fi; exit 3", ExitAsData: true})
+	if err != nil || res.Code != 3 {
+		t.Errorf("Exec = exit %d, %v; want the command's own exit 3 as data (9: it wrote to the start signal)", res.Code, err)
+	}
+
+	_, err = runner.Exec(context.Background(), Command{Script: "exit 3"})
+	if !IsExitError(err) {
+		t.Errorf("Exec = %v; want the command's exit, which IsExitError reads as the step saying no", err)
 	}
 }
