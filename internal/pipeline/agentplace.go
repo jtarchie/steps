@@ -5,6 +5,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jtarchie/steps/internal/agent"
 	"github.com/jtarchie/steps/internal/config"
@@ -39,12 +40,34 @@ func placedAgentRunner(step config.Step, hold bool) agent.RunnerFactory {
 //
 // Separated from the dialling so the crossing itself can be read and tested: the worst bug of the venue work was a lease that resolved a worker nothing ever dialled, sitting between two halves that were each well covered. This is where the mapping and the runner meet, and a spec leaving here without the worker on it is a step that runs on the wrong machine and reports success.
 func placeAgentSpec(ctx context.Context, step config.Step, spec shell.RunnerSpec) (venue.Worker, shell.RunnerSpec, error) {
-	worker, err := workerFor(ctx, step)
-	if err != nil {
-		return venue.Worker{}, spec, err
+	tag := placementTag(step)
+
+	for attempt := 0; ; attempt++ {
+		worker, err := workerFor(ctx, step)
+		if err != nil {
+			return venue.Worker{}, spec, err
+		}
+
+		// Asked here, before the conversation spends anything (#381), and only here: the session dials at the first tool call, where re-placing would replay the model's turns and what its tools did off the machine, so spec.ReusedWarm stays nil.
+		reason, gone := "", false
+		if ask := reusedWarm(ctx, step, worker); ask != nil {
+			reason, gone = ask(ctx)
+		}
+
+		if !gone {
+			spec.WorkerTag = tag
+
+			return worker, spec, nil
+		}
+
+		evicted := fmt.Errorf("%w (kept warm, reclaimed while idle: %s)", venue.ErrEvicted, reason)
+
+		stop := replacementRefusal(ctx, tag, attempt, 0, time.Time{})
+		if stop != "" {
+			return venue.Worker{}, spec, fmt.Errorf("%w (%s)", evicted, stop)
+		}
+
+		leasesFrom(ctx).Abandon(tag, worker)
+		notef(ctx, "worker for tag %s was reclaimed; placing the agent on a fresh one", tag)
 	}
-
-	spec.WorkerTag = placementTag(step)
-
-	return worker, spec, nil
 }
