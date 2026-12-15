@@ -85,9 +85,9 @@ func (s *bareSession) ttlOf(i int) time.Duration {
 	return s.spec.CacheTTLs[s.spec.Caches[rels[i]]]
 }
 
-// staleTest is the shell that sets $stale when the kept cache's last use, the worker's clock in its .used file, is more than ttl ago by that same clock, so a daemon whose clock differs judges nothing. A missing or malformed file is a fresh cache, never an expired one: digits only, and no leading zero, which shell arithmetic would read as octal. A last use in the future is stale: no stamp steps wrote is, so a step that forged one to keep its cache forever loses it instead.
+// staleTest is the shell that sets $stale when the kept cache's last use, the worker's clock in its .used file, is more than ttl ago by that same clock, so a daemon whose clock differs judges nothing. A missing or malformed file is a fresh cache, never an expired one: digits only, no leading zero, which shell arithmetic would read as octal, and at most 18 of them, past which dash's arithmetic aborts the whole script. A last use in the future is stale: no stamp steps wrote is, so a step that forged one to keep its cache forever loses it instead.
 func staleTest(kept string, ttl time.Duration) string {
-	return fmt.Sprintf(`stale=; u=$(cat %[1]s.used 2>/dev/null); case "$u" in ''|0*|*[!0-9]*) ;; *) a=$(( $(date +%%s) - u )); if [ "$a" -gt %[2]d ] || [ "$a" -lt 0 ]; then stale=1; fi ;; esac`, kept, int64(ttl/time.Second))
+	return fmt.Sprintf(`stale=; u=$(cat %[1]s.used 2>/dev/null); case "$u" in ''|0*|*[!0-9]*|???????????????????*) ;; *) a=$(( $(date +%%s) - u )); if [ "$a" -gt %[2]d ] || [ "$a" -lt 0 ]; then stale=1; fi ;; esac`, kept, int64(ttl/time.Second))
 }
 
 func (s *bareSession) attachScript() string {

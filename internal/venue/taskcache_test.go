@@ -198,8 +198,15 @@ func bareTTLFixture(t *testing.T, stamp string, ttl time.Duration) (*bareSession
 func runScript(t *testing.T, script string) {
 	t.Helper()
 
-	out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput() //nolint:gosec // the scripts under test, over t.TempDir() paths
-	if err != nil {
+	runScriptIn(t, "sh", script)
+}
+
+// runScriptIn fails unless the script runs to its end: a shell that aborts part way restores no cache after the one it aborted on.
+func runScriptIn(t *testing.T, sh, script string) {
+	t.Helper()
+
+	out, err := exec.CommandContext(t.Context(), sh, "-c", script).CombinedOutput() //nolint:gosec // the scripts under test, over t.TempDir() paths
+	if err != nil || (strings.HasSuffix(script, "echo done") && !strings.Contains(string(out), "done")) {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
@@ -238,23 +245,32 @@ func TestBareCacheExpiresByTheWorkersClock(t *testing.T) {
 func TestBareForgedLastUseIsAFreshCache(t *testing.T) {
 	t.Parallel()
 
-	for _, stamp := range []string{"", "0", "08", "$(touch pwned)", "1+1", "x[$(touch pwned)]", "-5"} {
-		t.Run(stamp, func(t *testing.T) {
-			t.Parallel()
+	shells := []string{"sh"}
+	// dash is what most Linux workers' sh is, and it aborts on a number out of range where bash wraps.
+	_, err := exec.LookPath("dash")
+	if err == nil {
+		shells = append(shells, "dash")
+	}
 
-			s, root := bareTTLFixture(t, stamp, time.Second)
-			runScript(t, "cd "+root+" && "+s.attachScript())
+	for _, sh := range shells {
+		for _, stamp := range []string{"", "0", "08", "$(touch pwned)", "1+1", "x[$(touch pwned)]", "-5", "999999999999999999999999999999"} {
+			t.Run(sh+" "+stamp, func(t *testing.T) {
+				t.Parallel()
 
-			_, err := os.Stat(filepath.Join(s.dir, "c", "warm"))
-			if err != nil {
-				t.Errorf("a stamp of %q expired the cache: %v", stamp, err)
-			}
+				s, root := bareTTLFixture(t, stamp, time.Second)
+				runScriptIn(t, sh, "cd "+root+" && "+s.attachScript()+"echo done")
 
-			_, err = os.Stat(filepath.Join(root, "pwned"))
-			if err == nil {
-				t.Errorf("a stamp of %q ran a command", stamp)
-			}
-		})
+				_, err := os.Stat(filepath.Join(s.dir, "c", "warm"))
+				if err != nil {
+					t.Errorf("a stamp of %q expired the cache: %v", stamp, err)
+				}
+
+				_, err = os.Stat(filepath.Join(root, "pwned"))
+				if err == nil {
+					t.Errorf("a stamp of %q ran a command", stamp)
+				}
+			})
+		}
 	}
 }
 

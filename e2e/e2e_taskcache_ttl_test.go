@@ -147,3 +147,55 @@ jobs:
 		t.Errorf("runs reported %q, want the 1s cache cold and the 1h cache warm on the second run (%q)", got, wantExpiredShortWarmLong)
 	}
 }
+
+// TestEndToEndPlacedAgentCacheExpiresPastItsTTL: a placed agent builds its own runner spec, which must carry the ttl to the worker's docker.
+func TestEndToEndPlacedAgentCacheExpiresPastItsTTL(t *testing.T) {
+	requireDockerE2E(t)
+	t.Cleanup(func() { removeTaskCacheVolumes(t) })
+
+	dir := t.TempDir()
+	report := filepath.Join(dir, "runs.txt")
+	count := `for c in .short .long; do n=$(cat $c/runs 2>/dev/null || echo 0); echo $((n + 1)) > $c/runs; done; echo "$(cat .short/runs) $(cat .long/runs)" > out/runs`
+	run := []turn{callsTool("run_shell", map[string]any{"command": count}), says("done")}
+	fake := newFakeLLM(t, append(run, run...)...)
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: builder
+  image: %[2]s
+  source:
+    endpoint: %[1]s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [run_shell]
+  caches:
+  - path: .short
+    ttl: 1s
+  - path: .long
+    ttl: 1h
+
+jobs:
+- name: build
+  plan:
+  - agent: builder
+    tags: [box]
+    volatile: true
+    outputs: [out]
+    messages:
+      - Build it.
+  - task: publish
+    volatile: true
+    inputs: [out]
+    run: cat out/runs >> %[3]s
+`, fake.URL, dockerE2EImage, report))
+
+	runTwiceAcrossTheTTL(t, path, "--worker", "box=local:")
+
+	if got := readFileString(t, report); got != wantExpiredShortWarmLong {
+		t.Errorf("runs reported %q, want the 1s cache cold and the 1h cache warm on the second run (%q)", got, wantExpiredShortWarmLong)
+	}
+}
