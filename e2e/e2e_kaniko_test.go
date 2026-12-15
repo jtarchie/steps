@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/dockerapi"
 	"github.com/jtarchie/steps/internal/testdocker"
 )
 
@@ -155,7 +156,7 @@ func TestEndToEndKanikoBuildIsReproducibleAndCached(t *testing.T) {
 	}
 }
 
-// TestEndToEndKanikoBuildStopsWhenCancelled: with no init, the task's shell is PID 1, which ignores a TERM it has no handler for, so a cancelled build waited out the grace and was killed. It ends as soon as it is told to.
+// TestEndToEndKanikoBuildStopsWhenCancelled: with no init, the task's shell is PID 1, which ignores a TERM it has no handler for, so a cancelled build waited out the grace and was killed. It exits 143, the TERM it forwarded, where the grace's force removal is a 137.
 func TestEndToEndKanikoBuildStopsWhenCancelled(t *testing.T) {
 	requireDockerE2E(t)
 
@@ -193,8 +194,12 @@ jobs:
 		}
 	}
 
-	cancel()
+	// Exit status, not elapsed time: a loaded machine stretched the forwarded stop past 7s.
+	exited := awaitBuildExit(t, errOut.String())
+
 	cancelled := time.Now()
+
+	cancel()
 
 	select {
 	case <-done:
@@ -202,13 +207,59 @@ jobs:
 		t.Fatal("the run never ended after its cancel")
 	}
 
-	// The grace a command is given on TERM is 10s (shell's reattachGrace); well inside it is a shell that forwarded it.
-	took := time.Since(cancelled)
-	t.Logf("ended %s after its cancel", took.Round(100*time.Millisecond))
+	t.Logf("ended %s after its cancel", time.Since(cancelled).Round(100*time.Millisecond))
 
-	if took > 5*time.Second {
-		t.Errorf("the cancelled build took %s to end, want it well inside the 10s grace", took.Round(100*time.Millisecond))
+	if got := <-exited; got.err != nil || got.code != 143 {
+		t.Errorf("the cancelled build exited %d (%v), want 143: the TERM forwarded, not the force removal after the grace", got.code, got.err)
 	}
+}
+
+// buildExit is how the build's container ended, as docker reports it.
+type buildExit struct {
+	code int
+	err  error
+}
+
+// awaitBuildExit waits on the container of the run logged in transcript that printed kaniko-42. The exit code comes from docker, since steps discards it on a cancel; registered before the cancel, so it outruns steps' own TERM, wait and removal, and a lost race is "no such container", not a 137.
+func awaitBuildExit(t *testing.T, transcript string) <-chan buildExit {
+	t.Helper()
+
+	_, afterRun, _ := strings.Cut(transcript, " run=")
+	runID, _, _ := strings.Cut(afterRun, " ")
+
+	docker, err := dockerapi.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = docker.Close() })
+
+	containers, err := docker.ListContainers(t.Context(), map[string]string{"steps.run": runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The run's other containers (source's, until it is reclaimed) never printed the RUN's output.
+	build := ""
+
+	for _, container := range containers {
+		if strings.Contains(docker.ContainerLogTail(t.Context(), container.ID, 20), "kaniko-42") {
+			build = container.ID
+		}
+	}
+
+	if build == "" {
+		t.Fatalf("no container of run %q printed kaniko-42: %v", runID, containers)
+	}
+
+	exited := make(chan buildExit, 1)
+
+	go func() {
+		code, err := docker.Wait(t.Context(), build)
+		exited <- buildExit{code, err}
+	}()
+
+	return exited
 }
 
 // registryDescriptor is what testdocker.Registry serves for ref, over a transport closed with the test, which goleak would otherwise find idling.
