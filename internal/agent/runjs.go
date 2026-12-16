@@ -1,6 +1,6 @@
 package agent
 
-// ponytail: a run_js script runs in this process with no memory bound (goja has none), held only by its timeout and call-stack cap; fence: lists it for that reason. The upgrade is a child process with an rlimit and the tools proxied over a pipe.
+// A run_js script runs in this process with no memory bound (goja has none), held only by its timeout and call-stack cap. The owner accepts that risk even under fence: enforce (#405): a script reaches nothing but the step's own tools, each fenced as a direct call is.
 
 import (
 	"context"

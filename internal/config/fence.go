@@ -47,7 +47,7 @@ func (c *Config) Unfenced(sandboxHere bool) []HostCommand {
 
 	found = append(found, c.privilegedContainers()...)
 
-	for _, agent := range append(c.projectSettingsAgents(), c.scriptAgents()...) {
+	for _, agent := range c.projectSettingsAgents() {
 		if !slices.ContainsFunc(found, func(h HostCommand) bool { return h.Where == agent.Where }) {
 			found = append(found, agent)
 		}
@@ -290,110 +290,4 @@ func (c *Config) projectSettingsAgents() []HostCommand {
 	}
 
 	return found
-}
-
-// scriptWhy is why a run_js grant is listed; whose names the grant when it is not the listed thing's own.
-func scriptWhy(whose string) string {
-	return whose + " run_js tool runs model-written JavaScript in this process, with a timeout and no memory bound, whatever image: or sandbox: fences its other tools; drop run_js"
-}
-
-// scriptAgents is every place that can run a run_js script: an agent step, a task's fix: agent, an ensemble's judge, an exported agent and an export whose rules are judged, through its own grant or any agent that grant leads to.
-func (c *Config) scriptAgents() []HostCommand {
-	var found []HostCommand
-
-	for _, job := range c.Jobs {
-		_ = job.visitSteps(func(label string, step *Step) error {
-			found = append(found, c.scriptStep(label, step)...)
-
-			return nil
-		})
-	}
-
-	for _, export := range c.MCPExports {
-		where := fmt.Sprintf("mcp_exports %q", export.Name)
-		rules := slices.Clone(export.Rules)
-
-		for _, spec := range export.Tools {
-			rules = append(rules, spec.Rules...)
-
-			if spec.Agent != "" {
-				found = append(found, c.scriptAgent(fmt.Sprintf("%s agent %q", where, spec.Agent), Step{Agent: spec.Agent})...)
-			}
-		}
-
-		if c.grantsScript([]ToolSpec{{Rules: rules}}, map[string]bool{}) {
-			found = append(found, HostCommand{
-				Name: export.Name, Where: where, Why: scriptWhy("a judge of its rules holds a grant whose"),
-			})
-		}
-	}
-
-	return found
-}
-
-// scriptStep is what one step can run a script through: the agent it names, the judge its ensemble names, or its task's fix: agent.
-func (c *Config) scriptStep(label string, step *Step) []HostCommand {
-	if step.Agent != "" {
-		return c.scriptAgent(fmt.Sprintf("agent %q in %s", step.Agent, label), *step)
-	}
-
-	if step.Ensemble != nil && step.Ensemble.JudgeAgent() != "" {
-		return c.scriptAgent(fmt.Sprintf("ensemble judge %q in %s", step.Ensemble.JudgeAgent(), label), Step{Agent: step.Ensemble.JudgeAgent()})
-	}
-
-	if step.Task == "" {
-		return nil
-	}
-
-	// As agent.RunFix resolves it: the fix: agent's grant under the fix's own selection.
-	task, err := c.ResolveTask(*step)
-	if err != nil || task.Fix == nil || !c.reachesScript(Step{Agent: task.Fix.Agent, Tools: task.Fix.Tools}) {
-		return nil
-	}
-
-	return []HostCommand{{
-		Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label), Why: scriptWhy("its fix: agent's"),
-	}}
-}
-
-// scriptAgent lists step's agent at where when it can run a script.
-func (c *Config) scriptAgent(where string, step Step) []HostCommand {
-	if !c.reachesScript(step) {
-		return nil
-	}
-
-	return []HostCommand{{
-		Name: step.Agent, Where: where, Why: scriptWhy("its"),
-	}}
-}
-
-// reachesScript resolves step's agent as a step does and asks whether its tools reach run_js.
-func (c *Config) reachesScript(step Step) bool {
-	invocation, err := c.ResolveAgentInvocation(step)
-
-	return err == nil && c.grantsScript(invocation.ToolSpecs, map[string]bool{step.Agent: true})
-}
-
-// grantsScript is whether specs grant run_js, or lead to an agent that does: a sub-agent, the judge of a rule, an ask_user responder.
-func (c *Config) grantsScript(specs []ToolSpec, seen map[string]bool) bool {
-	for _, spec := range specs {
-		if spec.Builtin == RunJSBuiltinName {
-			return true
-		}
-
-		for _, name := range c.delegates(spec) {
-			if seen[name] {
-				continue
-			}
-
-			seen[name] = true
-
-			next, err := c.FindAgent(name)
-			if err == nil && c.grantsScript(next.Tools, seen) {
-				return true
-			}
-		}
-	}
-
-	return false
 }
