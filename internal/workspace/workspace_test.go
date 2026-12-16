@@ -119,6 +119,25 @@ func TestResourceDirIsEmptyEveryTime(t *testing.T) {
 	}
 }
 
+// TestARelativeRootBuildsAtAnAbsolutePath: a daemon's default root is the relative .steps/workspace, and a relative build path names somewhere else to a container resolving it under its own working directory (#410).
+func TestARelativeRootBuildsAtAnAbsolutePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	p, err := newCopyProvider(&Settings{Root: filepath.Join(".steps", "workspace")}, false) //nolint:exhaustruct // Root is the field under test
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bw, err := p.NewBuild(ctxT(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !filepath.IsAbs(bw.Root()) {
+		t.Errorf("the build is at %q, want an absolute path", bw.Root())
+	}
+}
+
 // newTestCopyProvider builds an isolatingProvider rooted at a fresh t.TempDir().
 func newTestCopyProvider(t *testing.T) Provider {
 	t.Helper()

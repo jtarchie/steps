@@ -353,7 +353,13 @@ func newIsolatingRoot(configuredRoot string) (root string, ownsRoot bool, err er
 			return "", false, fmt.Errorf("could not create workspace root %q: %w", configuredRoot, err)
 		}
 
-		return configuredRoot, false, nil
+		// Absolute, because everything below names paths from it and a relative one means something else to every reader with another working directory: a container resolved an agent's spill path under its own (#410).
+		root, err = filepath.Abs(configuredRoot)
+		if err != nil {
+			return "", false, fmt.Errorf("could not resolve workspace root %q: %w", configuredRoot, err)
+		}
+
+		return root, false, nil
 	}
 
 	root, err = os.MkdirTemp("", "steps-ws-*")
