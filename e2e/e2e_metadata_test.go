@@ -177,10 +177,10 @@ func TestEndToEndTheRunJobAndResourcePagesShowFacts(t *testing.T) {
 	runPage := pages["/p/"+name+"/runs/"+run.ID]
 
 	for _, want := range []string{
-		`<dt>url</dt><dd><a href="https://tickets.example/412" rel="nofollow noopener noreferrer">https://tickets.example/412</a></dd>`,
+		`<dt>url</dt><dd><a href="https://tickets.example/412" rel="nofollow noopener noreferrer" target="_blank">https://tickets.example/412</a></dd>`,
 		`<dt>note</dt><dd>javascript:alert(1)</dd>`,
 		`<dt>title</dt><dd>&lt;script&gt;alert(1)&lt;/script&gt;</dd>`,
-		`<span class="pubstep">review</span> <a href="https://tickets.example/412#c2291"`,
+		`<span class="pubstep">review</span> <a href="https://tickets.example/412#c2291" rel="nofollow noopener noreferrer" target="_blank">`,
 	} {
 		if !strings.Contains(runPage, want) {
 			t.Errorf("the run page is missing %s", want)
@@ -192,7 +192,7 @@ func TestEndToEndTheRunJobAndResourcePagesShowFacts(t *testing.T) {
 	}
 
 	for _, page := range []string{"/p/" + name + "/resources/pr", "/p/" + name + "/jobs/answer"} {
-		if !strings.Contains(pages[page], `<a href="https://tickets.example/412" rel="nofollow noopener noreferrer">`) {
+		if !strings.Contains(pages[page], `<a href="https://tickets.example/412" rel="nofollow noopener noreferrer" target="_blank">`) {
 			t.Errorf("%s does not show pr's url beside its version", page)
 		}
 	}

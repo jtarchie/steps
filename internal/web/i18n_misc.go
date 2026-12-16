@@ -32,7 +32,7 @@ func extLink(href, text string) template.HTML {
 		href = "#"
 	}
 
-	return template.HTML(`<a href="` + html.EscapeString(href) + `" rel="noopener">` + html.EscapeString(text) + `</a>`) //nolint:gosec // both parts escaped, scheme checked
+	return template.HTML(`<a href="` + html.EscapeString(href) + `" rel="noopener" target="_blank">` + html.EscapeString(text) + `</a>`) //nolint:gosec // both parts escaped, scheme checked
 }
 
 // mcpStatus is a status cell: the sentences this package writes are translated, those the config package and the token holder write (the same wording the CLI prints) are shown as they are.

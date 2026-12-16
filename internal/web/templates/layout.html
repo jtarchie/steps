@@ -140,7 +140,7 @@
      and the version — so a bug report can name the build. */}}
 <footer class="foot">
   <span class="ver"><b>steps</b> {{.Version}}</span>
-  <nav aria-label="{{t "foot.about"}}"><a {{if eq .Section "docs"}}aria-current="page" {{end}}href="/docs">{{t "foot.docs"}}</a><a href="https://github.com/jtarchie/steps" rel="noopener">{{t "foot.source"}}</a></nav>
+  <nav aria-label="{{t "foot.about"}}"><a {{if eq .Section "docs"}}aria-current="page" {{end}}href="/docs">{{t "foot.docs"}}</a><a href="/wall">{{t "wall.title"}}</a><a href="https://github.com/jtarchie/steps" rel="noopener" target="_blank">{{t "foot.source"}}</a></nav>
   <form class="langs" method="get" action="/lang"><label for="lang">{{t "lang.label"}}</label><select id="lang" name="lang" aria-describedby="lang-note"><option value=""{{if not .LangPicked}} selected{{end}}>{{t "lang.auto"}}</option>{{range languages}}<option lang="{{.Tag}}" value="{{.Tag}}"{{if and $.LangPicked (eq .Tag $.Lang)}} selected{{end}}>{{.Name}}</option>{{end}}</select><input type="hidden" name="return" value="{{.Nav.URL}}"><button type="submit">{{t "lang.apply"}}</button><span class="visually-hidden" id="lang-note">{{t "lang.note"}}</span></form>
   <span class="copy">© {{year}} JT Archie</span>
 </footer>{{end}}
@@ -246,7 +246,7 @@
 {{/* An agent's recorded response, rendered as the markdown models actually
      write. See markup/prose.go for what the renderer refuses to do with it. */}}
 {{/* What a get's or put's resource said about its version. Untrusted resource output: escaped as text, and only an http or https address (Fact.Link) becomes a link. */}}
-{{define "facts"}}<dl class="facts">{{range .}}<div><dt>{{.Name}}</dt><dd>{{with .Link}}<a href="{{.}}" rel="nofollow noopener noreferrer">{{.}}</a>{{else}}{{.Value}}{{end}}</dd></div>{{end}}</dl>{{end}}
+{{define "facts"}}<dl class="facts">{{range .}}<div><dt>{{.Name}}</dt><dd>{{with .Link}}<a href="{{.}}" rel="nofollow noopener noreferrer" target="_blank">{{.}}</a>{{else}}{{.Value}}{{end}}</dd></div>{{end}}</dl>{{end}}
 
 {{define "prosebody"}}<div class="md">{{prose .}}</div>{{end}}
 
