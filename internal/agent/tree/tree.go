@@ -18,6 +18,8 @@ type Tree interface {
 	ResolveWrite(ctx context.Context, rel string) (string, error)
 	// Stat answers os.ErrNotExist for a missing path, like os.Stat.
 	Stat(ctx context.Context, path string) (Stat, error)
+	// ReadHead is Stat and ReadBytes of one regular file in a single trip, for the read every read_file starts with.
+	ReadHead(ctx context.Context, path string, limit int64) (Stat, []byte, error)
 	// ReadBytes is the first limit bytes of a file.
 	ReadBytes(ctx context.Context, path string, limit int64) ([]byte, error)
 	// OpenRange is a reader over the file's first through lines, or over the whole file when through is zero. Both implementations start at line one, so the caller's scanner counts the same lines either way.

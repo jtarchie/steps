@@ -90,6 +90,33 @@ func (c Container) Stat(ctx context.Context, p string) (Stat, error) {
 	return Stat{Size: size, IsDir: fields[0] == "d"}, nil
 }
 
+// ReadHead is Stat and ReadBytes as one script. Exit 1 is the missing path Stat would have refused, exit 2 the directory or special file ReadBytes would have, so each keeps the error it had as two calls.
+func (c Container) ReadHead(ctx context.Context, p string, limit int64) (Stat, []byte, error) {
+	script := fmt.Sprintf(`p=%s; [ -d "$p" ] && exit 2; [ -e "$p" ] || exit 1; [ -f "$p" ] || exit 2; printf '%%s\n' "$(wc -c < "$p")"; head -c %d -- "$p" || exit 2`, shQuote(p), limit)
+
+	out, code, err := c.read(ctx, script)
+	if err != nil {
+		return Stat{}, nil, err
+	}
+
+	switch code {
+	case 0:
+	case 1:
+		return Stat{}, nil, fmt.Errorf("stat %s: %w", p, os.ErrNotExist)
+	default:
+		return Stat{}, nil, fmt.Errorf("open %s: %w", p, os.ErrNotExist)
+	}
+
+	size, body, ok := strings.Cut(out, "\n")
+	if !ok {
+		return Stat{}, nil, fmt.Errorf("%w: reading %q answered %q", ErrNoAccess, p, out)
+	}
+
+	n, _ := strconv.ParseInt(strings.TrimSpace(size), 10, 64)
+
+	return Stat{Size: n}, []byte(body), nil
+}
+
 // ReadBytes satisfies Tree.
 func (c Container) ReadBytes(ctx context.Context, p string, limit int64) ([]byte, error) {
 	script := fmt.Sprintf(`p=%s; [ -f "$p" ] || exit 1; head -c %d -- "$p"`, shQuote(p), limit)
@@ -169,15 +196,19 @@ var (
 	errWriteFailed  = errors.New("write")
 )
 
-// writeScripts is the staging write as a series of commands, each bounded by what one argument list can hold.
+// writeScripts is the staging write as a series of commands, each bounded by what one argument list can hold. The parent directories ride on the first chunk and the landing on the last, so a write that fits one chunk is one exec (steps#407).
 func writeScripts(target, staged, content string, appendTo bool) []string {
 	quoted := chunkQuoted(content)
 
-	scripts := make([]string, 0, len(quoted)+1)
-	scripts = append(scripts, fmt.Sprintf(`mkdir -p -- %s && : > %s`, shQuote(path.Dir(target)), shQuote(staged)))
+	scripts := make([]string, 0, len(quoted))
 
-	for _, chunk := range quoted {
-		scripts = append(scripts, fmt.Sprintf(`printf '%%s' %s >> %s`, chunk, shQuote(staged)))
+	for i, chunk := range quoted {
+		script := fmt.Sprintf(`printf '%%s' %s >> %s`, chunk, shQuote(staged))
+		if i == 0 {
+			script = fmt.Sprintf(`mkdir -p -- %s && printf '%%s' %s > %s`, shQuote(path.Dir(target)), chunk, shQuote(staged))
+		}
+
+		scripts = append(scripts, script)
 	}
 
 	redirect := ">"
@@ -186,8 +217,8 @@ func writeScripts(target, staged, content string, appendTo bool) []string {
 	}
 
 	// The staging file is removed whatever the write did. Chained behind `&&` it survived every failure, inside the step's own tree, where a declared output would have carried it home.
-	scripts = append(scripts, fmt.Sprintf(`{ [ -e %[1]s ] || { : > %[1]s && chmod %[3]o %[1]s; }; } && cat %[2]s %[4]s %[1]s; s=$?; rm -f %[2]s; exit $s`,
-		shQuote(target), shQuote(staged), defaultToolFileMode, redirect))
+	scripts[len(scripts)-1] += fmt.Sprintf(` && { [ -e %[1]s ] || { : > %[1]s && chmod %[3]o %[1]s; }; } && cat %[2]s %[4]s %[1]s; s=$?; rm -f %[2]s; exit $s`,
+		shQuote(target), shQuote(staged), defaultToolFileMode, redirect)
 
 	return scripts
 }

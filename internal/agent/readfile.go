@@ -105,17 +105,8 @@ func readFileNonTextRange(ctx context.Context, files tree.Tree, resolved, rel st
 // marker) so the two "output was cut" shapes read the same way, and pointing
 // the model at start_line/end_line — the file's own paging mechanism.
 func readFileFull(ctx context.Context, files tree.Tree, resolved, rel string, sight imageSight) map[string]any {
-	stat, err := files.Stat(ctx, resolved)
-	if err != nil {
-		return errorResult(err.Error())
-	}
-
-	// Read at most maxReadFileBytes regardless of the file's real size, so a
-	// huge file doesn't pay full allocation and I/O cost before the truncation
-	// below would have discarded most of it anyway. stat.Size() (not the read
-	// length) drives the message, so the reported byte count matches what it
-	// would have said had it read the whole file.
-	data, err := files.ReadBytes(ctx, resolved, maxReadFileBytes)
+	// Capped at maxReadFileBytes so a huge file costs no more than what is kept; stat.Size, not the read length, drives the truncation message so it names the file's real size.
+	stat, data, err := files.ReadHead(ctx, resolved, maxReadFileBytes)
 	if err != nil {
 		return errorResult(err.Error())
 	}

@@ -30,7 +30,7 @@ func TestContainerWriteLandsOnlyItsLastScript(t *testing.T) {
 	runner := &treecontainerModeRunner{}
 	tree := Container{Runner: runner, dir: "/work", Lost: &Lost{}}
 
-	err := tree.WriteFile(t.Context(), "/work/out.txt", []byte(strings.Repeat("x", 2*maxWriteChunkBytes)), false)
+	err := tree.WriteFile(t.Context(), "/work/out.txt", []byte(strings.Repeat("x", 3*maxWriteChunkBytes)), false)
 	if err != nil {
 		t.Fatal(err)
 	}

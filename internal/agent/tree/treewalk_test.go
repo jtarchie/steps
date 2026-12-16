@@ -56,6 +56,15 @@ func TestMatchGlob(t *testing.T) {
 		{"internal/agent/tools.go", "*_test.go", false},
 		{"docs/guide.md", "*.go", false},
 		{"internal/agent/tools.go", "internal/*", false}, // * does not cross a separator
+		{"internal/agent/tools.go", "internal/**", true},
+		{"internal/agent/tools.go", "internal/**/tools.go", true},
+		{"internal/tools.go", "internal/**/tools.go", true}, // ** may be no directories at all
+		{"cmd/agent/tools.go", "internal/**/tools.go", false},
+		{"internal/agent/tools.go", "**/agent/*.go", true},
+		{"lib/x.go", "{app,lib}/**", true},
+		{"docs/x.go", "{app,lib}/**", false},
+		{"a/b.yml", "a/*.{go,yml}", true},
+		{"{x}.go", "{x}.go", true}, // a list with no comma is a literal, as in a shell
 	}
 
 	for _, tc := range cases {

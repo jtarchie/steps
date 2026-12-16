@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -319,22 +320,15 @@ func truncateSearchLine(s string) string {
 	return s[:cut] + " …[line truncated]"
 }
 
-// matchGlob reports whether a file's path relative to the search base
-// matches glob. A glob with no separator matches against the base name
-// ("*_test.go"), so the common case needs no path juggling; otherwise it
-// matches the whole relative path. A leading "**/" means "at any depth" and
-// is handled explicitly, because filepath.Match's * never crosses a
-// separator — buildSearchOpts rejects ** anywhere else rather than letting
-// it silently match nothing.
+// matchGlob matches a path relative to the search base: a glob with no separator against the base name ("*_test.go"), otherwise the whole path. "**" segments and {a,b} lists are handled here because filepath.Match's * never crosses a separator and it reads a brace as a literal; buildSearchOpts refuses ** glued to anything else rather than letting it silently match nothing.
 func matchGlob(rel, glob string) bool {
-	if rest, found := strings.CutPrefix(glob, "**/"); found {
-		if ok, _ := filepath.Match(rest, filepath.Base(rel)); ok {
-			return true
-		}
+	return slices.ContainsFunc(expandBraces(glob), func(g string) bool { return matchOneGlob(rel, g) })
+}
 
-		ok, _ := filepath.Match(rest, rel)
-
-		return ok
+func matchOneGlob(rel, glob string) bool {
+	sep := string(filepath.Separator)
+	if slices.Contains(strings.Split(glob, sep), "**") {
+		return matchSegments(strings.Split(glob, sep), strings.Split(rel, sep))
 	}
 
 	if !strings.ContainsRune(glob, filepath.Separator) {
@@ -346,4 +340,88 @@ func matchGlob(rel, glob string) bool {
 	ok, _ := filepath.Match(glob, rel)
 
 	return ok
+}
+
+// matchSegments matches a glob against a path one segment at a time, a "**" taking zero or more of them.
+func matchSegments(glob, rel []string) bool {
+	for len(glob) > 0 {
+		if glob[0] == "**" {
+			for len(glob) > 1 && glob[1] == "**" {
+				glob = glob[1:]
+			}
+
+			for i := range len(rel) + 1 {
+				if matchSegments(glob[1:], rel[i:]) {
+					return true
+				}
+			}
+
+			return false
+		}
+
+		if len(rel) == 0 {
+			return false
+		}
+
+		ok, _ := filepath.Match(glob[0], rel[0])
+		if !ok {
+			return false
+		}
+
+		glob, rel = glob[1:], rel[1:]
+	}
+
+	return len(rel) == 0
+}
+
+// expandBraces turns the first {a,b} list in glob into one glob per alternative, recursively, so nested and repeated lists expand too. A brace with no matching close, or a list with no comma, stays literal, as it does in a shell.
+func expandBraces(glob string) []string {
+	open := strings.IndexByte(glob, '{')
+	if open < 0 {
+		return []string{glob}
+	}
+
+	depth, start := 0, open+1
+
+	var alternatives []string
+
+	for i := open; i < len(glob); i++ {
+		switch glob[i] {
+		case '{':
+			depth++
+		case ',':
+			if depth == 1 {
+				alternatives = append(alternatives, glob[start:i])
+				start = i + 1
+			}
+		case '}':
+			depth--
+			if depth > 0 {
+				continue
+			}
+
+			if len(alternatives) == 0 {
+				return prefixEach(glob[:i+1], expandBraces(glob[i+1:]))
+			}
+
+			alternatives = append(alternatives, glob[start:i])
+
+			var out []string
+			for _, alt := range alternatives {
+				out = append(out, expandBraces(glob[:open]+alt+glob[i+1:])...)
+			}
+
+			return out
+		}
+	}
+
+	return []string{glob}
+}
+
+func prefixEach(prefix string, globs []string) []string {
+	for i := range globs {
+		globs[i] = prefix + globs[i]
+	}
+
+	return globs
 }
