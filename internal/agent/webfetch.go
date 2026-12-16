@@ -30,6 +30,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/httpspan"
 )
 
 // maxWebFetchBytes bounds the body returned inline — the same designed bound
@@ -125,7 +126,7 @@ func doWebFetch(ctx context.Context, target *url.URL, allow []string) map[string
 
 	client := &http.Client{
 		Timeout:   webFetchTimeout,
-		Transport: webFetchTransport(allow),
+		Transport: httpspan.Transport(webFetchTransport(allow), httpspan.Host),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxWebFetchRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxWebFetchRedirects)

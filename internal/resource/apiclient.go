@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jtarchie/steps/internal/httpspan"
 )
 
 const (
@@ -20,6 +22,9 @@ const (
 	apiRetries = 3
 	apiMaxWait = 60 * time.Second
 )
+
+// apiHTTP is the GitHub and Linear clients' transport; their paths name repositories and endpoints, never a token.
+var apiHTTP = &http.Client{Transport: httpspan.Transport(nil, httpspan.Path)} //nolint:gochecknoglobals // shared, as http.DefaultClient was, for its connection pool
 
 type apiReply struct {
 	status int
@@ -63,6 +68,15 @@ func retryDelay(header http.Header, fallback time.Duration) time.Duration {
 	}
 
 	return wait
+}
+
+// retryContext marks every attempt after the first, so its span says which resend it is and how long was waited before it.
+func retryContext(ctx context.Context, attempt int, waited time.Duration) context.Context {
+	if attempt == 0 {
+		return ctx
+	}
+
+	return httpspan.Retry(ctx, attempt, waited)
 }
 
 func sleepCtx(ctx context.Context, wait time.Duration) error {

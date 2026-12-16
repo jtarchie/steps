@@ -27,6 +27,7 @@ import (
 	"github.com/markbates/goth/providers/google"
 
 	"github.com/jtarchie/steps/internal/actor"
+	"github.com/jtarchie/steps/internal/httpspan"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -55,7 +56,7 @@ func callbackURL(base, name string) string {
 // GitHubSignIn signs people in with GitHub, reading their organizations and teams so rules can match "acme/eng". client is nil outside a test that answers for github.com.
 func GitHubSignIn(clientID, secret, externalURL string, client *http.Client) SignInProvider {
 	provider := github.New(clientID, secret, callbackURL(externalURL, "github"), "read:user", "user:email", "read:org")
-	provider.HTTPClient = client
+	provider.HTTPClient = signInClient(client)
 
 	return SignInProvider{Name: "github", Label: "GitHub", provider: provider, client: client, describe: describeGitHub}
 }
@@ -63,9 +64,18 @@ func GitHubSignIn(clientID, secret, externalURL string, client *http.Client) Sig
 // GoogleSignIn signs people in with Google. Google says nothing about groups without its admin API, so rules for these people match on email or domain.
 func GoogleSignIn(clientID, secret, externalURL string, client *http.Client) SignInProvider {
 	provider := google.New(clientID, secret, callbackURL(externalURL, "google"), "openid", "email", "profile")
-	provider.HTTPClient = client
+	provider.HTTPClient = signInClient(client)
 
 	return SignInProvider{Name: "google", Label: "Google", provider: provider, client: client, describe: describeGoogle}
+}
+
+// signInClient is goth's client: a test's, or the default one traced.
+func signInClient(client *http.Client) *http.Client {
+	if client != nil {
+		return client
+	}
+
+	return &http.Client{Transport: httpspan.Transport(nil, httpspan.Path)}
 }
 
 func describeGitHub(ctx context.Context, client *http.Client, user goth.User) (store.User, error) {
@@ -111,7 +121,7 @@ const (
 // githubList reads every page of a list, following Link rel=next.
 func githubList[T any](ctx context.Context, client *http.Client, token, path string) ([]T, error) {
 	if client == nil {
-		client = &http.Client{Timeout: githubTimeout}
+		client = &http.Client{Timeout: githubTimeout, Transport: httpspan.Transport(nil, httpspan.Path)}
 	}
 
 	var all []T

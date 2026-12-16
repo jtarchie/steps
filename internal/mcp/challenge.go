@@ -6,16 +6,21 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/jtarchie/steps/internal/httpspan"
 )
 
 // challengeRepairClient returns the *http.Client the login flow's transport
-// uses: http.DefaultTransport plus the WWW-Authenticate repair below. Only
+// uses: a traced default transport plus the WWW-Authenticate repair below. Only
 // the login path needs it — that is the only place a 401's challenge is
 // parsed (the SDK's OAuthHandler.Authorize); run/watch attach an already
 // persisted token and never read the header.
 func challengeRepairClient() *http.Client {
-	return &http.Client{Transport: &wwwAuthenticateRepair{base: http.DefaultTransport}}
+	return &http.Client{Transport: &wwwAuthenticateRepair{base: httpspan.Transport(nil, httpspan.Host)}}
 }
+
+// signInClient is sign-in's discovery and registration client. By host alone, since a server's URL can carry its key in the path, and with no trace context sent: an authorization server is a third party, which client.go's tracedClient, talking to the server a tool call reaches, is not.
+var signInClient = &http.Client{Transport: httpspan.Transport(nil, httpspan.Host)} //nolint:gochecknoglobals // shared, as http.DefaultClient was
 
 // wwwAuthenticateRepair rewrites a response's WWW-Authenticate header into
 // the strictly RFC 9110-compliant form the SDK's parser demands, for the

@@ -21,6 +21,7 @@ import (
 	"github.com/aws/smithy-go/encoding/httpbinding"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/httpspan"
 	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/shell"
 )
@@ -37,7 +38,7 @@ type s3Client struct {
 const s3ListTTL = time.Minute
 
 func newS3Client(ctx context.Context, source config.S3Source) (*s3Client, error) {
-	client := &s3Client{source: source, http: &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}}}
+	client := &s3Client{source: source, http: &http.Client{Transport: httpspan.Transport(&http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second}, httpspan.Path)}}
 
 	if source.AccessKeyIDEnv == "" {
 		if source.EnableAWSCredsProvider {

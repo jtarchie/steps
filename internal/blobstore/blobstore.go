@@ -39,6 +39,7 @@ import (
 	"github.com/aws/smithy-go/encoding/httpbinding"
 
 	"github.com/jtarchie/steps/internal/compress"
+	"github.com/jtarchie/steps/internal/httpspan"
 	"github.com/jtarchie/steps/internal/wire"
 )
 
@@ -126,23 +127,7 @@ func New(ctx context.Context, opts Options) (*Store, error) {
 		region = "us-east-1"
 	}
 
-	// A transport that cannot sit on a black hole: Go's defaults bound
-	// dialing and TLS but never the wait for a response, and the blob mirror
-	// runs OUTSIDE any step's timeout — so an endpoint that accepted the
-	// connection and then said nothing hung a build indefinitely, after the
-	// step had already printed success. Response-header only, deliberately:
-	// an overall client timeout would kill legitimate large transfers.
-	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-			ExpectContinueTimeout: time.Second,
-		},
-	}
+	client := &http.Client{Transport: httpspan.Transport(boundedTransport(), httpspan.Path)}
 
 	// S3 signs the path as sent, not escaped a second time.
 	signer := v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true })
@@ -152,6 +137,19 @@ func New(ctx context.Context, opts Options) (*Store, error) {
 	}
 
 	return &Store{http: client, credentials: cfg.Credentials, signer: signer, region: region, opts: opts}, nil
+}
+
+// boundedTransport cannot sit on a black hole: Go's defaults bound dialing and TLS but never the wait for a response, and the blob mirror runs OUTSIDE any step's timeout — so an endpoint that accepted the connection and then said nothing hung a build indefinitely, after the step had already printed success. Response-header only, deliberately: an overall client timeout would kill legitimate large transfers.
+func boundedTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
 }
 
 // unsignedPayload is S3's opt-out of hashing a body into the signature: an upload streams its file once instead of reading it twice.

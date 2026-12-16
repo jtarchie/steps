@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jtarchie/steps/internal/httpspan"
 )
 
 // http() takes a LIST of requests, and a single request is sugar for a
@@ -482,10 +484,18 @@ func doBatch(ctx context.Context, requests []requestSpec, options httpOptions) (
 // are not retried — a refused connection is usually a wrong URL, and retrying
 // a wrong URL three times is just slower.
 func doWithRetry(ctx context.Context, request requestSpec, options httpOptions) (map[string]any, error) {
-	var envelope map[string]any
+	var (
+		envelope map[string]any
+		waited   time.Duration
+	)
 
 	for attempt := 0; ; attempt++ {
-		result, err := doOnce(ctx, request, options)
+		attemptCtx := ctx
+		if attempt > 0 {
+			attemptCtx = httpspan.Retry(ctx, attempt, waited)
+		}
+
+		result, err := doOnce(attemptCtx, request, options)
 		if err != nil {
 			return nil, err
 		}
@@ -508,6 +518,8 @@ func doWithRetry(ctx context.Context, request requestSpec, options httpOptions) 
 			return nil, ctx.Err() //nolint:wrapcheck // the caller names the request; the cause is the context's own
 		case <-timer.C:
 		}
+
+		waited += wait
 	}
 }
 
@@ -634,7 +646,7 @@ func envelopeOf(request requestSpec, resp *http.Response, data []byte) map[strin
 }
 
 // httpClient is shared so connections are reused across a batch and across the calls one expression makes; TLS verification is the stdlib default with deliberately no knob to weaken it.
-var httpClient = &http.Client{CheckRedirect: checkRedirect}
+var httpClient = &http.Client{Transport: httpspan.Transport(nil, httpspan.Host), CheckRedirect: checkRedirect}
 
 // checkRedirect is the stdlib's ten-hop limit plus one rule: a hop to another host:port drops every header the request carries, because Go itself strips only Authorization, Cookie and Www-Authenticate cross-host and an X-Api-Key read from env() would otherwise follow a 30x anywhere.
 func checkRedirect(req *http.Request, via []*http.Request) error {

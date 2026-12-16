@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -19,8 +20,10 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 
+	"github.com/jtarchie/steps/internal/httpspan"
 	"github.com/jtarchie/steps/internal/venue/ssmdial"
 )
 
@@ -52,7 +55,9 @@ var (
 //
 //nolint:gochecknoglobals // a test seam, documented above
 var loadAWSConfig = func(ctx context.Context, region string) (aws.Config, error) {
-	loaders := []func(*awsconfig.LoadOptions) error{}
+	loaders := []func(*awsconfig.LoadOptions) error{
+		awsconfig.WithHTTPClient(&http.Client{Transport: httpspan.Transport(awshttp.NewBuildableClient().GetTransport(), httpspan.Path)}),
+	}
 	if region != "" {
 		loaders = append(loaders, awsconfig.WithRegion(region))
 	}

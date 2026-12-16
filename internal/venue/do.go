@@ -31,6 +31,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/httpspan"
 )
 
 // The defaults are pocketci's, stated in the docs: do://launch/ alone must name a machine. docker-20-04 is the slug DigitalOcean still publishes its Docker 1-Click under, though the image behind it is built on Ubuntu 22.04 now.
@@ -220,7 +221,7 @@ func doFor(worker Worker) (*doClient, error) {
 	// Its own bound, since a daemon's step may have no deadline.
 	httpClient := &http.Client{
 		Timeout:   dialTimeout,
-		Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})},
+		Transport: &oauth2.Transport{Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}), Base: httpspan.Transport(nil, httpspan.Path)},
 	}
 
 	return &doClient{http: httpClient, base: strings.TrimSuffix(doBaseURL, "/")}, nil

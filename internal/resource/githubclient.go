@@ -84,8 +84,10 @@ func (c *githubClient) send(ctx context.Context, method, target, accept string, 
 	cacheKey := c.cacheKey + " " + accept + " " + target
 	cached, hasCached := githubETags.lookup(cacheKey)
 
+	var waited time.Duration
+
 	for attempt := 0; ; attempt++ {
-		reply, etag, wait, err := c.once(ctx, method, target, accept, encoded, cached.etag)
+		reply, etag, wait, err := c.once(retryContext(ctx, attempt, waited), method, target, accept, encoded, cached.etag)
 		if err != nil {
 			return apiReply{}, err
 		}
@@ -104,6 +106,8 @@ func (c *githubClient) send(ctx context.Context, method, target, accept string, 
 		if err != nil {
 			return apiReply{}, fmt.Errorf("%s %s: %w", method, target, err)
 		}
+
+		waited += wait
 	}
 }
 
@@ -141,7 +145,7 @@ func (c *githubClient) once(ctx context.Context, method, target, accept string, 
 		request.Header.Set("If-None-Match", etag)
 	}
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := apiHTTP.Do(request)
 	if err != nil {
 		return apiReply{}, "", 0, fmt.Errorf("%s %s: %w", method, target, err)
 	}
@@ -190,8 +194,10 @@ func (c *githubClient) request(ctx context.Context, method, target, accept strin
 func (c *githubClient) download(ctx context.Context, path string) (io.ReadCloser, context.CancelFunc, error) {
 	target := c.api + path
 
+	var waited time.Duration
+
 	for attempt := 0; ; attempt++ {
-		fetchCtx, cancel := context.WithTimeout(ctx, githubFetchTimeout)
+		fetchCtx, cancel := context.WithTimeout(retryContext(ctx, attempt, waited), githubFetchTimeout)
 
 		request, err := c.request(fetchCtx, http.MethodGet, target, githubJSON, nil)
 		if err != nil {
@@ -200,7 +206,7 @@ func (c *githubClient) download(ctx context.Context, path string) (io.ReadCloser
 			return nil, nil, err
 		}
 
-		response, err := http.DefaultClient.Do(request)
+		response, err := apiHTTP.Do(request)
 		if err != nil {
 			cancel()
 
@@ -225,6 +231,8 @@ func (c *githubClient) download(ctx context.Context, path string) (io.ReadCloser
 		if err != nil {
 			return nil, nil, fmt.Errorf("GET %s: %w", target, err)
 		}
+
+		waited += wait
 	}
 }
 

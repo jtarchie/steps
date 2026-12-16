@@ -68,8 +68,10 @@ func (c *linearClient) do(ctx context.Context, method, document string, variable
 		return fmt.Errorf("linear: %w", err)
 	}
 
+	var waited time.Duration
+
 	for attempt := 0; ; attempt++ {
-		reply, wait, err := c.once(ctx, payload)
+		reply, wait, err := c.once(retryContext(ctx, attempt, waited), payload)
 		if err != nil {
 			return err
 		}
@@ -79,6 +81,8 @@ func (c *linearClient) do(ctx context.Context, method, document string, variable
 			if err != nil {
 				return fmt.Errorf("linear: %w", err)
 			}
+
+			waited += wait
 
 			continue
 		}
@@ -100,7 +104,7 @@ func (c *linearClient) once(ctx context.Context, payload []byte) (apiReply, time
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("User-Agent", "steps")
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := apiHTTP.Do(request)
 	if err != nil {
 		return apiReply{}, 0, fmt.Errorf("linear: POST %s: %w", c.endpoint, err)
 	}

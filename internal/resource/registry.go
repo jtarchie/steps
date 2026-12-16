@@ -28,6 +28,7 @@ import (
 	ocitarball "github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/httpspan"
 	"github.com/jtarchie/steps/internal/shell"
 )
 
@@ -70,7 +71,7 @@ func (r *RegistryImageResource) options(ctx context.Context) ([]remote.Option, e
 	options := []remote.Option{remote.WithContext(ctx)}
 
 	if r.source.PasswordEnv == "" {
-		return append(options, remote.WithAuth(authn.Anonymous), remote.WithTransport(transport)), nil
+		return append(options, remote.WithAuth(authn.Anonymous), remote.WithTransport(httpspan.Transport(transport, httpspan.Path))), nil
 	}
 
 	password, err := r.password(shell.SecretEnv(ctx))
@@ -86,7 +87,7 @@ func (r *RegistryImageResource) options(ctx context.Context) ([]remote.Option, e
 
 	return append(options,
 		remote.WithAuth(authn.FromConfig(authn.AuthConfig{Username: r.source.Username, Password: password})),
-		remote.WithTransport(guarded),
+		remote.WithTransport(httpspan.Transport(guarded, httpspan.Path)),
 	), nil
 }
 
