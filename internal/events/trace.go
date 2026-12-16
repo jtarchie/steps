@@ -29,6 +29,8 @@ type Tracer interface {
 	ChildUsage(ctx context.Context, state *os.ProcessState)
 	// CheckPolled counts a resource check by whether it reported a version.
 	CheckPolled(ctx context.Context, foundNew bool)
+	// Span opens a span named name under the one ctx is under, for a phase no outbound call's own span covers; the func ends it with the phase's error.
+	Span(ctx context.Context, name string) (context.Context, func(err error))
 }
 
 // ponytail: process-wide, like the tracer provider it fronts; a ctx-carried tracer would need every command's context to be built through one funnel first.
@@ -116,6 +118,15 @@ func StartCheck(ctx context.Context, check Check) (context.Context, func(err err
 	}
 
 	return ctx, func(error, string) {}
+}
+
+// StartSpan opens a span for a phase of work under ctx's, when a tracer is installed; the func it returns ends it and is never nil.
+func StartSpan(ctx context.Context, name string) (context.Context, func(err error)) {
+	if t := currentTracer(); t != nil {
+		return t.Span(ctx, name)
+	}
+
+	return ctx, func(error) {}
 }
 
 // RecordChild puts a finished child's CPU and peak memory on the span ctx is under, when a tracer is installed; state is the child's, from its own wait, so it stays right under concurrent steps.

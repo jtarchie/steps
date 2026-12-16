@@ -17,7 +17,7 @@ import (
 	"github.com/jtarchie/steps/internal/events"
 )
 
-// runTracer draws a run as its display tree, and measures it: the job's span is the root, and each step's span sits under the step whose id is its ParentStepID, which is the tree the web transcript draws from the same events.
+// runTracer draws a run as its display tree, and measures it: the job's span is the root, and each step's span sits under the step whose id is its ParentStepID, which is the tree the web transcript draws from the same events, except for a get's build (see container).
 type runTracer struct {
 	tracer trace.Tracer
 
@@ -34,6 +34,8 @@ type runTracer struct {
 	active map[stepKey]metric.MeasurementOption
 	// runs holds what a run's metrics need at its end, read off its start, since only the job's context carries the pipeline's name.
 	runs map[string]runInfo
+	// Where each get hangs, kept past its span's end: a cached chain's skips arrive after the get's own skip closed it.
+	gets map[stepKey]int64
 }
 
 type runInfo struct {
@@ -89,6 +91,7 @@ func newRunTracer(tracer trace.Tracer, meter metric.Meter) (*runTracer, error) {
 		open:          map[stepKey]trace.Span{},
 		active:        map[stepKey]metric.MeasurementOption{},
 		runs:          map[string]runInfo{},
+		gets:          map[stepKey]int64{},
 	}, nil
 }
 
@@ -198,6 +201,8 @@ func (t *runTracer) StartCheck(ctx context.Context, check events.Check) (context
 }
 
 func (t *runTracer) startStep(ctx context.Context, event events.Event) {
+	t.hangGet(event)
+
 	_, span := t.tracer.Start(t.parent(ctx, event), stepSpanName(event),
 		trace.WithTimestamp(event.At), trace.WithAttributes(
 			attribute.String("cicd.pipeline.task.name", event.StepName),
@@ -233,6 +238,7 @@ func (t *runTracer) endStep(ctx context.Context, event events.Event) {
 
 	span, ok := t.open[key]
 	if !ok {
+		t.hangGet(event)
 		_, span = t.tracer.Start(t.parent(ctx, event), stepSpanName(event), trace.WithTimestamp(event.At),
 			trace.WithAttributes(attribute.String("cicd.pipeline.task.name", event.StepName), attribute.String("steps.step.kind", event.StepKind)))
 	}
@@ -284,6 +290,12 @@ func (t *runTracer) EndRun(ctx context.Context, runID, status, text string) {
 
 	delete(t.runs, runID)
 
+	for key := range t.gets {
+		if key.run == runID {
+			delete(t.gets, key)
+		}
+	}
+
 	result := resultOf(status)
 	ended := time.Now()
 
@@ -323,9 +335,29 @@ func (t *runTracer) Drain(ctx context.Context) {
 	}
 }
 
+// hangGet records where a get's span hangs, before its build's steps ask.
+func (t *runTracer) hangGet(event events.Event) {
+	if event.StepKind == kindGet {
+		t.gets[stepKey{event.RunID, event.StepID}] = t.container(event)
+	}
+}
+
+// container is the step id an event's span hangs under: its ParentStepID, except that a get contains the build its version triggered only in the display tree. In a trace the get is the fetch, and the steps after it are its siblings, as Concourse draws a build; only the get's own hooks stay under it.
+func (t *runTracer) container(event events.Event) int64 {
+	if event.StepKind == events.KindHook {
+		return event.ParentStepID
+	}
+
+	if hung, ok := t.gets[stepKey{event.RunID, event.ParentStepID}]; ok {
+		return hung
+	}
+
+	return event.ParentStepID
+}
+
 // parent is the span of the step an event's step ran inside, the run's span at the top of the plan, or whatever ctx carries when neither is open.
 func (t *runTracer) parent(ctx context.Context, event events.Event) context.Context {
-	if span, ok := t.open[stepKey{event.RunID, event.ParentStepID}]; ok {
+	if span, ok := t.open[stepKey{event.RunID, t.container(event)}]; ok {
 		return trace.ContextWithSpan(ctx, span)
 	}
 
@@ -361,6 +393,18 @@ func (t *runTracer) ChildUsage(ctx context.Context, state *os.ProcessState) {
 
 func (t *runTracer) CheckPolled(ctx context.Context, foundNew bool) { recordCheck(ctx, foundNew) }
 
+func (t *runTracer) Span(ctx context.Context, name string) (context.Context, func(error)) {
+	ctx, span := t.tracer.Start(ctx, name)
+
+	return ctx, func(err error) {
+		if err != nil {
+			failed(span, "error", err.Error())
+		}
+
+		span.End()
+	}
+}
+
 func (t *runTracer) Carry(ctx context.Context) func(context.Context) context.Context {
 	span := trace.SpanFromContext(ctx)
 
@@ -378,6 +422,9 @@ func (r runInfo) attrs() []attribute.KeyValue {
 func seconds(ms int64) float64 {
 	return float64(ms) / 1000
 }
+
+// kindGet is config.StepKindGet as a step's events name it, which this package cannot import.
+const kindGet = "get"
 
 func stepSpanName(event events.Event) string {
 	return strings.TrimSpace(event.StepKind + " " + event.StepName)

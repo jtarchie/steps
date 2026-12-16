@@ -289,6 +289,56 @@ func TestOTelTracesARunAsItsStepTree(t *testing.T) {
 	}
 }
 
+// TestOTelHangsAFlatPlansStepsUnderTheRun: a plan opening with a get is still flat in its trace (#400) — each step under the run, not under the get whose build the rest of the plan runs in, while the get's own hook stays under the get and a do:'s step under the do:.
+func TestOTelHangsAFlatPlansStepsUnderTheRun(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	path := pipelinePath(t, t.TempDir())
+	writePipelineFile(t, path, `resource_types:
+- name: dummy
+  config:
+    check: echo '[{"ref":"v1"}]'
+    in: echo fetched > fetched.txt
+
+resources:
+- name: repo
+  type: dummy
+  source: {}
+
+jobs:
+- name: build
+  plan:
+  - get: repo
+    ensure:
+      task: tidy
+      run: echo tidy
+  - task: first
+    run: echo first
+  - do:
+    - task: nested
+      run: echo nested
+  - task: last
+    run: echo last
+`)
+
+	err := stepsRun(t, []string{"run", path, "--job", "build"})
+	if err != nil {
+		t.Fatalf("steps run: %v", err)
+	}
+
+	spans, _ := collector.snapshot()
+	run := findSpan(t, spans, tracepb.Span_SPAN_KIND_SERVER, "RUN build")
+	get := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "get repo")
+	do := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "do")
+
+	assertUnder(t, run, run, get)
+	assertUnder(t, run, run, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task first"))
+	assertUnder(t, run, run, do)
+	assertUnder(t, run, do, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task nested"))
+	assertUnder(t, run, run, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task last"))
+	assertUnder(t, run, get, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "hook ensure · task tidy"))
+}
+
 // assertUnder checks child is in the run's trace and, when parent is given, directly under it.
 func assertUnder(t *testing.T, run, parent, child *tracepb.Span) {
 	t.Helper()

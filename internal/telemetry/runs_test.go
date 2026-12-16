@@ -87,6 +87,51 @@ func TestAChainSkipIsASpanOfItsOwn(t *testing.T) {
 	}
 }
 
+// A get's build hangs where the get does, even inside a container and after a cached get's skip closed it, while the get's hook stays under the get (#400).
+func TestAGetsBuildHangsBesideTheGet(t *testing.T) {
+	spans := recordRun(t,
+		events.Event{Type: events.TypeJobStarted, Job: "build"},
+		events.Event{Type: events.TypeStepStarted, StepID: 1, StepKind: "do"},
+		events.Event{Type: events.TypeStepStarted, StepID: 2, ParentStepID: 1, StepKind: "get", StepName: "repo"},
+		events.Event{Type: events.TypeStepStarted, StepID: 3, ParentStepID: 2, StepKind: events.KindHook, StepName: "ensure"},
+		events.Event{Type: events.TypeStepFinished, StepID: 3, ParentStepID: 2, StepKind: events.KindHook, StepName: "ensure", Status: "succeeded"},
+		events.Event{Type: events.TypeStepStarted, StepID: 4, ParentStepID: 2, StepKind: "task", StepName: "test"},
+		events.Event{Type: events.TypeStepFinished, StepID: 4, ParentStepID: 2, StepKind: "task", StepName: "test", Status: "succeeded"},
+		events.Event{Type: events.TypeStepFinished, StepID: 2, ParentStepID: 1, StepKind: "get", StepName: "repo", Status: "succeeded"},
+		events.Event{Type: events.TypeStepSkipped, StepID: 5, ParentStepID: 1, StepKind: "get", StepName: "cached", Status: "skipped"},
+		events.Event{Type: events.TypeStepSkipped, StepID: 6, ParentStepID: 5, StepKind: "task", StepName: "replayed", Status: "skipped"},
+		events.Event{Type: events.TypeStepFinished, StepID: 1, StepKind: "do", Status: "succeeded"},
+		events.Event{Type: events.TypeJobFinished, Job: "build", Status: "succeeded"},
+	)
+
+	under := func(child, parent string) {
+		t.Helper()
+
+		if spans[child].Parent().SpanID() != spans[parent].SpanContext().SpanID() {
+			t.Errorf("%s is not under %s", child, parent)
+		}
+	}
+
+	under("get repo", "do")
+	under("hook ensure", "get repo")
+	under("task test", "do")
+	under("get cached", "do")
+	under("task replayed", "do")
+}
+
+// The daemon's tracer lives for every run it ever starts, so a run's gets go with it.
+func TestARunsGetsEndWithIt(t *testing.T) {
+	tracer, _, _ := meteredTracer(t)
+	ctx := tracer.StartRun(context.Background(), "r1", "build")
+
+	tracer.Event(ctx, events.Event{Type: events.TypeStepSkipped, RunID: "r1", StepID: 1, StepKind: "get", Status: "skipped"})
+	tracer.EndRun(ctx, "r1", "succeeded", "")
+
+	if len(tracer.gets) != 0 {
+		t.Errorf("gets held after the run ended: %v", tracer.gets)
+	}
+}
+
 // A note's text is data, never the event's name: a backend groups by name, and a version or a PR title in it is a new name per run.
 func TestANoteIsAnEventWithAFixedName(t *testing.T) {
 	spans := recordRun(t,
@@ -185,6 +230,27 @@ func TestACheckIsARootSpanNamedByItsResource(t *testing.T) {
 
 	if got := checked(t, nil).Status().Code; got != codes.Unset {
 		t.Errorf("a check that passed has status %v", got)
+	}
+}
+
+// A phase under a check (#409: the ssh dial before its first engine call) is a span under the CHECK, carrying its error.
+func TestAPhaseIsASpanUnderTheCheck(t *testing.T) {
+	t.Parallel()
+
+	tracer, exporter, _ := meteredTracer(t)
+
+	ctx, endCheck := tracer.StartCheck(context.Background(), events.Check{Resource: "repo", Type: "git"})
+	_, endDial := tracer.Span(ctx, "ssh connect")
+	endDial(errors.New("refused"))
+	endCheck(nil, "")
+
+	check, dial := spanNamed(t, exporter, "CHECK repo"), spanNamed(t, exporter, "ssh connect")
+	if dial.Parent().SpanID() != check.SpanContext().SpanID() || dial.SpanContext().TraceID() != check.SpanContext().TraceID() {
+		t.Errorf("ssh connect is under %v, want the CHECK span %v", dial.Parent(), check.SpanContext())
+	}
+
+	if dial.Status().Code != codes.Error || dial.Status().Description != "refused" {
+		t.Errorf("status = %v, want the phase's error", dial.Status())
 	}
 }
 

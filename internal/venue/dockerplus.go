@@ -810,7 +810,7 @@ func localNamespace(root string) string {
 
 // dialDaemon reaches the daemon and readies the busybox every holder and digest runs on, all before any file moves.
 func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (net.Conn, error), error) {
-	dial, err := s.daemonDialer(ctx)
+	dial, err := s.tracedDialer(ctx)
 	if err != nil {
 		return nil, notAnswering(err)
 	}
@@ -821,7 +821,7 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	// Named here: a socket nothing listens on is otherwise the first PutArchive's opaque failure.
-	err = s.docker.Ping(ctx)
+	err = s.tracedPing(ctx)
 	if err != nil && s.reach == nil {
 		return nil, fmt.Errorf("the docker daemon at %s did not answer: %w (local: uses this machine's daemon, found through DOCKER_HOST or the docker context in use)", s.socket, err)
 	}
@@ -845,6 +845,28 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	return dial, nil
+}
+
+// tracedDialer spans the ssh dial, which no engine call covers: every session pays it, a poll's check included (#409).
+func (s *plusSession) tracedDialer(ctx context.Context) (func(context.Context) (net.Conn, error), error) {
+	if s.reach == nil {
+		return s.daemonDialer(ctx)
+	}
+
+	ctx, end := events.StartSpan(ctx, "ssh connect")
+	dial, err := s.daemonDialer(ctx)
+	end(err)
+
+	return dial, err
+}
+
+// tracedPing spans the ping, which dockerapi's filter leaves untraced, and with it the first forward the session opens to the daemon's socket.
+func (s *plusSession) tracedPing(ctx context.Context) error {
+	ctx, end := events.StartSpan(ctx, "docker ping")
+	err := s.docker.Ping(ctx)
+	end(err)
+
+	return err //nolint:wrapcheck // dialDaemon names the daemon
 }
 
 // daemonSilent names a worker's daemon that did not answer, opening the forward once more for the evidence the docker client flattens away: only sshd refusing it earns the sshd hint, since a forward that opens, an EOF or a timeout is a machine too loaded to reply and the hint sent that operator after the wrong fix.

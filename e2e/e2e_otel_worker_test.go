@@ -1,8 +1,11 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
 	"net"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +66,68 @@ jobs:
 	}
 
 	assertNoCredentialsExported(t, collector)
+}
+
+// TestOTelTracesACheckReachingItsDockerWorker: a poll's check on a docker+ssh worker spends its first moments dialling ssh and pinging the daemon through the forward, and neither has an engine span of its own (the ping is filtered), so each is a span under the CHECK. The daemon socket names nothing here, so no docker is needed: the ping fails, and its span says so.
+func TestOTelTracesACheckReachingItsDockerWorker(t *testing.T) {
+	collector := newOTLPCollector(t)
+	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "100")
+
+	server := testsshd.New(t)
+	query := url.Values{
+		"identity":    {server.Identity},
+		"known_hosts": {server.KnownHosts},
+		"ssh_config":  {"none"},
+		"sock":        {filepath.Join(t.TempDir(), "no-docker.sock")},
+	}
+
+	dir := t.TempDir()
+	path := writePipeline(t, dir, `
+resource_types:
+- name: probe
+  image: alpine:3
+  config:
+    check: echo '[]'
+
+resources:
+- name: repo
+  type: probe
+  tags: [box]
+  source: {}
+
+jobs:
+- name: build
+  plan:
+  - get: repo
+    trigger: true
+`)
+
+	served := startWebFor(t, path, "--interval", "50ms", "--worker", "box=docker+ssh://"+server.Addr()+"?"+query.Encode())
+	defer served.stopIfRunning(t)
+
+	// Every 50ms poll is a CHECK of its own and a batch can export a CHECK's children before the CHECK, so wait for one CHECK whose two phases have both arrived.
+	var dial, ping *tracepb.Span
+
+	deadline := time.Now().Add(20 * time.Second)
+	for dial == nil || ping == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("no CHECK repo span was exported with both ssh connect and docker ping under it")
+		}
+
+		time.Sleep(50 * time.Millisecond)
+
+		dial, ping = checkPhases(collector)
+	}
+
+	served.stop(t)
+
+	if dial.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR {
+		t.Errorf("ssh connect failed: %q", dial.GetStatus().GetMessage())
+	}
+
+	if ping.GetStatus().GetCode() != tracepb.Status_STATUS_CODE_ERROR {
+		t.Errorf("docker ping at a socket nothing listens on is status %v, want an error", ping.GetStatus())
+	}
 }
 
 // TestOTelClassesAPlacedStepsWorkerFailureAndUncountsIt: a step whose worker does not answer is an error-typed span on that worker, and steps.step.active, which counted it from its start, reads zero once the run is over.
@@ -198,4 +263,34 @@ func deadTCPAddress(t *testing.T) string {
 	_ = listener.Close()
 
 	return address
+}
+
+// checkPhases is the ssh connect and docker ping spans of the first exported CHECK repo span that has both as direct children.
+func checkPhases(collector *otlpCollector) (dial, ping *tracepb.Span) {
+	spans, _ := collector.snapshot()
+	for _, check := range spans {
+		if check.GetName() != "CHECK repo" {
+			continue
+		}
+
+		dial, ping = nil, nil
+		for _, span := range spans {
+			if !bytes.Equal(span.GetParentSpanId(), check.GetSpanId()) || !bytes.Equal(span.GetTraceId(), check.GetTraceId()) {
+				continue
+			}
+
+			switch span.GetName() {
+			case "ssh connect":
+				dial = span
+			case "docker ping":
+				ping = span
+			}
+		}
+
+		if dial != nil && ping != nil {
+			return dial, ping
+		}
+	}
+
+	return nil, nil
 }
