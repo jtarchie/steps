@@ -229,6 +229,49 @@ func ResolvedAgentTimeout(riTimeout string) time.Duration {
 	return parsed
 }
 
+// DefaultStepTimeouts gives a task, get or put step that names no timeout:, nor does its tasks: entry, the daemon's default for its kind, as Concourse's CONCOURSE_DEFAULT_{TASK,GET,PUT}_TIMEOUT do. An operator's, unlike the defaults: block refused in docs/attempts-timeout.md: the machine's owner bounding what anybody's pipeline may hold it for. Zero leaves that kind unbounded.
+func (c *Config) DefaultStepTimeouts(task, get, put time.Duration) {
+	defaults := map[StepKind]time.Duration{StepKindTask: task, StepKindGet: get, StepKindPut: put}
+
+	for _, job := range c.Jobs {
+		_ = job.visitSteps(func(_ string, step *Step) error {
+			kind, _ := step.Kind()
+			if timeout := defaults[kind]; timeout > 0 && step.Timeout == "" && c.entryTimeout(*step) == "" {
+				step.Timeout = timeout.String()
+			}
+
+			return nil
+		})
+	}
+}
+
+// entryTimeout is the timeout: of the tasks: entry a task step names, "" for an inline run: and every other step.
+func (c *Config) entryTimeout(step Step) string {
+	if step.Task == "" || step.Run != "" {
+		return ""
+	}
+
+	task, err := c.FindTask(step.Task)
+	if err != nil {
+		return ""
+	}
+
+	return task.Timeout
+}
+
+// DefaultAgentTimeout stands in for DefaultAgentStepTimeout as the deadline of an agent whose entry and step name none: the daemon's, where that is the package's. Zero keeps DefaultAgentStepTimeout.
+func (c *Config) DefaultAgentTimeout(timeout time.Duration) {
+	if timeout <= 0 {
+		return
+	}
+
+	for i := range c.Agents {
+		if c.Agents[i].Timeout == "" {
+			c.Agents[i].Timeout = timeout.String()
+		}
+	}
+}
+
 // ParseTimeout parses a timeout string into a time.Duration. Empty string
 // is valid and returns 0 (no timeout). Returns an error for invalid Go
 // duration format (e.g., "2m", "30s", "1h30m" are valid; "2 minutes" is not).

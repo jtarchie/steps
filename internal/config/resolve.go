@@ -200,7 +200,11 @@ type ResolvedInvocation struct {
 	// Budget.USD); 0 means no ceiling. Never hashed, for the same reason
 	// BudgetTokens is not.
 	BudgetUSD float64
-	ToolSpecs []ToolSpec
+	// BudgetCapped is the transcript's note that the daemon's ceiling rather than the agent's budget: is the one in force (CapAgentBudgets), "" when budget: stands. Never hashed: a budget is operational.
+	BudgetCapped string
+	// BudgetImposed is a token ceiling the agent's budget: never asked for, which an across: block does not reserve per cell: it is not the author's word on what one cell costs. Never hashed, as BudgetCapped.
+	BudgetImposed bool
+	ToolSpecs     []ToolSpec
 	// StringOnlyToolChoice, when true, forces a required tool call (see
 	// forceRequiredTool in internal/agent) via tool_choice: "required"
 	// instead of a named function object — for providers whose
@@ -313,6 +317,8 @@ func (c *Config) ResolveAgentInvocation(step Step) (ResolvedInvocation, error) {
 		ContextWindow:        contextWindow,
 		BudgetTokens:         budgetTokens(agent.Budget),
 		BudgetUSD:            budgetUSD(agent.Budget),
+		BudgetCapped:         agent.budgetCapped,
+		BudgetImposed:        agent.budgetImposed,
 		ToolSpecs:            toolSpecs,
 		StringOnlyToolChoice: target.StringOnlyToolChoice,
 		Image:                runtime.Image,

@@ -1329,9 +1329,14 @@ host tools under no `image:` or `sandbox:` of its own (a sub-agent, a rule's
 with no host command of its own (a block, `approval:`, `load_var:`, an agent
 whose tools touch nothing, a `put:` of a built-in type) where it cannot run
 [fenced by default](control-flow.md#conditional-steps-when) — on a machine
-with no OS sandbox, or inside a block that says `sandbox: false` — a CLI agent with `settings: project`, whose repository hooks run
-on this machine whatever fences its tools, and an agent, in whatever role it runs, that can reach [`run_js`](agents.md#run_js), whose script
-is interpreted in the daemon's own process with no memory bound.
+with no OS sandbox, or inside a block that says `sandbox: false` — and a CLI agent with `settings: project`, whose repository hooks run
+on this machine whatever fences its tools.
+
+[`run_js`](agents.md#run_js) is not on the list. Its script is interpreted in
+the daemon's own process with no memory limit, so a script that allocates without
+end can take the daemon down; that risk is accepted deliberately, even under
+`enforce`. The script itself reaches nothing: no filesystem, network or
+`require`, and every tool it calls is judged here exactly as a direct call is.
 
 Because the policy lives in the daemon's config file, a pipeline cannot loosen
 the rule that judges it. To see the list before a set, give `steps validate`
@@ -1380,6 +1385,59 @@ or `--tool-hook-pre CMD` / `--tool-hook-post CMD` (each repeatable) and `--tool-
 - **One timeout for all of them**, `--tool-hook-timeout` (default 30s); there is no per-hook timeout or tool narrowing: the hook reads `tool` from its stdin and decides.
 - **Never hashed**: changing them must not re-run every cached step in every pipeline. A cached step replays its result without running, so **no hook fires for it**, the operator's included.
 - **The daemon's alone.** `steps run`, `steps test` and `steps validate` do not read them, and a call an outside agent makes to an [`mcp_exports:`](mcp.md) tool reaches none, as with a pipeline's hooks.
+
+## Defaults and ceilings for every pipeline
+
+Whoever runs the daemon owns the machine and the model bill, so a few settings
+a pipeline leaves out are the operator's to fill in:
+
+```yaml config
+web:
+  default-task-memory-limit: 2147483648
+  default-task-cpu-limit: 512
+  default-task-pids-limit: 1024
+  default-task-timeout: 1h
+  default-get-timeout: 10m
+  default-put-timeout: 10m
+  default-agent-timeout: 20m
+  max-agent-tokens: 2000000
+  max-agent-usd: 5
+```
+
+- **A default is what a pipeline gets when it says nothing; the pipeline's own
+  value always wins.** These follow Concourse's `CONCOURSE_DEFAULT_TASK_{CPU,MEMORY}_LIMIT`
+  and `CONCOURSE_DEFAULT_{TASK,GET,PUT}_TIMEOUT`.
+  - `default-task-cpu-limit`, `default-task-memory-limit` (bytes) and
+    `default-task-pids-limit` fill each field a task's or agent's
+    [`container_limits:`](infra.md) leaves out, one at a time: a step that
+    sets only `memory:` still takes the default `cpu:` and `pids:`. Only a
+    step that runs in an `image:` has a container to cap. A resource's
+    container (check, get, put) is not a task's and keeps its own, as in
+    Concourse. A pipeline cannot spell "no cpu or memory limit" under a
+    default, also as in Concourse.
+  - `default-task-timeout` binds a task step whose step and `tasks:` entry
+    name no `timeout:`; `default-get-timeout` and `default-put-timeout` do the
+    same for `get:` and `put:`. Per attempt, like the field. There is no
+    spelling for "no deadline" under one, as in Concourse.
+  - `default-agent-timeout` replaces the 30-minute fallback of an agent
+    step whose step and `agents:` entry name no `timeout:`; `timeout: "0"` on
+    either still means none ([attempts-timeout.md](attempts-timeout.md#zero-means-no-limit)).
+- **A ceiling is a cap the pipeline cannot pass.** `max-agent-tokens` holds
+  every hosted agent, and `max-agent-usd` every CLI agent, to at most that
+  much per invocation, in the unit its [`budget:`](agents.md) takes. A lower
+  `budget:` stands; a higher or absent one becomes the ceiling, and the
+  step's transcript says so (`budget: held to the daemon's max-agent-tokens
+  ceiling of ...`). A job's or an `across:` block's `budget:` is untouched,
+  and an `across:` block does not reserve the ceiling per cell for an agent
+  whose own `budget:` set none.
+- **A limit re-runs the cached steps it reaches, a timeout or a budget
+  re-runs nothing.** Container limits are part of a step's cache key, as a
+  pipeline's own are, so turning a limit default on runs each containerized
+  step it reaches once more, under the limit; that run is the one that shows
+  whether the limit breaks it.
+- **The web UI shows what is in force**: an agent's timeout and budget there
+  are the daemon's where it filled them in.
+- **The daemon's alone.** `steps run` and `steps test` do not read them.
 
 ## Flags
 
@@ -1460,6 +1518,18 @@ or `--tool-hook-pre CMD` / `--tool-hook-post CMD` (each repeatable) and `--tool-
 --max-run-history
                  the most runs of any job to keep, whatever a pipeline asks,
                  its 0 included (default 0, no ceiling; see infra.md)
+--default-task-cpu-limit / --default-task-memory-limit / --default-task-pids-limit
+                 cpu shares, memory bytes and process count for a task or agent
+                 container whose container_limits: leaves that field out
+                 (see Defaults and ceilings for every pipeline)
+--default-task-timeout / --default-get-timeout / --default-put-timeout
+                 the timeout of a task, get or put step that names none
+                 (default none)
+--default-agent-timeout
+                 the timeout of an agent step that names none (default 30m)
+--max-agent-tokens / --max-agent-usd
+                 the most one hosted / CLI agent invocation may spend, whatever
+                 its budget: asks (default 0, no ceiling)
 --artifact-store mirror cached step outputs to a content-addressed store,
                  e.g. s3://bucket/prefix
 --keep-workspace leave build workspaces on disk ($STEPS_KEEP_WORKSPACE)

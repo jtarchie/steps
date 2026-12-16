@@ -41,8 +41,9 @@ import (
 // set endpoint is a remote shell. --listen exists for the person who has
 // decided that is what they want, not as a default.
 type WebCmd struct {
-	ExecFlags    `embed:""`
-	HistoryFlags `embed:""`
+	ExecFlags     `embed:""`
+	HistoryFlags  `embed:""`
+	OperatorFlags `embed:""`
 	// Its own --db rather than StateFlags, whose --name binds nothing here: a name is chosen by `steps pipeline set -p`, and a flag that parses and threads nowhere reads as configured.
 	DB            DB                `help:"state database: a sqlite file path, sqlite:// or postgres:// url (default: .steps/steps.db)"                             name:"db"                                                                                                      placeholder:"URL"`
 	Listen        string            `default:"127.0.0.1:8088"                                                                                                       help:"address to serve on"`
@@ -398,6 +399,11 @@ func (w *WebCmd) Run(streams Streams) error {
 		return err
 	}
 
+	err = w.check()
+	if err != nil {
+		return err
+	}
+
 	err = checkFence(w.Fence)
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
@@ -502,6 +508,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	held.secretCache = w.SecretCache
 	held.fence = fencePolicy{mode: w.Fence}
 	held.defaultTag = w.DefaultTag
+	held.operator = w.OperatorFlags
 	held.oneOffHistory = w.OneOffHistory
 	held.oneOffInputMax = w.OneOffInputMax
 	defer held.Close()

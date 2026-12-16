@@ -23,7 +23,7 @@ const stepsModelEnv = "STEPS_MODEL"
 // busts the affected agents' caches.
 //
 // attempts:/timeout: are deliberately NOT here, upholding the argument in
-// docs/attempts-timeout.md. A budget default changes failure behavior at a
+// docs/attempts-timeout.md (a steps web operator's DefaultStepTimeouts are not this: the machine a deadline-less step holds is theirs, as in Concourse). A budget default changes failure behavior at a
 // distance: a step written with no timeout means "this one has no deadline",
 // and a pipeline-level default silently converts that into a deadline
 // somebody else picked. image: is out for the same reason in reverse — an

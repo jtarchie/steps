@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 
@@ -294,6 +295,51 @@ type HistoryFlags struct {
 func (h HistoryFlags) Apply(cfg *config.Config) {
 	applyHistoryFlags(cfg, h.VersionHistory, h.RunHistory)
 	capRunHistory(cfg, h.MaxRunHistory)
+}
+
+// OperatorFlags are the daemon's say in what a pipeline leaves unset: defaults the pipeline's own value beats, after Concourse's CONCOURSE_DEFAULT_TASK_{CPU,MEMORY}_LIMIT and CONCOURSE_DEFAULT_{TASK,GET,PUT}_TIMEOUT, and a spend ceiling it cannot pass, since a default a pipeline can override in YAML caps nothing. The daemon's alone: whoever runs steps run owns the machine and the bill already.
+type OperatorFlags struct {
+	DefaultTaskCPU      int           `help:"cpu shares for a task or agent container whose container_limits names no cpu (the pipeline's wins)"        name:"default-task-cpu-limit"`
+	DefaultTaskMemory   int64         `help:"memory in bytes for a task or agent container whose container_limits names none (the pipeline's wins)"     name:"default-task-memory-limit"`
+	DefaultTaskPids     int64         `help:"process limit for a task or agent container whose container_limits names none, -1 for none (default 4096)" name:"default-task-pids-limit"`
+	DefaultTaskTimeout  time.Duration `help:"timeout for a task step that names none, nor does its tasks: entry (default none)"                         name:"default-task-timeout"`
+	DefaultGetTimeout   time.Duration `help:"timeout for a get step that names none (default none)"                                                     name:"default-get-timeout"`
+	DefaultPutTimeout   time.Duration `help:"timeout for a put step that names none (default none)"                                                     name:"default-put-timeout"`
+	DefaultAgentTimeout time.Duration `help:"timeout for an agent step that names none, nor does its agents: entry (default 30m)"                       name:"default-agent-timeout"`
+	MaxAgentTokens      int           `help:"the most tokens one hosted agent invocation may spend, whatever its budget: asks; 0 for no ceiling"        name:"max-agent-tokens"`
+	MaxAgentUSD         float64       `help:"the most dollars one cli agent invocation may spend, whatever its budget: asks; 0 for no ceiling"          name:"max-agent-usd"`
+}
+
+// A negative value would read as a limit and be none: docker takes a negative limit as no limit, and a negative duration expires at once.
+func (o OperatorFlags) check() error {
+	for _, flag := range []struct {
+		name     string
+		negative bool
+	}{
+		{"default-task-cpu-limit", o.DefaultTaskCPU < 0},
+		{"default-task-memory-limit", o.DefaultTaskMemory < 0},
+		{"default-task-pids-limit", o.DefaultTaskPids < -1},
+		{"default-task-timeout", o.DefaultTaskTimeout < 0},
+		{"default-get-timeout", o.DefaultGetTimeout < 0},
+		{"default-put-timeout", o.DefaultPutTimeout < 0},
+		{"default-agent-timeout", o.DefaultAgentTimeout < 0},
+		{"max-agent-tokens", o.MaxAgentTokens < 0},
+		{"max-agent-usd", o.MaxAgentUSD < 0},
+	} {
+		if flag.negative {
+			return fmt.Errorf("web: --%s must not be negative (0, or leaving it out, sets nothing)", flag.name)
+		}
+	}
+
+	return nil
+}
+
+// Apply writes the defaults where the pipeline is silent and the ceilings over whatever it says, after it was validated, so a restored pipeline takes them as a set one does.
+func (o OperatorFlags) Apply(cfg *config.Config) {
+	cfg.DefaultContainerLimits(config.ContainerLimits{CPU: o.DefaultTaskCPU, Memory: o.DefaultTaskMemory, Pids: o.DefaultTaskPids})
+	cfg.DefaultStepTimeouts(o.DefaultTaskTimeout, o.DefaultGetTimeout, o.DefaultPutTimeout)
+	cfg.DefaultAgentTimeout(o.DefaultAgentTimeout)
+	cfg.CapAgentBudgets(o.MaxAgentTokens, o.MaxAgentUSD)
 }
 
 // DefaultDaemonState is where a daemon and the commands that read its
