@@ -64,6 +64,8 @@ type fakePR struct {
 	AheadBy, BehindBy int
 	// MergeSHA is the commit a merge made, and MergeMethod how; a merged pull request is also Closed.
 	MergeSHA, MergeMethod string
+	// BaseTip is the commit Base points at now, answered as baseRef.target.oid; empty answers a null baseRef, as for a deleted branch.
+	BaseTip string
 }
 
 // mergeBase is the test's MergeBase, or one made up from the number for a test that does not care: a check needs some commit to put in the version.
@@ -333,6 +335,13 @@ func (f *fakeGitHub) reviewsOn(number int) []fakeReview {
 	return slices.Clone(f.reviews[number])
 }
 
+func (f *fakeGitHub) comparesAsked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.compares)
+}
+
 func (f *fakeGitHub) searchQueries() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -502,7 +511,10 @@ func (f *fakeGitHub) serveSearch(w http.ResponseWriter, r *http.Request) {
 		if f.matches(searchedPR(pr), searchQualifiers(q)) {
 			node := map[string]any{}
 			if asksPRs {
-				node = map[string]any{"number": pr.Number, "headRefOid": pr.SHA, "baseRefName": pr.Base}
+				node = map[string]any{"number": pr.Number, "headRefOid": pr.SHA, "baseRefName": pr.Base, "baseRef": nil}
+				if pr.BaseTip != "" && strings.Contains(request.Query, "baseRef { target { oid } }") {
+					node["baseRef"] = map[string]any{"target": map[string]any{"oid": pr.BaseTip}}
+				}
 			}
 
 			nodes = append(nodes, node)

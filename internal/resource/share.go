@@ -36,6 +36,8 @@ type CheckShare struct {
 	mu      sync.Mutex
 	entries map[string]*sharedCheck
 
+	mergeBases mergeBases
+
 	// joined, when set, is called as a caller joins a run already in flight:
 	// a test's way to know waiters are waiting without sleeping on it.
 	joined func()

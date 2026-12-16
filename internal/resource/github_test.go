@@ -850,6 +850,59 @@ func TestGitHubPRsCheckNamesTheMergeBase(t *testing.T) {
 	}
 }
 
+// TestGitHubPRsCheckComparesOnlyWhatMoved: polls sharing a CheckShare ask for a merge base once per head and base tip, a null baseRef always asks, and a check with no share (a build's own) always asks (#402).
+func TestGitHubPRsCheckComparesOnlyWhatMoved(t *testing.T) {
+	var (
+		compares []string
+		node     string
+	)
+
+	connection := githubServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			_, _ = w.Write([]byte(`{"data":{"search":{"nodes":[` + node + `]}}}`))
+
+			return
+		}
+
+		compares = append(compares, r.URL.Path)
+		_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"` + prMergeBase + `"}}`))
+	})
+
+	source := map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint}
+	polls := WithCheckShare(context.Background(), NewCheckShare(time.Minute))
+	otherHead := strings.Repeat("c", 40)
+
+	for _, tc := range []struct {
+		name      string
+		ctx       context.Context //nolint:containedctx // which caller is checking is the case
+		head, tip string
+		want      int
+	}{
+		{"first poll", polls, prHead, `{"target":{"oid":"` + strings.Repeat("1", 40) + `"}}`, 1},
+		{"nothing moved", polls, prHead, `{"target":{"oid":"` + strings.Repeat("1", 40) + `"}}`, 1},
+		{"base moved", polls, prHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 2},
+		{"head moved", polls, otherHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 3},
+		{"a build's own check", context.Background(), otherHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 4},
+		{"no base ref", polls, otherHead, "null", 5},
+		{"still no base ref", polls, otherHead, "null", 6},
+	} {
+		node = `{"number":2,"headRefOid":"` + tc.head + `","baseRefName":"main","baseRef":` + tc.tip + `}`
+
+		versions, err := githubPRsCheck(tc.ctx, source)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+
+		if len(versions) != 1 || versions[0]["base"] != prMergeBase || versions[0]["sha"] != tc.head {
+			t.Errorf("%s: versions = %v, want #2 at %s from %s", tc.name, versions, tc.head, prMergeBase)
+		}
+
+		if len(compares) != tc.want {
+			t.Errorf("%s: compares = %v, want %d", tc.name, compares, tc.want)
+		}
+	}
+}
+
 // TestGitHubPRsCheckFailsOnAFailedCompare: a pull request whose merge base GitHub would not give is a failed check, never a version without one or a pull request quietly left out.
 func TestGitHubPRsCheckFailsOnAFailedCompare(t *testing.T) {
 	noBackoff(t)
