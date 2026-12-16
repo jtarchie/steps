@@ -354,6 +354,66 @@ func TestOTelSplitsACLIAgentsCacheAndNamesItsModelAndCost(t *testing.T) {
 	if got := doubleAttr(invoked, "steps.usage.cost_usd"); got != 0.42 {
 		t.Errorf("steps.usage.cost_usd = %v, want the 0.42 the CLI reported", got)
 	}
+
+	assertCLIChat(t, spans, invoked)
+}
+
+// assertCLIChat: Honeycomb prices only chat spans, so the CLI's run is one synthesized chat under its invoke_agent.
+func assertCLIChat(t *testing.T, spans []*tracepb.Span, invoked *tracepb.Span) {
+	t.Helper()
+
+	requested := spanAttr(invoked, "gen_ai.request.model")
+	chat := onlyChildNamed(t, spans, invoked, "chat "+requested)
+
+	if chat.GetKind() != tracepb.Span_SPAN_KIND_CLIENT {
+		t.Errorf("chat kind = %s, want CLIENT like a hosted model call", chat.GetKind())
+	}
+
+	for key, want := range map[string]string{
+		"gen_ai.operation.name": "chat",
+		"gen_ai.request.model":  requested,
+		"gen_ai.response.model": "claude-sonnet-5-20261201",
+		"gen_ai.provider.name":  "anthropic",
+	} {
+		if got := spanAttr(chat, key); got != want {
+			t.Errorf("chat %s = %q, want %q", key, got, want)
+		}
+	}
+
+	for key, want := range map[string]int64{
+		"gen_ai.usage.input_tokens":                100,
+		"gen_ai.usage.cache_read.input_tokens":     60,
+		"gen_ai.usage.cache_creation.input_tokens": 30,
+		"gen_ai.usage.output_tokens":               20,
+	} {
+		if got := intAttr(chat, key); got != want {
+			t.Errorf("chat %s = %d, want %d", key, got, want)
+		}
+	}
+
+	assertGenAIIdentity(t, chat, "reviewer", spanAttr(invoked, "gen_ai.conversation.id"))
+
+	if chat.GetStartTimeUnixNano() < invoked.GetStartTimeUnixNano() || chat.GetEndTimeUnixNano() > invoked.GetEndTimeUnixNano() {
+		t.Errorf("chat [%d,%d] falls outside its invoke_agent [%d,%d]", chat.GetStartTimeUnixNano(), chat.GetEndTimeUnixNano(), invoked.GetStartTimeUnixNano(), invoked.GetEndTimeUnixNano())
+	}
+}
+
+func onlyChildNamed(t *testing.T, spans []*tracepb.Span, parent *tracepb.Span, name string) *tracepb.Span {
+	t.Helper()
+
+	var found []*tracepb.Span
+
+	for _, span := range spans {
+		if span.GetName() == name && string(span.GetParentSpanId()) == string(parent.GetSpanId()) {
+			found = append(found, span)
+		}
+	}
+
+	if len(found) != 1 {
+		t.Fatalf("%q spans under %s = %d, want 1", name, parent.GetName(), len(found))
+	}
+
+	return found[0]
 }
 
 func doubleAttr(span *tracepb.Span, key string) float64 {

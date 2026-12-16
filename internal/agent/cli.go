@@ -73,6 +73,13 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 	prepared.conv.usage = attachUsage(ctx, prepared.conv.usage)
 	defer prepared.conv.usage.finish(ctx)
 
+	// Deferred before addCLIReport below so it runs after it, once the cache split and model are in.
+	chat := startCLIChat(ctx, prepared.ri)
+	defer func() {
+		chat.SetAttributes(spendAttributes(prepared.conv.usage.snapshot())...)
+		chat.End()
+	}()
+
 	// Publish it to the tools, the same as the hosted path does once
 	// attachUsage has guaranteed a non-nil accumulator. The bridge copies
 	// conv.env per attempt, so this must be set before any of them runs. A

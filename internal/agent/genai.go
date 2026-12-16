@@ -58,19 +58,9 @@ func startInvocation(ctx context.Context, ri config.ResolvedInvocation) (context
 	return llmclient.WithInvocation(ctx, counts), &invocation{span: span, counts: counts, started: time.Now()}
 }
 
-// end closes the span with the invocation's own spend: a CLI agent has no chat spans, so this is the only place its tokens show.
+// end closes the span with the invocation's own spend.
 func (i *invocation) end(ctx context.Context, spent usage.Step, err error) {
-	if spent.Total > 0 {
-		i.span.SetAttributes(
-			attribute.Int64("gen_ai.usage.input_tokens", int64(spent.Prompt)),
-			attribute.Int64("gen_ai.usage.output_tokens", int64(spent.Completion)),
-			attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(spent.Cached-spent.CacheWrite)),
-			attribute.Int64("gen_ai.usage.cache_creation.input_tokens", int64(spent.CacheWrite)))
-	}
-
-	if model := cmp.Or(spent.ModelServed, spent.CLIModel); model != "" {
-		i.span.SetAttributes(attribute.String("gen_ai.response.model", model))
-	}
+	i.span.SetAttributes(spendAttributes(spent)...)
 
 	// The GenAI conventions name no cost attribute yet (semantic-conventions-genai#443 proposes gen_ai.usage.cost.*).
 	if spent.CostUSD > 0 {
@@ -99,6 +89,41 @@ func (i *invocation) end(ctx context.Context, spent usage.Step, err error) {
 	recordCalls(ctx, meter, "gen_ai.invoke_agent.tool_calls", "{tool_call}", "Tool calls an agent invocation made itself", tools, attrs[:1])
 
 	i.span.End()
+}
+
+// spendAttributes is the tokens and answering model an invoke_agent and a CLI's chat span both carry.
+func spendAttributes(spent usage.Step) []attribute.KeyValue {
+	var attrs []attribute.KeyValue
+
+	if spent.Total > 0 {
+		attrs = append(attrs,
+			attribute.Int64("gen_ai.usage.input_tokens", int64(spent.Prompt)),
+			attribute.Int64("gen_ai.usage.output_tokens", int64(spent.Completion)),
+			attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(spent.Cached-spent.CacheWrite)),
+			attribute.Int64("gen_ai.usage.cache_creation.input_tokens", int64(spent.CacheWrite)))
+	}
+
+	if model := cmp.Or(spent.ModelServed, spent.CLIModel); model != "" {
+		attrs = append(attrs, attribute.String("gen_ai.response.model", model))
+	}
+
+	return attrs
+}
+
+// startCLIChat opens the one chat span a CLI agent's run gets: its model calls happen inside the CLI, out of sight, and Honeycomb prices only chat spans. The returned context is deliberately dropped so bridged execute_tool spans stay siblings under invoke_agent.
+func startCLIChat(ctx context.Context, ri config.ResolvedInvocation) trace.Span {
+	attrs := append([]attribute.KeyValue{
+		attribute.String("gen_ai.operation.name", "chat"),
+		attribute.String("gen_ai.request.model", ri.ModelName),
+	}, llmclient.InvocationFrom(ctx).Attributes()...)
+
+	if provider := cliProviders[ri.CLI]; provider != "" {
+		attrs = append(attrs, attribute.String("gen_ai.provider.name", provider))
+	}
+
+	_, span := otel.Tracer(llmclient.TelemetryScope).Start(ctx, "chat "+ri.ModelName, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+
+	return span
 }
 
 func recordCalls(ctx context.Context, meter metric.Meter, name, unit, description string, n int64, attrs []attribute.KeyValue) {
