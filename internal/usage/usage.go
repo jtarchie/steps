@@ -54,6 +54,8 @@ type Step struct {
 	// is doing anything. Without it the feature is faith-based: the requests
 	// carry the headers either way, and nothing reports whether they landed.
 	Cached int
+	// CacheWrite is the part of Cached the provider wrote to its cache rather than read from it, priced above a fresh input token where a read is priced below; only a CLI reports it apart.
+	CacheWrite int
 	// Reasoning is tokens a reasoning model spent thinking. Some providers
 	// fold these into Completion and some do not, so a total that does not
 	// reconcile with prompt+completion is usually this.
@@ -62,6 +64,8 @@ type Step struct {
 	// the one requested: openrouter/auto and router models resolve at request
 	// time, and providers substitute. Empty when nothing reported one.
 	ModelServed string
+	// CLIModel is the id a CLI said answered, for telemetry only: kept out of ModelServed so a CLI step's stored row and run page stay as they were.
+	CLIModel string
 	// CostUSD is what the run cost, when a provider path reports one at all.
 	// Only a CLI subprocess does: it meters itself and prints the figure in
 	// its terminal event, while every HTTP path reports tokens and leaves

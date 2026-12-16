@@ -49,6 +49,10 @@ type cliRunResult struct {
 	// a budget must count), and kept separately because the two answer
 	// different questions: what a step spent, and how much of that was cheap.
 	cachedTokens int
+	// cacheWriteTokens is the part of cachedTokens written to the cache rather than read from it.
+	cacheWriteTokens int
+	// model is the id the last assistant turn says answered, where the step asked by alias.
+	model string
 	// costUSD is the CLI's own figure for what the run cost.
 	costUSD float64
 	// streamed is every assistant turn's usage added up as it arrived. It
@@ -91,6 +95,7 @@ type cliEvent struct {
 	Subtype string `json:"subtype"`
 	Message struct {
 		Content []cliContentBlock `json:"content"`
+		Model   string            `json:"model"`
 		// Usage on an ASSISTANT event is that turn's own bill, reported as the
 		// turn happens rather than at the end. It is the only account of a
 		// crashed attempt's spend there is: total_cost_usd rides the terminal
@@ -255,6 +260,11 @@ func parseCLILine(
 		recordCLIToolCalls(result, index, event, redact.SecretsFrom(ctx))
 		recordCLITurn(rec, event)
 		addCLIUsage(&result.streamed, event.Message.Usage)
+
+		// The CLI stamps a message it fabricated itself (an API error, an overload) with this, and no model answered it.
+		if event.Message.Model != "" && event.Message.Model != "<synthetic>" {
+			result.model = event.Message.Model
+		}
 	case "user":
 		markCLIToolResults(result, index, event)
 		recordCLIResults(rec, result.trajectory, index, event)
@@ -333,6 +343,7 @@ func recordCLIResult(result *cliRunResult, event cliEvent) {
 	result.inputTokens = event.promptTokens()
 	result.outputTokens = event.Usage.OutputTokens
 	result.cachedTokens = event.cachedTokens()
+	result.cacheWriteTokens = event.Usage.CacheCreationInputTokens
 	result.costUSD = event.TotalCostUSD
 
 	if len(event.Errors) > 0 {

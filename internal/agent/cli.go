@@ -106,7 +106,9 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 	// are done. Deferred rather than written per attempt because the figures
 	// accumulate in state, and the last word on how a step finished belongs
 	// to the step rather than to whichever attempt spoke last.
-	defer func() { prepared.conv.usage.addCLIReport(state.cachedTokens, state.costUSD, state.finishReason) }()
+	defer func() {
+		prepared.conv.usage.addCLIReport(state.cachedTokens, state.cacheWriteTokens, state.costUSD, state.finishReason, state.model)
+	}()
 
 	var (
 		lastErr error
@@ -555,17 +557,19 @@ func (p cliAttempt) outOfBudget() bool {
 type cliStepState struct {
 	// asked is the highest message index already put to the child, so a retry
 	// of that message resumes it rather than asking it twice.
-	asked        int
-	text         string
-	turns        int
-	trajectory   []recordedToolCall
-	verdict      string
-	note         string
-	satisfied    map[string]bool
-	callCounts   map[string]int
-	cachedTokens int
-	costUSD      float64
-	finishReason string
+	asked            int
+	text             string
+	turns            int
+	trajectory       []recordedToolCall
+	verdict          string
+	note             string
+	satisfied        map[string]bool
+	callCounts       map[string]int
+	cachedTokens     int
+	cacheWriteTokens int
+	costUSD          float64
+	finishReason     string
+	model            string
 }
 
 func newCLIStepState() *cliStepState {
@@ -585,6 +589,7 @@ func (s *cliStepState) absorb(ctx context.Context, model string, run cliRunResul
 	// conversation, so what a resumed run spent adds to what the first one
 	// did rather than replacing it.
 	s.cachedTokens += run.cachedTokens
+	s.cacheWriteTokens += run.cacheWriteTokens
 	s.costUSD += attemptCost(ctx, model, run)
 
 	// Last non-empty wins, matching the answer and the verdict below: a
@@ -592,6 +597,10 @@ func (s *cliStepState) absorb(ctx context.Context, model string, run cliRunResul
 	// one finished.
 	if run.errSubtype != "" {
 		s.finishReason = run.errSubtype
+	}
+
+	if run.model != "" {
+		s.model = run.model
 	}
 
 	// A provider error reports subtype "success" too (that IS the bug this

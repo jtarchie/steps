@@ -49,9 +49,11 @@ type stepUsage struct {
 	completion   int
 	total        int
 	cached       int
+	cacheWrite   int
 	reasoning    int
 	costUSD      float64
 	served       string
+	cliModel     string
 	finishReason string
 	raw          string
 	// warnedUnmetered latches warnUnmetered to once per conversation.
@@ -194,8 +196,8 @@ func reportedCost(cost float64) *float64 {
 // of its stream (see clistream.go) and never hands over a provider response.
 // Without it a CLI step's spend row said 0% cached on a conversation that was
 // almost entirely cache reads, and priced a billable run at nothing.
-func (s *stepUsage) addCLIReport(cached int, costUSD float64, finishReason string) {
-	if cached == 0 && costUSD == 0 && finishReason == "" {
+func (s *stepUsage) addCLIReport(cached, cacheWrite int, costUSD float64, finishReason, model string) {
+	if cached == 0 && costUSD == 0 && finishReason == "" && model == "" {
 		return
 	}
 
@@ -203,6 +205,11 @@ func (s *stepUsage) addCLIReport(cached int, costUSD float64, finishReason strin
 	defer s.mu.Unlock()
 
 	s.cached += cached
+	s.cacheWrite += cacheWrite
+
+	if model != "" {
+		s.cliModel = model
+	}
 
 	if costUSD > 0 {
 		s.costUSD += costUSD
@@ -424,8 +431,8 @@ func (s *stepUsage) snapshot() usage.Step {
 
 	return usage.Step{
 		Step: s.name, Prompt: s.prompt, Completion: s.completion, Total: s.total,
-		Cached: s.cached, Reasoning: s.reasoning, CostUSD: s.costUSD,
-		ModelServed: s.served, FinishReason: s.finishReason, Raw: s.raw,
+		Cached: s.cached, CacheWrite: s.cacheWrite, Reasoning: s.reasoning, CostUSD: s.costUSD,
+		ModelServed: s.served, CLIModel: s.cliModel, FinishReason: s.finishReason, Raw: s.raw,
 	}
 }
 

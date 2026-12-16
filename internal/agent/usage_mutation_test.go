@@ -36,13 +36,15 @@ func TestAddCLIReportKeepsEachFigureAlone(t *testing.T) {
 
 	usage := &stepUsage{}
 
-	usage.addCLIReport(0, 0, "end_turn")
-	usage.addCLIReport(3, 0, "")
-	usage.addCLIReport(0, 0.5, "")
+	usage.addCLIReport(0, 0, 0, "end_turn", "")
+	usage.addCLIReport(3, 0, 0, "", "")
+	usage.addCLIReport(0, 0, 0.5, "", "")
+	usage.addCLIReport(0, 0, 0, "", "claude-sonnet-5")
+	usage.addCLIReport(4, 2, 0, "", "")
 
 	got := usage.snapshot()
-	if got.Cached != 3 || !closeEnough(got.CostUSD, 0.5) || got.FinishReason != "end_turn" {
-		t.Errorf("snapshot = %+v, want cached 3 / cost 0.5 / finish end_turn kept across reports that lack one", got)
+	if got.Cached != 7 || got.CacheWrite != 2 || !closeEnough(got.CostUSD, 0.5) || got.FinishReason != "end_turn" || got.CLIModel != "claude-sonnet-5" || got.ModelServed != "" {
+		t.Errorf("snapshot = %+v, want cached 7 / cache write 2 / cost 0.5 / finish end_turn / CLI model claude-sonnet-5 kept across reports that lack one, and no served model", got)
 	}
 }
 
