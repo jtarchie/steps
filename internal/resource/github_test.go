@@ -850,7 +850,7 @@ func TestGitHubPRsCheckNamesTheMergeBase(t *testing.T) {
 	}
 }
 
-// TestGitHubPRsCheckComparesOnlyWhatMoved: polls sharing a CheckShare ask for a merge base once per head and base tip, a null baseRef always asks, and a check with no share (a build's own) always asks (#402).
+// TestGitHubPRsCheckComparesOnlyWhatMoved: polls sharing a CheckShare, and a daemon's builds handed its memo, ask for a merge base once per head and base tip, a null baseRef always asks, and a check with no memo (`steps run`) always asks (#402).
 func TestGitHubPRsCheckComparesOnlyWhatMoved(t *testing.T) {
 	var (
 		compares []string
@@ -869,7 +869,9 @@ func TestGitHubPRsCheckComparesOnlyWhatMoved(t *testing.T) {
 	})
 
 	source := map[string]any{"repo": "acme/app", "token_env": connection.TokenEnv, "endpoint": connection.Endpoint}
-	polls := WithCheckShare(context.Background(), NewCheckShare(time.Minute))
+	share := NewCheckShare(time.Minute)
+	polls := WithCheckShare(context.Background(), share)
+	builds := WithMergeBases(context.Background(), share)
 	otherHead := strings.Repeat("c", 40)
 
 	for _, tc := range []struct {
@@ -882,7 +884,8 @@ func TestGitHubPRsCheckComparesOnlyWhatMoved(t *testing.T) {
 		{"nothing moved", polls, prHead, `{"target":{"oid":"` + strings.Repeat("1", 40) + `"}}`, 1},
 		{"base moved", polls, prHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 2},
 		{"head moved", polls, otherHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 3},
-		{"a build's own check", context.Background(), otherHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 4},
+		{"a daemon build after an unchanged poll", builds, otherHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 3},
+		{"a steps run check", context.Background(), otherHead, `{"target":{"oid":"` + strings.Repeat("2", 40) + `"}}`, 4},
 		{"no base ref", polls, otherHead, "null", 5},
 		{"still no base ref", polls, otherHead, "null", 6},
 	} {

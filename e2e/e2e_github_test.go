@@ -484,7 +484,7 @@ jobs:
 	}
 }
 
-// TestWatchGitHubPRsComparesOnlyWhenHeadOrBaseMoves: a merge base is decided by the head and the base branch's tip alone, so a daemon asks GitHub for it once per pair however many polls see that pair, and a moved tip asks again but is a new version only when the merge base moved with it (#402).
+// TestWatchGitHubPRsComparesOnlyWhenHeadOrBaseMoves: a merge base is decided by the head and the base branch's tip alone, so a daemon asks GitHub for it once per pair however many polls and builds see that pair, and a moved tip asks again but is a new version only when the merge base moved with it (#402).
 func TestWatchGitHubPRsComparesOnlyWhenHeadOrBaseMoves(t *testing.T) {
 	t.Parallel()
 
@@ -515,7 +515,7 @@ jobs:
 	fixture.coldStart(t)
 	fixture.watch(t)
 
-	// Counted against the branch only, which is what a check compares from; a get compares from the version's merge base. A build checks for itself too, outside the polls' memo, so each build adds one.
+	// Counted against the branch only, which is what a check compares from; a get compares from the version's merge base. A build checks for itself too, but through the polls' memo, so a build after an unchanged poll adds none.
 	assertCompares := func(step string, want int) {
 		t.Helper()
 
@@ -525,21 +525,21 @@ jobs:
 		}
 	}
 
-	assertCompares("nothing moved", 2)
+	assertCompares("nothing moved", 1)
 
 	fake.setPR(7, func(pr *fakePR) { pr.BaseTip = commit("2") })
 	fixture.watch(t)
-	assertCompares("main moved", 3)
+	assertCompares("main moved", 2)
 	fixture.assertDid(t)
 
 	fake.setPR(7, func(pr *fakePR) { pr.BaseTip, pr.MergeBase = commit("3"), commit("b") })
 	fixture.watch(t)
-	assertCompares("the base was rewritten", 5)
+	assertCompares("the base was rewritten", 3)
 	fixture.assertDid(t, commit("b"))
 
 	fake.setPR(7, func(pr *fakePR) { pr.SHA = commit("8") })
 	fixture.watch(t)
-	assertCompares("the head moved", 7)
+	assertCompares("the head moved", 4)
 	fixture.assertDid(t, commit("b"), commit("b"))
 }
 

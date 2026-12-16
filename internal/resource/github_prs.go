@@ -150,20 +150,17 @@ type searchedPR struct {
 	sha, base, baseTip, mergeBase string
 }
 
-// mergeBases is what one process's polls last learned of each search's pull requests. A merge base is a function of the head and the base branch's tip alone, so a pull request whose two are what they were needs no compare (#402); the version cannot hold the tip, which moves on every merge to the branch.
+// mergeBases is what one daemon's polls and builds last learned of each search's pull requests. A merge base is a function of the head and the base branch's tip alone, so a pull request whose two are what they were needs no compare (#402); the version cannot hold the tip, which moves on every merge to the branch.
 type mergeBases struct {
 	mu   sync.Mutex
 	seen map[string]map[int]searchedPR
 }
 
-// mergeBasesFor is the memo the polls under ctx share, or nil: a build checks for itself, and a nil memo recalls nothing.
+// mergeBasesFor is the memo the checks under ctx share, or nil: `steps run` has none, and a nil memo recalls nothing.
 func mergeBasesFor(ctx context.Context) *mergeBases {
-	share, _ := ctx.Value(checkShareKey{}).(*CheckShare)
-	if share == nil {
-		return nil
-	}
+	memo, _ := ctx.Value(mergeBasesKey{}).(*mergeBases)
 
-	return &share.mergeBases
+	return memo
 }
 
 func (m *mergeBases) recall(key string) map[int]searchedPR {
