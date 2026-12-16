@@ -38,7 +38,7 @@
         <h3>{{.Title}}</h3>
         {{with .Menu}}<p class="connect-menu">{{range $i, $label := .}}{{if $i}} <span aria-hidden="true">→</span> {{end}}<strong{{enAttr}}>{{$label}}</strong>{{end}}</p>{{end}}
         {{with .Body}}<p>{{.}}</p>{{end}}
-        {{if .Link}}<p><a class="btn" href="{{.Link}}">{{.LinkLabel}}</a></p>{{end}}
+        {{if .Link}}<p><a class="btn" href="{{.Link}}"{{if .External}} rel="noopener" target="_blank"{{end}}>{{.LinkLabel}}</a></p>{{end}}
         {{with .Snippet}}{{template "connectsnippet" .}}{{end}}
       </li>
       {{end}}

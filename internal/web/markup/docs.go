@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/alecthomas/chroma/v3"
 	"github.com/alecthomas/chroma/v3/lexers"
@@ -12,6 +13,8 @@ import (
 	"github.com/yuin/goldmark/v2/parser"
 	gmrender "github.com/yuin/goldmark/v2/renderer"
 	"github.com/yuin/goldmark/v2/renderer/html"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 
 	"github.com/jtarchie/steps/docs"
 )
@@ -20,12 +23,40 @@ import (
 var docsParser = parser.New(
 	parser.WithExtensions(extension.NewGFMParser()),
 	parser.WithAutoHeadingID(),
+	parser.WithASTTransformers(util.Prioritized[parser.ASTTransformer](newTabLinks{}, 100)),
 )
 
 var docsRenderer = html.New(
 	html.WithExtensions(extension.NewGFMHTMLRenderer()),
 	html.WithNodeRendererDecorator(ast.KindCodeBlock, highlightDocsFence),
 )
+
+// newTabLinks opens a link that leaves the daemon in a tab of its own, so following one does not lose the page being read; a relative link to another doc page stays in place.
+type newTabLinks struct{}
+
+func (newTabLinks) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
+	source := reader.Source()
+
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		var destination string
+
+		switch link := node.(type) {
+		case *ast.Link:
+			destination = link.Destination.Value(source)
+		case *ast.AutoLink:
+			destination = link.Destination.Value(source)
+		default:
+			return ast.WalkContinue, nil
+		}
+
+		if entering && (strings.HasPrefix(destination, "https://") || strings.HasPrefix(destination, "http://")) {
+			node.SetAttribute("target", text.NewMultiLineValueFromString("_blank", nil))
+			node.SetAttribute("rel", text.NewMultiLineValueFromString("noopener", nil))
+		}
+
+		return ast.WalkContinue, nil
+	})
+}
 
 // docsFormatter draws its own <pre>, unlike highlight.go's codeFormatter.
 var docsFormatter = classFormatter{pre: true}

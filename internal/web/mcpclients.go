@@ -25,6 +25,11 @@ type connectStep struct {
 	Snippet   string
 }
 
+// External is a web page rather than a deep link into an installed app: only the page gets a tab of its own, since a cursor: or vscode: link opened in one leaves an empty tab behind.
+func (s connectStep) External() bool {
+	return strings.HasPrefix(string(s.Link), "https://") || strings.HasPrefix(string(s.Link), "http://")
+}
+
 // connectClient is one tab.
 type connectClient struct {
 	Slug string

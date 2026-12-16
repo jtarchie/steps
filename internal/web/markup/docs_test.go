@@ -73,3 +73,22 @@ func TestDocFencedCodeIsHighlightedInTheUIsOwnStyle(t *testing.T) {
 		t.Errorf("the block was highlighted in something other than the UI's own palette:\n%s", html)
 	}
 }
+
+// TestDocLinksLeavingTheDaemonOpenANewTab: a reader following a link out of the docs keeps the page they were reading; a link to another doc page stays in place.
+func TestDocLinksLeavingTheDaemonOpenANewTab(t *testing.T) {
+	t.Parallel()
+
+	html := renderDocs(t, "[out](https://example.com/x) and [in](agents.md) and <https://example.com/auto>\n")
+
+	if !strings.Contains(html, `<a href="https://example.com/x" target="_blank" rel="noopener">`) {
+		t.Errorf("an external link opens in the same tab:\n%s", html)
+	}
+
+	if !strings.Contains(html, `<a href="https://example.com/auto" target="_blank" rel="noopener">`) {
+		t.Errorf("an external autolink opens in the same tab:\n%s", html)
+	}
+
+	if strings.Contains(html, `<a href="agents.md" target`) {
+		t.Errorf("a link to another doc page opens a new tab:\n%s", html)
+	}
+}
