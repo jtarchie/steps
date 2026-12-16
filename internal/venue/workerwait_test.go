@@ -168,7 +168,7 @@ func TestAnAnsweredAgentWaitsOutADropToFetchItsOutputs(t *testing.T) {
 
 	sync, _ := runner.(shell.Syncer)
 
-	dropAndWait(t, &s.conn)
+	dropAndWait(t, s.conn)
 
 	// Unmarked, as mid-conversation: the dropped connection fails the fetch, which is what proves the drop is real.
 	err = sync.Sync(t.Context())
@@ -247,7 +247,7 @@ func dropBetweenCommands(t *testing.T, wait, outage time.Duration) (int64, error
 	s.conn.adopt(server.Dial(t))
 	s.attempted, s.inner = true, fineRunner{}
 
-	dropAndWait(t, &s.conn)
+	dropAndWait(t, s.conn)
 	server.DropFor(outage)
 
 	err := shell.Run(ctx, runner, "true")

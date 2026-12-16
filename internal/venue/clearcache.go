@@ -67,7 +67,7 @@ func dialOnly(ctx context.Context, worker Worker) (*plusSession, func(), error) 
 	s := newPlusSession(worker, shell.RunnerSpec{})
 
 	hangUpSSH := func() {
-		if client := s.conn.current(); client != nil {
+		if client := s.conn.current(); client != nil && !s.shared {
 			_ = client.Close()
 		}
 	}

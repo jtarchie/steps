@@ -717,7 +717,7 @@ func TestDockerPlusReleasesItsVolumesAfterADroppedConnection(t *testing.T) {
 		t.Cleanup(func() { _ = exec.CommandContext(context.Background(), "docker", "volume", "rm", "-f", name).Run() }) //nolint:gosec // a name the session made
 	}
 
-	dropAndWait(t, &runner.(plusRunner).s.conn)
+	dropAndWait(t, runner.(plusRunner).s.conn)
 
 	err = runner.Close()
 	if err != nil {
@@ -773,7 +773,7 @@ func TestDockerPlusKillsTheCommandADropInterrupted(t *testing.T) {
 		t.Fatalf("runner is %T, want a docker+ runner", runner)
 	}
 
-	assertInterruptedCommandIsKilled(t, runner, "41", func() { dropAndWait(t, &plus.s.conn) })
+	assertInterruptedCommandIsKilled(t, runner, "41", func() { dropAndWait(t, plus.s.conn) })
 }
 
 // assertInterruptedCommandIsKilled starts a long command, drops the connection under it, and checks the next command finds no trace of it running.

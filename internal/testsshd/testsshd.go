@@ -32,6 +32,8 @@ type Server struct {
 	KnownHosts string
 
 	Execs atomic.Int64
+	// Handshakes counts connections that authenticated: what a client sharing one connection pays once.
+	Handshakes atomic.Int64
 	// Must stay zero: OpenSSH ignores env requests without AcceptEnv, so a venue relying on them would pass here and fail in production.
 	EnvRequests  atomic.Int64
 	StreamLocals atomic.Int64
@@ -212,6 +214,8 @@ func (s *Server) serve(conn net.Conn, config *ssh.ServerConfig) {
 		return
 	}
 	defer func() { _ = sshConn.Close() }()
+
+	s.Handshakes.Add(1)
 
 	go ssh.DiscardRequests(requests)
 
