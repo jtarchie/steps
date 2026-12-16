@@ -20,7 +20,8 @@ func TestEndToEndBuiltinBuildersRefuseAContextResolvingToTheirOwnTrees(t *testin
 			"a symlink to the root": {
 				source: "mkdir -p src meta && echo unused > meta/ctx && ln -s .. src/app",
 				params: "CONTEXT: src/app",
-				want:   `: CONTEXT src/app is /\S+, which holds the step's build cache or its image/ output; point CONTEXT at the source directory`,
+				// A daemon the input reaches through a volume refuses the escaping symlink at the copy, before any builder exists; a local one bind-mounts it and the builder's script refuses.
+				want: `: CONTEXT src/app is /\S+, which holds the step's build cache or its image/ output; point CONTEXT at the source directory|invalid symlink \W*/d/app\W+-> \W*\.\.`,
 			},
 			"a symlink out of the step": {
 				source: "mkdir -p src meta && echo unused > meta/ctx && ln -s / src/app",
