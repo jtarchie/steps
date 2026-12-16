@@ -29,11 +29,13 @@ curl -sf "http://127.0.0.1:$port/static/app.css" >"$out/steps.css"
 # The directory is the page list, so a new page ships next export without editing this file.
 for md in docs/*.md; do
   page=$(basename "$md")
-  html="$out/${page%.md}.html"
+  # The site serves lowercase paths only, so the README is index.html.
+  name=${page%.md}; [ "$name" = README ] && name=index
+  html="$out/$name.html"
   curl -sf "http://127.0.0.1:$port/docs/$page" >"$state/page.html"
 
   # Everything outside <main> is the daemon's chrome: status bar, jump palette, htmx.
-  perl -0777 -ne 'print $1 if m{<main>(.*?)</main>}s' "$state/page.html" >"$state/main.html"
+  perl -0777 -ne 'print $1 if m{<main\b[^>]*>(.*?)</main>}s' "$state/page.html" >"$state/main.html"
   test -s "$state/main.html" || { echo "$page: no <main> in the rendered page" >&2; exit 1; }
 
   title=$(perl -0777 -ne 'print $1 if m{<h1[^>]*>(.*?)</h1>}s' "$state/main.html" | perl -pe 's/<[^>]+>//g')
@@ -41,6 +43,7 @@ for md in docs/*.md; do
 
   # Absolute /docs/ links first so the relative rule below cannot double-rewrite them; ../ climbs out of docs/ (schema, examples/) and goes to GitHub.
   perl -pe '
+    s{href="(?:/docs/)?README\.md(#[^"]*)?"}{href="index.html$1"}g;
     s{href="/docs/([A-Za-z0-9._-]+)\.md"}{href="$1.html"}g;
     s{href="([A-Za-z0-9._-]+)\.md(#[^"]*)?"}{href="$1.html$2"}g;
     s{href="\.\./([^"]+)"}{href="'"$repo_url"'/$1"}g;
@@ -61,7 +64,7 @@ for md in docs/*.md; do
   <a class="brand" href="https://stepsci.dev"><b>steps</b> docs</a>
   <nav class="tabs" aria-label="Sections">
     <a class="tab" href="https://stepsci.dev">site</a>
-    <a class="tab" aria-current="page" href="README.html">docs</a>
+    <a class="tab" aria-current="page" href="index.html">docs</a>
     <a class="tab" href="https://github.com/jtarchie/steps">github</a>
     <a class="tab" href="https://github.com/jtarchie/steps/releases">releases</a>
   </nav>

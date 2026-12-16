@@ -5,11 +5,13 @@
 #   snapshot   main: gate, goreleaser snapshot, run the binary. Publishes nothing.
 #   release    new v* tag: gate and release notes side by side, goreleaser release, check the published archive.
 #   bump       08:00 daily: go get -u, gate, push to main; tags the next patch when the bump cleared a govulncheck finding, which release then takes.
+#   site       after release: the tag's docs onto stepsci.dev, then the front page's version and download links.
 #
 #   git tag v0.1.0 && git push origin v0.1.0
 #   steps web --config steps.yml --worker docker-box=docker+ssh://me@box && steps pipeline set -c examples/release.yml
 #
 # Needs: a docker+ssh worker for docker-box, a daemon secret source named `op` answering `gh_token` (`repo` scope), and vars git_name and git_email (bump's commit author).
+# site needs `steps mcp login topbanana -p release` once: that login is the owner's whole Top Banana account, so every call names the slug from a resource's source:.
 # `steps run`/`steps test` refuse a ((source:name)) reference without `--config steps.yml`, the daemon's file: it alone defines `op` (docs/secrets.md).
 #
 # The tag is the trigger and the decision, so pushing one publishes: only bump
@@ -17,6 +19,12 @@
 # fix), and the gate is all that stands between a tag and a release. Built from github.com, not the local clone,
 # because a release must come from what is pushed. The gate is `task` (the
 # repo has no CI); --skip=before stops goreleaser's own `go test` running twice.
+
+mcp_servers:
+  - name: topbanana
+    endpoint: https://apps.topbanana.dev/mcp
+    auth:
+      type: oauth
 
 resource_types:
   # A put, not a task: a succeeded task is cached and skipped, a publish must not be.
@@ -64,6 +72,32 @@ resource_types:
         git -C repo push -q --no-verify "$uri" "$sha:refs/tags/$next" >&2
         echo "tagged $sha as $next (after $last)" >&2
         printf '{"tag":"%s","ref":"%s"}\n' "$next" "$sha"
+
+  # Docs pages are generated, so they are written whole; content is a {file: ...} param, which steps trims.
+  - name: topbanana-file
+    config:
+      mcp:
+        server: topbanana
+        out:
+          tool: write_file
+          args:
+            slug: "{{ .source.slug }}"
+            path: "{{ .params.path }}"
+            content: "{{ .params.content }}"
+
+  # The front page is hand-written and the site serves a reformatted copy of its source, so a version moves by exact-text edit, never by writing back what was served. No match is an error, which fails the put.
+  - name: topbanana-edit
+    config:
+      mcp:
+        server: topbanana
+        out:
+          tool: edit_file
+          args:
+            slug: "{{ .source.slug }}"
+            path: "{{ .params.path }}"
+            old_text: "{{ .params.old }}"
+            new_text: "{{ .params.new }}"
+            replace_all: true
 
 resources:
   - name: main
@@ -115,6 +149,16 @@ resources:
     source: {}
     secrets:
       GH_TOKEN: ((op:gh_token))
+
+  - name: site
+    type: topbanana-file
+    source:
+      slug: stepsci
+
+  - name: front
+    type: topbanana-edit
+    source:
+      slug: stepsci
 
 # A @claude/ CLI agent, so daemon.rb pauses this pipeline while `claude` is logged out. network: none fences its shell; notes-context fetched everything it reads.
 agents:
@@ -377,3 +421,90 @@ jobs:
             when: test -s meta/fixed
         inputs: [meta]
         when: test -s meta/changed
+
+  # Its own job, so a stale Top Banana login or a site hiccup holds the site, never a release, and re-runs without re-publishing.
+  # Latest that passed, not every: a backlog of tags would publish each in turn.
+  - name: site
+    serial: true
+    timeout: 30m
+    plan:
+      - get: repo
+        resource: tag
+        passed: [release]
+        trigger: true
+      # The exporter is tooling, not release content: main's copy follows the daemon's page layout, which the tag's may not (v0.7.0's looked for a bare <main>).
+      - get: tools
+        resource: main
+      # The tag's docs, rendered by the tag's published linux binary, so the site shows what the archive runs.
+      - task: render
+        image: golang:1.27
+        inputs: [repo, tools]
+        outputs: [site, meta]
+        timeout: 10m
+        run: |
+          set -e
+          tag=$(git -c safe.directory='*' -C repo describe --tags --exact-match)
+          v=${tag#v}
+          case "$(uname -m)" in x86_64) a=amd64 ;; aarch64) a=arm64 ;; *) echo "no steps archive for $(uname -m)" >&2; exit 1 ;; esac
+          curl -fsSL "https://github.com/jtarchie/steps/releases/download/$tag/steps_${v}_linux_$a.tar.gz" | tar -xz -C /usr/local/bin steps
+          (cd repo && STEPS=/usr/local/bin/steps bash ../tools/hack/export-docs.sh ../site/docs >/dev/null)
+          if ls site/docs | grep -v -E '^[a-z0-9._-]+$'; then echo "a docs file name the site cannot serve" >&2; exit 1; fi
+          ls site/docs | sed 's#.*#"docs/&"#' | paste -sd, - | sed 's/.*/[&]/' > meta/pages.json
+          echo "$v" > meta/version
+          # The served copy is reformatted but keeps its links, so the version it names is read from there; each page by itself, so a retry finishes the one a failed put left behind.
+          for f in index.html thanks.html; do
+            old=$(curl -fsS --compressed "https://stepsci.apps.topbanana.dev/$f" | grep -o -E 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's#releases/tag/v##')
+            [ -n "$old" ] || { echo "$f names no release; edit it by hand" >&2; exit 1; }
+            # Never backwards: re-running an older tag leaves a newer front page alone.
+            if [ "$old" != "$v" ] && [ "$(printf '%s\n%s\n' "$old" "$v" | sort -V | tail -1)" = "$v" ]; then echo "$old" > "meta/$f.old"; fi
+            echo "$f: ${old} -> $( [ -s "meta/$f.old" ] && echo "$v" || echo unchanged)"
+          done
+          echo "rendered $(ls site/docs | wc -l) docs files for $tag"
+        assert:
+          stdout: rendered
+      # Docs first, the front page last: it is what announces the version.
+      - put: site
+        across:
+          - var: page
+            from_file: meta/pages.json
+        inputs: [site]
+        params:
+          path: "{{ .vars.page }}"
+          content: {file: "site/{{ .vars.page }}"}
+      # Bare X.Y.Z, so one edit moves both vX.Y.Z and the steps_X.Y.Z_<os>_<arch> archive names.
+      - put: thanks
+        resource: front
+        inputs: [meta]
+        when: test -s meta/thanks.html.old
+        params:
+          path: thanks.html
+          old: {file: meta/thanks.html.old}
+          new: {file: meta/version}
+      - put: index
+        resource: front
+        inputs: [meta]
+        when: test -s meta/index.html.old
+        params:
+          path: index.html
+          old: {file: meta/index.html.old}
+          new: {file: meta/version}
+      # What the site serves, from its own host: stepsci.dev sits behind a CDN that may answer with what it held before.
+      - task: verify
+        image: golang:1.27
+        inputs: [meta]
+        run: |
+          set -e
+          v=$(cat meta/version)
+          host=https://stepsci.apps.topbanana.dev
+          for p in $(tr -d '[]"' < meta/pages.json | tr , ' '); do
+            curl -fsS -o /dev/null "$host/$p" || { echo "$host/$p does not answer" >&2; exit 1; }
+          done
+          for f in index.html thanks.html; do
+            have=$(curl -fsS --compressed "$host/$f" | grep -o -E 'releases/tag/v[0-9]+\.[0-9]+\.[0-9]+' | sort -u | sed 's#releases/tag/v##')
+            [ "$(printf '%s\n%s\n' "$have" "$v" | sort -V | tail -1)" = "$have" ] && [ "$(echo "$have" | wc -l)" -eq 1 ] || { echo "$f names $(echo $have), expected $v or newer" >&2; exit 1; }
+          done
+          url=$(curl -fsS --compressed "$host/index.html" | grep -o -E 'https://github.com/jtarchie/steps/releases/download/[^ "<|]+\.tar\.gz' | head -1)
+          curl -fsSIL -o /dev/null "$url" || { echo "the front page's install link $url does not answer" >&2; exit 1; }
+          echo "site shows $v"
+        assert:
+          stdout: "site shows"
