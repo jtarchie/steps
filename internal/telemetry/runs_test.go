@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 
 	"go.opentelemetry.io/otel/codes"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -125,11 +128,64 @@ func TestARunsGetsEndWithIt(t *testing.T) {
 	ctx := tracer.StartRun(context.Background(), "r1", "build")
 
 	tracer.Event(ctx, events.Event{Type: events.TypeStepSkipped, RunID: "r1", StepID: 1, StepKind: "get", Status: "skipped"})
-	tracer.EndRun(ctx, "r1", "succeeded", "")
+	tracer.Event(ctx, events.Event{Type: events.TypeStepStarted, RunID: "r1", StepID: 2, StepKind: "get"})
+	tracer.Event(ctx, events.Event{Type: events.TypeStepFetched, RunID: "r1", StepID: 2, StepKind: "get", Status: "succeeded"})
+	tracer.EndRun(ctx, "r1", "aborted", "")
 
-	if len(tracer.gets) != 0 {
-		t.Errorf("gets held after the run ended: %v", tracer.gets)
+	if len(tracer.gets) != 0 || len(tracer.fetched) != 0 {
+		t.Errorf("gets held after the run ended: %v, %v", tracer.gets, tracer.fetched)
 	}
+}
+
+// A get's span is its fetch (#400): its build's later failure, carried by the get's step_finished, is neither a second span nor the get's outcome.
+func TestAGetEndsWithItsFetch(t *testing.T) {
+	t.Parallel()
+
+	tracer, exporter, reader := meteredTracer(t)
+	ctx := tracer.StartRun(context.Background(), "r1", "build")
+
+	get := events.Event{RunID: "r1", StepID: 1, StepKind: "get", StepName: "repo"}
+	for _, event := range []events.Event{
+		{Type: events.TypeStepStarted},
+		{Type: events.TypeStepFetched, Status: "succeeded", DurationMS: 5},
+		{Type: events.TypeStepFinished, Status: "failed", Text: "task last failed", DurationMS: 900},
+	} {
+		event.RunID, event.StepID, event.StepKind, event.StepName = get.RunID, get.StepID, get.StepKind, get.StepName
+		tracer.Event(ctx, event)
+	}
+
+	tracer.EndRun(ctx, "r1", "failed", "")
+
+	gets := len(slices.DeleteFunc(exporter.GetSpans().Snapshots(), func(s sdktrace.ReadOnlySpan) bool { return s.Name() != "get repo" }))
+	span := spanNamed(t, exporter, "get repo")
+	if gets != 1 || span.Status().Code == codes.Error || attr(span, "cicd.pipeline.task.run.result") != "success" {
+		t.Errorf("%d get spans, the get's ending %v (%s), want one, the fetch's success", gets, span.Status(), attr(span, "cicd.pipeline.task.run.result"))
+	}
+
+	if measured := stepDurations(t, reader); len(measured) != 1 || measured["success"] != 1 {
+		t.Errorf("the get measured %v, want one success", measured)
+	}
+}
+
+// stepDurations counts steps.step.duration's points by result.
+func stepDurations(t *testing.T, reader *sdkmetric.ManualReader) map[string]uint64 {
+	t.Helper()
+
+	measured := map[string]uint64{}
+
+	for _, m := range collected(t, reader) {
+		histogram, ok := m.Data.(metricdata.Histogram[float64])
+		if m.Name != "steps.step.duration" || !ok {
+			continue
+		}
+
+		for _, point := range histogram.DataPoints {
+			result, _ := point.Attributes.Value("cicd.pipeline.task.run.result")
+			measured[result.AsString()] += point.Count
+		}
+	}
+
+	return measured
 }
 
 // A note's text is data, never the event's name: a backend groups by name, and a version or a PR title in it is a new name per run.

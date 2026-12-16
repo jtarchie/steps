@@ -17,7 +17,7 @@ import (
 	"github.com/jtarchie/steps/internal/events"
 )
 
-// runTracer draws a run as its display tree, and measures it: the job's span is the root, and each step's span sits under the step whose id is its ParentStepID, which is the tree the web transcript draws from the same events, except for a get's build (see container).
+// runTracer draws a run as its display tree, and measures it: the job's span is the root, and each step's span sits under the step whose id is its ParentStepID, which is the tree the web transcript draws from the same events, except for a get's build (see container), and a get's span ends with its fetch (step_fetched), not that build.
 type runTracer struct {
 	tracer trace.Tracer
 
@@ -36,6 +36,8 @@ type runTracer struct {
 	runs map[string]runInfo
 	// Where each get hangs, kept past its span's end: a cached chain's skips arrive after the get's own skip closed it.
 	gets map[stepKey]int64
+	// A triggering get's step_finished comes after its build, once its fetch already ended its span; drawn or measured again it would be a second get with the build's outcome.
+	fetched map[stepKey]bool
 }
 
 type runInfo struct {
@@ -92,6 +94,7 @@ func newRunTracer(tracer trace.Tracer, meter metric.Meter) (*runTracer, error) {
 		active:        map[stepKey]metric.MeasurementOption{},
 		runs:          map[string]runInfo{},
 		gets:          map[stepKey]int64{},
+		fetched:       map[stepKey]bool{},
 	}, nil
 }
 
@@ -103,7 +106,17 @@ func (t *runTracer) Event(ctx context.Context, event events.Event) {
 	switch event.Type {
 	case events.TypeStepStarted:
 		t.startStep(ctx, event)
+	case events.TypeStepFetched:
+		t.endStep(ctx, event)
+		t.fetched[stepKey{event.RunID, event.StepID}] = true
 	case events.TypeStepFinished, events.TypeStepSkipped:
+		key := stepKey{event.RunID, event.StepID}
+		if t.fetched[key] {
+			delete(t.fetched, key)
+
+			return
+		}
+
 		t.endStep(ctx, event)
 	case events.TypeStepNote:
 		t.note(event)
@@ -293,6 +306,12 @@ func (t *runTracer) EndRun(ctx context.Context, runID, status, text string) {
 	for key := range t.gets {
 		if key.run == runID {
 			delete(t.gets, key)
+		}
+	}
+
+	for key := range t.fetched {
+		if key.run == runID {
+			delete(t.fetched, key)
 		}
 	}
 

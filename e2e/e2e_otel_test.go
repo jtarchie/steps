@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/store"
 
 	collectorlogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
@@ -289,7 +291,7 @@ func TestOTelTracesARunAsItsStepTree(t *testing.T) {
 	}
 }
 
-// TestOTelHangsAFlatPlansStepsUnderTheRun: a plan opening with a get is still flat in its trace (#400) — each step under the run, not under the get whose build the rest of the plan runs in, while the get's own hook stays under the get and a do:'s step under the do:.
+// TestOTelHangsAFlatPlansStepsUnderTheRun: a plan opening with a get is still flat in its trace (#400) — each step under the run, not under the get whose build the rest of the plan runs in, while the get's own hook stays under the get and a do:'s step under the do:. The get's span is its fetch, as Concourse times a get, so a later step's failure is not the get's; the run's record still folds the build under the get.
 func TestOTelHangsAFlatPlansStepsUnderTheRun(t *testing.T) {
 	collector := newOTLPCollector(t)
 
@@ -318,17 +320,49 @@ jobs:
     - task: nested
       run: echo nested
   - task: last
-    run: echo last
+    run: exit 1
 `)
 
 	err := stepsRun(t, []string{"run", path, "--job", "build"})
-	if err != nil {
-		t.Fatalf("steps run: %v", err)
+	if err == nil {
+		t.Fatal("steps run succeeded, want the last task's failure")
 	}
 
 	spans, _ := collector.snapshot()
 	run := findSpan(t, spans, tracepb.Span_SPAN_KIND_SERVER, "RUN build")
 	get := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "get repo")
+	first := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task first")
+
+	if get.GetEndTimeUnixNano() > first.GetStartTimeUnixNano() {
+		t.Errorf("get repo ends at %d, after task first starts at %d, want it ended by then", get.GetEndTimeUnixNano(), first.GetStartTimeUnixNano())
+	}
+
+	if get.GetStatus().GetCode() == tracepb.Status_STATUS_CODE_ERROR || spanAttr(get, "cicd.pipeline.task.run.result") != "success" {
+		t.Errorf("get repo ended %v (%s), want the fetch's success", get.GetStatus(), spanAttr(get, "cicd.pipeline.task.run.result"))
+	}
+
+	gets := 0
+
+	for _, span := range spans {
+		if span.GetName() == "get repo" {
+			gets++
+		}
+	}
+
+	if gets != 1 {
+		t.Errorf("%d get repo spans, want 1", gets)
+	}
+
+	measured := collector.latest("steps.step.duration")
+	if got := histogramCount(measured, map[string]string{"steps.step.kind": "get", "cicd.pipeline.task.run.result": "success"}); got != 1 {
+		t.Errorf("steps.step.duration counted %d get successes, want 1", got)
+	}
+
+	if got := histogramCount(measured, map[string]string{"steps.step.kind": "get", "cicd.pipeline.task.run.result": "failure"}); got != 0 {
+		t.Errorf("steps.step.duration counted %d get failures, want 0", got)
+	}
+
+	assertGetFoldsItsBuild(t, path)
 	do := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "do")
 
 	assertUnder(t, run, run, get)
@@ -337,6 +371,47 @@ jobs:
 	assertUnder(t, run, do, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task nested"))
 	assertUnder(t, run, run, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task last"))
 	assertUnder(t, run, get, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "hook ensure · task tidy"))
+}
+
+// assertGetFoldsItsBuild: the run's record, which the web transcript folds, still has the get containing its build and ending with it, failed; its step_fetched is recorded beside that, which runview's TestAGetsFetchChangesNoTranscript folds to nothing.
+func assertGetFoldsItsBuild(t *testing.T, path string) {
+	t.Helper()
+
+	finished, fetched := endsRecorded(t, path)
+
+	get := finished["get repo"]
+	if len(fetched) != 1 || fetched[0].StepID != get.StepID || fetched[0].Status != events.StatusSucceeded {
+		t.Errorf("recorded step_fetched %+v, want the get's one, succeeded", fetched)
+	}
+	if get.Status != events.StatusFailed {
+		t.Errorf("the get's recorded status = %q, want %q: its row ends with its build", get.Status, events.StatusFailed)
+	}
+
+	for _, name := range []string{"task first", "do ", "task last"} {
+		if finished[name].ParentStepID != get.StepID || get.StepID == 0 {
+			t.Errorf("%s is recorded under step %d, want the get's %d", name, finished[name].ParentStepID, get.StepID)
+		}
+	}
+}
+
+// endsRecorded is the run's step_finished rows by kind and name, and its step_fetched rows.
+func endsRecorded(t *testing.T, path string) (map[string]store.RunEventRow, []store.RunEventRow) {
+	t.Helper()
+
+	finished := map[string]store.RunEventRow{}
+
+	var fetched []store.RunEventRow
+
+	for _, row := range stepEvents(t, path) {
+		switch row.Type {
+		case events.TypeStepFinished:
+			finished[row.StepKind+" "+row.StepName] = row
+		case events.TypeStepFetched:
+			fetched = append(fetched, row)
+		}
+	}
+
+	return finished, fetched
 }
 
 // assertUnder checks child is in the run's trace and, when parent is given, directly under it.

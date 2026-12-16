@@ -39,6 +39,8 @@ const (
 	TypeStepStarted  = "step_started"
 	TypeStepFinished = "step_finished"
 	TypeStepSkipped  = "step_skipped"
+	// TypeStepFetched is a triggering get's fetch ending, carrying what step_finished does; that get's step_finished comes only when the build it contains ends. Only a trace reads it, to time the get as Concourse does; every view folds the build under the get, as before.
+	TypeStepFetched = "step_fetched"
 	// TypeStepOutput carries what a step printed. Published once when the
 	// step ends rather than streamed line by line: a transcript wants the
 	// output, and one bounded event per step costs a row instead of
