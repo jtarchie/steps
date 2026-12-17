@@ -260,7 +260,7 @@ func keptIn(steps []store.RunStep, build string) int {
 
 // ResumePoint is what a resume of a failed run would do, for a person deciding whether to press it: the step it picks up at, and how many finished passes it keeps. ok is false when a resume would gain nothing (no finished step to keep, or nothing left unfinished in the build) or would be refused: CheckResumable's answer for a build with work left, read once because a failed run's page asks on every poll.
 func ResumePoint(ctx context.Context, st store.Runs, run store.RunRow, job *config.Job) (string, int, bool) {
-	if run.Status != store.RunFailed || run.Workspace == "" {
+	if !run.Status.Unfinished() || run.Workspace == "" {
 		return "", 0, false
 	}
 

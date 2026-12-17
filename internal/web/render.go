@@ -568,7 +568,7 @@ func sparkline(runs []store.RunRow) []sparkBar {
 
 		bars = append(bars, sparkBar{
 			Height: height,
-			Failed: run.Status == store.RunFailed,
+			Failed: run.Status.Unfinished(),
 			Title:  fmt.Sprintf("%s — %s", formatDuration(run.Duration()), statusWord(run.Status)),
 			Dur:    formatDuration(run.Duration()),
 			Status: statusWord(run.Status),

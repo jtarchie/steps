@@ -83,7 +83,7 @@ func (s *Server) handleRun(c *echo.Context) error {
 	// A failed run opens by answering the question it prompts: what is
 	// different about this one. Only computed for a failure — on a green run
 	// it is trivia, and it costs a second query.
-	if view.Run.Status == store.RunFailed {
+	if view.Run.Status.Unfinished() {
 		err = s.attachDiff(c, &view)
 		if err != nil {
 			return fmt.Errorf("web: %w", err)
@@ -138,7 +138,7 @@ func (s *Server) handleRun(c *echo.Context) error {
 
 // resumePoint asks the runner only of a failed run, and only for a reader the bar is drawn for: a read-only server has no runner, a viewer gets no bar, and the page asks again on every poll.
 func (s *Server) resumePoint(ctx context.Context, pipeline *Pipeline, run store.RunRow, readOnly bool) scheduler.ResumeAt {
-	if s.runner == nil || readOnly || run.Status != store.RunFailed {
+	if s.runner == nil || readOnly || !run.Status.Unfinished() {
 		return scheduler.ResumeAt{}
 	}
 

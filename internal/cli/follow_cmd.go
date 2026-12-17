@@ -185,13 +185,15 @@ func (r *RunsFollowCmd) target(ctx context.Context, st interface {
 	return runs[0], nil
 }
 
-// followedOutcome is the error `steps run` would have returned, so a script wrapping both reads one set of exit codes. runs.status never records "errored", so an errored run exits as failed.
+// followedOutcome is the error `steps run` would have returned, so a script wrapping both reads one set of exit codes.
 func followedOutcome(run store.RunRow) error {
 	switch run.Status {
 	case store.RunSucceeded:
 		return nil
 	case store.RunFailed:
 		return outcome.Fail(fmt.Errorf("run %s failed", run.ID)) //nolint:wrapcheck // Fail is the wrap: it marks the error the way RunJob does
+	case store.RunErrored:
+		return fmt.Errorf("run %s errored", run.ID) //nolint:err113 // unmarked on purpose: an error with no Failure exits ExitErrored, as `steps run` does
 	case store.RunAborted, store.RunSuperseded:
 		return fmt.Errorf("run %s %s: %w", run.ID, run.Status, context.Canceled)
 	case store.RunRunning:

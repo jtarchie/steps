@@ -70,8 +70,6 @@ type RunQuery struct {
 }
 
 // RunStatus is where a run is: running until FinishRun records how it ended.
-// There is no errored: a run the machinery broke is recorded failed, and only
-// a step's own status tells the two apart.
 type RunStatus string
 
 // The statuses a run is recorded with.
@@ -79,10 +77,15 @@ const (
 	RunRunning   RunStatus = "running"
 	RunSucceeded RunStatus = "succeeded"
 	RunFailed    RunStatus = "failed"
-	RunAborted   RunStatus = "aborted"
+	// RunErrored is a run the machinery broke (outcome.Errored: a get with no version, docker, a lost worker) rather than one a step said no to. It resumes, holds and diffs as failed does; only its word and mark differ, since the fix is elsewhere. Runs recorded before it existed stay failed.
+	RunErrored RunStatus = "errored"
+	RunAborted RunStatus = "aborted"
 	// RunSuperseded is a run stopped because a newer version of what it built arrived (supersede:): an abort the pipeline asked for, never a failure.
 	RunSuperseded RunStatus = "superseded"
 )
+
+// Unfinished reports a run that ended without finishing its work, which a resume can continue: failed or errored. Aborted and superseded were stopped on purpose.
+func (s RunStatus) Unfinished() bool { return s == RunFailed || s == RunErrored }
 
 // NewRun is what StartRun mints a run from.
 type NewRun struct {

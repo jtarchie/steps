@@ -127,7 +127,7 @@ func resumableTrees(st store.Runs) []string {
 	var trees []string
 
 	for _, run := range runs {
-		if run.Status == store.RunFailed || run.Status == store.RunRunning {
+		if run.Status.Unfinished() || run.Status == store.RunRunning {
 			trees = append(trees, run.Workspace)
 		}
 	}

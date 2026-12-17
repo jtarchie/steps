@@ -1005,7 +1005,7 @@ func resumeAsked(
 			return ctx, provider, "", fmt.Errorf("scheduler: run %s already succeeded: %w", runID, ErrNotResumable)
 		}
 
-		asked = found && run.Status == store.RunFailed
+		asked = found && run.Status.Unfinished()
 	}
 
 	ctx, provider, resumed := resume(ctx, target, job, runID, provider)

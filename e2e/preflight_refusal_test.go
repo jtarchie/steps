@@ -64,8 +64,8 @@ jobs:
 		t.Fatalf("recorded %d runs, want 1: a refused job is still a run", len(runs))
 	}
 
-	if runs[0].Status != store.RunFailed {
-		t.Errorf("run status = %q, want %q", runs[0].Status, store.RunFailed)
+	if runs[0].Status != store.RunErrored {
+		t.Errorf("run status = %q, want %q", runs[0].Status, store.RunErrored)
 	}
 
 	assertRefusedRunRecord(t, st, runs[0].ID)

@@ -53,8 +53,7 @@ func (r Transcript) Running() bool { return r.Run.Status == store.RunRunning }
 // stuck clock is the lesser wrong than a running step drawn as dead.
 func (r Transcript) ended() bool {
 	switch r.Run.Status {
-	// "errored" is no RunStatus (FinishRun records such a run failed) but outcome's word for it, and a fold handed an event-side run status must still end its steps.
-	case store.RunSucceeded, store.RunFailed, store.RunAborted, store.RunSuperseded, events.StatusErrored:
+	case store.RunSucceeded, store.RunFailed, store.RunErrored, store.RunAborted, store.RunSuperseded:
 		return true
 	case store.RunRunning:
 		return false
