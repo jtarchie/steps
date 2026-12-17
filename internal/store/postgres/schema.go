@@ -8,6 +8,8 @@ package postgres
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was DROP SCHEMA.
 //
+// 36 added run_trees, as sqlite's 50 did.
+//
 // 35 added resource_configs.filed_at, as sqlite's 49 did.
 //
 // 34 added pipelines.set_by, renamed_by and renamed_at, as sqlite's 48 did.
@@ -46,7 +48,7 @@ package postgres
 // 7 added trigger_queue.run_id, the run a claimed row started, which a restart resumes.
 //
 // 6 added identity, which this driver creates only alongside the rest of the schema.
-const schemaVersion = 35
+const schemaVersion = 36
 
 // schema is the sqlite driver's schema in Postgres's own terms; the reason each
 // table and column exists is written there (internal/store/sqlite/schema.go)
@@ -494,6 +496,14 @@ CREATE TABLE IF NOT EXISTS run_inputs (
     PRIMARY KEY (run_id, input_name)
 );
 CREATE INDEX IF NOT EXISTS idx_run_inputs_version ON run_inputs(resource_name, version_json);
+
+CREATE TABLE IF NOT EXISTS run_trees (
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    tree   TEXT NOT NULL,
+    filed  BOOLEAN NOT NULL DEFAULT FALSE,
+    holds  TEXT NOT NULL,
+    PRIMARY KEY (run_id, tree)
+);
 
 -- node_hash is NULL for a hook, and MATCH SIMPLE exempts a row whose key has
 -- a NULL from the composite reference, as sqlite does.

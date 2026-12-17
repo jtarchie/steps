@@ -181,9 +181,29 @@ func TestFirstUnfinishedIsWhereTheWalkStops(t *testing.T) {
 func TestRefuseMissingWorkspaceOnlyWhenSomethingWasKept(t *testing.T) {
 	t.Parallel()
 
+	ctx := t.Context()
+
+	st, err := sqlite.OpenStore(filepath.Join(t.TempDir(), "state.db"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = st.Close() })
+
 	present := t.TempDir()
 	gone := filepath.Join(present, "gone")
+	filed := filepath.Join(present, "filed")
 	kept := map[doneKey]doneStep{{"R#0", 1, 1}: {name: "change"}}
+
+	err = st.StartRun(ctx, store.NewRun{ID: "R", JobName: "build", Workspace: filed})
+	if err == nil {
+		err = st.SaveRunTree(ctx, "R", store.RunTree{Name: "filed", Filed: true, Holds: "{}"})
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	elsewhere := map[doneKey]doneStep{{"R#1", 1, 1}: {name: "change"}}
 
 	for name, tc := range map[string]struct {
@@ -192,12 +212,13 @@ func TestRefuseMissingWorkspaceOnlyWhenSomethingWasKept(t *testing.T) {
 		refused bool
 	}{
 		"kept, tree gone":              {gone, kept, true},
+		"kept, tree filed and removed": {filed, kept, false},
 		"kept, tree present":           {present, kept, false},
 		"kept, no tree recorded":       {"", kept, false},
 		"nothing kept, tree gone":      {gone, elsewhere, false},
 		"nothing kept, nothing at all": {gone, nil, false},
 	} {
-		err := refuseMissingWorkspace("R", tc.root, tc.done, "R#0")
+		err := refuseMissingWorkspace(ctx, st, store.RunRow{ID: "R", Workspace: tc.root}, tc.done, "R#0")
 		if (err != nil) != tc.refused {
 			t.Errorf("%s: refuseMissingWorkspace = %v, want refused=%v", name, err, tc.refused)
 		}

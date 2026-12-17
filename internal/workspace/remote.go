@@ -11,17 +11,20 @@ package workspace
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/jtarchie/steps/internal/config"
 )
 
-// heldFile records, beside artifacts/, what workers hold for the build: the in-memory record dies with the process, and a resume or a replay continues in this tree from another one.
-const heldFile = "held.json"
+// HoldLedger keeps what a build tree holds elsewhere past the process that made the holds: a resume or a replay continues from another one. It is the run's row in the state database, never a file in the tree, so a failed run's tree need not stay on disk to carry it (steps#412).
+type HoldLedger interface {
+	// SaveHolds replaces tree's record; filed says the tree was removed with every artifact in holds.
+	SaveHolds(tree string, filed bool, holds []byte) error
+	// Holds is tree's last record, nil when it has none.
+	Holds(tree string) ([]byte, error)
+}
 
 // heldRecord is a RemoteArtifact without its Pull, which only the pipeline can make.
 type heldRecord struct {
@@ -79,7 +82,7 @@ func (b *isolatingBuild) HoldRemote(name string, remote RemoteArtifact) error {
 	}
 
 	b.remote[name] = remote
-	err = b.saveHeld()
+	err = b.saveHeld(false)
 	b.remoteMu.Unlock()
 
 	b.forgetDigests([]string{name})
@@ -91,8 +94,12 @@ func (b *isolatingBuild) HoldRemote(name string, remote RemoteArtifact) error {
 	return nil
 }
 
-// saveHeld writes every current hold, with remoteMu held. Renamed into place, so a process killed mid-write leaves the last whole record.
-func (b *isolatingBuild) saveHeld() error {
+// saveHeld writes every current hold, with remoteMu held; filed is Shelve's, once the tree holds nothing else.
+func (b *isolatingBuild) saveHeld(filed bool) error {
+	if b.ledger == nil {
+		return nil
+	}
+
 	records := make(map[string]heldRecord, len(b.remote))
 	for name, remote := range b.remote {
 		records[name] = heldRecord{Name: remote.Name, Digest: remote.Digest, Holder: remote.Holder}
@@ -103,13 +110,7 @@ func (b *isolatingBuild) saveHeld() error {
 		return fmt.Errorf("recording what workers hold: %w", err)
 	}
 
-	path := filepath.Join(b.root, heldFile)
-
-	err = os.WriteFile(path+".tmp", data, 0o600)
-	if err == nil {
-		err = os.Rename(path+".tmp", path)
-	}
-
+	err = b.ledger.SaveHolds(filepath.Base(b.root), filed, data)
 	if err != nil {
 		return fmt.Errorf("recording what workers hold: %w", err)
 	}
@@ -117,20 +118,14 @@ func (b *isolatingBuild) saveHeld() error {
 	return nil
 }
 
-// RestoreHeld reads back what a previous process recorded as held for this tree. A record whose artifact is on disk again is stale (a later capture or fetch replaced it, or a pull landed) and is skipped, which is also what makes not rewriting the file on every forget safe.
-func (b *isolatingBuild) RestoreHeld(pull func(holder, digest string) func(context.Context, string) error) error {
-	data, err := os.ReadFile(filepath.Join(b.root, heldFile))
-	if errors.Is(err, fs.ErrNotExist) {
+// RestoreHeld takes the ledger this build records its holds in, and reads back what a previous process recorded there for this tree. A record whose artifact is on disk again is stale (a later capture or fetch replaced it, or a pull landed) and is skipped, which is also what makes not rewriting the record on every forget safe.
+func (b *isolatingBuild) RestoreHeld(ledger HoldLedger, pull func(holder, digest string) func(context.Context, string) error) error {
+	b.ledger = ledger
+	if ledger == nil {
 		return nil
 	}
 
-	if err != nil {
-		return fmt.Errorf("reading what workers hold for %s: %w", b.root, err)
-	}
-
-	var records map[string]heldRecord
-
-	err = json.Unmarshal(data, &records)
+	records, err := b.recordedHolds(ledger)
 	if err != nil {
 		return fmt.Errorf("reading what workers hold for %s: %w", b.root, err)
 	}
@@ -160,6 +155,35 @@ func (b *isolatingBuild) RestoreHeld(pull func(holder, digest string) func(conte
 	}
 
 	return nil
+}
+
+func (b *isolatingBuild) recordedHolds(ledger HoldLedger) (map[string]heldRecord, error) {
+	data, err := ledger.Holds(filepath.Base(b.root))
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+
+	// ponytail: a run that failed before steps#412 recorded its holds in the tree; read until no such tree can be left (its pins last 48h), then delete.
+	if len(data) == 0 {
+		data, _ = os.ReadFile(filepath.Join(b.root, "held.json"))
+	}
+
+	return decodeHolds(data)
+}
+
+func decodeHolds(data []byte) (map[string]heldRecord, error) {
+	if len(data) == 0 {
+		return nil, nil //nolint:nilnil // no record is no holds, and ranging a nil map is that
+	}
+
+	var records map[string]heldRecord
+
+	err := json.Unmarshal(data, &records)
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+
+	return records, nil
 }
 
 func (b *isolatingBuild) staleHold(name string, record heldRecord) bool {

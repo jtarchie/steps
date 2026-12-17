@@ -5,7 +5,9 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -55,8 +57,12 @@ func PrepareReplay(
 		return ctx, "", fmt.Errorf("run %q recorded no workspace, so there is nothing to replay from", sourceRunID)
 	}
 
-	_, err = os.Stat(source.Workspace)
+	tree, there, err := keptTree(ctx, st, source)
 	if err != nil {
+		return ctx, "", err
+	}
+
+	if !there {
 		// The most likely reason by far, and the one worth naming: a replay is
 		// only as good as the tree it forks, and nothing keeps that tree
 		// unless the run was told to.
@@ -87,7 +93,7 @@ func PrepareReplay(
 		return ctx, "", err
 	}
 
-	err = recordReplay(ctx, st, store.NewRun{ID: replayID, JobName: job.Name, Workspace: dir, ConfigSHA: cfg.Revision.SHA, CreatedBy: actor.From(ctx).String()}, sourceRunID, inputs)
+	err = recordReplay(ctx, st, store.NewRun{ID: replayID, JobName: job.Name, Workspace: dir, ConfigSHA: cfg.Revision.SHA, CreatedBy: actor.From(ctx).String()}, sourceRunID, inputs, tree.Holds)
 	if err != nil {
 		return ctx, "", err
 	}
@@ -99,7 +105,7 @@ func PrepareReplay(
 }
 
 // recordReplay files the replay's run, the run it forked, and the versions it binds.
-func recordReplay(ctx context.Context, st resumeFacets, run store.NewRun, sourceRunID string, inputs []store.RunInput) error {
+func recordReplay(ctx context.Context, st resumeFacets, run store.NewRun, sourceRunID string, inputs []store.RunInput, holds string) error {
 	err := st.StartRun(ctx, run)
 	if err != nil {
 		return err //nolint:wrapcheck // StartRun already names the run
@@ -116,7 +122,8 @@ func recordReplay(ctx context.Context, st resumeFacets, run store.NewRun, source
 		return err //nolint:wrapcheck // RecordRunInput already names the run
 	}
 
-	return nil
+	// The fork is a tree of its own, so it starts from the record of what the source's held elsewhere.
+	return st.SaveRunTree(ctx, run.ID, store.RunTree{Name: filepath.Base(run.Workspace), Holds: holds}) //nolint:wrapcheck // SaveRunTree names the run and the tree
 }
 
 // replayIndex resolves --from to a plan position.
@@ -282,7 +289,14 @@ func restorePasses(recorded, done map[doneKey]doneStep, segment planSegment, bui
 func forkWorkspace(ctx context.Context, provider workspace.Provider, source, replayID string) (string, error) {
 	dir := filepath.Join(filepath.Dir(source), "replay-"+replayID)
 
-	err := workspace.CopyTree(ctx, source, dir)
+	// A failed source with nothing left in its tree has none to copy: the fork starts empty, from what the source's record holds.
+	_, err := os.Stat(source)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = os.MkdirAll(dir, 0o750)
+	} else {
+		err = workspace.CopyTree(ctx, source, dir)
+	}
+
 	if err != nil {
 		return "", fmt.Errorf("could not fork the workspace of the replayed run: %w", err)
 	}

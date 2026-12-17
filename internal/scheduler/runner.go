@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -1038,7 +1037,12 @@ func resume(
 
 	// A fresh resume's build finished and took its tree with it; any other continues in that tree, so it has to be there.
 	if err == nil && !fresh {
-		_, err = os.Stat(dir)
+		var kept bool
+
+		kept, err = pipeline.TreeKept(ctx, target.Store, runID)
+		if err == nil && !kept {
+			err = fmt.Errorf("workspace %s is gone", dir)
+		}
 	}
 
 	if err != nil {

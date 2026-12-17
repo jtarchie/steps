@@ -100,7 +100,7 @@ jobs:
 	}
 }
 
-// TestResumeIsNotOfferedOnceTheTreeIsGone: a resume continues in the run's own tree, so with the tree gone the page offers only Retry, and a POST anyway is refused with Retry named rather than quietly building from the top.
+// TestResumeIsNotOfferedOnceTheTreeIsGone: a resume continues from what the failed run filed in the store, so with that gone the page offers only Retry, and a POST anyway is refused with Retry named rather than quietly building from the top.
 func TestResumeIsNotOfferedOnceTheTreeIsGone(t *testing.T) {
 	t.Parallel()
 
@@ -147,22 +147,20 @@ jobs:
 	resume := "/p/" + name + "/runs/" + run.ID + "/resume"
 
 	if page := pageGet(t, served.addr, "/p/"+name+"/runs/"+run.ID); !strings.Contains(page, `action="`+resume+`"`) {
-		t.Fatalf("the failed run offers no Resume while its tree is there, so its absence below proves nothing")
+		t.Fatalf("the failed run offers no Resume while the store holds what it filed, so its absence below proves nothing")
 	}
 
 	// The first read can predate the get re-pointing the row from the job's tree to the build's.
 	run = newestRun(t, served.state, name, "build")
 	if !strings.HasPrefix(run.Workspace, dir) {
-		t.Fatalf("the run's tree %q is outside this test's directory; refusing to remove it", run.Workspace)
+		t.Fatalf("the run's tree %q is outside this test's directory; refusing to remove the store beside it", run.Workspace)
 	}
 
-	err = os.RemoveAll(run.Workspace)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A failed run leaves no tree (steps#412): what it would continue from is what it filed in the store.
+	reclaimStore(t, run.Workspace)
 
 	if page := pageGet(t, served.addr, "/p/"+name+"/runs/"+run.ID); strings.Contains(page, `action="`+resume+`"`) {
-		t.Errorf("the page offers Resume for a run whose tree is gone")
+		t.Errorf("the page offers Resume for a run whose filed artifacts are gone")
 	}
 
 	if status := postEmpty(t, "http://"+served.addr+resume); status != http.StatusConflict {

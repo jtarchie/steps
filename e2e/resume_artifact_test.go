@@ -258,8 +258,8 @@ func TestResumeRefusesWhenTheKeptArtifactIsGone(t *testing.T) {
 	}
 }
 
-// TestResumeRefusesWhenTheKeptWorkspaceIsGone: with the whole tree gone there
-// is nothing to continue from, and that is said before anything runs.
+// TestResumeRefusesWhenTheKeptWorkspaceIsGone: a tree kept with its files in it (--keep-workspace files nothing away) and then removed leaves
+// nothing to continue from, and that is said before anything runs.
 func TestResumeRefusesWhenTheKeptWorkspaceIsGone(t *testing.T) {
 	t.Parallel()
 
@@ -270,7 +270,7 @@ func TestResumeRefusesWhenTheKeptWorkspaceIsGone(t *testing.T) {
 
 	path := writePipeline(t, dir, artifactResumePipeline(dir, versions, "  - get: repo\n    resource: ticks", ""))
 
-	runID, root := failThenCapture(t, path)
+	runID, root := failThenCapture(t, path, "--keep-workspace")
 
 	err := os.RemoveAll(root)
 	if err != nil {

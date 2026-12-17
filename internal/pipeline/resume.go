@@ -173,7 +173,7 @@ func CheckResumable(ctx context.Context, st resumeFacets, runID string, job *con
 		return true, nil
 	}
 
-	return false, refuseMissingWorkspace(runID, run.Workspace, done, build)
+	return false, refuseMissingWorkspace(ctx, st, run, done, build)
 }
 
 // remainderSteps is the plan a triggered build records against, indexed from zero again.
@@ -286,8 +286,7 @@ func ResumePoint(ctx context.Context, st store.Runs, run store.RunRow, job *conf
 		return "", 0, false
 	}
 
-	_, err = os.Stat(run.Workspace)
-	if err != nil {
+	if !continuable(ctx, st, run) {
 		return "", 0, false
 	}
 
@@ -439,7 +438,8 @@ func eachStepIn(step config.Step, fn func(config.Step)) {
 
 // refuseMissingWorkspace refuses a resume that would keep artifacts from a
 // tree that is no longer there.
-func refuseMissingWorkspace(runID, root string, done map[doneKey]doneStep, build string) error {
+func refuseMissingWorkspace(ctx context.Context, st store.Runs, run store.RunRow, done map[doneKey]doneStep, build string) error {
+	runID, root := run.ID, run.Workspace
 	kept := false
 
 	for key := range done {
@@ -454,12 +454,16 @@ func refuseMissingWorkspace(runID, root string, done map[doneKey]doneStep, build
 		return nil
 	}
 
-	_, err := os.Stat(root)
+	tree, there, err := keptTree(ctx, st, run)
 	if err != nil {
-		return fmt.Errorf("cannot resume run %q: its workspace %s is gone — start a new run with --pin <field>=<value> to rebuild that version: %w", runID, root, err)
+		return fmt.Errorf("cannot resume run %q: %w", runID, err)
 	}
 
-	gone, err := workspace.ShelvedGone(root)
+	if !there {
+		return fmt.Errorf("cannot resume run %q: its workspace %s is gone — start a new run with --pin <field>=<value> to rebuild that version", runID, root)
+	}
+
+	gone, err := workspace.ShelvedGone(root, []byte(tree.Holds))
 	if err != nil {
 		return fmt.Errorf("cannot resume run %q: %w", runID, err)
 	}
@@ -576,7 +580,11 @@ func reportResumable(ctx context.Context, runID string, bw workspace.BuildWorksp
 
 	_, _ = fmt.Fprintf(out, "run: %s  (resume with: steps run <pipeline> --resume %s)\n", runID, runID)
 
-	_, _ = fmt.Fprintf(out, "run: %s  workspace kept at %s\n", runID, bw.Root())
+	// A failed run with nothing left in its tree has none: what it made waits in the store or on its workers.
+	_, err := os.Stat(bw.Root())
+	if err == nil {
+		_, _ = fmt.Fprintf(out, "run: %s  workspace kept at %s\n", runID, bw.Root())
+	}
 }
 
 // forceKey types the context value carrying --force.

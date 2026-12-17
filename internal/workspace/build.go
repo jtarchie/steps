@@ -28,7 +28,9 @@ type isolatingBuild struct {
 	// workRoot holds the stable working paths HostTaskSpace claims.
 	workRoot string
 	// shelf is the store beside the tree, which a failed build files its artifacts in (Shelve); nil where there is none.
-	shelf       *treeStore
+	shelf *treeStore
+	// ledger is where holds are recorded past this process (RestoreHeld); nil records nothing.
+	ledger      HoldLedger
 	stepCounter atomic.Int64
 
 	// digests memoizes artifactDigest per artifact name. An artifact's bytes

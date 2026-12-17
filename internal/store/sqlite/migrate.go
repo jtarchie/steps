@@ -115,6 +115,13 @@ CREATE UNIQUE INDEX idx_questions_step
 ALTER TABLE pipelines ADD COLUMN renamed_by TEXT;
 ALTER TABLE pipelines ADD COLUMN renamed_at TEXT;`),
 	execStep(`ALTER TABLE resource_configs ADD COLUMN filed_at TEXT;`),
+	execStep(`CREATE TABLE run_trees (
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    tree   TEXT NOT NULL,
+    filed  INTEGER NOT NULL DEFAULT 0,
+    holds  TEXT NOT NULL,
+    PRIMARY KEY (run_id, tree)
+) WITHOUT ROWID;`),
 }
 
 func execStep(statements string) func(ctx context.Context, tx *sql.Tx) error {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -281,11 +283,22 @@ func (p *isolatingProvider) NewBuild(ctx context.Context, label string) (BuildWo
 func (p *isolatingProvider) reusedBuild(ctx context.Context, dir string) *isolatingBuild {
 	slog.DebugContext(ctx, "workspace.reuse", "dir", dir, "backend", "isolating")
 
+	// A failed run whose every artifact was filed left no tree (Shelve), so the resume makes it again, and owns what it made.
+	_, statErr := os.Lstat(dir)
+	remade := errors.Is(statErr, fs.ErrNotExist)
+
+	for _, sub := range []string{"artifacts", "steps"} {
+		err := os.MkdirAll(filepath.Join(dir, sub), 0o750)
+		if err != nil {
+			slog.WarnContext(ctx, "workspace.reuse_failed", "dir", dir, "error", err)
+		}
+	}
+
 	return &isolatingBuild{
 		backend: p.backend, root: dir,
 		artifacts:  filepath.Join(dir, "artifacts"),
 		stepsDir:   filepath.Join(dir, "steps"),
-		keep:       true, // never tear down a tree we did not create
+		keep:       !remade || p.keep, // never tear down a tree we did not create
 		keepFiles:  p.keep,
 		cache:      p.cache,
 		stepCache:  p.stepCache,

@@ -221,7 +221,7 @@ func (w *planWalk) runBuild(
 		return fmt.Errorf("could not create workspace for %q: %w", name, err)
 	}
 
-	err = bw.RestoreHeld(pullHeld)
+	err = bw.RestoreHeld(ledgerFrom(ctx), pullHeld)
 	if err != nil {
 		return fmt.Errorf("could not create workspace for %q: %w", name, err)
 	}

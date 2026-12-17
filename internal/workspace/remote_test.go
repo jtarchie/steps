@@ -8,7 +8,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,6 +50,11 @@ func newBuild(t *testing.T) BuildWorkspace {
 	}
 
 	t.Cleanup(func() { _ = bw.Close() })
+
+	err = bw.RestoreHeld(testLedger, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	return bw
 }
@@ -670,7 +677,7 @@ func TestAHoldOutlivesTheProcessThatMadeIt(t *testing.T) {
 
 	var asked []string
 
-	err = resumed.RestoreHeld(func(holder, digest string) func(context.Context, string) error {
+	err = resumed.RestoreHeld(testLedger, func(holder, digest string) func(context.Context, string) error {
 		asked = append(asked, holder+" "+digest)
 
 		return func(_ context.Context, dst string) error {
@@ -734,6 +741,22 @@ func TestAPullCutShortLeavesTheHoldStanding(t *testing.T) {
 	}
 }
 
+// TestAHoldRecordedInTheTreeBeforeTheLedgerIsStillRead: a run that failed under an older steps left held.json in its tree, and its resume must not start with those artifacts absent.
+func TestAHoldRecordedInTheTreeBeforeTheLedgerIsStillRead(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	err := os.WriteFile(filepath.Join(root, "held.json"), []byte(`{"src":{"name":"","digest":"`+strings.Repeat("ab", 32)+`","holder":"local:/somewhere"}}`), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want, got := []string{"local:/somewhere " + strings.Repeat("ab", 32)}, restoredHolds(t.Context(), t, root); !slices.Equal(got, want) {
+		t.Errorf("restored holds %q, want %q from the tree's own record", got, want)
+	}
+}
+
 // restoredHolds opens a build continuing in root, as a resume does, and lists the holds it restored as "holder digest".
 func restoredHolds(ctx context.Context, t *testing.T, root string) []string {
 	t.Helper()
@@ -748,7 +771,7 @@ func restoredHolds(ctx context.Context, t *testing.T, root string) []string {
 
 	var asked []string
 
-	err = resumed.RestoreHeld(func(holder, digest string) func(context.Context, string) error {
+	err = resumed.RestoreHeld(testLedger, func(holder, digest string) func(context.Context, string) error {
 		asked = append(asked, holder+" "+digest)
 
 		return func(context.Context, string) error { return nil }
@@ -780,4 +803,36 @@ func supersededHold(t *testing.T, bw BuildWorkspace, name string) {
 	}
 
 	_ = space.Close()
+}
+
+// testLedger is every test's: a tree's name carries its provider's random token, so no two tests share a record.
+//
+//nolint:gochecknoglobals // shared the way a state database is
+var testLedger = &memLedger{}
+
+// memLedger is a HoldLedger a test's two builds share, as two processes share a run's row.
+type memLedger struct {
+	mu    sync.Mutex
+	holds map[string][]byte
+	filed map[string]bool
+}
+
+func (l *memLedger) SaveHolds(tree string, filed bool, holds []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.holds == nil {
+		l.holds, l.filed = map[string][]byte{}, map[string]bool{}
+	}
+
+	l.holds[tree], l.filed[tree] = holds, filed
+
+	return nil
+}
+
+func (l *memLedger) Holds(tree string) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.holds[tree], nil
 }
