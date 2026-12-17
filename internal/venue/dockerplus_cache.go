@@ -34,6 +34,8 @@ const (
 	holderMount   = "/d"
 	// weighMount is where a step's own volumes are mounted to be weighed together.
 	weighMount = "/w"
+	// flattenMount is where an edited input's overlay is read from while it is copied flat.
+	flattenMount = "/e"
 )
 
 var (

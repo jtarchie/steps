@@ -101,6 +101,10 @@ type plusSession struct {
 	outputs map[string]string
 	// layered are declared outputs that are inputs from this machine, by their overlay: home already holds the lower, so only the upper has to travel.
 	layered map[string]string
+	// edited are declared outputs that are inputs a worker held, by their overlay: home has no copy for changes to land on, so the merged tree is held instead (steps#412).
+	edited map[string]string
+	// flats are the edited outputs' trees as last copied out of their overlays, which is what gets filed.
+	flats map[string]flatCopy
 	// uppers names each overlay's upper volume.
 	uppers map[string]string
 	// kept are volumes now named by a digest, which outlive the session.
@@ -485,13 +489,14 @@ type sessionLayout struct {
 	Volumes   []string          `json:"volumes"`
 	Outputs   map[string]string `json:"outputs"`
 	Layered   map[string]string `json:"layered"`
+	Edited    map[string]string `json:"edited,omitempty"`
 	Uppers    map[string]string `json:"uppers"`
 	EmptyTree bool              `json:"empty_tree"`
 	Mounts    []dockerapi.Bind  `json:"mounts"`
 }
 
 func (s *plusSession) layout(mounts []dockerapi.Bind) (string, error) {
-	encoded, err := json.Marshal(sessionLayout{Work: s.work, Volumes: s.volumes, Outputs: s.outputs, Layered: s.layered, Uppers: s.uppers, EmptyTree: s.emptyTree, Mounts: mounts})
+	encoded, err := json.Marshal(sessionLayout{Work: s.work, Volumes: s.volumes, Outputs: s.outputs, Layered: s.layered, Edited: s.edited, Uppers: s.uppers, EmptyTree: s.emptyTree, Mounts: mounts})
 	if err != nil {
 		return "", fmt.Errorf("recording the step's volumes: %w", err)
 	}
@@ -534,7 +539,7 @@ func (s *plusSession) adopt(ctx context.Context, holder string, adoptable bool) 
 	}
 
 	s.holder, s.work, s.volumes, s.emptyTree = holder, layout.Work, layout.Volumes, layout.EmptyTree
-	s.outputs, s.layered = layout.Outputs, layout.Layered
+	s.outputs, s.layered, s.edited = layout.Outputs, layout.Layered, layout.Edited
 	if layout.Uppers != nil {
 		s.uppers = layout.Uppers
 	}
@@ -547,7 +552,7 @@ func (s *plusSession) adopt(ctx context.Context, holder string, adoptable bool) 
 // compose lays the step's tree out as volumes: each input directory a copy-on-write view of a cached tree, each empty output a plain volume of its own, and the work volume under them for whatever else the tree holds.
 func (s *plusSession) compose(ctx context.Context) ([]dockerapi.Bind, []string, error) {
 	mounts := []dockerapi.Bind{volumeMount(s.work, s.workdir(), false)}
-	s.outputs, s.layered = map[string]string{}, map[string]string{}
+	s.outputs, s.layered, s.edited = map[string]string{}, map[string]string{}, map[string]string{}
 
 	declared := map[string]bool{}
 	for _, name := range s.spec.Fetch {
@@ -580,18 +585,35 @@ func (s *plusSession) compose(ctx context.Context) ([]dockerapi.Bind, []string, 
 		}
 	}
 
+	remote, err := s.remoteMounts(ctx, declared)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	mounts = append(mounts, remote...)
+	s.emptyTree = len(mounts) == 1 && len(files) == 0
+
+	return mounts, files, nil
+}
+
+// remoteMounts places each input a worker holds; one the step also declares as an output is noted as edited.
+func (s *plusSession) remoteMounts(ctx context.Context, declared map[string]bool) ([]dockerapi.Bind, error) {
+	mounts := make([]dockerapi.Bind, 0, len(s.spec.RemoteInputs))
+
 	for name, input := range s.spec.RemoteInputs {
 		volume, err := s.placeRemote(ctx, name, input)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
+		}
+
+		if declared[name] {
+			s.edited[name] = volume
 		}
 
 		mounts = append(mounts, volumeMount(volume, path.Join(s.workdir(), name), false))
 	}
 
-	s.emptyTree = len(mounts) == 1 && len(files) == 0
-
-	return mounts, files, nil
+	return mounts, nil
 }
 
 // cacheMounts finds or makes each of the step's cache volumes on this worker, mounted over the empty stand-in the tree carried.
@@ -988,15 +1010,19 @@ func (s *plusSession) fetchDeclared(ctx context.Context, names ...string) error 
 	last := -1
 
 	for i, name := range names {
-		if _, ok := s.outputs[name]; ok {
+		if _, ok := s.heldVolume(name); ok {
 			last = i
 		}
 	}
 
 	for i, name := range names {
 		// Digested now, so HeldOf can answer; published only at close, once nothing writes the volume.
-		if volume, ok := s.outputs[name]; ok && s.spec.DeferFetch {
+		if volume, ok := s.heldVolume(name); ok && s.spec.DeferFetch {
 			digest, size, err := s.measure(ctx, volume, i == last)
+			if err == nil {
+				err = s.flatten(ctx, name, digest)
+			}
+
 			if err != nil {
 				return fmt.Errorf("holding output %q: %w", name, err)
 			}
@@ -1018,6 +1044,19 @@ func (s *plusSession) fetchDeclared(ctx context.Context, names ...string) error 
 	s.heldMu.Unlock()
 
 	return nil
+}
+
+type flatCopy struct{ digest, volume string }
+
+// heldVolume is the volume whose tree is the output name: its own, or for an edited input the overlay, read merged.
+func (s *plusSession) heldVolume(name string) (string, bool) {
+	if volume, ok := s.outputs[name]; ok {
+		return volume, true
+	}
+
+	volume, ok := s.edited[name]
+
+	return volume, ok
 }
 
 // fetchOne brings one declared output home: an input from this machine as the step's changes to it, anything else whole.
@@ -1229,13 +1268,76 @@ func (s *plusSession) publishHeld(ctx context.Context) []error {
 	var errs []error
 
 	for name, digest := range held {
-		err := s.hold(ctx, s.outputs[name], digest, sizes[name])
+		volume := s.outputs[name]
+		if flat := s.flats[name]; flat.digest == digest {
+			volume = flat.volume
+		}
+
+		err := s.hold(ctx, volume, digest, sizes[name])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("holding output %q: %w", name, err))
 		}
 	}
 
 	return errs
+}
+
+// flatten copies an edited input's merged tree into a plain volume, since an overlay's tree is only there while mounted and its lower is a cached tree other builds read. Before the step is done rather than at close, whose failure is only logged: the run would name a tree no worker holds. ponytail: one copy per fetch that finds the tree changed; an agent that syncs often wants the copy made once, when its outputs are asked for.
+func (s *plusSession) flatten(ctx context.Context, name, digest string) error {
+	overlay, ok := s.edited[name]
+	if !ok || s.flats[name].digest == digest {
+		return nil
+	}
+
+	volume, err := s.flatCopy(ctx, overlay, digest)
+	if err != nil {
+		return fmt.Errorf("copying the edited tree: %w", err)
+	}
+
+	if old := s.flats[name].volume; slices.Contains(s.volumes, old) {
+		_ = s.docker.RemoveVolume(ctx, old)
+		s.volumes = slices.DeleteFunc(s.volumes, func(v string) bool { return v == old })
+	}
+
+	if s.flats == nil {
+		s.flats = map[string]flatCopy{}
+	}
+
+	s.flats[name] = flatCopy{digest: digest, volume: volume}
+
+	return nil
+}
+
+// flatCopy is the volume holding overlay's tree: the one the worker already files under digest, the edit having changed nothing new, or a fresh copy.
+func (s *plusSession) flatCopy(ctx context.Context, overlay, digest string) (string, error) {
+	existing, hit, err := s.cached(ctx, digest)
+	if err != nil || hit {
+		return existing.Name, err
+	}
+
+	flat, err := s.newVolume(ctx, "out")
+	if err != nil {
+		return "", err
+	}
+
+	// The copy is digested in the run that made it: filing under a digest the tree does not have would hand every later reader the wrong bytes.
+	code, stdout, stderr, err := s.docker.RunOnce(ctx, dockerapi.ContainerSpec{
+		Image:   treedigest.Image,
+		Cmd:     []string{"sh", "-c", `cp -a ` + flattenMount + `/. ` + holderMount + `/ && sh -c "$1" sh ` + holderMount, "sh", treedigest.Script},
+		Name:    "steps-flatten-" + randomSuffix(),
+		Labels:  shell.OwnershipLabels(),
+		Network: "none",
+		Mounts:  []dockerapi.Bind{volumeMount(overlay, flattenMount, true), volumeMount(flat.Name, holderMount, false)},
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w", err)
+	}
+
+	if got, _, _ := strings.Cut(stdout, "\n"); code != 0 || got != digest {
+		return "", fmt.Errorf("%w (exit %d): the copy hashes %q, the step's tree %q: %s", errDigestRunFailed, code, got, digest, stderr)
+	}
+
+	return flat.Name, nil
 }
 
 // weighMounts are the step's own volumes, read-only under weighMount. An overlay is weighed through its upper and work volumes, never mounted itself, whose merged view would count the cached tree it reads.
