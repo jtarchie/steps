@@ -302,6 +302,52 @@ jobs:
 	}
 }
 
+// run_js runs in the daemon's process with no memory bound, a risk enforce accepts (#405); what fences an agent is still the tools its script calls, which run where a direct call would.
+func TestFenceEnforceAcceptsRunJSAndJudgesTheToolsItCalls(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	config := filepath.Join(dir, "steps.yml")
+	path := filepath.Join(dir, "app.yml")
+
+	writeConfigFile(t, config, enforceConfig)
+
+	served := startFenced(t, "--db", filepath.Join(dir, "daemon.db"), "--config", config)
+	defer served.stop(t)
+
+	pipeline := func(fence, tools string) string {
+		return `
+agents:
+- name: scripter
+  source: { model: openai/test-model, api_key_env: STEPS_TEST_AGENT_API_KEY }
+` + fence + `  tools: ` + tools + `
+
+jobs:
+- name: build
+  plan:
+  - agent: scripter
+`
+	}
+
+	writePipelineFile(t, path, pipeline("  image: alpine:3\n", "[read_file, run_js]"))
+
+	err := stepsRun(t, []string{"pipeline", "set", "-p", "app", "-c", path, "-n", "--target", served.target()})
+	if err != nil {
+		t.Fatalf("enforce refused an agent in a container granted run_js: %v", err)
+	}
+
+	writePipelineFile(t, path, pipeline("", "[run_js, run_shell]"))
+
+	err = stepsRun(t, []string{"pipeline", "set", "-p", "app", "-c", path, "-n", "--target", served.target()})
+	if err == nil || !strings.Contains(err.Error(), "fence: enforce") || !strings.Contains(err.Error(), `agent "scripter"`) {
+		t.Fatalf("enforce accepted an agent whose script can call run_shell on the host: %v", err)
+	}
+
+	if strings.Contains(err.Error(), "run_js") {
+		t.Errorf("enforce blames run_js rather than the host tool its script would call:\n%v", err)
+	}
+}
+
 // At the boot restore too: a stored pipeline the daemon's policy no longer accepts is shown broken, and served again once it does.
 func TestFenceEnforceJudgesTheRestore(t *testing.T) {
 	t.Parallel()

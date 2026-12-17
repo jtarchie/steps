@@ -53,6 +53,8 @@ type Registry struct {
 	health map[string]*health
 	ping   func(context.Context, Worker) error
 	times  healthTimes
+	// ssh is the connection each docker+ssh:// worker's sessions share under ShareSSH.
+	ssh sshShare
 }
 
 type entry struct {
@@ -407,6 +409,7 @@ func (r *Registry) Close(ctx context.Context) error {
 
 	r.expiring.Wait()
 	r.keeping.Wait()
+	r.ssh.close()
 
 	return err
 }

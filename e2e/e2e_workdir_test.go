@@ -167,6 +167,47 @@ jobs:
 	assertNamesNoHostPath(t, last.systemMessage()+strings.Join(results, "\n"), dir)
 }
 
+// TestASpillReadsBackUnderARelativeWorkspaceRoot is #410: a daemon's default root is the relative .steps/workspace, so the step directory and its spill directory were relative, and the read of the spill went to the container, which resolved it under its own working directory and found nothing.
+func TestASpillReadsBackUnderARelativeWorkspaceRoot(t *testing.T) {
+	requireDockerE2E(t)
+	dockerSlot(t)
+
+	dir := t.TempDir()
+	// Serial for this: the root is relative to the process's working directory, as a daemon's is.
+	t.Chdir(t.TempDir())
+
+	fake := newRoutedFakeLLM(t, spillThenReadBack)
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+agents:
+- name: hand
+  image: %[2]s
+  source:
+    endpoint: %[1]s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [read_file, run_shell]
+
+jobs:
+- name: build
+  plan:
+  - agent: hand
+    inputs: []
+    messages: [go]
+`, fake.URL, dockerE2EImage))
+
+	mustRun(t, path, "--no-preflight", "--workspace-root", filepath.Join(".steps", "workspace"))
+
+	results := fake.allRequests()[len(fake.allRequests())-1].toolResults()
+	if len(results) < 2 {
+		t.Fatalf("the conversation never read the spill back: %v", results)
+	}
+
+	if !strings.Contains(results[1], "1\\n2") && !strings.Contains(results[1], "1\n2") {
+		t.Errorf("reading the spilled output back by the name it was given found nothing:\n%.400s", results[1])
+	}
+}
+
 // spillThenReadBack prints more than a tool result holds, then reads the saved file back by whatever name the spill pointer gave it.
 func spillThenReadBack(req capturedRequest) turn {
 	results := req.toolResults()

@@ -244,6 +244,16 @@ linters:
             - "github.com/jtarchie/steps/internal/events$"
             # goleak is test-only: a provider's batch processor is a goroutine until Shutdown.
             - "go.uber.org/goleak"
+        # httpspan traces requests to servers steps does not run, over the OpenTelemetry API alone (never the SDK, which internal/telemetry installs), for the packages that may not import telemetry; httpspantest is the SDK recorder their tests read spans from.
+        HTTPSpan:
+          files:
+            - "**/internal/httpspan/**"
+          allow:
+            - "$gostd"
+            - "go.opentelemetry.io/otel"
+            - "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
         # e2e is the end-to-end suite: nothing but _test.go files, driving the
         # whole stack through cli.Run the way a user's shell would. It reads
         # back what a run produced (store, web, events) and validates the
@@ -386,6 +396,8 @@ linters:
           allow:
             - "$gostd"
             - "github.com/expr-lang/expr"
+            # httpspan: each http() attempt is a client span, by host alone.
+            - "github.com/jtarchie/steps/internal/httpspan$"
             # goleak is test-only: http() fans out over goroutines, so this
             # package's tests fail if one outlives its batch.
             - "go.uber.org/goleak"
@@ -607,6 +619,9 @@ linters:
             - "github.com/jtarchie/steps/internal/config$"
             - "github.com/jtarchie/steps/internal/events$"
             - "github.com/jtarchie/steps/internal/exprlang$"
+            # httpspan: the GitHub, Linear, S3 and registry clients' requests are client spans.
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
             # goleak is test-only: http() fans out over goroutines here too.
             - "go.uber.org/goleak"
             - "github.com/jtarchie/steps/internal/mcp$"
@@ -677,6 +692,9 @@ linters:
             # A docker+ worker's daemon, driven through the engine API, and the digest its busybox computes.
             - "github.com/jtarchie/steps/internal/dockerapi$"
             - "github.com/jtarchie/steps/internal/treedigest$"
+            # httpspan: the cloud APIs a venue drives (DigitalOcean, AWS, Google's token endpoint) are client spans.
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
             # testsshd is test-only: the in-process sshd the ssh venues are tested against.
             - "github.com/jtarchie/steps/internal/testsshd$"
         # wire is the tar codec a tree crosses a venue in, and the step cache's blobs are packed with. A stdlib-only leaf on purpose: it decides what a tree's bytes are, so it must not drift by acquiring a dependency.
@@ -735,6 +753,9 @@ linters:
             - "github.com/aws/aws-sdk-go-v2"
             - "github.com/aws/smithy-go"
             - "go.uber.org/goleak"
+            # httpspan: each object request is a client span.
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
             - "github.com/jtarchie/steps/internal/compress$"
             - "github.com/jtarchie/steps/internal/wire$"
         # ssmdial is a PORT of the AWS SSM session data-channel protocol, not
@@ -804,6 +825,9 @@ linters:
             - "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
             # The OpenTelemetry API, never the SDK: the propagator that puts a tool call's trace in params._meta.
             - "go.opentelemetry.io/otel"
+            # httpspan: sign-in's discovery and challenge requests are client spans that send no trace context to the server.
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
             # goleak is test-only: stdio_test.go's TestMain fails this
             # package's tests if any leaves a goroutine running.
             - "go.uber.org/goleak"
@@ -868,6 +892,9 @@ linters:
             - "google.golang.org/genai"
             # The OpenTelemetry API, never the SDK (internal/telemetry installs that): a tool call's span is data the run's events never carry, and the API is a no-op until a provider is installed.
             - "go.opentelemetry.io/otel"
+            # httpspan: web_fetch's requests are client spans, by host alone.
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
             # goleak is test-only: goleak_test.go's TestMain fails this
             # package's tests if any leaves a goroutine running.
@@ -1064,6 +1091,10 @@ linters:
             - "github.com/markbates/goth"
             - "github.com/markbates/goth/providers/github"
             - "github.com/markbates/goth/providers/google"
+            # httpspan: sign-in's requests to GitHub and Google are client spans.
+            - "github.com/jtarchie/steps/internal/httpspan$"
+            - "github.com/jtarchie/steps/internal/httpspan/httpspantest$"
+
             # markup owns every third-party HTML renderer (goldmark, chroma, terminal-to-html), so untrusted content reaches HTML through one package.
             - "github.com/jtarchie/steps/internal/web/markup$"
             - "github.com/jtarchie/steps/docs$"

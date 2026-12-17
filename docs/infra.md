@@ -60,7 +60,7 @@ jobs:
 - **Exit codes pass through unchanged**, including docker-level failures (125 daemon-side, 126/127 unrunnable/missing command). A bad image surfaces to an agent as ordinary tool-result data, not a crash; the failure is reported once and remembered, so it isn't re-attempted on every command in a conversation.
 - **Fix agents run under the failing task's image**, not the fix agent's own `image:` — they must reproduce the exact environment that produced the failure. A fix agent's own `image:` can never take effect, so it's rejected at load time instead of silently ignored.
 - **Fail-fast validation**: if any `image:` is set anywhere in the config, the job pings the docker daemon before planning or executing anything. Only the daemon is checked: no `docker` binary is needed on `PATH`.
-- **Images are pulled up front**, right after that check, rather than implicitly on first use — an implicit pull's progress lands in the first command's output and its download counts against that step's `timeout:`. Images already on the daemon are skipped via a local inspect, so a warm run costs milliseconds; an image that can't be pulled fails the run before any step starts. The one exception is an [image a `get` fetched](#an-image-a-get-fetched), which has no reference until its get runs.
+- **Images are pulled up front**, right after that check, rather than implicitly on first use — an implicit pull's progress lands in the first command's output and its download counts against that step's `timeout:`. Images already on the daemon are skipped via a local inspect, so a warm run costs milliseconds; an image that can't be pulled fails the run before any step starts. Two kinds are pulled at step start instead, still outside the step's `timeout:`: an [image a step names by tag](#an-image-by-tag), pulled by the digest the run checked, and an [image a `get` fetched](#an-image-a-get-fetched), which has no reference until its get runs.
 - **Cache hashing**: `image` folds into the relevant node content whenever it's non-empty — an image change alters what a command actually executes against.
 
 ### A dependency for one step
@@ -176,6 +176,30 @@ A container step works in a path that belongs to the container. It is the same o
 
 Where steps differs from Concourse: an `in:` or `out:` here is a shell command template, not an executable handed the directory as its first argument, so it runs **with** `/tmp/build/get` or `/tmp/build/put` as its working directory (Concourse runs the executable from `/` and passes the path).
 
+### An image by tag
+
+A task or agent in a job's plan, or a hook on one of its steps, that names its image by tag (`image: golang:1.23`, on the step or on its `tasks:`/`agents:` entry) runs whatever that tag points at when the run starts, as Concourse checks a task's `image_resource` every build. A tag is a movable name a registry can point at new content at any time; a digest (`sha256:…`) is the fixed fingerprint of one exact image.
+
+```yaml noexec=docker
+jobs:
+  - name: build
+    plan:
+      - task: follows-the-tag
+        image: golang:1.23             # checked when the run starts
+        run: go version
+      - task: pinned
+        image: golang:1.23@sha256:0f1a73a2c9d1a6b0e4ad8a1a3d3e0c1b2f6f0b8e9c5d4a3b2c1d0e9f8a7b6c5d
+        run: go version                # no registry request; works offline
+```
+
+- **A tag is a hidden resource.** Each distinct tag becomes a built-in `registry-image` resource steps declares for you (named `steps.image.…`, a prefix no pipeline may use for a resource or a get), and each step that runs the tag gets it, exactly as a step whose `image:` names a get's artifact does. Its versions are the digests the tag has named, kept in the version history and bounded by `version_history:` like any resource's. It is on no resource list, no pipeline graph, and nothing polls it.
+- **One check per run.** When a job run starts, steps checks each tag once, anonymously, and every step of the run that uses the tag runs that digest — on this machine and on every worker — so a tag that moves halfway through a run cannot split it. Under `steps web` the check is the run's, never the poller's: a tag costs one registry request per run and none between runs.
+- **The run shows it as a get.** Each step that runs a tag has a `get` row under its own, named after the tag, whose transcript prints the full `repository:tag@sha256:…` — so pinning is a copy-paste.
+- **Pinning is docker's own grammar**, `repository:tag@sha256:…`, on the step or on its `tasks:`/`agents:` entry; the most specific one wins, as for any `image:`. A pinned image is never checked, so a pinned run makes no registry request.
+- **Cache**: the step hashes the digest, not the tag, so when the tag moves a step that was cached runs again, and while it stays put the step is skipped as unchanged.
+- **When the check fails, the step still runs if it can.** With a digest already filed for the tag, the run uses the newest one, as a get builds from recorded history when its check fails. With none, a step on this machine runs the copy the daemon holds, or the daemon pulls the tag, and the transcript says which; either way it hashes the registry digest the daemon recorded for the image (its own image id only for an image built on this machine), the same one an online run would. Nothing the fallback found is filed as a version. Only when the daemon's pull fails too does the step fail, naming both errors. A step on a worker leaves the tag to the worker's daemon.
+- **Not checked**: an image written as a template (an `across:` cell's `image: "golang:{{ .version }}"`, or a `((.:name))` a `load_var:` fills in), which does not exist until the step renders it; a job-level hook's image, which runs outside the job's builds; the images of a `resource_types:` entry, an `mcp_servers:` entry and an MCP export; and every tag of a pipeline that declares its own `registry-image` type. These keep docker's pull-if-absent.
+
 ### An image a `get` fetched
 
 A step's own `image:` may name an artifact an earlier `get` in the same plan fetched, instead of an image. The step then runs in exactly the image that version names, so moving a pipeline onto a new toolchain is a new version upstream rather than an edit to the pipeline.
@@ -196,7 +220,7 @@ jobs:
 ```
 
 - **The reference is `source.repository` + `@` + `version.digest`**, the shape of the built-in [`registry-image`](resources.md#the-built-in-registry-image-type) type; a resource of any type that follows it works. The repository is read only from `source:`, never from the version: a check, a webhook or a `--pin` can choose which content of the author's repository runs, never which repository. The digest must be `sha256:<64 hex>` or `sha512:<128 hex>`; anything else (a tag such as `latest`) fails the step, naming the get.
-- **A digest, not a tag, is the point.** steps pulls an image only when the daemon does not already have it, so a moving tag keeps whatever copy a worker already holds. A digest cannot move.
+- **A digest, not a tag, is the point.** A version names one exact image, so which content runs moves only when the resource finds a new version; a step that wants to follow a tag without a resource names it [by tag](#an-image-by-tag).
 - **The get must come earlier in the plan**, checked by `steps validate` and `steps pipeline set` like an input. It need not also be in the step's `inputs:` (as in Concourse): the daemon pulls the image, so the artifact's files are never read — an `in:` that writes only metadata is enough.
 - **The name is an artifact if it is a resource's name or a get's name in the job.** Artifact names cannot contain `:`, `/` or `@`, so only a bare image name such as `alpine` can collide; the error for a resource no earlier get fetches says to rename the resource if the image was meant.
 - **Pulled at step start**, for a step running on this machine: after its get, before its `when:` guard (which runs in the same image), and outside its `timeout:` and `attempts:`. A warm daemon costs a local inspect. A placed step's worker pulls it as it would any image. The transcript notes which reference the step resolved to.

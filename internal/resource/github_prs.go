@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
@@ -26,7 +27,7 @@ import (
 const githubPRSearch = `query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number headRefOid baseRefName } }
+    nodes { ... on PullRequest { number headRefOid baseRefName baseRef { target { oid } } } }
   }
 }`
 
@@ -71,10 +72,16 @@ func githubPRsCheck(ctx context.Context, raw map[string]any) ([]map[string]any, 
 		return nil, err
 	}
 
-	found, err := client.collectPRs(ctx, githubPRsQuery(source))
+	query := githubPRsQuery(source)
+
+	found, err := client.collectPRs(ctx, query)
 	if err != nil {
 		return nil, err
 	}
+
+	memo := mergeBasesFor(ctx)
+	memoKey := client.api + "\x00" + client.cacheKey + "\x00" + query
+	known := memo.recall(memoKey)
 
 	// The merge base is part of what a version names, because it is half of
 	// what the change IS: pr.diff runs from it to the head. Without it, a base
@@ -88,19 +95,12 @@ func githubPRsCheck(ctx context.Context, raw map[string]any) ([]map[string]any, 
 	// The base branch's tip would be cheaper (it is in the search) and wrong:
 	// it moves on every merge to it, and every open pull request would re-run
 	// each time. The merge base moves only when the change itself does.
-	for number, pr := range found {
-		comparison, err := compareBase(ctx, client, source.Repo, pr.base, pr.sha)
-		if err != nil {
-			return nil, fmt.Errorf("pull request #%d: %w", number, err)
-		}
-
-		if !config.GitHubCommitPattern.MatchString(comparison.MergeBase.SHA) {
-			return nil, fmt.Errorf("pull request #%d: github named no merge base of %s and %s", number, pr.base, pr.sha)
-		}
-
-		pr.mergeBase = comparison.MergeBase.SHA
-		found[number] = pr
+	err = fillMergeBases(ctx, client, source.Repo, found, known)
+	if err != nil {
+		return nil, err
 	}
+
+	memo.remember(memoKey, found)
 
 	numbers := make([]int, 0, len(found))
 	for number := range found {
@@ -119,9 +119,75 @@ func githubPRsCheck(ctx context.Context, raw map[string]any) ([]map[string]any, 
 	return versions, nil
 }
 
-// searchedPR is one pull request a search found: its head commit and the branch it is into, and the merge base of the two once the check has asked.
+// fillMergeBases sets each pull request's merge base, from known where its head and base tip are what they were.
+func fillMergeBases(ctx context.Context, client *githubClient, repo string, found, known map[int]searchedPR) error {
+	for number, pr := range found {
+		if prior, ok := known[number]; ok && pr.baseTip != "" && prior.sha == pr.sha && prior.baseTip == pr.baseTip {
+			pr.mergeBase = prior.mergeBase
+			found[number] = pr
+
+			continue
+		}
+
+		comparison, err := compareBase(ctx, client, repo, pr.base, pr.sha)
+		if err != nil {
+			return fmt.Errorf("pull request #%d: %w", number, err)
+		}
+
+		if !config.GitHubCommitPattern.MatchString(comparison.MergeBase.SHA) {
+			return fmt.Errorf("pull request #%d: github named no merge base of %s and %s", number, pr.base, pr.sha)
+		}
+
+		pr.mergeBase = comparison.MergeBase.SHA
+		found[number] = pr
+	}
+
+	return nil
+}
+
+// searchedPR is one pull request a search found: its head commit, the branch it is into and that branch's tip, and the merge base of head and branch once the check has asked.
 type searchedPR struct {
-	sha, base, mergeBase string
+	sha, base, baseTip, mergeBase string
+}
+
+// mergeBases is what one daemon's polls and builds last learned of each search's pull requests. A merge base is a function of the head and the base branch's tip alone, so a pull request whose two are what they were needs no compare (#402); the version cannot hold the tip, which moves on every merge to the branch.
+type mergeBases struct {
+	mu   sync.Mutex
+	seen map[string]map[int]searchedPR
+}
+
+// mergeBasesFor is the memo the checks under ctx share, or nil: `steps run` has none, and a nil memo recalls nothing.
+func mergeBasesFor(ctx context.Context) *mergeBases {
+	memo, _ := ctx.Value(mergeBasesKey{}).(*mergeBases)
+
+	return memo
+}
+
+func (m *mergeBases) recall(key string) map[int]searchedPR {
+	if m == nil {
+		return nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.seen[key]
+}
+
+// remember replaces what key's search last found, so the memo holds only pull requests still open.
+func (m *mergeBases) remember(key string, found map[int]searchedPR) {
+	if m == nil {
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.seen == nil {
+		m.seen = map[string]map[int]searchedPR{}
+	}
+
+	m.seen[key] = maps.Clone(found)
 }
 
 // collectPRs pages through one search, number to head commit and base branch.
@@ -135,7 +201,7 @@ func (c *githubClient) collectPRs(ctx context.Context, query string) (map[int]se
 
 	for _, node := range nodes {
 		if node.Number > 0 && node.HeadRefOid != "" && node.BaseRefName != "" {
-			found[node.Number] = searchedPR{sha: node.HeadRefOid, base: node.BaseRefName}
+			found[node.Number] = searchedPR{sha: node.HeadRefOid, base: node.BaseRefName, baseTip: node.BaseRef.Target.OID}
 		}
 	}
 
@@ -177,9 +243,15 @@ type githubSearchPage struct {
 
 // githubSearchNode is a hit with what either search document asks for: a pull request's head commit, or an issue's label events. A hit of the type the document does not ask about comes back empty.
 type githubSearchNode struct {
-	Number        int    `json:"number"`
-	HeadRefOid    string `json:"headRefOid"`
-	BaseRefName   string `json:"baseRefName"`
+	Number      int    `json:"number"`
+	HeadRefOid  string `json:"headRefOid"`
+	BaseRefName string `json:"baseRefName"`
+	// BaseRef is the base branch as it is now; baseRefOid is not (measured 2026-12-16 on golang/go's open pull requests: each named an older commit than the branch's).
+	BaseRef struct {
+		Target struct {
+			OID string `json:"oid"`
+		} `json:"target"`
+	} `json:"baseRef"`
 	TimelineItems struct {
 		Nodes []githubLabeledEvent `json:"nodes"`
 	} `json:"timelineItems"`

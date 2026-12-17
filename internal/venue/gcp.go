@@ -36,6 +36,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
+	"github.com/jtarchie/steps/internal/httpspan"
 	"github.com/jtarchie/steps/internal/venue/iapdial"
 )
 
@@ -196,8 +197,8 @@ var gcpToken = func(ctx context.Context) (string, error) {
 		// http.DefaultClient — whose zero Timeout would let a refresh against
 		// an accepted-but-silent token endpoint hang with nothing left to
 		// interrupt it, so the source carries its own bound instead.
-		base := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient,
-			&http.Client{Timeout: dialTimeout})
+		base := context.WithValue(httpspan.Detach(context.WithoutCancel(ctx)), oauth2.HTTPClient,
+			&http.Client{Timeout: dialTimeout, Transport: httpspan.Transport(nil, httpspan.Path)})
 
 		source, err = google.DefaultTokenSource(base, gcpScope)
 		if err != nil {

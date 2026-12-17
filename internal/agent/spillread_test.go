@@ -43,6 +43,10 @@ func (u *unreachableTree) Stat(context.Context, string) (tree.Stat, error) {
 	return tree.Stat{}, u.note("stat")
 }
 
+func (u *unreachableTree) ReadHead(context.Context, string, int64) (tree.Stat, []byte, error) {
+	return tree.Stat{}, nil, u.note("readHead")
+}
+
 func (u *unreachableTree) ReadBytes(context.Context, string, int64) ([]byte, error) {
 	return nil, u.note("readBytes")
 }

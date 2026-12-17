@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 
 	"go.opentelemetry.io/otel/codes"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -85,6 +88,104 @@ func TestAChainSkipIsASpanOfItsOwn(t *testing.T) {
 	if attr(skipped, "cicd.pipeline.task.run.result") != "skip" || attr(skipped, "steps.skip.reason") != "replayed from cache" {
 		t.Errorf("the skip does not say so: %v", skipped.Attributes())
 	}
+}
+
+// A get's build hangs where the get does, even inside a container and after a cached get's skip closed it, while the get's hook stays under the get (#400).
+func TestAGetsBuildHangsBesideTheGet(t *testing.T) {
+	spans := recordRun(t,
+		events.Event{Type: events.TypeJobStarted, Job: "build"},
+		events.Event{Type: events.TypeStepStarted, StepID: 1, StepKind: "do"},
+		events.Event{Type: events.TypeStepStarted, StepID: 2, ParentStepID: 1, StepKind: "get", StepName: "repo"},
+		events.Event{Type: events.TypeStepStarted, StepID: 3, ParentStepID: 2, StepKind: events.KindHook, StepName: "ensure"},
+		events.Event{Type: events.TypeStepFinished, StepID: 3, ParentStepID: 2, StepKind: events.KindHook, StepName: "ensure", Status: "succeeded"},
+		events.Event{Type: events.TypeStepStarted, StepID: 4, ParentStepID: 2, StepKind: "task", StepName: "test"},
+		events.Event{Type: events.TypeStepFinished, StepID: 4, ParentStepID: 2, StepKind: "task", StepName: "test", Status: "succeeded"},
+		events.Event{Type: events.TypeStepFinished, StepID: 2, ParentStepID: 1, StepKind: "get", StepName: "repo", Status: "succeeded"},
+		events.Event{Type: events.TypeStepSkipped, StepID: 5, ParentStepID: 1, StepKind: "get", StepName: "cached", Status: "skipped"},
+		events.Event{Type: events.TypeStepSkipped, StepID: 6, ParentStepID: 5, StepKind: "task", StepName: "replayed", Status: "skipped"},
+		events.Event{Type: events.TypeStepFinished, StepID: 1, StepKind: "do", Status: "succeeded"},
+		events.Event{Type: events.TypeJobFinished, Job: "build", Status: "succeeded"},
+	)
+
+	under := func(child, parent string) {
+		t.Helper()
+
+		if spans[child].Parent().SpanID() != spans[parent].SpanContext().SpanID() {
+			t.Errorf("%s is not under %s", child, parent)
+		}
+	}
+
+	under("get repo", "do")
+	under("hook ensure", "get repo")
+	under("task test", "do")
+	under("get cached", "do")
+	under("task replayed", "do")
+}
+
+// The daemon's tracer lives for every run it ever starts, so a run's gets go with it.
+func TestARunsGetsEndWithIt(t *testing.T) {
+	tracer, _, _ := meteredTracer(t)
+	ctx := tracer.StartRun(context.Background(), "r1", "build")
+
+	tracer.Event(ctx, events.Event{Type: events.TypeStepSkipped, RunID: "r1", StepID: 1, StepKind: "get", Status: "skipped"})
+	tracer.Event(ctx, events.Event{Type: events.TypeStepStarted, RunID: "r1", StepID: 2, StepKind: "get"})
+	tracer.Event(ctx, events.Event{Type: events.TypeStepFetched, RunID: "r1", StepID: 2, StepKind: "get", Status: "succeeded"})
+	tracer.EndRun(ctx, "r1", "aborted", "")
+
+	if len(tracer.gets) != 0 || len(tracer.fetched) != 0 {
+		t.Errorf("gets held after the run ended: %v, %v", tracer.gets, tracer.fetched)
+	}
+}
+
+// A get's span is its fetch (#400): its build's later failure, carried by the get's step_finished, is neither a second span nor the get's outcome.
+func TestAGetEndsWithItsFetch(t *testing.T) {
+	t.Parallel()
+
+	tracer, exporter, reader := meteredTracer(t)
+	ctx := tracer.StartRun(context.Background(), "r1", "build")
+
+	get := events.Event{RunID: "r1", StepID: 1, StepKind: "get", StepName: "repo"}
+	for _, event := range []events.Event{
+		{Type: events.TypeStepStarted},
+		{Type: events.TypeStepFetched, Status: "succeeded", DurationMS: 5},
+		{Type: events.TypeStepFinished, Status: "failed", Text: "task last failed", DurationMS: 900},
+	} {
+		event.RunID, event.StepID, event.StepKind, event.StepName = get.RunID, get.StepID, get.StepKind, get.StepName
+		tracer.Event(ctx, event)
+	}
+
+	tracer.EndRun(ctx, "r1", "failed", "")
+
+	gets := len(slices.DeleteFunc(exporter.GetSpans().Snapshots(), func(s sdktrace.ReadOnlySpan) bool { return s.Name() != "get repo" }))
+	span := spanNamed(t, exporter, "get repo")
+	if gets != 1 || span.Status().Code == codes.Error || attr(span, "cicd.pipeline.task.run.result") != "success" {
+		t.Errorf("%d get spans, the get's ending %v (%s), want one, the fetch's success", gets, span.Status(), attr(span, "cicd.pipeline.task.run.result"))
+	}
+
+	if measured := stepDurations(t, reader); len(measured) != 1 || measured["success"] != 1 {
+		t.Errorf("the get measured %v, want one success", measured)
+	}
+}
+
+// stepDurations counts steps.step.duration's points by result.
+func stepDurations(t *testing.T, reader *sdkmetric.ManualReader) map[string]uint64 {
+	t.Helper()
+
+	measured := map[string]uint64{}
+
+	for _, m := range collected(t, reader) {
+		histogram, ok := m.Data.(metricdata.Histogram[float64])
+		if m.Name != "steps.step.duration" || !ok {
+			continue
+		}
+
+		for _, point := range histogram.DataPoints {
+			result, _ := point.Attributes.Value("cicd.pipeline.task.run.result")
+			measured[result.AsString()] += point.Count
+		}
+	}
+
+	return measured
 }
 
 // A note's text is data, never the event's name: a backend groups by name, and a version or a PR title in it is a new name per run.
@@ -185,6 +286,27 @@ func TestACheckIsARootSpanNamedByItsResource(t *testing.T) {
 
 	if got := checked(t, nil).Status().Code; got != codes.Unset {
 		t.Errorf("a check that passed has status %v", got)
+	}
+}
+
+// A phase under a check (#409: the ssh dial before its first engine call) is a span under the CHECK, carrying its error.
+func TestAPhaseIsASpanUnderTheCheck(t *testing.T) {
+	t.Parallel()
+
+	tracer, exporter, _ := meteredTracer(t)
+
+	ctx, endCheck := tracer.StartCheck(context.Background(), events.Check{Resource: "repo", Type: "git"})
+	_, endDial := tracer.Span(ctx, "ssh connect")
+	endDial(errors.New("refused"))
+	endCheck(nil, "")
+
+	check, dial := spanNamed(t, exporter, "CHECK repo"), spanNamed(t, exporter, "ssh connect")
+	if dial.Parent().SpanID() != check.SpanContext().SpanID() || dial.SpanContext().TraceID() != check.SpanContext().TraceID() {
+		t.Errorf("ssh connect is under %v, want the CHECK span %v", dial.Parent(), check.SpanContext())
+	}
+
+	if dial.Status().Code != codes.Error || dial.Status().Description != "refused" {
+		t.Errorf("status = %v, want the phase's error", dial.Status())
 	}
 }
 

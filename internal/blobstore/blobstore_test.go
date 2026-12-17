@@ -225,12 +225,7 @@ func TestRegionQueryOverridesTheAmbientRegion(t *testing.T) {
 
 // TestTransportTimeoutsAreBounded: zero on any of these means wait forever, and the blob mirror runs outside every step's timeout, so an endpoint that accepts and then says nothing hangs the build after the step reported success.
 func TestTransportTimeoutsAreBounded(t *testing.T) {
-	store, _ := newTestStore(t)
-
-	transport, ok := store.http.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("Transport is %T, want *http.Transport", store.http.Transport)
-	}
+	transport := boundedTransport()
 
 	for name, timeout := range map[string]time.Duration{
 		"ResponseHeaderTimeout": transport.ResponseHeaderTimeout,

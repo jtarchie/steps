@@ -289,13 +289,13 @@ jobs:
       outcome: succeeded
 ```
 
-> **An `agent:` step that sets no `timeout:` still gets one: 30 minutes.** This is the single exception to the explicit-only rule below, and it exists because the OpenAI client sets no request timeout of its own — without a fallback, one hung endpoint blocks the run forever.
+> **An `agent:` step that sets no `timeout:` still gets one: 30 minutes**, or the daemon's `default-agent-timeout` where its operator set one ([web.md](web.md#defaults-and-ceilings-for-every-pipeline)). This is the single exception to the explicit-only rule below, and it exists because the OpenAI client sets no request timeout of its own — without a fallback, one hung endpoint blocks the run forever.
 >
 > **It bounds the step, not each source.** When `fallback:` cascades mid-run (see [agents.md](agents.md)), every source the cascade tries shares this one deadline — `timeout: 10m` across three sources is ten minutes total, not thirty. A source that hangs spends the budget the later ones would have used, which is the point: the ceiling is what the step is allowed to cost.
 >
 > **Deleting a `timeout:` from an agent step therefore does not remove its deadline — it may shorten it.** Removing `timeout: 45m` leaves 30m, not "no limit". A long-running agent (a coding agent over 100+ turns) needs an explicit generous value. The symptom when 30 minutes isn't enough is `agent: generate content: context deadline exceeded`, classified not-retryable, because a fresh conversation would hit the same wall.
 >
-> `task:`/`put:`/`get:` steps have no such default: unset means no deadline.
+> `task:`/`put:`/`get:` steps have no such default: unset means no deadline, unless a `steps web` daemon's operator set `default-task-timeout`, `default-get-timeout` or `default-put-timeout` (below).
 >
 > **The model is told about this deadline — it is not a silent cutoff.** Whenever a resolved `timeout:` applies (the implicit 30m default counts), the agent's system message discloses it once, up front. From then on it is told the time about once per tenth of the deadline (`[clock: 8m0s elapsed, 52m0s left before this step's deadline]`), as a short message ahead of a model request for a hosted model and on a tool result for a `@claude/` CLI agent, because a model given a deadline and no clock guesses, and guesses early. Once less than a fifth of that budget remains — or less than two of the slowest model request this attempt has made, whichever is more, since a reasoning model can spend longer on one request than the whole fifth — the conversation gets one further nudge to wrap up — carried on that moment's clock reading, tools left granted, costing no turn of its own. Neither disclosure ends the conversation; only the deadline actually expiring does that, the same `context deadline exceeded` cutoff described above. An explicit `timeout: "0"` (no deadline) discloses nothing, since there is nothing to disclose. The web UI's run page mirrors the same resolved deadline as a live countdown beside a running agent step's elapsed time.
 
@@ -334,7 +334,7 @@ Both steps get 20 minutes, five attempts and 50 turns; the second one asks for 4
 
 The reason this belongs on the agent is that the right deadline is usually a property of the agent rather than of the step invoking it: a deep reviewer needs twenty minutes whoever calls it. Before an entry could carry one, a deadline shared by six steps was six copies of one number.
 
-It is **not** available on `defaults:`. A pipeline-wide deadline changes failure behavior at a distance — a step written with no `timeout:` means *this one has no deadline*, and a global default silently converts that into a deadline somebody else picked. An `agents:` entry is a thing the author named and pointed at deliberately, which is the difference.
+It is **not** available on `defaults:` (a daemon's operator default is another matter; see [Why no global default?](#why-no-global-default)). A pipeline-wide deadline changes failure behavior at a distance — a step written with no `timeout:` means *this one has no deadline*, and a global default silently converts that into a deadline somebody else picked. An `agents:` entry is a thing the author named and pointed at deliberately, which is the difference.
 
 ## Zero means no limit
 
@@ -382,4 +382,6 @@ Switching a cap off **busts the cache** for the affected steps. `max_turns:` is 
 
 ## Why no global default?
 
-Timeouts are explicit-only (with the one agent-step exception above): a missing timeout doesn't fail silently, authors are forced to think about reasonable limits per step, and there are no surprise deadlines from a global setting somebody forgot about.
+Timeouts are explicit-only in the pipeline (with the one agent-step exception above): a missing timeout doesn't fail silently, authors are forced to think about reasonable limits per step, and there are no surprise deadlines from a global setting somebody forgot about.
+
+The daemon is the exception, on purpose. A `steps web` operator may set `default-task-timeout`, `default-get-timeout`, `default-put-timeout` and `default-agent-timeout` ([web.md](web.md#defaults-and-ceilings-for-every-pipeline)), as Concourse's `CONCOURSE_DEFAULT_{TASK,GET,PUT}_TIMEOUT`. The argument above is about one pipeline author's default reaching another's steps at a distance; the operator owns the machine a step with no deadline holds forever, and runs pipelines other people wrote. A step's own `timeout:` still wins, and `steps run` reads none of them.

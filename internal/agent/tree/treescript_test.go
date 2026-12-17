@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,69 @@ func TestSortLikeWalkDirMatchesTheHostWalk(t *testing.T) {
 
 	if !slices.Equal(got, want) {
 		t.Errorf("sortLikeWalkDir = %v, want the order filepath.WalkDir produced %v", got, want)
+	}
+}
+
+// TestContainerResolveScriptsConfineUnderThisMachinesSh runs the single script each resolve now is under this machine's sh, so the escapes the docker tests refuse, and the links inside the tree they must still allow, are checked wherever the suite runs.
+func TestContainerResolveScriptsConfineUnderThisMachinesSh(t *testing.T) {
+	t.Parallel()
+
+	contained := linkedContainer(t)
+	resolve, resolveWrite := contained.Resolve, contained.ResolveWrite
+
+	expectRefused(t, "Resolve", resolve, "escapes the working directory (resolves to", "escape", "outside", "outside/passwd")
+	expectRefused(t, "ResolveWrite", resolveWrite, "escapes the working directory (resolves to", "escape", "outside/new.txt", "outside/deeper/new.txt")
+	expectRefused(t, "ResolveWrite", resolveWrite, "symlink to a path that does not exist", "dangling")
+
+	for _, rel := range []string{"inside", "inside/new.txt", "sub", "missing.txt", "."} {
+		_, err := resolve(t.Context(), rel)
+		if err != nil {
+			t.Errorf("Resolve(%q) = %v, want it allowed", rel, err)
+		}
+	}
+
+	for _, rel := range []string{"inside/new.txt", "inside/fresh/deeper/new.txt", "sub/new.txt", "fresh/dir/new.txt"} {
+		resolved, err := resolveWrite(t.Context(), rel)
+		if err != nil || resolved != contained.dir+"/"+rel {
+			t.Errorf("ResolveWrite(%q) = %q, %v; want it allowed in place", rel, resolved, err)
+		}
+	}
+}
+
+// linkedContainer is a Container over this machine's sh, in a tree holding links out of it, a dangling one, and one that stays inside.
+func linkedContainer(t *testing.T) Container {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	err := os.MkdirAll(filepath.Join(dir, "sub"), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for link, target := range map[string]string{"escape": "/etc/passwd", "outside": "/etc", "dangling": "/nonexistent-steps-" + strconv.Itoa(os.Getpid()), "inside": "sub"} {
+		err = os.Symlink(target, filepath.Join(dir, link))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runner, err := shell.NewRunner(shell.RunnerSpec{Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return Container{Runner: runner, dir: dir, Lost: &Lost{}}
+}
+
+func expectRefused(t *testing.T, name string, resolve func(context.Context, string) (string, error), want string, rels ...string) {
+	t.Helper()
+
+	for _, rel := range rels {
+		_, err := resolve(t.Context(), rel)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s(%q) = %v, want it refused with %q", name, rel, err, want)
+		}
 	}
 }
 

@@ -36,6 +36,8 @@ type CheckShare struct {
 	mu      sync.Mutex
 	entries map[string]*sharedCheck
 
+	mergeBases mergeBases
+
 	// joined, when set, is called as a caller joins a run already in flight:
 	// a test's way to know waiters are waiting without sleeping on it.
 	joined func()
@@ -59,11 +61,18 @@ func NewCheckShare(ttl time.Duration) *CheckShare {
 
 type checkShareKey struct{}
 
+type mergeBasesKey struct{}
+
 // WithCheckShare makes the shell checks under ctx that run on this machine
 // share their answers through share. A check placed on a worker never does:
 // where it runs is a function on the context, which no key can compare.
 func WithCheckShare(ctx context.Context, share *CheckShare) context.Context {
-	return context.WithValue(ctx, checkShareKey{}, share)
+	return context.WithValue(WithMergeBases(ctx, share), checkShareKey{}, share)
+}
+
+// WithMergeBases hands the checks under ctx share's github-prs merge-base memo and nothing else of it: a merge base is a function of its two commits, so unlike a shared answer it cannot go stale, and a build may reuse what the polls learned.
+func WithMergeBases(ctx context.Context, share *CheckShare) context.Context {
+	return context.WithValue(ctx, mergeBasesKey{}, &share.mergeBases)
 }
 
 // sharedCheckFor answers the share a check under ctx may use and the key it

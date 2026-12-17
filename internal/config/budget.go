@@ -2,7 +2,11 @@ package config
 
 // The budget: directive — a token ceiling on what agent work may spend.
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // Budget caps what an agent invocation, or a whole job's agent steps
 // together, may spend. It is the AI equivalent of timeout:.
@@ -179,6 +183,67 @@ func budgetTokens(budget *Budget) int {
 	}
 
 	return budget.Tokens
+}
+
+// CapAgentBudgets holds every agent to the daemon's spend ceiling in each unit a runner it may be served by enforces (validateCLIAgents): tokens for a hosted source, dollars for a CLI one, both for an agent whose fallback: crosses between them, so a failover cannot escape it. A budget: under the ceiling stands, a higher or absent one becomes the ceiling. Zero is no ceiling in that unit. Agents only: a job's or an across: block's budget is a total over many invocations, each of which this already bounds.
+func (c *Config) CapAgentBudgets(tokens int, usd float64) {
+	for i := range c.Agents {
+		capBudget(&c.Agents[i], tokens, usd)
+	}
+}
+
+func capBudget(a *Agent, tokens int, usd float64) {
+	capped := Budget{}
+	if a.Budget != nil {
+		capped = *a.Budget
+	}
+
+	var notes []string
+
+	if agentUsesCLI(*a) && exceeds(capped.USD, usd) {
+		notes = append(notes, capNote("max-agent-usd", fmt.Sprintf("$%g", usd), capped.USD > 0, fmt.Sprintf("$%g", capped.USD)))
+		capped.USD = usd
+	}
+
+	if agentUsesHosted(*a) && exceeds(float64(capped.Tokens), float64(tokens)) {
+		notes = append(notes, capNote("max-agent-tokens", strconv.Itoa(tokens), capped.Tokens > 0, strconv.Itoa(capped.Tokens)))
+		a.budgetImposed = capped.Tokens == 0
+		capped.Tokens = tokens
+	}
+
+	if len(notes) > 0 {
+		a.budgetCapped = strings.Join(notes, "; ")
+		a.Budget = &capped
+	}
+}
+
+// exceeds reports whether asked passes a ceiling, absent (0) included; a 0 ceiling is none.
+func exceeds(asked, ceiling float64) bool {
+	return ceiling > 0 && (asked == 0 || asked > ceiling)
+}
+
+// agentUsesHosted is agentUsesCLI's counterpart: whether any source this agent could run under is a hosted provider.
+func agentUsesHosted(agent Agent) bool {
+	if !IsCLISource(agent.Source) {
+		return true
+	}
+
+	for i := range agent.Fallback {
+		if !IsCLISource(agent.Fallback[i].Source) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func capNote(key, ceiling string, asked bool, was string) string {
+	why := "the pipeline set none"
+	if asked {
+		why = "the pipeline asked for " + was
+	}
+
+	return fmt.Sprintf("budget: held to the daemon's %s ceiling of %s (%s)", key, ceiling, why)
 }
 
 // budgetUSD is a budget's dollar ceiling, or 0 for no dollar budget.

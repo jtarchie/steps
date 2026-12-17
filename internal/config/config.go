@@ -49,6 +49,9 @@ type Config struct {
 
 	// images keeps the answers every build asks of the whole pipeline (UsesImages, Images), each a walk of every job; nil on a Config no loader made, which walks per call. Sound because nothing edits a Config's steps or entries once the loader returns it.
 	images *imageAnswers
+
+	// imageResources are the hidden registry-image resources desugarTagImages made of the plan's image: tags.
+	imageResources []Resource
 }
 
 // ParseOption is something the machine loading a pipeline decides about it, which the file cannot say for itself.
@@ -173,6 +176,8 @@ func parseQuietly(source []byte, name string, label string, fsys Files, logged b
 	}
 
 	cfg.resolveTags()
+	// After resolveTags, so a step's own placement says whether its image runs here.
+	cfg.desugarTagImages()
 	cfg.fenceBlocks()
 	cfg.fenceGuards()
 
@@ -195,6 +200,7 @@ func parseQuietly(source []byte, name string, label string, fsys Files, logged b
 func (c *Config) validate() error {
 	checks := []func() error{
 		c.validateStepKinds,
+		c.validateImageResourceNames,
 		c.validateAccess,
 		c.validateMCPExports,
 		c.validateRules,

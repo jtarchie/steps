@@ -164,22 +164,40 @@ func publishFinished(
 	ctx context.Context, jobName string, i int, name, kind, worker string, mark stepMark,
 	hash string, started time.Time, err error,
 ) {
+	event := endEvent(ctx, events.TypeStepFinished, jobName, i, name, kind, worker, mark, hash, started, err)
+
+	logged := []any{"status", event.Status, "duration", time.Since(started)}
+	if err != nil {
+		// The log is the one record `steps test` leaves of an error its outcome: assertion accepted: a guard that could not run read only status=errored on the release gate (#371).
+		logged = append(logged, "error", event.Text)
+	}
+
+	slog.InfoContext(ctx, "job.step.finished", logged...)
+
+	events.Publish(ctx, event)
+}
+
+// publishGetFetched says a triggering get's fetch (and its hooks) ended, before the build it contains runs: the get's step_finished waits for that build, and a trace times the get by this instead (#400).
+func publishGetFetched(ctx context.Context, jobName string, i int, step config.Step, mark stepMark, hash string, started time.Time, err error) {
+	events.Publish(ctx, endEvent(ctx, events.TypeStepFetched, jobName, i, eventStepName(step), stepKindName(step), placementOf(ctx, step), mark, hash, started, err))
+}
+
+// endEvent is how a step, or its fetch, ended.
+func endEvent(
+	ctx context.Context, eventType, jobName string, i int, name, kind, worker string, mark stepMark,
+	hash string, started time.Time, err error,
+) events.Event {
 	status := events.StatusSucceeded
 	text := ""
-	logged := []any{"duration", time.Since(started)}
 
 	if err != nil {
 		status = string(outcome.Classify(ctx, err))
 		// Masked here, once, for the event and the log alike: a handler that exports before it scrubs would otherwise ship it raw.
 		text = redact.Command(redact.SecretsFrom(ctx).String(err.Error()))
-		// The log is the one record `steps test` leaves of an error its outcome: assertion accepted: a guard that could not run read only status=errored on the release gate (#371).
-		logged = append(logged, "error", text)
 	}
 
-	slog.InfoContext(ctx, "job.step.finished", append([]any{"status", status}, logged...)...)
-
-	events.Publish(ctx, events.Event{
-		Type:         events.TypeStepFinished,
+	return events.Event{
+		Type:         eventType,
 		RunID:        runIDFrom(ctx),
 		Job:          jobName,
 		StepIndex:    i,
@@ -193,7 +211,7 @@ func publishFinished(
 		DurationMS:   time.Since(started).Milliseconds(),
 		Worker:       worker,
 		ErrorType:    ErrorType(ctx, err),
-	})
+	}
 }
 
 // publishHookStarted opens a hook's own row, under whatever container ctx

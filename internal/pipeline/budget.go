@@ -186,6 +186,10 @@ func cellReserve(cfg *config.Config, step config.Step, cells []config.Step) int 
 		return 0
 	}
 
+	if ri.BudgetImposed {
+		return 0
+	}
+
 	return ri.BudgetTokens
 }
 

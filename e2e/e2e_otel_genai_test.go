@@ -317,6 +317,115 @@ func TestOTelTracesACLIAgentsInvocationAndBridgedTools(t *testing.T) {
 	}
 }
 
+// TestOTelSplitsACLIAgentsCacheAndNamesItsModelAndCost: a cache write is priced unlike a read, so the two are separate attributes; the model is the id the CLI's model said answered, not the alias asked for; and the cost is the one the CLI reported.
+func TestOTelSplitsACLIAgentsCacheAndNamesItsModelAndCost(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	writeFakeClaude(t,
+		"echo '"+cliInitEvent(cliPipelineGrantedTools()...)+"'\n"+
+			"echo '"+`{"type":"assistant","message":{"model":"claude-sonnet-5-20261201","content":[{"type":"text","text":"done"}]}}`+"'\n"+
+			"echo '"+`{"type":"result","subtype":"success","result":"done","num_turns":1,"is_error":false,"total_cost_usd":0.42,"usage":{"input_tokens":10,"cache_creation_input_tokens":30,"cache_read_input_tokens":60,"output_tokens":20}}`+"'")
+
+	path := cliPipeline(t, t.TempDir())
+	_ = stepsRun(t, []string{path})
+
+	spans, _ := collector.snapshot()
+	invoked := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "invoke_agent reviewer")
+
+	for key, want := range map[string]int64{
+		"gen_ai.usage.input_tokens":                100,
+		"gen_ai.usage.cache_read.input_tokens":     60,
+		"gen_ai.usage.cache_creation.input_tokens": 30,
+		"gen_ai.usage.output_tokens":               20,
+	} {
+		if got := intAttr(invoked, key); got != want {
+			t.Errorf("%s = %d, want %d", key, got, want)
+		}
+	}
+
+	if got := spanAttr(invoked, "gen_ai.response.model"); got != "claude-sonnet-5-20261201" {
+		t.Errorf("gen_ai.response.model = %q, want the id the CLI reported, not the sonnet alias", got)
+	}
+
+	if got := agentUsageFor(t, path).ModelServed; got != "" {
+		t.Errorf("agent_usage.model_served = %q, want empty: the CLI's id is telemetry only, so the run page shows what it did before", got)
+	}
+
+	if got := doubleAttr(invoked, "steps.usage.cost_usd"); got != 0.42 {
+		t.Errorf("steps.usage.cost_usd = %v, want the 0.42 the CLI reported", got)
+	}
+
+	assertCLIChat(t, spans, invoked)
+}
+
+// assertCLIChat: Honeycomb prices only chat spans, so the CLI's run is one synthesized chat under its invoke_agent.
+func assertCLIChat(t *testing.T, spans []*tracepb.Span, invoked *tracepb.Span) {
+	t.Helper()
+
+	requested := spanAttr(invoked, "gen_ai.request.model")
+	chat := onlyChildNamed(t, spans, invoked, "chat "+requested)
+
+	if chat.GetKind() != tracepb.Span_SPAN_KIND_CLIENT {
+		t.Errorf("chat kind = %s, want CLIENT like a hosted model call", chat.GetKind())
+	}
+
+	for key, want := range map[string]string{
+		"gen_ai.operation.name": "chat",
+		"gen_ai.request.model":  requested,
+		"gen_ai.response.model": "claude-sonnet-5-20261201",
+		"gen_ai.provider.name":  "anthropic",
+	} {
+		if got := spanAttr(chat, key); got != want {
+			t.Errorf("chat %s = %q, want %q", key, got, want)
+		}
+	}
+
+	for key, want := range map[string]int64{
+		"gen_ai.usage.input_tokens":                100,
+		"gen_ai.usage.cache_read.input_tokens":     60,
+		"gen_ai.usage.cache_creation.input_tokens": 30,
+		"gen_ai.usage.output_tokens":               20,
+	} {
+		if got := intAttr(chat, key); got != want {
+			t.Errorf("chat %s = %d, want %d", key, got, want)
+		}
+	}
+
+	assertGenAIIdentity(t, chat, "reviewer", spanAttr(invoked, "gen_ai.conversation.id"))
+
+	if chat.GetStartTimeUnixNano() < invoked.GetStartTimeUnixNano() || chat.GetEndTimeUnixNano() > invoked.GetEndTimeUnixNano() {
+		t.Errorf("chat [%d,%d] falls outside its invoke_agent [%d,%d]", chat.GetStartTimeUnixNano(), chat.GetEndTimeUnixNano(), invoked.GetStartTimeUnixNano(), invoked.GetEndTimeUnixNano())
+	}
+}
+
+func onlyChildNamed(t *testing.T, spans []*tracepb.Span, parent *tracepb.Span, name string) *tracepb.Span {
+	t.Helper()
+
+	var found []*tracepb.Span
+
+	for _, span := range spans {
+		if span.GetName() == name && string(span.GetParentSpanId()) == string(parent.GetSpanId()) {
+			found = append(found, span)
+		}
+	}
+
+	if len(found) != 1 {
+		t.Fatalf("%q spans under %s = %d, want 1", name, parent.GetName(), len(found))
+	}
+
+	return found[0]
+}
+
+func doubleAttr(span *tracepb.Span, key string) float64 {
+	for _, attr := range span.GetAttributes() {
+		if attr.GetKey() == key {
+			return attr.GetValue().GetDoubleValue()
+		}
+	}
+
+	return 0
+}
+
 // TestOTelTracesAFixAgentAsAnInvocation: a fix agent is an agent too, so its model calls sit under an invoke_agent naming it rather than reading as an unknown agent.
 func TestOTelTracesAFixAgentAsAnInvocation(t *testing.T) {
 	collector := newOTLPCollector(t)
@@ -381,5 +490,50 @@ jobs:
 	want := fmt.Sprintf("00-%x-%x-01", tool.GetTraceId(), tool.GetSpanId())
 	if got := <-seen; got != want {
 		t.Errorf("params._meta.traceparent = %v, want the tool call's span %s", got, want)
+	}
+}
+
+// TestOTelNamesTheProgramRunShellRan: an execute_tool span for run_shell carries the command's first program as process.executable.name (the GenAI command-execution refinement), with no assignment value or argument beside it even though content capture is off.
+func TestOTelNamesTheProgramRunShellRan(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	fake := newFakeLLM(t,
+		callsTool("run_shell", map[string]any{"command": `SECRETISH="hush value" /usr/bin/env true --flagged`}),
+		says("Ran it."),
+	)
+
+	mustRun(t, writePipeline(t, t.TempDir(), fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: runner
+  source:
+    endpoint: %s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [run_shell]
+
+jobs:
+- name: build
+  plan:
+  - agent: runner
+    messages:
+      - Run the command.
+`, fake.URL)))
+
+	spans, _ := collector.snapshot()
+	tool := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "execute_tool run_shell")
+
+	if got := spanAttr(tool, "process.executable.name"); got != "true" {
+		t.Errorf("process.executable.name = %q, want true", got)
+	}
+
+	for _, attr := range tool.GetAttributes() {
+		value := attr.GetValue().GetStringValue()
+		if strings.Contains(value, "hush") || strings.Contains(value, "flagged") {
+			t.Errorf("%s = %q carries part of the command beyond its program", attr.GetKey(), value)
+		}
 	}
 }

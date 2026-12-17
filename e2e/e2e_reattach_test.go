@@ -55,7 +55,7 @@ func runUntil(t *testing.T, path, worker string, during func(containerID string)
 	done := make(chan error, 1)
 
 	go func() {
-		done <- cli.RunWith(cli.Streams{Out: out, Err: errOut}, []string{"run", path, "--worker", "box=" + worker})
+		done <- cli.RunContext(askNoRegistry(context.Background()), cli.Streams{Out: out, Err: errOut}, []string{"run", path, "--worker", "box=" + worker})
 	}()
 
 	idLine := regexp.MustCompile(`id=([0-9a-f]+)`)

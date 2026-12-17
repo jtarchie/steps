@@ -65,6 +65,27 @@ func (h Host) Stat(_ context.Context, path string) (Stat, error) {
 	return Stat{Size: info.Size(), IsDir: info.IsDir()}, nil
 }
 
+// ReadHead satisfies Tree.
+func (h Host) ReadHead(_ context.Context, path string, limit int64) (Stat, []byte, error) {
+	f, err := h.open(path, os.O_RDONLY, 0)
+	if err != nil {
+		return Stat{}, nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return Stat{}, nil, fmt.Errorf("%w", err)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return Stat{}, nil, fmt.Errorf("%w", err)
+	}
+
+	return Stat{Size: info.Size(), IsDir: info.IsDir()}, data, nil
+}
+
 // ReadBytes satisfies Tree.
 func (h Host) ReadBytes(_ context.Context, path string, limit int64) ([]byte, error) {
 	f, err := h.open(path, os.O_RDONLY, 0)

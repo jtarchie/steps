@@ -7,10 +7,7 @@ import (
 	rsrc "github.com/jtarchie/steps/internal/resource"
 )
 
-// SharedChecks is one process's share of identical checks across the
-// pipelines it polls (see resource.CheckShare). Only polls take part: a build
-// checks for itself, because a person who triggers one right after a push
-// wants what exists now, not what a poll saw.
+// SharedChecks is one process's share of identical checks across the pipelines it polls (see resource.CheckShare); only polls share answers, because a person who triggers a build right after a push wants what exists now, not what a poll saw.
 type SharedChecks struct {
 	share *rsrc.CheckShare
 }
@@ -28,4 +25,13 @@ func (s *SharedChecks) Context(ctx context.Context) context.Context {
 	}
 
 	return rsrc.WithCheckShare(ctx, s.share)
+}
+
+// Builds hands a build the merge-base memo alone, because a merge base is a function of its two commits and cannot go stale the way a shared answer does.
+func (s *SharedChecks) Builds(ctx context.Context) context.Context {
+	if s == nil {
+		return ctx
+	}
+
+	return rsrc.WithMergeBases(ctx, s.share)
 }

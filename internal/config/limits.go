@@ -3,7 +3,10 @@ package config
 // container_limits: and privileged: — the two execution settings that change
 // what a containerized command is ALLOWED to do, rather than where it runs.
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+)
 
 // ContainerLimits caps a container's CPU, memory and processes, mirroring Concourse's
 // container_limits: (concourse-ci.org/docs/steps/task/) plus pids:, which Concourse does not have.
@@ -64,6 +67,66 @@ func (l *ContainerLimits) PidsLimit() int64 {
 	}
 
 	return l.Pids
+}
+
+// DefaultContainerLimits fills, field by field, what a task's or agent's container leaves unset in container_limits:, as Concourse's CONCOURSE_DEFAULT_TASK_{CPU,MEMORY}_LIMIT do for a task (task_step.go). A resource's container is not a task's and keeps its own, Concourse's rule too; a host command has no container to cap.
+func (c *Config) DefaultContainerLimits(defaults ContainerLimits) {
+	if !defaults.set() {
+		return
+	}
+
+	// The entry as well as the steps, for the invocations no step names: a sub-agent, a judge, a responder.
+	for i := range c.Agents {
+		if c.Agents[i].Image != "" {
+			c.Agents[i].Limits = c.Agents[i].Limits.withDefaults(defaults)
+		}
+	}
+
+	for _, job := range c.Jobs {
+		_ = job.visitSteps(func(_ string, step *Step) error {
+			limits, image := c.stepContainer(*step)
+			if image != "" {
+				step.Limits = limits.withDefaults(defaults)
+			}
+
+			return nil
+		})
+	}
+}
+
+// stepContainer is the limits and image a task or agent step resolves to, the entry's under the step's; "" for every other step, and for one that does not resolve (another validator's to report).
+func (c *Config) stepContainer(step Step) (*ContainerLimits, string) {
+	kind, _ := step.Kind()
+
+	if kind == StepKindTask {
+		rt, err := c.ResolveTask(step)
+		if err == nil {
+			return rt.Limits, rt.Image
+		}
+	}
+
+	if kind == StepKindAgent {
+		ri, err := c.ResolveAgentInvocation(step)
+		if err == nil {
+			return ri.Limits, ri.Image
+		}
+	}
+
+	return nil, ""
+}
+
+// withDefaults is a copy of l with each field it leaves unset taken from defaults; a copy because an entry's block may be shared by every step that names it.
+func (l *ContainerLimits) withDefaults(defaults ContainerLimits) *ContainerLimits {
+	var filled ContainerLimits
+	if l != nil {
+		filled = *l
+	}
+
+	filled.CPU = cmp.Or(filled.CPU, defaults.CPU)
+	filled.Memory = cmp.Or(filled.Memory, defaults.Memory)
+	filled.Pids = cmp.Or(filled.Pids, defaults.Pids)
+
+	return &filled
 }
 
 // validateLimitsRules groups the container_limits:/privileged: load-time

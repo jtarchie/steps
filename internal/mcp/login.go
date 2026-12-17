@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -125,7 +124,7 @@ func discoverAndRegister(ctx context.Context, srv config.MCPServer, redirectURL 
 		return nil, nil, fmt.Errorf("mcp server %q: protected resource metadata has no authorization servers", srv.Name)
 	}
 
-	asm, err := auth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], http.DefaultClient)
+	asm, err := auth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], signInClient)
 	if err != nil {
 		return nil, nil, fmt.Errorf("mcp server %q: discover authorization server metadata: %w", srv.Name, err)
 	}
@@ -164,7 +163,7 @@ func discoverAndRegister(ctx context.Context, srv config.MCPServer, redirectURL 
 		GrantTypes:    []string{"authorization_code", "refresh_token"},
 		ResponseTypes: []string{"code"},
 		Scope:         strings.Join(srv.Auth.Scopes, " "),
-	}, http.DefaultClient)
+	}, signInClient)
 	if err != nil {
 		return nil, nil, fmt.Errorf("mcp server %q: register client: %w", srv.Name, err)
 	}
@@ -340,7 +339,7 @@ func discoverProtectedResourceMetadata(ctx context.Context, endpoint string) (*o
 	pathSpecific := *u
 	pathSpecific.Path = "/.well-known/oauth-protected-resource/" + strings.TrimLeft(u.Path, "/")
 
-	prm, err := oauthex.GetProtectedResourceMetadata(ctx, pathSpecific.String(), endpoint, http.DefaultClient)
+	prm, err := oauthex.GetProtectedResourceMetadata(ctx, pathSpecific.String(), endpoint, signInClient)
 	if err == nil {
 		return prm, nil
 	}
@@ -351,7 +350,7 @@ func discoverProtectedResourceMetadata(ctx context.Context, endpoint string) (*o
 	rootResource := *u
 	rootResource.Path = ""
 
-	prm, err = oauthex.GetProtectedResourceMetadata(ctx, root.String(), rootResource.String(), http.DefaultClient)
+	prm, err = oauthex.GetProtectedResourceMetadata(ctx, root.String(), rootResource.String(), signInClient)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // both attempts' errors are equally informative; wrapping would just say "and also this"
 	}

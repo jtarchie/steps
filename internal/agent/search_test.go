@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -258,6 +259,44 @@ func TestExecSearchFilesTruncatesLongLines(t *testing.T) {
 	})
 }
 
+// TestExecSearchFilesGlobsWithDoubleStarAnywhere is the glob a model writes unprompted: ** as any segment, and a brace list naming several directories (steps#407).
+func TestExecSearchFilesGlobsWithDoubleStarAnywhere(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for _, name := range []string{"app/a.go", "lib/deep/b.go", "config/c.yml", "other/d.go", "src/x.go", "src/one/two/x.go", "src/one/y.go"} {
+		full := filepath.Join(dir, name)
+
+		err := os.MkdirAll(filepath.Dir(full), 0o750)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		err = os.WriteFile(full, []byte("package x\n"), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for glob, want := range map[string][]string{
+		"{app,lib,config}/**": {"app/a.go", "config/c.yml", "lib/deep/b.go"},
+		"src/**/x.go":         {"src/one/two/x.go", "src/x.go"},
+	} {
+		result := execSearchFiles(t.Context(), map[string]any{"glob": glob}, testEnv(dir))
+
+		got, ok := result["files"].([]string)
+		if !ok {
+			t.Fatalf("glob %q answered %v", glob, result)
+		}
+
+		slices.Sort(got)
+
+		if !slices.Equal(got, want) {
+			t.Errorf("glob %q found %v, want %v", glob, got, want)
+		}
+	}
+}
+
 func TestExecSearchFilesErrors(t *testing.T) {
 	t.Parallel()
 
@@ -272,7 +311,7 @@ func TestExecSearchFilesErrors(t *testing.T) {
 		{"invalid regexp", map[string]any{"pattern": "([unclosed"}, "invalid pattern"},
 		{"unknown output_mode", map[string]any{"pattern": "x", "output_mode": "nope"}, "unknown output_mode"},
 		{"content mode without a pattern", map[string]any{"glob": "*.go", "output_mode": "content"}, "needs a pattern"},
-		{"** not at the start", map[string]any{"glob": "src/**/*.go"}, "only supported as a leading segment"},
+		{"** inside a segment", map[string]any{"glob": "src/**.go"}, "whole path segment"},
 		{"path escaping the workspace", map[string]any{"pattern": "x", "path": "../.."}, "escapes"},
 	}
 

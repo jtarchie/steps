@@ -85,7 +85,11 @@ type plusSession struct {
 	startErr  error
 	closed    bool
 
-	conn   liveSSH
+	conn *liveSSH
+	// shared is a conn the registry keeps for every session on the worker, which this session's close leaves open.
+	shared bool
+	// reused is a shared connection this session found already up, until its daemon has answered through it.
+	reused bool
 	docker *dockerapi.Client
 	inner  shell.Runner
 	holder string
@@ -122,7 +126,7 @@ type plusSession struct {
 
 // newPlusSession picks how the worker's sshd is reached, and for a machine steps provisioned, how it hears of its own reclamation.
 func newPlusSession(worker Worker, spec shell.RunnerSpec) *plusSession {
-	s := &plusSession{worker: worker, spec: spec, kept: map[string]bool{}, uppers: map[string]string{}, socket: worker.Socket, workerWait: workerWaitFirst}
+	s := &plusSession{worker: worker, spec: spec, conn: &liveSSH{}, kept: map[string]bool{}, uppers: map[string]string{}, socket: worker.Socket, workerWait: workerWaitFirst}
 
 	switch worker.Scheme {
 	case SchemeAWS:
@@ -195,9 +199,11 @@ func (r plusRunner) Sync(ctx context.Context) error {
 		return nil
 	}
 
+	failed := r.s.conn.current()
+
 	err := r.s.fetch(ctx)
 	if _, wait := shell.WorkerWait(ctx); wait && err != nil && ctx.Err() == nil && unreachable(err) && r.s.reach != nil {
-		err = r.s.refetch(ctx)
+		err = r.s.refetch(ctx, failed)
 	}
 
 	if err != nil {
@@ -743,17 +749,33 @@ func (s *plusSession) daemonDialer(ctx context.Context) (func(context.Context) (
 		}, nil
 	}
 
-	client, err := s.reachWaiting(ctx)
+	err := s.connectSSH(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	s.conn.adopt(client)
 
 	// Through whichever connection is current, so a redial reaches the daemon without rebuilding what was made on it.
 	return func(ctx context.Context) (net.Conn, error) {
 		return s.conn.current().DialContext(ctx, "unix", s.socket)
 	}, nil
+}
+
+// connectSSH rides the connection the registry shares for the worker, when ctx carries one, dialling only when it is not up.
+func (s *plusSession) connectSSH(ctx context.Context) error {
+	if shared := sharedSSH(ctx, s.worker); shared != nil {
+		s.conn, s.shared = shared, true
+	}
+
+	before := s.conn.current()
+
+	err := s.conn.connect(ctx, s.dialSSH)
+	if err != nil {
+		return err
+	}
+
+	s.reused = s.shared && before != nil && s.conn.current() == before
+
+	return nil
 }
 
 // redial replaces a connection that ended (a dropped tunnel, a keepalive that gave up): the volumes, holder and container live on the daemon, so the step's tree is where it was.
@@ -772,14 +794,13 @@ func (s *plusSession) redial(ctx context.Context) error {
 }
 
 // refetch dials the worker afresh and fetches once more, for an answered agent whose fetch the connection failed: a worker merely asleep has the outputs, so this waits for it rather than lose them.
-func (s *plusSession) refetch(ctx context.Context) error {
-	// Replaced whether or not it looks gone: a connection that survived a sleep can answer a keepalive and still not carry a transfer, and nothing else is using it now.
-	client, err := s.reachWaiting(ctx)
+func (s *plusSession) refetch(ctx context.Context, failed *ssh.Client) error {
+	// Replaced whether or not it looks gone: a connection that survived a sleep can answer a keepalive and still not carry a transfer.
+	err := s.conn.replace(ctx, failed, s.dialSSH)
 	if err != nil {
 		return fmt.Errorf("%w %s: dialling again after the connection dropped: %w", ErrWorker, s.worker.Address(), err)
 	}
 
-	s.conn.adopt(client)
 	s.watchDrain()
 
 	return s.fetch(ctx)
@@ -792,9 +813,13 @@ func (s *plusSession) redialUnder(ctx context.Context) error {
 	return s.redial(ctx)
 }
 
-// dialSSH waits only under a ctx an agent's tool call marked: nothing is in flight before a command, and a task's ctx is never marked.
+// dialSSH waits only under a ctx an agent's tool call marked: nothing is in flight before a command, and a task's ctx is never marked. Spanned here, at the one place a dial happens, so a session riding a shared connection shows none (#409).
 func (s *plusSession) dialSSH(ctx context.Context) (*ssh.Client, error) {
-	return s.reachWaiting(ctx)
+	ctx, end := events.StartSpan(ctx, "ssh connect")
+	client, err := s.reachWaiting(ctx)
+	end(err)
+
+	return client, err
 }
 
 // localNamespace is "" for a bare local: and a short hash of the root otherwise.
@@ -821,7 +846,7 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	// Named here: a socket nothing listens on is otherwise the first PutArchive's opaque failure.
-	err = s.docker.Ping(ctx)
+	err = s.pingThrough(ctx)
 	if err != nil && s.reach == nil {
 		return nil, fmt.Errorf("the docker daemon at %s did not answer: %w (local: uses this machine's daemon, found through DOCKER_HOST or the docker context in use)", s.socket, err)
 	}
@@ -845,6 +870,36 @@ func (s *plusSession) dialDaemon(ctx context.Context) (func(context.Context) (ne
 	}
 
 	return dial, nil
+}
+
+// pingThrough pings the daemon. A shared connection can be dead before keepalive says so, so a session that only found it up asks it once and dials only if it is gone: a silent daemon must not cost a handshake per check, nor cut the connection under every other session.
+func (s *plusSession) pingThrough(ctx context.Context) error {
+	err := s.tracedPing(ctx)
+
+	reused := s.reused
+	s.reused = false
+
+	if err == nil || !reused {
+		return err
+	}
+
+	s.conn.suspect.Store(true)
+
+	redialed, redialErr := s.conn.redial(ctx, s.dialSSH)
+	if redialErr == nil && redialed {
+		err = s.tracedPing(ctx)
+	}
+
+	return err
+}
+
+// tracedPing spans the ping, which dockerapi's filter leaves untraced, and with it the first forward the session opens to the daemon's socket.
+func (s *plusSession) tracedPing(ctx context.Context) error {
+	ctx, end := events.StartSpan(ctx, "docker ping")
+	err := s.docker.Ping(ctx)
+	end(err)
+
+	return err //nolint:wrapcheck // dialDaemon names the daemon
 }
 
 // daemonSilent names a worker's daemon that did not answer, opening the forward once more for the evidence the docker client flattens away: only sshd refusing it earns the sshd hint, since a forward that opens, an EOF or a timeout is a machine too loaded to reply and the hint sent that operator after the wrong fix.
@@ -1136,7 +1191,7 @@ func (s *plusSession) close() error {
 		errs = append(errs, s.release(ctx)...)
 	}
 
-	if client := s.conn.current(); client != nil {
+	if client := s.conn.current(); client != nil && !s.shared {
 		_ = client.Close()
 	}
 

@@ -225,6 +225,9 @@ func TestImagesSkipsAResourceTypeOnlyPlacedResourcesUse(t *testing.T) {
 func TestImagesSkipsATaskEntryAJobTagPlaces(t *testing.T) {
 	t.Parallel()
 
+	// Pinned: a tag becomes a hidden resource the step gets, and is no image the pipeline pulls up front.
+	const pinned = "alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 	for _, tc := range []struct {
 		name  string
 		other string
@@ -235,7 +238,7 @@ func TestImagesSkipsATaskEntryAJobTagPlaces(t *testing.T) {
 - name: here
   plan:
   - task: build
-`, "alpine:3"},
+`, pinned},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -243,7 +246,7 @@ func TestImagesSkipsATaskEntryAJobTagPlaces(t *testing.T) {
 			cfg, err := LoadConfig(writeConfig(t, `
 tasks:
 - name: build
-  image: alpine:3
+  image: `+pinned+`
   run: "true"
 jobs:
 - name: there

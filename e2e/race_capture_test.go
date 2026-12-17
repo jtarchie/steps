@@ -100,7 +100,7 @@ jobs:
 	defer stop()
 
 	go func() {
-		done <- cli.RunContext(ctx, cli.Streams{Out: out, Err: os.Stderr}, []string{"run", path, "--job", "build", "--progress", "plain"})
+		done <- cli.RunContext(askNoRegistry(ctx), cli.Streams{Out: out, Err: os.Stderr}, []string{"run", path, "--job", "build", "--progress", "plain"})
 	}()
 
 	select {

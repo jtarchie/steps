@@ -29,6 +29,24 @@ const (
 func Registry(t testing.TB) string {
 	t.Helper()
 
+	return startRegistry(t, []string{
+		"HTPASSWD=" + registryHtpasswd,
+		"REGISTRY_AUTH=htpasswd",
+		"REGISTRY_AUTH_HTPASSWD_REALM=steps-test",
+		"REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd",
+	})
+}
+
+// OpenRegistry is Registry with no login at all, for an image: string, which steps looks up and the daemon pulls anonymously.
+func OpenRegistry(t testing.TB) string {
+	t.Helper()
+
+	return startRegistry(t, nil)
+}
+
+func startRegistry(t testing.TB, env []string) string {
+	t.Helper()
+
 	client := dial(t)
 
 	if !client.ImagePresent(t.Context(), registryImage) {
@@ -42,13 +60,8 @@ func Registry(t testing.TB) string {
 		Image: registryImage,
 		Name:  "steps-test-registry-" + suffix(t),
 		// The file is written from the environment so nothing is mounted from a path, which steps refuses (volumesOnly).
-		Cmd: []string{"sh", "-c", `mkdir -p /auth && printf '%s\n' "$HTPASSWD" > /auth/htpasswd && exec registry serve /etc/docker/registry/config.yml`},
-		Env: []string{
-			"HTPASSWD=" + registryHtpasswd,
-			"REGISTRY_AUTH=htpasswd",
-			"REGISTRY_AUTH_HTPASSWD_REALM=steps-test",
-			"REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd",
-		},
+		Cmd:     []string{"sh", "-c", `mkdir -p /auth && printf '%s\n' "$HTPASSWD" > /auth/htpasswd && exec registry serve /etc/docker/registry/config.yml`},
+		Env:     env,
 		Publish: []string{"5000/tcp"},
 	})
 	if err != nil {

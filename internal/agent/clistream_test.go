@@ -116,6 +116,26 @@ func TestParseCLIStreamTolerance(t *testing.T) {
 	}
 }
 
+// TestParseCLIStreamModelSkipsSynthetic: a message the CLI fabricates itself (an API error, an overload) says model "<synthetic>", which no model answered, so it must not replace the real one on exactly the failed runs someone reads.
+func TestParseCLIStreamModelSkipsSynthetic(t *testing.T) {
+	t.Parallel()
+
+	stream := strings.Join([]string{
+		`{"type":"assistant","message":{"model":"claude-sonnet-5-20261201","content":[{"type":"text","text":"working"}]}}`,
+		`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: overloaded"}]}}`,
+		`{"type":"result","subtype":"success","result":"fine","num_turns":1}`,
+	}, "\n")
+
+	result, err := parseCLIStream(t.Context(), strings.NewReader(stream), nil, nil)
+	if err != nil {
+		t.Fatalf("parseCLIStream: %v", err)
+	}
+
+	if result.model != "claude-sonnet-5-20261201" {
+		t.Errorf("model = %q, want the last model that actually answered", result.model)
+	}
+}
+
 func TestParseCLIStreamTruncated(t *testing.T) {
 	t.Parallel()
 

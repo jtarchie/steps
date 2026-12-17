@@ -230,6 +230,7 @@ func (s *PreparedStep) Run(ctx context.Context, run StepRun) (StepResult, error)
 	prepared := &s.prepared
 
 	noteFallback(ctx, run.Name, *prepared)
+	noteBudgetCap(ctx, prepared.ri)
 
 	bindRun(ctx, prepared, s.st, run.JobName, run.Index, run.Name)
 
@@ -455,6 +456,7 @@ func RunHook(ctx context.Context, cfg *config.Config, jobName string, step confi
 	defer prepared.close(step.Agent)
 
 	events.Note(ctx, events.NoteInfo, "agent: "+step.Agent+fallbackBanner(prepared))
+	noteBudgetCap(ctx, prepared.ri)
 
 	// A hook's conversation is nested inside a job that DOES have a live
 	// identity, so its tool calls and any mid-run failover it triggers are
@@ -509,6 +511,13 @@ func bindRun(ctx context.Context, p *preparedAgentStep, st StepStore, jobName st
 	p.conv.recorder = &transcriptRecorder{live: liveContext{
 		bus: events.FromContext(ctx), runID: events.RunID(ctx), stepID: events.StepID(ctx), secrets: redact.SecretsFrom(ctx), job: jobName, stepIndex: stepIndex, stepName: stepName,
 	}}
+}
+
+// noteBudgetCap says when the daemon's ceiling, not the agent's own budget:, is what will stop it: a step stopped at a number its pipeline never wrote must say whose number it was.
+func noteBudgetCap(ctx context.Context, ri config.ResolvedInvocation) {
+	if ri.BudgetCapped != "" {
+		events.Note(ctx, events.NoteInfo, ri.BudgetCapped)
+	}
 }
 
 // noteFallback warns when a step is served by a fallback model; the step's start line already names the agent.

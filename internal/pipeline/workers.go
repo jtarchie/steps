@@ -159,7 +159,7 @@ func SetWorkerFloor(ctx context.Context, tag string, floor int) error {
 }
 
 func withRegistry(ctx context.Context, registry *venue.Registry) (context.Context, func()) {
-	return context.WithValue(ctx, registryKey{}, registry), func() {
+	return context.WithValue(registry.ShareSSH(ctx), registryKey{}, registry), func() {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), WorkerReleaseTimeout)
 		defer cancel()
 

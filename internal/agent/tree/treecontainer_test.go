@@ -162,6 +162,7 @@ func parityCases() []parityCase {
 		{"anchored", mustOpts(`^package `, "", "content")},
 		{"glob only", mustOpts("", "**/*.go", "files_with_matches")},
 		{"glob and pattern", mustOpts("7", "**/*.go", "content")},
+		{"double star mid-glob and a brace list", mustOpts("", "{sub,vendor}/**/*.go", "files_with_matches")},
 		{"no matches", mustOpts("zzzznothing", "", "content")},
 		// A class holding one of the four characters a bracket expression can only POSITION. Spelled as a collating symbol these compile on debian and are refused outright by musl, where grep exits before matching anything and the refusal reads as an empty tree.
 		{"dash in a class", mustOpts(`[a-z-]+ 99`, "", "content")},

@@ -53,6 +53,50 @@ func (c *Client) ImageDigest(ctx context.Context, image string) string {
 	return pickDigest(image, inspected.RepoDigests, inspected.ID)
 }
 
+// RegistryDigest is the registry digest image was pulled under on this daemon, for the repository image names, and false for an image it holds none of (absent, or built here and never pulled).
+func (c *Client) RegistryDigest(ctx context.Context, image string) (string, bool) {
+	inspected, err := c.api.ImageInspect(ctx, image)
+	if err != nil {
+		return "", false
+	}
+
+	digest := ownDigest(image, inspected.RepoDigests)
+
+	return digest, digest != ""
+}
+
+// ownDigest is the digest repoDigests holds for image's own repository: another repository's, written after image's name, names a manifest that repository need not hold.
+func ownDigest(image string, repoDigests []string) string {
+	named, err := reference.ParseNormalizedNamed(image)
+	if err != nil {
+		return ""
+	}
+
+	for _, entry := range repoDigests {
+		held, err := reference.ParseNormalizedNamed(entry)
+		if err != nil || held.Name() != named.Name() {
+			continue
+		}
+
+		canonical, ok := held.(reference.Canonical)
+		if ok {
+			return canonical.Digest().String()
+		}
+	}
+
+	return ""
+}
+
+// LocalID is the daemon's own id for image, "" when it holds none.
+func (c *Client) LocalID(ctx context.Context, image string) string {
+	inspected, err := c.api.ImageInspect(ctx, image)
+	if err != nil {
+		return ""
+	}
+
+	return inspected.ID
+}
+
 // pickDigest prefers a registry digest: the image id differs between daemons holding the same pulled image, the registry digest does not. One image id can carry digests from several repositories (a mirror, a re-push), which need not be the same manifest, so the repository the step named wins.
 func pickDigest(image string, repoDigests []string, id string) string {
 	want := ""

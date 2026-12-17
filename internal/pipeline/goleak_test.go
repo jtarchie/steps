@@ -23,5 +23,13 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 
+	// An image: tag is checked in its registry when a run starts (#403); a proxy nothing answers makes every such check take the fallback at once, so the suite asks no registry beyond this machine (loopback is never proxied).
+	for _, proxy := range []string{"HTTPS_PROXY", "HTTP_PROXY"} {
+		err = os.Setenv(proxy, "http://127.0.0.1:1")
+		if err != nil {
+			panic(err)
+		}
+	}
+
 	goleak.VerifyTestMain(testdocker.Sweeping(m, os.Stderr))
 }

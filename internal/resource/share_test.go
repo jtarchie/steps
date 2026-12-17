@@ -335,3 +335,19 @@ func awaitJoins(joins <-chan struct{}, n int) {
 		<-joins
 	}
 }
+
+// A daemon's build gets the merge-base memo and never a shared answer, which could be up to half an interval stale (#402).
+func TestWithMergeBasesSharesNoAnswers(t *testing.T) {
+	t.Parallel()
+
+	share := NewCheckShare(time.Hour)
+	build := WithMergeBases(context.Background(), share)
+
+	if got, _ := sharedCheckFor(build, "true", shell.RunnerSpec{}); got != nil {
+		t.Error("a build was handed the polls' shared answers")
+	}
+
+	if mergeBasesFor(build) != &share.mergeBases {
+		t.Error("a build was not handed the polls' merge-base memo")
+	}
+}

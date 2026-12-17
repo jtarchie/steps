@@ -29,11 +29,13 @@ import (
 
 // daemon holds the pipelines this process serves, and everything started for each one.
 type daemon struct {
-	server   *web.Server
-	runner   *scheduler.LocalRunner
-	state    State
-	exec     ExecFlags
-	history  HistoryFlags
+	server  *web.Server
+	runner  *scheduler.LocalRunner
+	state   State
+	exec    ExecFlags
+	history HistoryFlags
+	// operator is the defaults and ceilings every pipeline this daemon accepts takes; see OperatorFlags.
+	operator OperatorFlags
 	interval time.Duration
 	// secretCache is how long a poll's looked-up secret answers. Its own duration, not the interval: an answer stamped when its lookup returned is just short of one interval old at the next poll and past it at the one after, so tied to the interval the source ran every other poll.
 	secretCache time.Duration
@@ -501,6 +503,7 @@ func (d *daemon) accept(name, source string, includes map[string]string) (*confi
 	}
 
 	d.history.Apply(cfg)
+	d.operator.Apply(cfg)
 
 	return cfg, nil
 }
@@ -636,7 +639,7 @@ func (d *daemon) start(
 	go func() {
 		defer loops.Done()
 
-		d.runner.DrainPipeline(loopCtx, target.Pipeline)
+		d.runner.DrainPipeline(d.checks.Builds(loopCtx), target.Pipeline)
 	}()
 
 	if oneOff {

@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -55,13 +58,13 @@ func startInvocation(ctx context.Context, ri config.ResolvedInvocation) (context
 	return llmclient.WithInvocation(ctx, counts), &invocation{span: span, counts: counts, started: time.Now()}
 }
 
-// end closes the span with the invocation's own spend: a CLI agent has no chat spans, so this is the only place its tokens show.
+// end closes the span with the invocation's own spend.
 func (i *invocation) end(ctx context.Context, spent usage.Step, err error) {
-	if spent.Total > 0 {
-		i.span.SetAttributes(
-			attribute.Int64("gen_ai.usage.input_tokens", int64(spent.Prompt)),
-			attribute.Int64("gen_ai.usage.output_tokens", int64(spent.Completion)),
-			attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(spent.Cached)))
+	i.span.SetAttributes(spendAttributes(spent)...)
+
+	// The GenAI conventions name no cost attribute yet (semantic-conventions-genai#443 proposes gen_ai.usage.cost.*).
+	if spent.CostUSD > 0 {
+		i.span.SetAttributes(attribute.Float64("steps.usage.cost_usd", spent.CostUSD))
 	}
 
 	attrs := []attribute.KeyValue{attribute.String("gen_ai.agent.name", i.counts.Agent)}
@@ -86,6 +89,41 @@ func (i *invocation) end(ctx context.Context, spent usage.Step, err error) {
 	recordCalls(ctx, meter, "gen_ai.invoke_agent.tool_calls", "{tool_call}", "Tool calls an agent invocation made itself", tools, attrs[:1])
 
 	i.span.End()
+}
+
+// spendAttributes is the tokens and answering model an invoke_agent and a CLI's chat span both carry.
+func spendAttributes(spent usage.Step) []attribute.KeyValue {
+	var attrs []attribute.KeyValue
+
+	if spent.Total > 0 {
+		attrs = append(attrs,
+			attribute.Int64("gen_ai.usage.input_tokens", int64(spent.Prompt)),
+			attribute.Int64("gen_ai.usage.output_tokens", int64(spent.Completion)),
+			attribute.Int64("gen_ai.usage.cache_read.input_tokens", int64(spent.Cached-spent.CacheWrite)),
+			attribute.Int64("gen_ai.usage.cache_creation.input_tokens", int64(spent.CacheWrite)))
+	}
+
+	if model := cmp.Or(spent.ModelServed, spent.CLIModel); model != "" {
+		attrs = append(attrs, attribute.String("gen_ai.response.model", model))
+	}
+
+	return attrs
+}
+
+// startCLIChat opens the one chat span a CLI agent's run gets: its model calls happen inside the CLI, out of sight, and Honeycomb prices only chat spans. The returned context is deliberately dropped so bridged execute_tool spans stay siblings under invoke_agent.
+func startCLIChat(ctx context.Context, ri config.ResolvedInvocation) trace.Span {
+	attrs := append([]attribute.KeyValue{
+		attribute.String("gen_ai.operation.name", "chat"),
+		attribute.String("gen_ai.request.model", ri.ModelName),
+	}, llmclient.InvocationFrom(ctx).Attributes()...)
+
+	if provider := cliProviders[ri.CLI]; provider != "" {
+		attrs = append(attrs, attribute.String("gen_ai.provider.name", provider))
+	}
+
+	_, span := otel.Tracer(llmclient.TelemetryScope).Start(ctx, "chat "+ri.ModelName, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
+
+	return span
 }
 
 func recordCalls(ctx context.Context, meter metric.Meter, name, unit, description string, n int64, attrs []attribute.KeyValue) {
@@ -129,6 +167,12 @@ func startToolSpan(ctx context.Context, name, id string, args map[string]any) (c
 		attrs = append(attrs, attribute.String("gen_ai.tool.call.arguments", marshalSpanContent(args)))
 	}
 
+	if command, ok := args["command"].(string); ok && name == "run_shell" {
+		if program := shellProgram(command); program != "" {
+			attrs = append(attrs, attribute.String("process.executable.name", program))
+		}
+	}
+
 	ctx, ts.span = otel.Tracer(llmclient.TelemetryScope).Start(ctx, "execute_tool "+name, trace.WithAttributes(attrs...))
 
 	return ctx, ts
@@ -166,4 +210,99 @@ func marshalSpanContent(v any) string {
 	}
 
 	return string(raw)
+}
+
+// shellProgram is the first program a shell command runs, past leading VAR=value assignments and an env prefix, as a basename: the one piece of a command that is low-cardinality and carries no secret. It answers "" for anything it cannot read with certainty (an expansion, an env flag taking an argument, an unclosed quote) rather than risk exporting part of a value.
+func shellProgram(command string) string {
+	rest := strings.TrimLeft(command, " \t\n({!")
+	afterEnv := false
+
+	for {
+		word, next, ok := shellWord(rest)
+		if !ok || word == "" {
+			return ""
+		}
+
+		rest = next
+
+		prefix, unreadable := prefixWord(word, afterEnv)
+		if unreadable {
+			return ""
+		}
+
+		if prefix {
+			afterEnv = afterEnv || !isAssignment(word)
+
+			continue
+		}
+
+		program := path.Base(word)
+		if !isProgramName(program) {
+			return ""
+		}
+
+		return program
+	}
+}
+
+// prefixWord says whether word comes before the program (an assignment, env itself, or one of env's argumentless flags), and whether it is an env flag that may take an argument this cannot tell from the program.
+func prefixWord(word string, afterEnv bool) (prefix, unreadable bool) {
+	switch {
+	case isAssignment(word):
+		return true, false
+	case !afterEnv:
+		return path.Base(word) == "env", false
+	case word == "-i" || word == "-" || word == "--ignore-environment":
+		return true, false
+	default:
+		return false, strings.HasPrefix(word, "-")
+	}
+}
+
+// shellWord reads one word off the front of s, unquoting single and double quotes and backslash escapes; a shell operator ends it, so a word that starts with one comes back empty.
+func shellWord(s string) (word, rest string, ok bool) {
+	s = strings.TrimLeft(s, " \t")
+
+	var out strings.Builder
+
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case ' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>':
+			return out.String(), s[i:], true
+		case '\'', '"':
+			end := strings.IndexByte(s[i+1:], c)
+			if end < 0 {
+				return "", "", false
+			}
+
+			out.WriteString(s[i+1 : i+1+end])
+			i += end + 1
+		case '\\':
+			if i+1 < len(s) {
+				i++
+				out.WriteByte(s[i])
+			}
+		default:
+			out.WriteByte(c)
+		}
+	}
+
+	return out.String(), "", true
+}
+
+func isAssignment(word string) bool {
+	name, _, found := strings.Cut(word, "=")
+	if !found || name == "" || (name[0] >= '0' && name[0] <= '9') {
+		return false
+	}
+
+	return strings.TrimLeft(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == ""
+}
+
+func isProgramName(name string) bool {
+	if name == "" || name == "." || name == ".." || len(name) > 64 {
+		return false
+	}
+
+	return strings.TrimLeft(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-") == ""
 }

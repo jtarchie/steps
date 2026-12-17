@@ -183,6 +183,9 @@ type Agent struct {
 	Settings string `yaml:"settings,omitempty"`
 	// Caches are directories this agent's commands keep between runs on the machine that ran them (see TaskCache). A referencing step's own Caches, if non-nil, override these for that step only.
 	Caches []TaskCache `yaml:"caches,omitempty"`
+	// budgetCapped is CapAgentBudgets' note that the daemon's ceiling, not budget:, is in force; budgetImposed that budget: set no tokens under it. Unexported, so no YAML reaches them.
+	budgetCapped  string
+	budgetImposed bool
 }
 
 // AgentSource selects the model and how to reach it. Model may carry a

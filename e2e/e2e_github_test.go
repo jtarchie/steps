@@ -484,6 +484,65 @@ jobs:
 	}
 }
 
+// TestWatchGitHubPRsComparesOnlyWhenHeadOrBaseMoves: a merge base is decided by the head and the base branch's tip alone, so a daemon asks GitHub for it once per pair however many polls and builds see that pair, and a moved tip asks again but is a new version only when the merge base moved with it (#402).
+func TestWatchGitHubPRsComparesOnlyWhenHeadOrBaseMoves(t *testing.T) {
+	t.Parallel()
+
+	commit := func(c string) string { return strings.Repeat(c, 40) }
+
+	fake := newFakeGitHub(t)
+	fake.addPR(fakePR{Number: 7, SHA: commit("7"), Author: "dave", Base: "main", BaseTip: commit("1"), MergeBase: commit("a")})
+
+	fixture := newWatchFixture(t, `
+resources:
+- name: prs
+  type: github-prs
+  source:
+    repo: `+fakeRepo+`
+    endpoint: `+fake.URL()+`
+    checkout: false
+jobs:
+- name: pick-up
+  plan:
+  - get: prs
+    trigger: true
+    version: every
+  - task: record
+    inputs: [prs]
+    run: cat prs/pr.mergebase >> PROCESSED && echo >> PROCESSED
+`)
+	fixture.resources = []string{"prs"}
+	fixture.coldStart(t)
+	fixture.watch(t)
+
+	// Counted against the branch only, which is what a check compares from; a get compares from the version's merge base. A build checks for itself too, but through the polls' memo, so a build after an unchanged poll adds none.
+	assertCompares := func(step string, want int) {
+		t.Helper()
+
+		got := slices.DeleteFunc(fake.comparesAsked(), func(c string) bool { return !strings.HasPrefix(c, "main...") })
+		if len(got) != want {
+			t.Fatalf("%s: compares = %v, want %d", step, got, want)
+		}
+	}
+
+	assertCompares("nothing moved", 1)
+
+	fake.setPR(7, func(pr *fakePR) { pr.BaseTip = commit("2") })
+	fixture.watch(t)
+	assertCompares("main moved", 2)
+	fixture.assertDid(t)
+
+	fake.setPR(7, func(pr *fakePR) { pr.BaseTip, pr.MergeBase = commit("3"), commit("b") })
+	fixture.watch(t)
+	assertCompares("the base was rewritten", 3)
+	fixture.assertDid(t, commit("b"))
+
+	fake.setPR(7, func(pr *fakePR) { pr.SHA = commit("8") })
+	fixture.watch(t)
+	assertCompares("the head moved", 4)
+	fixture.assertDid(t, commit("b"), commit("b"))
+}
+
 // TestValidateGitHubRefusesAnUnsetToken: the token is the one thing a GitHub
 // resource cannot run without, so validate names it before a run is paid for.
 func TestValidateGitHubRefusesAnUnsetToken(t *testing.T) {

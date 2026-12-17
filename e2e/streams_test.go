@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -65,7 +66,7 @@ jobs:
 				{"run", path, "--job", "build", "--progress", "plain"},
 				append([]string{"runs", "list"}, readArgs(path)...),
 			} {
-				err := cli.RunWith(streams, args)
+				err := cli.RunContext(askNoRegistry(context.Background()), streams, args)
 				if err != nil {
 					t.Errorf("invocation %d: %v: %v", i, args, err)
 				}

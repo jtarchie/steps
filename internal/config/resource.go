@@ -433,6 +433,10 @@ func (c *Config) validateStepResource() error {
 
 // FindResource returns the resource with the given name, or an error if not found.
 func (c *Config) FindResource(name string) (*Resource, error) {
+	if strings.HasPrefix(name, ImageResourcePrefix) {
+		return findNamed("resource", name, c.imageResources, func(r Resource) string { return r.Name })
+	}
+
 	return findNamed("resource", name, c.Resources, func(r Resource) string { return r.Name })
 }
 
@@ -688,9 +692,9 @@ func stepIsPolled(step Step) bool {
 
 // ResourceConfigHashes is what each resource's version history belongs to, by name: its type's name, that type's image, and its source (type defaults already laid under). Concourse keys versions the same way — base type name or custom type's own config, plus source — and starts a fresh history when any of them changes (steps#280). A type's commands are deliberately left out: a built-in type's change with a steps upgrade must not empty every pipeline's history, as Concourse's base types do not.
 func (c *Config) ResourceConfigHashes() (map[string]string, error) {
-	hashes := make(map[string]string, len(c.Resources))
+	hashes := make(map[string]string, len(c.Resources)+len(c.imageResources))
 
-	for _, resource := range c.Resources {
+	for _, resource := range slices.Concat(c.Resources, c.imageResources) {
 		identity := map[string]any{"type": resource.Type, "source": resource.Source}
 
 		resourceType, err := c.FindResourceType(resource.Type)

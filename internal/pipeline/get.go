@@ -92,11 +92,9 @@ func (w *planWalk) triggerBuild(ctx context.Context, step config.Step, remainder
 
 	mark := publishStepStarted(getCtx, w.jobName, i, step)
 
-	// The get is the container of everything the version it selected goes
-	// on to build — which is what it already IS, since runTriggeredBuild
-	// runs the whole remainder of the plan and this step does not finish
-	// until that does.
-	err = w.runTriggeredBuild(withChildrenOf(ctx, mark), step, *resource, *resourceType, set, remainder, node)
+	// The get contains its build, so its step_finished waits for the build; its fetch ending is said apart, for a trace to time the get by.
+	fetched := func(err error) { publishGetFetched(getCtx, w.jobName, i, step, mark, hash, getStarted, err) }
+	err = w.runTriggeredBuild(withChildrenOf(ctx, mark), step, *resource, *resourceType, set, remainder, node, fetched)
 
 	publishStepFinished(getCtx, w.jobName, i, step, mark, hash, getStarted, err)
 
@@ -158,7 +156,7 @@ func (w *planWalk) reportNoVersions(ctx context.Context, step config.Step, resou
 // fanned out by version:every.
 func (w *planWalk) runTriggeredBuild(
 	ctx context.Context, step config.Step, resource config.Resource, resourceType config.ResourceType,
-	set merkle.InputSet, remainder []config.Step, node merkle.Node,
+	set merkle.InputSet, remainder []config.Step, node merkle.Node, fetched func(error),
 ) error {
 	version := set[step.Get]
 
@@ -174,13 +172,17 @@ func (w *planWalk) runTriggeredBuild(
 			// loud the moment resolution started reading job_versions for real.
 			recordBuildVersion(ctx, resource.Name, version)
 
+			var err error
 			if runID, kept := keptFetch(ctx, currentBuild(ctx), -1); kept {
-				// The get stays the container of its build, so it keeps its
-				// started/finished pair and says why it fetched nothing on its row.
-				return w.keepFetched(events.WithStepID(ctx, parentStepFrom(ctx)), runID, step, resource, version, bw)
+				// The get stays the container of its build, so it keeps its started/finished pair and says why it fetched nothing on its row.
+				err = w.keepFetched(events.WithStepID(ctx, parentStepFrom(ctx)), runID, step, resource, version, bw)
+			} else {
+				err = w.fetchTriggered(ctx, build, bw, step, resource, resourceType, version, node)
 			}
 
-			return w.fetchTriggered(ctx, build, bw, step, resource, resourceType, version, node)
+			fetched(err)
+
+			return err
 		})
 }
 

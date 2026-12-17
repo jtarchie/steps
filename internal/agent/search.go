@@ -41,7 +41,7 @@ const (
 var searchFilesDescription = fmt.Sprintf(
 	"Search files under a directory and return a HARD-CAPPED result set — use this instead of a shell grep or find,"+
 		" which can flood the conversation with thousands of matches. Supply pattern (a regular expression matched"+
-		" against each line), glob (a shell pattern matched against a file's path, e.g. \"**/*.go\"), or both; glob"+
+		" against each line), glob (a shell pattern matched against a file's path, e.g. \"**/*.go\", \"src/**/*_test.go\" or \"{app,lib}/**\"), or both; glob"+
 		" alone makes this a filename search. path is the directory to search, relative to the working directory or an"+
 		" absolute path inside it, defaulting to \".\". output_mode is \"files_with_matches\" (default — just the paths,"+
 		" cheapest; then read the ones you want with read_file), \"content\" (matching lines WITH their line numbers,"+
@@ -129,11 +129,13 @@ func searchMode(pattern, glob, requested string) (string, map[string]any) {
 func buildSearchOpts(args map[string]any, pattern, glob, mode string) (tree.SearchOpts, map[string]any) {
 	opts := tree.SearchOpts{Glob: glob, Mode: mode, Pattern: pattern}
 
-	if strings.Contains(glob, "**") && !strings.HasPrefix(glob, "**/") {
-		return opts, errorResult(fmt.Sprintf(
-			"search_files: glob %q uses ** somewhere other than the start; ** is only supported as a leading segment (e.g. \"**/*.go\"). Match on a file name (\"*_test.go\") or a full relative path instead.",
-			glob,
-		))
+	for _, segment := range strings.Split(glob, "/") {
+		if strings.Contains(segment, "**") && segment != "**" {
+			return opts, errorResult(fmt.Sprintf(
+				"search_files: glob %q glues ** to other characters in %q; ** is only supported as a whole path segment (e.g. \"src/**/*.go\"). Use * within a segment instead.",
+				glob, segment,
+			))
+		}
 	}
 
 	if pattern != "" {

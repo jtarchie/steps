@@ -52,7 +52,7 @@ func PlanChains(
 ) ([]Chain, error) {
 	slog.DebugContext(ctx, "job.plan", "job", jobName, "steps", len(steps), "sets", len(sets))
 
-	images := imagePlan{artifacts: cfg.ImageArtifacts(jobName)}
+	images := imagePlan{artifacts: cfg.ImageArtifacts(jobName), fetched: maps.Clone(imagesFrom(ctx))}
 
 	job, findErr := cfg.FindJob(jobName)
 	if findErr == nil {
@@ -237,6 +237,19 @@ type imagePlan struct {
 	// followsPut is the job's gets after puts, by name: the planner cannot
 	// know their version before the put prints it (see planGetAfterPutNode).
 	followsPut map[string]config.PutBinding
+}
+
+type imagesKey struct{}
+
+// WithImages hands the planner what this run's hidden image resources resolved to (config.ImageResources), which no get in the plan binds: the job checked them before planning.
+func WithImages(ctx context.Context, fetched map[string]config.Fetched) context.Context {
+	return context.WithValue(ctx, imagesKey{}, fetched)
+}
+
+func imagesFrom(ctx context.Context) map[string]config.Fetched {
+	fetched, _ := ctx.Value(imagesKey{}).(map[string]config.Fetched)
+
+	return fetched
 }
 
 func (p imagePlan) with(get string, fetched config.Fetched) imagePlan {

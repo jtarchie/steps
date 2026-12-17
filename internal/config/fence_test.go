@@ -461,8 +461,8 @@ func TestUnfencedNamesEveryContainerOnTheHostsNetwork(t *testing.T) {
 	}
 }
 
-// A script runs in the daemon's process, so no image: fences it: the agent is listed wherever run_js is reachable, through its own grant, a sub-agent's or an export.
-func TestUnfencedNamesAnAgentThatCanRunAScript(t *testing.T) {
+// A script runs in the daemon's process with no memory bound, a risk the fence accepts (#405): run_js reached through its own grant, a sub-agent's or an export lists nothing.
+func TestUnfencedAcceptsAnAgentThatCanRunAScript(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := Parse([]byte(`
@@ -502,25 +502,13 @@ jobs:
 		t.Fatalf("parse: %v", err)
 	}
 
-	unfenced := cfg.Unfenced(true)
-	got := make([]string, 0, len(unfenced))
-
-	for _, host := range unfenced {
-		if !strings.Contains(host.Why, "run_js") {
-			t.Errorf("%s is listed for %q, and only run_js is unfenced here", host.Where, host.Why)
-		}
-
-		got = append(got, host.Where)
-	}
-
-	want := []string{`agent "scripter" in job "build" step 0 (line 30)`, `agent "lead" in job "build" step 1 (line 31)`, `mcp_exports "helpers" agent "scripter"`}
-	if !slices.Equal(got, want) {
-		t.Errorf("unfenced = %q, want %q", got, want)
+	if unfenced := cfg.Unfenced(true); len(unfenced) != 0 {
+		t.Errorf("unfenced = %v, want nothing: run_js is accepted, and every tool here is fenced", unfenced)
 	}
 }
 
-// An agent runs for a pipeline in more roles than a step, a sub-agent and an export, and each of them builds the agent's whole grant: a fix: agent, an ensemble's judge, an ask_user responder, the judge of a rule. A script reachable only that way runs in the same process.
-func TestUnfencedNamesAScriptReachedThroughEveryAgentRole(t *testing.T) {
+// A script reached through any other agent role (a fix: agent, an ensemble's judge, an ask_user responder, the judge of a rule) is accepted too.
+func TestUnfencedAcceptsAScriptReachedThroughEveryAgentRole(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := Parse([]byte(`
@@ -583,26 +571,8 @@ jobs:
 		t.Fatalf("parse: %v", err)
 	}
 
-	unfenced := cfg.Unfenced(true)
-	got := make([]string, 0, len(unfenced))
-
-	for _, host := range unfenced {
-		if !strings.Contains(host.Why, "run_js") {
-			t.Errorf("%s is listed for %q, and only run_js is unfenced here", host.Where, host.Why)
-		}
-
-		got = append(got, host.Where)
-	}
-
-	want := []string{
-		`task "compile" in job "build" step 0 (line 43)`,
-		`agent "asker" in job "build" step 1 (line 48)`,
-		`agent "ruled" in job "build" step 2 (line 49)`,
-		`ensemble judge "scripter" in job "build" step 3 (line 50)`,
-		`mcp_exports "helpers"`,
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("unfenced = %q, want %q", got, want)
+	if unfenced := cfg.Unfenced(true); len(unfenced) != 0 {
+		t.Errorf("unfenced = %v, want nothing: run_js is accepted, and every tool here is fenced", unfenced)
 	}
 }
 
