@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/pipeline"
 )
 
 // dockerSlots is how many docker-backed tests run at once. They wait on the daemon rather than on this machine, so a few overlap for free (measured alone: 87s one at a time, 42s three at a time, the same VM CPU either way); without a bound, ten at once beside another checkout's suite saturate the one docker VM every test process shares.
@@ -52,7 +55,18 @@ func captureStdout(t *testing.T, fn func()) string {
 func stepsRun(t *testing.T, args []string) error {
 	t.Helper()
 
-	return cli.RunWith(streamsFor(t), args) //nolint:wrapcheck // the test asserts on the command's own error
+	return cli.RunContext(askNoRegistry(context.Background()), streamsFor(t), args) //nolint:wrapcheck // the test asserts on the command's own error
+}
+
+// noRegistry answers no image lookup, so an image: tag takes the fallback (the daemon's own copy, or its pull by tag) and the suite asks no registry of its own; a test about lookups installs its own resolver.
+type noRegistry struct{}
+
+func (noRegistry) ImageDigest(context.Context, string) (string, error) {
+	return "", errors.New("the test suite asks no registry")
+}
+
+func askNoRegistry(ctx context.Context) context.Context {
+	return pipeline.WithImageResolver(ctx, noRegistry{})
 }
 
 // streamsFor is where an invocation t makes writes: t's capture while one is open, the process's streams otherwise.

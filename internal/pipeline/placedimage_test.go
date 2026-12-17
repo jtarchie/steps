@@ -82,9 +82,10 @@ jobs:
 	defer func() { _ = st.Close() }()
 	defer func() { _ = provider.Close() }()
 
+	// The tag is the step's hidden image resource, pulled by the digest it checks to when the step runs; a pull of the tag here would fail the run on a registry the check's fallback does without.
 	got := imagesToPrepare(cfg)
-	if !slices.Contains(got, "alpine:3") || !slices.Contains(got, venue.HolderImage) {
-		t.Errorf("imagesToPrepare = %v, want the step's image and %s", got, venue.HolderImage)
+	if slices.Contains(got, "alpine:3") || !slices.Contains(got, venue.HolderImage) {
+		t.Errorf("imagesToPrepare = %v, want %s and not the tag", got, venue.HolderImage)
 	}
 
 	none, _, st2, provider2 := fixtureFrom(t, "jobs: [{name: build, plan: [{task: t, run: \"true\"}]}]\n")

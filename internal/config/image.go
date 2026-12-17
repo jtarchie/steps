@@ -381,6 +381,8 @@ var digestPattern = regexp.MustCompile(`^(sha256:[a-f0-9]{64}|sha512:[a-f0-9]{12
 type Fetched struct {
 	Source  map[string]any
 	Version map[string]any
+	// Reference, when set, is the image itself rather than one built from Source and Version: a copy only this daemon holds, which no repository serves by digest (a hidden image resource's fallback).
+	Reference string
 }
 
 // ImageArtifacts names every value a step image: in jobName resolves as an
@@ -424,7 +426,7 @@ func (c *Config) ImageResource(jobName, artifact string) (*Resource, error) {
 func (c *Config) jobImageArtifacts(job Job) map[string]bool {
 	names := map[string]bool{}
 
-	for _, resource := range c.Resources {
+	for _, resource := range slices.Concat(c.Resources, c.imageResources) {
 		names[resource.Name] = true
 	}
 
@@ -511,9 +513,14 @@ func ResolveArtifactImage(step Step, artifacts map[string]bool, fetched map[stri
 		return step, false, fmt.Errorf("image %q names an artifact no get in this build fetched: get it first, or rename the resource if you meant the image %s", step.Image, step.Image)
 	}
 
-	reference, err := ImageReference(got.Source, got.Version)
-	if err != nil {
-		return step, false, fmt.Errorf("image %q: %w", step.Image, err)
+	reference := got.Reference
+	if reference == "" {
+		var err error
+
+		reference, err = ImageReference(got.Source, got.Version)
+		if err != nil {
+			return step, false, fmt.Errorf("image %q: %w", step.Image, err)
+		}
 	}
 
 	step.Image = reference

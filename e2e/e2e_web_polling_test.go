@@ -52,6 +52,13 @@ type webProcess struct {
 func startWeb(t *testing.T, args ...string) *webProcess {
 	t.Helper()
 
+	return startWebIn(t, askNoRegistry, args...)
+}
+
+// startWebIn is startWeb with the daemon's context passed through wrap first, for a test that hands it a seam.
+func startWebIn(t *testing.T, wrap func(context.Context) context.Context, args ...string) *webProcess {
+	t.Helper()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
@@ -59,7 +66,7 @@ func startWeb(t *testing.T, args ...string) *webProcess {
 	argv := append([]string{"web", "--listen", served.addr}, args...)
 	streams := streamsFor(t)
 
-	go func() { served.done <- cli.RunContext(ctx, streams, argv) }()
+	go func() { served.done <- cli.RunContext(wrap(ctx), streams, argv) }()
 
 	// 30s, not 10: a --db postgres:// server opens a container's database first, and under the full suite's docker load that alone passed 10s three runs in six.
 	deadline := time.Now().Add(30 * time.Second)
@@ -193,6 +200,13 @@ func freeAddr(t *testing.T) string {
 func startWebFor(t *testing.T, path string, args ...string) *webProcess {
 	t.Helper()
 
+	return startWebForIn(t, askNoRegistry, path, args...)
+}
+
+// startWebForIn is startWebFor with the daemon's context passed through wrap first.
+func startWebForIn(t *testing.T, wrap func(context.Context) context.Context, path string, args ...string) *webProcess {
+	t.Helper()
+
 	skip := false
 
 	kept := make([]string, 0, len(args))
@@ -210,7 +224,7 @@ func startWebFor(t *testing.T, path string, args ...string) *webProcess {
 
 	state := filepath.Join(filepath.Dir(path), "daemon.db")
 
-	served := startWeb(t, append([]string{"--db", state}, kept...)...)
+	served := startWebIn(t, wrap, append([]string{"--db", state}, kept...)...)
 	served.state = state
 
 	if !skip {

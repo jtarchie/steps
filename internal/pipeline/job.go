@@ -121,6 +121,9 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 		return err
 	}
 
+	// Once per run, before preflight and planning, so every step, build and worker of it runs the one digest each tag named.
+	ctx = checkTagImages(ctx, cfg, st, job.Name, shellDaemon{}, true)
+
 	bw, err := provider.NewBuild(ctx, job.Name)
 	if err != nil {
 		return fmt.Errorf("job %q: %w", job.Name, err)
@@ -329,12 +332,12 @@ func prepareImages(ctx context.Context, cfg *config.Config, jobName string) erro
 
 // imagesToPrepare are the pipeline's local images plus the holder image their volumes are filled through, so its first pull is startup cost rather than a step's timeout: (#246).
 func imagesToPrepare(cfg *config.Config) []string {
-	images := cfg.Images()
-	if len(images) == 0 {
+	// UsesImages rather than Images: a step whose tag became a hidden image resource pulls its digest when it runs, and its tree still needs the holder.
+	if !cfg.UsesImages() {
 		return nil
 	}
 
-	return append(images, venue.HolderImage)
+	return append(cfg.Images(), venue.HolderImage)
 }
 
 // runJobPlan plans (unless skipCache) and runs a job's steps, returning the

@@ -111,11 +111,18 @@ type Streams struct {
 	stop <-chan struct{}
 	// logLevel is the invocation's --log-level, for the handler a stderr of its own gets.
 	logLevel string
+	// base is RunContext's ctx, whose values (a test's seams) every command's context carries; its cancellation arrives through stop instead.
+	base context.Context //nolint:containedctx // carried only for its values; RunContext's cancellation arrives through stop
 }
 
 // context is a background context whose step output and notes go to these streams, where nothing installed means the process's own.
 func (s Streams) context() context.Context {
-	return s.logs(events.WithOutput(context.Background(), events.Output{Stdout: s.Out, Stderr: s.Err}))
+	base := context.Background()
+	if s.base != nil {
+		base = context.WithoutCancel(s.base)
+	}
+
+	return s.logs(events.WithOutput(base, events.Output{Stdout: s.Out, Stderr: s.Err}))
 }
 
 // logs is ctx with its log lines going to a stderr of the invocation's own, when it was handed one.
@@ -166,6 +173,7 @@ func RunContext(ctx context.Context, streams Streams, args []string) error {
 	InitLogging(cli.LogLevel)
 
 	streams.stop = ctx.Done()
+	streams.base = ctx
 	streams.logLevel = cli.LogLevel
 	// What this invocation logs before a command has a context of its own.
 	logs := streams.logs(ctx)

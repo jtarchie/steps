@@ -163,7 +163,7 @@ func recordPlacement(ctx context.Context, runner stepRunner, sink *placementSink
 		Workdir:       placement.Workdir,
 		UID:           placement.UID,
 		GID:           placement.GID,
-		Image:         placement.Image,
+		Image:         writtenImage(ctx, runner.cfg, placement.Image),
 		ImageDigest:   placement.ImageDigest,
 		BytesSent:     placement.BytesSent,
 		BytesReceived: placement.BytesReceived,

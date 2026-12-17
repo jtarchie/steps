@@ -85,3 +85,23 @@ func pullImage(ctx context.Context, client *dockerapi.Client, image string) erro
 func WithPullLogin(ctx context.Context, image, username, password string) context.Context {
 	return dockerapi.WithPullLogin(ctx, image, dockerapi.Login{Username: username, Password: password})
 }
+
+// LocalImage is what this machine's daemon holds under image: the registry digest it was pulled under, else (built here) its own id, and "" when it holds nothing by that name.
+func LocalImage(ctx context.Context, image string) (digest string, registry bool, err error) {
+	client, err := dockerapi.New("")
+	if err != nil {
+		return "", false, fmt.Errorf("asking the daemon about %s: %w", image, err)
+	}
+
+	defer func() { _ = client.Close() }()
+
+	if !client.ImagePresent(ctx, image) {
+		return "", false, nil
+	}
+
+	if digest, ok := client.RegistryDigest(ctx, image); ok {
+		return digest, true, nil
+	}
+
+	return client.LocalID(ctx, image), false, nil
+}

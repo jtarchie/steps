@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"html"
 	"net/http"
@@ -379,7 +380,7 @@ func runPrinted(printed, answer string) error {
 		}
 	}
 
-	err := cli.Run(args)
+	err := cli.RunContext(askNoRegistry(context.Background()), cli.Streams{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, args)
 	if err != nil {
 		return fmt.Errorf("%s: %w", printed, err)
 	}

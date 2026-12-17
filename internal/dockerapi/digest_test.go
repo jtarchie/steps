@@ -25,6 +25,26 @@ func TestPickDigestPrefersTheRegistrys(t *testing.T) {
 	}
 }
 
+// TestOwnDigestIsOnlyTheNamedRepositorys: a tag looked up from the daemon's copy (#403) is rewritten repository@digest, so a digest another repository holds would name a manifest the named one may not serve.
+func TestOwnDigestIsOnlyTheNamedRepositorys(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		image       string
+		repoDigests []string
+		want        string
+	}{
+		"pulled":                    {"golang:1.27", []string{"golang@sha256:" + hexA}, "sha256:" + hexA},
+		"the named one among two":   {"ghcr.io/me/golang:1.27", []string{"golang@sha256:" + hexA, "ghcr.io/me/golang@sha256:" + hexB}, "sha256:" + hexB},
+		"only another repository's": {"mine:dev", []string{"golang@sha256:" + hexA}, ""},
+		"built locally":             {"mine:dev", nil, ""},
+	} {
+		if got := ownDigest(tc.image, tc.repoDigests); got != tc.want {
+			t.Errorf("%s: ownDigest = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 const (
 	hexA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	hexB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

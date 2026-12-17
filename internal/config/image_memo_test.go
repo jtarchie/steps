@@ -50,7 +50,10 @@ func TestALoadedConfigAnswersImageQuestionsOnce(t *testing.T) {
 func TestImagesHandsEachCallerItsOwnList(t *testing.T) {
 	t.Parallel()
 
-	cfg := pipelineOfTasks(t, 2, "alpine:3")
+	// Pinned, since a tag becomes a hidden resource the step gets, and is no image the pipeline pulls up front.
+	const pinned = "alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	cfg := pipelineOfTasks(t, 2, pinned)
 
 	if !cfg.UsesImages() {
 		t.Fatal("a pipeline with image: reported using none")
@@ -59,7 +62,7 @@ func TestImagesHandsEachCallerItsOwnList(t *testing.T) {
 	first := cfg.Images()
 	first[0] = "scribbled"
 
-	if got, want := cfg.Images(), []string{"alpine:3"}; !slices.Equal(got, want) {
+	if got, want := cfg.Images(), []string{pinned}; !slices.Equal(got, want) {
 		t.Fatalf("Images() = %v after a caller wrote to its copy, want %v", got, want)
 	}
 }

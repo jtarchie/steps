@@ -179,7 +179,7 @@ jobs:
 	done := make(chan error, 1)
 
 	go func() {
-		done <- cli.RunContext(ctx, cli.Streams{Out: out, Err: errOut}, []string{"run", path, "--job", "publish"})
+		done <- cli.RunContext(askNoRegistry(ctx), cli.Streams{Out: out, Err: errOut}, []string{"run", path, "--job", "publish"})
 	}()
 
 	// The RUN's own output, which kaniko's log of the command (kaniko-$((40+2))) never matches: the TERM lands in the executor, not in a pull.

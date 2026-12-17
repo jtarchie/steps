@@ -188,7 +188,7 @@ func assertOneOutputRecord(t *testing.T, path, want string) {
 
 // runSilently runs the build with its stdout discarded: these runs print more than anything here reads.
 func runSilently(path string) error {
-	err := cli.RunWith(cli.Streams{Out: io.Discard, Err: os.Stderr}, []string{"run", path, "--job", "build", "--progress", "plain"})
+	err := cli.RunContext(askNoRegistry(context.Background()), cli.Streams{Out: io.Discard, Err: os.Stderr}, []string{"run", path, "--job", "build", "--progress", "plain"})
 	if err != nil {
 		return fmt.Errorf("run: %w", err)
 	}

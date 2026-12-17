@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // ValidateArtifactFlow statically checks that every task/agent/put step's
@@ -518,7 +519,8 @@ func checkHookAgentArtifacts(jobName string, i int, hookName string, hook Step, 
 // the artifact's files are never read. An earlier task's output of the same
 // name does not count: only a get's version names an image.
 func checkImageAvailable(cfg *Config, jobName string, i int, kind, name, image string, available map[string]bool) error {
-	if image == "" || available[fetchedByGet(image)] || !cfg.ImageArtifacts(jobName)[image] {
+	// A hidden image resource is got under the step itself, when the step runs.
+	if image == "" || strings.HasPrefix(image, ImageResourcePrefix) || available[fetchedByGet(image)] || !cfg.ImageArtifacts(jobName)[image] {
 		return nil
 	}
 

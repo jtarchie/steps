@@ -28,6 +28,11 @@ import (
 // (resource.RegistryLogin) for exactly that reference, so the pull here and a
 // placed step's pull on create both send it, and no other pull does.
 func resolveStepImage(ctx context.Context, cfg *config.Config, jobName string, step config.Step) (context.Context, config.Step, error) {
+	err := fetchTagImage(ctx, cfg, jobName, step)
+	if err != nil {
+		return ctx, step, err
+	}
+
 	// Every non-get dispatch lands here — across: cells, block children,
 	// hooks — so the build's fetched map is only snapshotted for a step that
 	// names an artifact.
@@ -40,7 +45,7 @@ func resolveStepImage(ctx context.Context, cfg *config.Config, jobName string, s
 		return ctx, step, nil
 	}
 
-	resolved, ok, err := config.ResolveArtifactImage(step, artifacts, fetchedImages(ctx))
+	resolved, ok, err := config.ResolveArtifactImage(step, artifacts, tagFetched(ctx, fetchedImages(ctx)))
 	if err != nil {
 		return ctx, step, fmt.Errorf("job %q: %w", jobName, err)
 	}
@@ -50,7 +55,7 @@ func resolveStepImage(ctx context.Context, cfg *config.Config, jobName string, s
 	}
 
 	reference := resolved.Unwrap().Image
-	events.ImageNote(ctx, step.Unwrap().Image, reference)
+	events.ImageNote(ctx, cfg.WrittenImage(step.Unwrap().Image), reference)
 
 	ctx, err = withImageLogin(ctx, cfg, jobName, step.Unwrap().Image, reference)
 	if err != nil {

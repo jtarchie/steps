@@ -277,7 +277,7 @@ func TestOperatorToolHookTimeoutMustBePositive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	err := cli.RunContext(ctx, streamsFor(t), []string{"web", "--listen", freeAddr(t), "--db", filepath.Join(t.TempDir(), "daemon.db"), "--tool-hook-timeout", "0s"})
+	err := cli.RunContext(askNoRegistry(ctx), streamsFor(t), []string{"web", "--listen", freeAddr(t), "--db", filepath.Join(t.TempDir(), "daemon.db"), "--tool-hook-timeout", "0s"})
 	if err == nil || !strings.Contains(err.Error(), "--tool-hook-timeout must be positive") {
 		t.Fatalf("web with a zero --tool-hook-timeout = %v, want it refused", err)
 	}
