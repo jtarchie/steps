@@ -42,6 +42,10 @@
 #                       archive put loses the whole run, so on a subscription err long
 #   judgment_model      model for the seven agents nothing downstream re-derives: recon, planner, spotcheck, consolidator, verifier, recorder, reporter (@claude/opus). The verifier is the gate, so this is the last place to economise
 #   search_model        model for the volume cells whose every claim a verifier re-proves: sweep worker and round-worker (@claude/sonnet); they were 69% of one run's tokens
+#   model_secrets       the model key's source.secrets map: {} for @claude/ CLI models (they refuse one), {OPENROUTER_API_KEY: ((op:openrouter_api_key))} for an openrouter/ model, so the daemon's environment never holds the key
+#   verifier_model      model for the verifier alone, the gate nothing re-derives: a cheap judgment_model elsewhere is safe only while this one is strong (@claude/opus costs nothing extra on a subscription)
+#   verifier_secrets    verifier_model's source.secrets map, as model_secrets: {} for @claude/, so a CLI verifier can sit beside openrouter/ agents
+#   audit_token_budget  the audit job's token ceiling across every agent, CLI ones included: about 2x a full run (Opus ~270M, deepseek flash ~1.5B, ~$15 at 97% cached), so it stops a runaway, not a normal run
 #   sweep_cap           most assignments the first sweep may have (40); every cap below is read by both a prompt and the script that checks it
 #   spot_n              how many units marked covered the spot-check re-probes (20: ten overturned four, too few to say how weak the ledger is)
 #   intents_cap         most intents one hunting round may plan (20)
@@ -224,9 +228,9 @@ resource_types:
         PY
 
 resources:
-  # PINNED, and fetched rather than vendored: these prompts drive every agent and these validators are the gate tasks, so a surprise upstream change can never land mid-audit.
+  # Unpinned (2026-12-17): a run binds one version at start, so nothing changes mid-audit; a new target saw no history for the old pin and could not run at all.
 
-  # Upstream is now a workflow dispatcher defaulting to unit-review; recon is told below to run the six-phase audit this pipeline's steps implement. New version: edit the get's ref, not this.
+  # Upstream is now a workflow dispatcher defaulting to unit-review; recon is told below to run the six-phase audit this pipeline's steps implement. An upstream contract change fails the gate tasks loudly, not silently.
   - name: skill
     type: git
     env: ((github_env))
@@ -292,6 +296,9 @@ agents:
   - name: recon
     source:
       model: "((judgment_model))"
+      secrets: ((model_secrets))
+    # A hosted model defaults to 30 turns (a CLI one to none), and deepseek flash spent them all in recon at one call per turn: the timeout is the bound.
+    max_turns: 0
     tools: &shell-tools [read_file, list_dir, search_files, write_file, run_shell]
     image: ((probe_image))
     network: none
@@ -370,6 +377,8 @@ agents:
   - name: planner
     source:
       model: "((judgment_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: &rw-tools [read_file, list_dir, search_files, write_file]
     image: alpine:3.21
     network: none
@@ -393,6 +402,8 @@ agents:
   - name: worker
     source:
       model: "((search_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -489,6 +500,8 @@ agents:
   - name: round-worker
     source:
       model: "((search_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -502,6 +515,8 @@ agents:
   - name: spotcheck
     source:
       model: "((judgment_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -554,6 +569,8 @@ agents:
   - name: consolidator
     source:
       model: "((judgment_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: [read_file, list_dir, write_file, edit_file]
     image: alpine:3.21
     network: none
@@ -577,7 +594,9 @@ agents:
   # not a gate. The verifier did not find the candidate and tries to DISPROVE it.
   - name: verifier
     source:
-      model: "((judgment_model))"
+      model: "((verifier_model))"
+      secrets: ((verifier_secrets))
+    max_turns: 0
     tools: *shell-tools
     image: ((probe_image))
     network: none
@@ -651,6 +670,8 @@ agents:
   - name: recorder
     source:
       model: "((judgment_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: [read_file, list_dir, search_files, write_file, edit_file]
     image: alpine:3.21
     network: none
@@ -681,6 +702,8 @@ agents:
   - name: reporter
     source:
       model: "((judgment_model))"
+      secrets: ((model_secrets))
+    max_turns: 0
     tools: [read_file, list_dir, search_files, write_file]
     image: alpine:3.21
     network: none
@@ -816,9 +839,11 @@ jobs:
     # ((audit_timeout)): a job killed before the archive put loses the whole run, and on a subscription a
     # long run costs nothing extra. Serial (probe_parallel 1) a run that fills every cap is ~250 cells, so 12h was too short and 72h can be.
     timeout: ((audit_timeout))
+    # A hosted model bills per token, and the job counts CLI spend too, so this is the run's one cost ceiling across mixed models.
+    budget:
+      tokens: ((audit_token_budget))
     plan:
       - get: skill
-        version: {ref: b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6}
       - get: repo
 
       # The build_command's own scripts live in the tools repository, under ((target_dir)); the build copies what the probes
