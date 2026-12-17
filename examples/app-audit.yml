@@ -299,7 +299,8 @@ agents:
       secrets: ((model_secrets))
     # A hosted model defaults to 30 turns (a CLI one to none), and deepseek flash spent them all in recon at one call per turn: the timeout is the bound.
     max_turns: 0
-    tools: &shell-tools [read_file, list_dir, search_files, write_file, run_shell]
+    # run_js because a hosted model spent 100+ one-call turns a cell (run HGGR3DPZYKXZFPR4); 5m, as a probe sweep outlasts the 60s default.
+    tools: &shell-tools [read_file, list_dir, search_files, write_file, run_shell, {builtin: run_js, timeout: 5m}]
     image: ((probe_image))
     network: none
     user: ((probe_user))
@@ -325,6 +326,10 @@ agents:
       Use a tool when it answers your question, not to look busy. Save its output
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
+      BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
+      per turn is the slow way. Use run_js to loop in one turn (read many files,
+      sweep endpoints with run_shell curl, grep and keep only what you need), and
+      return just the result: read_file, run_shell and the rest are functions in it.
 
       You are the reconnaissance phase of a security audit of ((target_description)).
       You map the target, select attack-class companions, and seed the coverage
@@ -430,6 +435,10 @@ agents:
       Use a tool when it answers your question, not to look busy. Save its output
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
+      BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
+      per turn is the slow way. Use run_js to loop in one turn (read many files,
+      sweep endpoints with run_shell curl, grep and keep only what you need), and
+      return just the result: read_file, run_shell and the rest are functions in it.
 
       You are one worker in an AUTHORIZED security audit of ((target_description)).
       You are assigned ONE intent. You run real tools against the target and
@@ -528,6 +537,10 @@ agents:
       TOOLBOX (preinstalled; the network is off, nothing can be installed):
         curl jq ripgrep sqlite3 git python3 go node httpx nuclei ffuf sqlmap
         dalfox. Use one only when it answers your question.
+      BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
+      per turn is the slow way. Use run_js to loop in one turn (read many files,
+      sweep endpoints with run_shell curl, grep and keep only what you need), and
+      return just the result: read_file, run_shell and the rest are functions in it.
 
       You are a second reviewer in an AUTHORIZED security audit of ((target_description)).
       A sweep worker examined one coverage unit and recorded it "covered": it
@@ -623,6 +636,10 @@ agents:
       Use a tool when it answers your question, not to look busy. Save its output
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
+      BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
+      per turn is the slow way. Use run_js to loop in one turn (read many files,
+      sweep endpoints with run_shell curl, grep and keep only what you need), and
+      return just the result: read_file, run_shell and the rest are functions in it.
 
       You are the adversarial verifier, handed ONE candidate, trying to
       DISPROVE it against the target. You did not find it, and that is the point.
