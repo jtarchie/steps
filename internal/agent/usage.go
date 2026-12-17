@@ -13,6 +13,7 @@ import (
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
 
+	"github.com/jtarchie/steps/internal/agent/llmclient"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/usage"
@@ -96,7 +97,18 @@ func (s *stepUsage) record(resp *model.LLMResponse) (exceeded bool) {
 		s.raw = string(encoded)
 	}
 
+	s.countExtrasLocked(resp)
+
 	return s.countLocked(resp.UsageMetadata)
+}
+
+// countExtrasLocked adds what the provider reported beyond token counts: its own price for the request, and what it wrote to its cache. A chat completion counts a write apart from cached_tokens, and usage.Step.CacheWrite is a part of Cached, so a write is added to both. The caller holds s.mu.
+func (s *stepUsage) countExtrasLocked(resp *model.LLMResponse) {
+	written := llmclient.ReportedCacheWrite(resp)
+
+	s.costUSD += llmclient.ReportedCost(resp)
+	s.cached += written
+	s.cacheWrite += written
 }
 
 // warnUnmetered tells the operator, once per conversation, that a declared budget is not being enforced because the provider reports no usage to enforce it with. Not estimated, for record's reason.
@@ -131,6 +143,8 @@ func (s *stepUsage) recordSummary(resp *model.LLMResponse) (exceeded bool) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	s.countExtrasLocked(resp)
 
 	return s.countLocked(resp.UsageMetadata)
 }
@@ -178,7 +192,7 @@ func (s *stepUsage) addTokens(prompt, completion int) {
 // reportedCost is a dollar figure a provider actually reported, or nil.
 //
 // A pointer because the column has to tell "nobody priced this" apart from
-// "this was free", and every HTTP path reports no price at all.
+// "this was free", and most HTTP paths report no price at all.
 func reportedCost(cost float64) *float64 {
 	if cost <= 0 {
 		return nil

@@ -7,8 +7,8 @@ import "strings"
 // This is the only place in steps that turns tokens into dollars, and it is
 // deliberately narrow. Cost elsewhere is what a PROVIDER reported and nothing
 // else — store.Usage.CostUSD is a pointer precisely so "nobody priced this"
-// stays distinguishable from "this was free" (see Step.CostUSD), and every HTTP
-// path reports no price at all. Nothing here changes that: an estimate made
+// stays distinguishable from "this was free" (see Step.CostUSD), and most HTTP
+// paths report no price at all. Nothing here changes that: an estimate made
 // here is used only to decide how much of a step's dollar budget is left, and
 // never to populate a recorded figure.
 //

@@ -110,9 +110,9 @@ type cliEvent struct {
 	// the attestation surface (see cliattest.go). Absent from every other
 	// event type.
 	Tools []string `json:"tools"`
-	// TotalCostUSD is what the CLI says the run cost. The only provider path
-	// steps has that reports a dollar figure at all — the HTTP ones report
-	// tokens and leave pricing to whoever knows the rate card.
+	// TotalCostUSD is what the CLI says the run cost. Of the HTTP paths only
+	// OpenRouter reports a dollar figure too; the rest report tokens and
+	// leave pricing to whoever knows the rate card.
 	TotalCostUSD float64  `json:"total_cost_usd"`
 	Usage        cliUsage `json:"usage"`
 	// The task_started/task_notification pair bracketing a forked subagent —

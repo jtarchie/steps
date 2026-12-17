@@ -284,3 +284,68 @@ func TestATransportErrorNamesTheEndpointOnceWithoutItsPassword(t *testing.T) {
 		t.Errorf("the endpoint appears %d times, want once: %v", n, got)
 	}
 }
+
+// TestAProvidersPriceAndCacheWritesRideTheResponse: usage.cost and cache_write_tokens have no field in genai's usage metadata, so they travel beside it, and a provider reporting neither adds nothing.
+func TestAProvidersPriceAndCacheWritesRideTheResponse(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		usage     string
+		cost      float64
+		written   int
+		noExtras  bool
+		wantUsage bool
+	}{
+		"priced":       {`{"prompt_tokens":80,"completion_tokens":20,"total_tokens":100,"cost":0.0125,"prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":30}}`, 0.0125, 30, false, true},
+		"unpriced":     {`{"prompt_tokens":80,"completion_tokens":20,"total_tokens":100,"prompt_tokens_details":{"cached_tokens":40}}`, 0, 0, true, true},
+		"cost as text": {`{"prompt_tokens":80,"completion_tokens":20,"total_tokens":100,"cost":"0.5"}`, 0, 0, true, true},
+		"cost alone":   {`{"cost":0.25}`, 0.25, 0, false, false},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"x"}}],"usage":` + tc.usage + `}`))
+			}))
+			t.Cleanup(server.Close)
+
+			llm := New(config.ResolvedInvocation{BaseURL: server.URL + "/v1/", ModelName: "local", Attempts: 1}, "")
+
+			var got *model.LLMResponse
+
+			for resp, err := range llm.GenerateContent(context.Background(), parityRequests()[0].req, false) {
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				got = resp
+			}
+
+			if cost := ReportedCost(got); cost != tc.cost {
+				t.Errorf("ReportedCost = %v, want %v", cost, tc.cost)
+			}
+
+			if written := ReportedCacheWrite(got); written != tc.written {
+				t.Errorf("ReportedCacheWrite = %d, want %d", written, tc.written)
+			}
+
+			if tc.noExtras && got.CustomMetadata != nil {
+				t.Errorf("CustomMetadata = %v, want none from a provider that reported neither figure", got.CustomMetadata)
+			}
+
+			if (got.UsageMetadata != nil) != tc.wantUsage {
+				t.Errorf("UsageMetadata = %v, want present=%v", got.UsageMetadata, tc.wantUsage)
+			}
+		})
+	}
+}
+
+func TestANilResponseReportsNoPriceOrCacheWrite(t *testing.T) {
+	t.Parallel()
+
+	if ReportedCost(nil) != 0 || ReportedCacheWrite(nil) != 0 {
+		t.Error("a nil response reported a figure")
+	}
+}

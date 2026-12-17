@@ -54,7 +54,7 @@ type Step struct {
 	// is doing anything. Without it the feature is faith-based: the requests
 	// carry the headers either way, and nothing reports whether they landed.
 	Cached int
-	// CacheWrite is the part of Cached the provider wrote to its cache rather than read from it, priced above a fresh input token where a read is priced below; only a CLI reports it apart.
+	// CacheWrite is the part of Cached the provider wrote to its cache rather than read from it, priced above a fresh input token where a read is priced below; a CLI and OpenRouter report it apart.
 	CacheWrite int
 	// Reasoning is tokens a reasoning model spent thinking. Some providers
 	// fold these into Completion and some do not, so a total that does not
@@ -67,10 +67,11 @@ type Step struct {
 	// CLIModel is the id a CLI said answered, for telemetry only: kept out of ModelServed so a CLI step's stored row and run page stay as they were.
 	CLIModel string
 	// CostUSD is what the run cost, when a provider path reports one at all.
-	// Only a CLI subprocess does: it meters itself and prints the figure in
-	// its terminal event, while every HTTP path reports tokens and leaves
-	// pricing to whoever knows the rate card. Zero means unreported, never
-	// free — which is why the page shows nothing rather than $0.00.
+	// A CLI subprocess does (it meters itself and prints the figure in its
+	// terminal event), and so does OpenRouter (usage.cost on every response);
+	// every other HTTP path reports tokens and leaves pricing to whoever knows
+	// the rate card. Zero means unreported, never free — which is why the page
+	// shows nothing rather than $0.00.
 	CostUSD float64
 	// FinishReason is why the last response ended. "length" (or whatever the
 	// provider spells it) means the answer was TRUNCATED by max_tokens, which
