@@ -135,7 +135,7 @@ func (h *runHolders) unpin(ctx context.Context, run string) {
 
 	var wg sync.WaitGroup
 
-	// ponytail: a holder whose every output a failed attempt already pulled home is not in held.json, so a resume misses it and its pins wait out pinLifetime; recording holders apart from holds closes that.
+	// ponytail: a holder whose every output a failed attempt already pulled home is not in the run's record of its tree, so a resume misses it and its pins wait out pinLifetime; recording holders apart from holds closes that.
 	for holder := range h.holders {
 		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, unpinTimeout)

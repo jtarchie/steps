@@ -416,6 +416,67 @@ func (s suite) TestResumeRunNeedsARunToResume(t *testing.T) {
 	}
 }
 
+// TestARunTreeIsReadBackAsItWasLastSaved: a tree's record replaces its last, is kept apart from the run's other tree, belongs to a run this pipeline has, and goes with that run.
+func (s suite) TestARunTreeIsReadBackAsItWasLastSaved(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	err := st.SaveRunTree(ctx, "MISSING1", store.RunTree{Name: "b-1-build", Holds: "{}"})
+	if !errors.Is(err, store.ErrNoSuchRun) {
+		t.Fatalf("saving a tree of a run that does not exist returned %v, want store.ErrNoSuchRun", err)
+	}
+
+	err = st.StartRun(ctx, store.NewRun{ID: "TREE0001", JobName: "build", Workspace: "/tmp/b-2-repo"})
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+
+	requireNoRunTree(ctx, t, st, "a run that saved nothing")
+
+	for _, tree := range []store.RunTree{
+		{Name: "b-1-build", Holds: `{"job":1}`},
+		{Name: "b-2-repo", Holds: `{"repo":1}`},
+		{Name: "b-2-repo", Filed: true, Holds: `{"repo":2}`},
+	} {
+		err = st.SaveRunTree(ctx, "TREE0001", tree)
+		if err != nil {
+			t.Fatalf("SaveRunTree %+v: %v", tree, err)
+		}
+	}
+
+	got, found, err := st.RunTree(ctx, "TREE0001", "b-2-repo")
+	if err != nil || !found {
+		t.Fatalf("RunTree: %v (found %v)", err, found)
+	}
+
+	if want := (store.RunTree{Name: "b-2-repo", Filed: true, Holds: `{"repo":2}`}); got != want {
+		t.Errorf("the tree reads %+v, want its last save %+v", got, want)
+	}
+
+	requireOtherRunTree(ctx, t, st)
+	requireNoRunTree(ctx, t, s.open(t, "other"), "another pipeline")
+}
+
+func requireOtherRunTree(ctx context.Context, t *testing.T, st store.Store) {
+	t.Helper()
+
+	got, _, err := st.RunTree(ctx, "TREE0001", "b-1-build")
+	if err != nil || got.Holds != `{"job":1}` || got.Filed {
+		t.Errorf("the run's other tree reads %+v (%v), want its own record", got, err)
+	}
+}
+
+func requireNoRunTree(ctx context.Context, t *testing.T, st store.Store, who string) {
+	t.Helper()
+
+	_, found, err := st.RunTree(ctx, "TREE0001", "b-2-repo")
+	if err != nil || found {
+		t.Errorf("%s reads the tree (found=%v err=%v), want none: a record belongs to a run of its own pipeline", who, found, err)
+	}
+}
+
 // TestFindRunsNarrowsAndPages is the runs page's one query: a job, a typed word (matched against an input's version, not only the row), and a keyset cursor that combine rather than override each other.
 func (s suite) TestFindRunsNarrowsAndPages(t *testing.T) {
 	t.Parallel()

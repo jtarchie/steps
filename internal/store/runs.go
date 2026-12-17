@@ -38,6 +38,20 @@ type Runs interface {
 	RunsUsingNode(ctx context.Context, hash string, limit int) ([]RunRow, error)
 	FindRunRow(ctx context.Context, id string) (RunRow, bool, error)
 	FirstRunSince(ctx context.Context, jobName string, since time.Time) (RunRow, bool, error)
+	// SaveRunTree records what one build tree of a run holds outside itself, replacing what it recorded before; ErrNoSuchRun for a run this pipeline does not have.
+	SaveRunTree(ctx context.Context, runID string, tree RunTree) error
+	// RunTree reads it back, false when the run recorded nothing for that tree.
+	RunTree(ctx context.Context, runID, name string) (RunTree, bool, error)
+}
+
+// RunTree is a build tree's record of the artifacts it holds elsewhere (a worker, the store), which a resume or a replay continues from when the process that made them is gone.
+type RunTree struct {
+	// Name is the tree's directory name: a run's job build and the build its get triggered are two trees.
+	Name string
+	// Filed says the tree itself was removed with nothing left in it: every artifact it had is in Holds, so its absence from disk is not a loss.
+	Filed bool
+	// Holds is the workspace's own encoding of the holds, opaque here.
+	Holds string
 }
 
 // RunQuery narrows FindRuns. Every field is optional; the zero value is ListRuns over every job with no limit.

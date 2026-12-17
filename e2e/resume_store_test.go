@@ -1,6 +1,6 @@
 package e2e
 
-// Resume from the store (#259 phase 4): a failed run files what its build held into the store and keeps only the record of it, and a resume clones its inputs back from those digests.
+// Resume from the store (#259 phase 4): a failed run files what its build held into the store and keeps only the record of it, in its row of the state database (steps#412: no tree stays on disk), and a resume clones its inputs back from those digests.
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// TestAFailedRunsArtifactsWaitInTheStoreForItsResume is #190's shape: step 2 changes the get's artifact, step 3 fails. The failed run's tree keeps no copy of the artifact, only the record of its digest; the resume skips steps 1-2 and the retried step reads step 2's change, cloned straight from the store.
+// TestAFailedRunsArtifactsWaitInTheStoreForItsResume is #190's shape: step 2 changes the get's artifact, step 3 fails. The failed run leaves no tree, only the record of the artifact's digest; the resume skips steps 1-2 and the retried step reads step 2's change, cloned straight from the store.
 func TestAFailedRunsArtifactsWaitInTheStoreForItsResume(t *testing.T) {
 	t.Parallel()
 
@@ -34,10 +34,7 @@ func TestAFailedRunsArtifactsWaitInTheStoreForItsResume(t *testing.T) {
 		t.Errorf("the failed run's tree still holds %d artifacts, want them reclaimed into the store", len(artifacts))
 	}
 
-	held := readFileString(t, filepath.Join(root, "held.json"))
-	if !strings.Contains(held, `"repo"`) {
-		t.Errorf("held.json = %s, want the record of repo's digest", held)
-	}
+	requireFiledTree(t, path, runID, root)
 
 	writePipelineFile(t, filepath.Join(dir, "fixed"), "")
 
@@ -56,6 +53,47 @@ func TestAFailedRunsArtifactsWaitInTheStoreForItsResume(t *testing.T) {
 	_, err = os.Stat(filepath.Join(root, "artifacts", "repo"))
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("artifacts/repo came back into the tree (%v), want the retried step's input cloned from the store", err)
+	}
+}
+
+// TestAReplayForksAFailedRunThatLeftNoTree: the source's record of what it filed is all there is to fork (steps#412), so the replayed step reads the skipped step's change from the store, and the source can still be resumed after.
+func TestAReplayForksAFailedRunThatLeftNoTree(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	versions := filepath.Join(dir, "versions.json")
+	writePipelineFile(t, versions, `[{"n":"two"}]`)
+
+	path := writePipeline(t, dir, artifactResumePipeline(dir, versions, "  - get: repo\n    resource: ticks", ""))
+
+	runID, root := failThenCapture(t, path)
+
+	_, err := os.Stat(root)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the failed run left its tree at %s (%v), so the replay below would prove nothing", root, err)
+	}
+
+	writePipelineFile(t, filepath.Join(dir, "fixed"), "")
+
+	captureStdout(t, func() {
+		err = stepsRun(t, []string{"run", path, "--replay", runID, "--from", "fragile"})
+	})
+
+	if err != nil {
+		t.Fatalf("replay failed: %v", err)
+	}
+
+	assertLineCount(t, filepath.Join(dir, "fetches.log"), 1)
+	assertLineCount(t, filepath.Join(dir, "change.log"), 1)
+
+	if got := readFileString(t, filepath.Join(dir, "seen.log")); strings.Count(got, "changed two") != 2 {
+		t.Errorf("the replayed step did not see the change the source run made: seen.log = %q", got)
+	}
+
+	err = stepsRun(t, []string{"run", path, "--resume", runID})
+	if err != nil {
+		t.Fatalf("resuming the source after its replay failed: %v", err)
 	}
 }
 
@@ -187,5 +225,25 @@ func reclaimStore(t *testing.T, root string) {
 	err := os.RemoveAll(filepath.Join(filepath.Dir(root), "store"))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// requireFiledTree fails unless the failed run left no tree at root and recorded, in its row, a filed tree holding repo.
+func requireFiledTree(t *testing.T, path, runID, root string) {
+	t.Helper()
+
+	_, err := os.Stat(root)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the failed run left its tree at %s (%v), want nothing on disk but the store", root, err)
+	}
+
+	var (
+		held  string
+		filed bool
+	)
+
+	err = openStateDB(t, path).QueryRowContext(t.Context(), `SELECT holds, filed FROM run_trees WHERE run_id = ? AND tree = ?`, runID, filepath.Base(root)).Scan(&held, &filed)
+	if err != nil || !filed || !strings.Contains(held, `"repo"`) {
+		t.Errorf("the run's record of its tree = %s, filed=%v (%v), want repo's digest in a filed tree", held, filed, err)
 	}
 }

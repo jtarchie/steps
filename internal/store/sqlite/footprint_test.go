@@ -741,6 +741,7 @@ func TestFootprintForeignKeysAreDeclared(t *testing.T) {
 		{"memories", "pipeline_id", "pipelines", "CASCADE"},
 		{"resource_configs", "pipeline_id", "pipelines", "CASCADE"},
 		{"run_inputs", "run_id", "runs", "CASCADE"},
+		{"run_trees", "run_id", "runs", "CASCADE"},
 		// Every table keyed by a job's or a resource's name cascades off that name's row, which is what makes forgetting one a single DELETE (RetireAbsent).
 		{"nodes", "job_name", "jobs", "CASCADE"},
 		{"job_runs", "job_name", "jobs", "CASCADE"},

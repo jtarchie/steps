@@ -24,6 +24,11 @@ func shelvedBuild(t *testing.T, root string) (*isolatingBuild, string) {
 
 	build := bw.(*isolatingBuild) //nolint:forcetypeassert // the provider's own build
 
+	err = build.RestoreHeld(testLedger, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	err = os.MkdirAll(filepath.Join(build.artifacts, "out"), 0o750)
 	if err == nil {
 		err = os.WriteFile(filepath.Join(build.artifacts, "out", "file"), []byte("kept for the resume"), 0o600)
@@ -166,7 +171,7 @@ func TestAResumedBuildClonesAShelvedInputFromTheStore(t *testing.T) {
 	}
 
 	// The pipeline's pull dials a worker by name, and the store is no worker.
-	err = resumed.RestoreHeld(func(holder, _ string) func(context.Context, string) error {
+	err = resumed.RestoreHeld(testLedger, func(holder, _ string) func(context.Context, string) error {
 		t.Errorf("a record the store holds was handed to the worker pull as holder %q", holder)
 
 		return nil

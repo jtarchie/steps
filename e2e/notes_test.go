@@ -196,7 +196,8 @@ jobs:
 `)
 
 	out := captureStdout(t, func() {
-		err := stepsRun(t, []string{"run", path, "--job", "build"})
+		// --keep-workspace, or a failed run leaves no tree to name (steps#412).
+		err := stepsRun(t, []string{"run", path, "--job", "build", "--keep-workspace"})
 		if err == nil {
 			t.Fatal("expected the run to fail")
 		}

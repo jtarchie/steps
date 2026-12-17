@@ -116,7 +116,7 @@ resources:
   source: {}
 `} //nolint:gochecknoglobals // a fixed table two tests share
 
-// TestAResumeReadsWhatAnUntaggedImageStepHeld: the run that held the output is gone, so the resumed one learns where the bytes are from the kept tree; with a get first the steps live in the get's build rather than the job's.
+// TestAResumeReadsWhatAnUntaggedImageStepHeld: the run that held the output is gone, so the resumed one learns where the bytes are from the run's record, with no tree kept; with a get first the steps live in the get's build rather than the job's.
 func TestAResumeReadsWhatAnUntaggedImageStepHeld(t *testing.T) {
 	t.Parallel()
 
@@ -156,6 +156,8 @@ jobs:
 		}
 	})
 
+	requireNoBuildTrees(t, dir, "the failed run")
+
 	writePipelineFile(t, fixed, "")
 
 	out = captureStdout(t, func() {
@@ -170,6 +172,21 @@ jobs:
 	}
 
 	requireSumMatches(t, dir)
+	requireNoBuildTrees(t, dir, "the resume")
+}
+
+// requireNoBuildTrees fails if a run of the pipeline in dir left a build tree in its workspace root: what a run held is in its row of the state database (steps#412).
+func requireNoBuildTrees(t *testing.T, dir, after string) {
+	t.Helper()
+
+	trees, err := filepath.Glob(filepath.Join(dir, ".steps", "workspace", "b-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(trees) != 0 {
+		t.Errorf("%s left %v on this machine, want no build tree", after, trees)
+	}
 }
 
 // TestAnUntaggedImageGetAndPutKeepTheTreeInDocker: a resource type with an image: holds its in: tree, and a put of that type is not sent a tree docker already has.

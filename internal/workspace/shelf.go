@@ -1,10 +1,9 @@
 package workspace
 
-// Resume from the store (#259 phase 4): a failed build files each artifact into the store beside its tree and keeps only the record of the digest, so a failed run costs the store's bounded bytes rather than a tree nobody reclaims; a resume clones its inputs back from those digests. A record with no holder in held.json names this store, as it does in the cache index.
+// Resume from the store (#259 phase 4): a failed build files each artifact into the store beside its tree and keeps only the record of the digest, so a failed run costs the store's bounded bytes rather than a tree nobody reclaims; a resume clones its inputs back from those digests. A record with no holder in the run's ledger names this store, as it does in the cache index. A tree left with nothing in it is removed, and the resume makes it again.
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -54,15 +53,24 @@ func (b *isolatingBuild) Shelve(ctx context.Context) error {
 		shelveErr = errors.Join(shelveErr, b.shelveEntry(ctx, entry, owner))
 	}
 
-	// Whatever was filed is recorded even when another artifact failed: it is no longer in the tree, and the record is the only way back to it.
-	err = b.saveHeld()
+	return errors.Join(shelveErr, b.recordShelved(shelveErr == nil && b.ledger != nil))
+}
+
+// recordShelved records what Shelve filed, with remoteMu held, and removes the tree when filed says nothing is left in it. Whatever was filed is recorded even when another artifact failed: it is no longer in the tree, and the record is the only way back to it.
+func (b *isolatingBuild) recordShelved(filed bool) error {
+	err := b.saveHeld(filed)
 	if err != nil {
-		return errors.Join(shelveErr, err)
+		return err
 	}
 
 	discardTree(b.stepsDir, b.backend.remove)
 
-	return shelveErr
+	// Recorded as filed first: a tree gone without that record is a tree lost, which a resume refuses.
+	if filed {
+		discardTree(b.root, b.backend.remove)
+	}
+
+	return nil
 }
 
 // shelveEntry files one entry of artifacts/ and records it, with remoteMu held; a staging leftover is garbage and goes.
@@ -107,20 +115,9 @@ func (p *isolatingProvider) shelfFor(tree string) *treeStore {
 	return &treeStore{backend: p.backend, dir: dir, grace: defaultStoreGrace, maxBytes: maxBytes}
 }
 
-// ShelvedGone names an artifact a failed run filed in the store beside root that the store no longer has, or "" when it has every one: what a resume checks before it puts the run back in flight.
-func ShelvedGone(root string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(root, heldFile)) //nolint:gosec // the tree a run recorded as its own
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-
-	if err != nil {
-		return "", fmt.Errorf("reading what %s holds: %w", root, err)
-	}
-
-	var records map[string]heldRecord
-
-	err = json.Unmarshal(data, &records)
+// ShelvedGone names an artifact a failed run filed in the store beside root that the store no longer has, or "" when it has every one: what a resume checks before it puts the run back in flight. holds is the tree's record in its run's ledger.
+func ShelvedGone(root string, holds []byte) (string, error) {
+	records, err := decodeHolds(holds)
 	if err != nil {
 		return "", fmt.Errorf("reading what %s holds: %w", root, err)
 	}

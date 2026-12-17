@@ -8,6 +8,8 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 50 added run_trees (steps#412): what a build tree holds elsewhere, which was held.json inside the tree and kept a failed run's directory on disk to carry it.
+//
 // 49 added resource_configs.filed_at: when a resource's configuration was filed, which is where its history here begins. NULL is a row filed before then, and reads as no known beginning.
 //
 // 48 added pipelines.set_by, renamed_by and renamed_at (steps#326): who set the current configuration, and who last renamed it. NULL set_by is a pipeline set before then, shown as unknown.
@@ -120,7 +122,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 49
+const schemaVersion = 50
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -989,6 +991,16 @@ CREATE TABLE IF NOT EXISTS run_inputs (
     PRIMARY KEY (run_id, input_name)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_run_inputs_version ON run_inputs(resource_name, version_json);
+
+-- What a build tree of a run holds outside itself (store.RunTree): held.json
+-- until 50, which kept a failed run's directory on disk only to carry it.
+CREATE TABLE IF NOT EXISTS run_trees (
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    tree   TEXT NOT NULL,
+    filed  INTEGER NOT NULL DEFAULT 0,
+    holds  TEXT NOT NULL,
+    PRIMARY KEY (run_id, tree)
+) WITHOUT ROWID;
 
 -- Where a placed step actually ran, and what it cost in bytes rather than in
 -- money.
