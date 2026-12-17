@@ -69,7 +69,7 @@ func TestEndToEndAStalledWorkerIsNotPolledAndItsStepWaits(t *testing.T) {
 
 	runID := startedRun(t, served, name, "build")
 
-	waitForRunStatus(t, served.state, name, runID, "failed")
+	waitForRunStatus(t, served.state, name, runID, "errored")
 
 	_, run := served.get(t, "/p/"+name+"/runs/"+runID)
 	if !strings.Contains(run, "waiting for worker box") {
@@ -244,7 +244,8 @@ jobs:
 
 	name := cli.PipelineName(path)
 	served.trigger(t, name, "build")
-	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "build"), "failed")
+	// Errored, not failed: a block one of whose branches errored outranks the branch that only said no. The breaker counts it all the same.
+	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "build"), "errored")
 
 	waitForJobHeld(t, served.state, name, "build", "lint failing beside a stalled worker was not counted toward max_consecutive_failures: 1")
 }

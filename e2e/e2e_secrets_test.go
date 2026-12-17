@@ -779,7 +779,7 @@ jobs:
 	}
 
 	enqueueDirectly(t, served.state, name, "fetch")
-	waitForRunStatus(t, served.state, name, newestRun(t, served.state, name, "fetch").ID, "failed")
+	waitForRunStatus(t, served.state, name, newestRun(t, served.state, name, "fetch").ID, "errored") // a get that fails is the machinery saying no
 
 	served.stop(t)
 

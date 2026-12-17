@@ -311,7 +311,7 @@ func (s *Server) handleRunHistory(c *echo.Context) error {
 func identity(value string) string { return value }
 
 // runChips are the status chips' values, spelled as the page spells a run's status.
-var runChips = []string{"running", "passed", "failed", "aborted", "superseded"}
+var runChips = []string{"running", "passed", "failed", "errored", "aborted", "superseded"}
 
 // runStatusOf is the stored status a chip names; empty for none.
 func runStatusOf(chip string) store.RunStatus {
@@ -332,7 +332,7 @@ func statusesNamed(loc *locale, text string) []store.RunStatus {
 
 	var named []store.RunStatus
 
-	for _, status := range []store.RunStatus{store.RunRunning, store.RunSucceeded, store.RunFailed, store.RunAborted, store.RunSuperseded} {
+	for _, status := range []store.RunStatus{store.RunRunning, store.RunSucceeded, store.RunFailed, store.RunErrored, store.RunAborted, store.RunSuperseded} {
 		word := statusWord(status)
 		if strings.Contains(strings.ToLower(loc.word("status", word)), needle) || strings.Contains(word, needle) {
 			named = append(named, status)

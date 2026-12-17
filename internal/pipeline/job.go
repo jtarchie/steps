@@ -261,11 +261,16 @@ func failedStatus(ctx context.Context, err error) store.RunStatus {
 		return store.RunSuperseded
 	}
 
-	if outcome.Classify(ctx, err) == outcome.Aborted {
+	switch outcome.Classify(ctx, err) {
+	case outcome.Aborted:
 		return store.RunAborted
+	case outcome.Errored:
+		return store.RunErrored
+	case outcome.Succeeded, outcome.Failed:
+		return store.RunFailed
+	default:
+		return store.RunFailed
 	}
-
-	return store.RunFailed
 }
 
 // withRunContext installs the per-invocation switches the runners several frames down read off the context: --force, which has to reach the runners that keep their own cache rather than consulting the chain index (across: cells), load_var: scoping, since a value says nothing about the next run, and the job's wall-clock ceiling.
