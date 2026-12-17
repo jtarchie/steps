@@ -364,7 +364,7 @@ func (b *isolatingBuild) StoreStep(ctx context.Context, key string, req StepCach
 			continue
 		}
 
-		err = b.ensureLocal(ctx, mappedName(out, req.OutputMapping))
+		err = b.ensureLocal(ctx, mappedName(out, req.OutputMapping), "the step cache files it on this machine")
 		if err != nil {
 			return err
 		}

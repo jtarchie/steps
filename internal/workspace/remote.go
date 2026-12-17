@@ -12,8 +12,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jtarchie/steps/internal/config"
 )
@@ -231,7 +233,7 @@ func (b *isolatingBuild) remoteNames() []string {
 }
 
 // ensureLocal brings an artifact home if a worker holds it; a holder that lost the tree fails by name, since running the reader against nothing is worse. Concurrent readers (in_parallel: branches sharing an input) pull once and the rest wait, since a second pull fetches the same tree again; a waiter whose pull failed tries again rather than inherit what may be the first reader's own cancellation.
-func (b *isolatingBuild) ensureLocal(ctx context.Context, name string) error {
+func (b *isolatingBuild) ensureLocal(ctx context.Context, name, why string) error {
 	for {
 		remote, pending, ok := b.claimPull(name)
 		if !ok {
@@ -239,7 +241,7 @@ func (b *isolatingBuild) ensureLocal(ctx context.Context, name string) error {
 		}
 
 		if pending == nil {
-			return b.pull(ctx, name, remote)
+			return b.pull(ctx, name, remote, why)
 		}
 
 		select {
@@ -274,7 +276,7 @@ func (b *isolatingBuild) claimPull(name string) (remote RemoteArtifact, pending 
 	return remote, nil, true
 }
 
-func (b *isolatingBuild) pull(ctx context.Context, name string, remote RemoteArtifact) error {
+func (b *isolatingBuild) pull(ctx context.Context, name string, remote RemoteArtifact, why string) error {
 	defer func() {
 		b.remoteMu.Lock()
 		defer b.remoteMu.Unlock()
@@ -305,5 +307,20 @@ func (b *isolatingBuild) pull(ctx context.Context, name string, remote RemoteArt
 	b.forgetRemote([]string{name})
 	b.forgetDigests([]string{name})
 
+	// The copy nobody who placed every step expects (steps#412): said with its reader, so the log is the list of what still comes home and why.
+	if remote.Holder != "" {
+		slog.InfoContext(ctx, "workspace.brought_home", "artifact", name, "holder", remote.Holder, "digest", remote.Digest, "why", why)
+	}
+
 	return nil
+}
+
+// stepLabel is the step a space directory was made for: steps/NN-label, less the counter.
+func stepLabel(dir string) string {
+	_, label, found := strings.Cut(filepath.Base(dir), "-")
+	if !found {
+		return filepath.Base(dir)
+	}
+
+	return label
 }

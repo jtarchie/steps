@@ -2,9 +2,12 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // newCopyProvider materializes with cp (see copyTree) so copy-on-write is used wherever the filesystem offers it, and resolves root at construction (see newIsolatingRoot) so the provider always has a real, absolute path to build under.
@@ -78,6 +81,20 @@ func (copyBackend) materialize(ctx context.Context, src, dst string) error {
 
 func (copyBackend) remove(dir string) error {
 	err := os.RemoveAll(dir)
+
+	// A directory without the write bit cannot lose its entries, and a Go module cache is all such directories: grant it and go again, as go clean -modcache does.
+	if errors.Is(err, fs.ErrPermission) {
+		_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr == nil && entry.IsDir() {
+				_ = os.Chmod(path, 0o700) //nolint:gosec // a directory about to be removed
+			}
+
+			return nil
+		})
+
+		err = os.RemoveAll(dir)
+	}
+
 	if err != nil {
 		return fmt.Errorf("could not remove %q: %w", dir, err)
 	}
