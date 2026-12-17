@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -201,4 +202,81 @@ func TestDiscardStagedLogsNoFailureWhenItWorks(t *testing.T) {
 
 	cache.discardStaged([]stagedOutput{{tmp: leftover, dst: filepath.Join(root, "out")}})
 	logs.assertNoFailureLogged(t)
+}
+
+// attrsOf is the attributes of the first line logged under msg, by key; nil when there is none.
+func (h *recordingHandler) attrsOf(msg string) map[string]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	for _, r := range h.records {
+		if r.Message != msg {
+			continue
+		}
+
+		attrs := map[string]string{}
+
+		r.Attrs(func(a slog.Attr) bool {
+			attrs[a.Key] = a.Value.String()
+
+			return true
+		})
+
+		return attrs
+	}
+
+	return nil
+}
+
+// TestATreeBroughtHomeSaysWhoReadIt (steps#412 rung 0): a worker-held tree copied to this machine is the thing an operator who placed every step does not expect, so the log names the artifact, its holder and the reader that asked.
+func TestATreeBroughtHomeSaysWhoReadIt(t *testing.T) {
+	h := captureSlog(t)
+
+	bw := newBuild(t)
+	heldTree(t, bw)
+
+	space, err := bw.TaskSpace(t.Context(), "reader", []string{"src"}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer CloseSpace(space, "reader")
+
+	got := h.attrsOf("workspace.brought_home")
+	if got["artifact"] != "src" || got["holder"] != "local:/somewhere" || !strings.Contains(got["why"], "reader") {
+		t.Errorf("workspace.brought_home logged %v, want artifact src, its holder, and the step that read it", got)
+	}
+}
+
+// TestRemoveGetsThroughAReadOnlyDirectory: a Go module cache is directories without the write bit, and a sweep that could not remove one failed the same way on every start.
+func TestRemoveGetsThroughAReadOnlyDirectory(t *testing.T) {
+	t.Parallel()
+
+	root := filepath.Join(t.TempDir(), "tree")
+	locked := filepath.Join(root, "mod", "pkg@v1")
+
+	err := os.MkdirAll(locked, 0o750)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(locked, "file.go"), []byte("package pkg\n"), 0o400)
+	}
+
+	if err == nil {
+		err = os.Chmod(locked, 0o500) //nolint:gosec // the read-only directory under test
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // so TempDir can clean up when remove failed
+
+	err = copyBackend{}.remove(root)
+	if err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+
+	_, err = os.Stat(root)
+	if !os.IsNotExist(err) {
+		t.Errorf("the tree is still there (%v)", err)
+	}
 }

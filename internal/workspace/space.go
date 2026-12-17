@@ -206,7 +206,7 @@ func (b *isolatingBuild) materializeInput(ctx context.Context, dir, in, artifact
 		return copiedInput{artifact: artifact}, nil
 	}
 
-	err = b.ensureLocal(ctx, artifact)
+	err = b.ensureLocal(ctx, artifact, "step "+stepLabel(dir)+" reads it on this machine")
 	if err != nil {
 		return copiedInput{}, fmt.Errorf("input %q: %w", in, err)
 	}

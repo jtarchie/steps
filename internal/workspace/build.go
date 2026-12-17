@@ -180,7 +180,7 @@ func (b *isolatingBuild) FetchResource(ctx context.Context, name, cacheKey strin
 			return errFiledHeld
 		}
 
-		return b.ensureLocal(ctx, name)
+		return b.ensureLocal(ctx, name, "the resource cache files it on this machine")
 	})
 }
 
