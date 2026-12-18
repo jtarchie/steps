@@ -56,6 +56,64 @@ func TestReadingARunGoesPastTheRunEventLimit(t *testing.T) {
 	}
 }
 
+// A run past runEventLimit is drawn whole: an audit's first get holds the build, so its close is the run's last event, and an across closed past the limit read "did not report an end" with every later step folded under it.
+func TestTheRunPageGoesPastTheRunEventLimit(t *testing.T) {
+	t.Parallel()
+
+	server, pipeline := testPipeline(t)
+	shrinkRunEventLimit(server, 10)
+	ctx := t.Context()
+
+	err := pipeline.Store.StartRun(ctx, store.NewRun{ID: "run-long", JobName: "build", Workspace: "/tmp/ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rows := make([]store.RunEventRow, 0, server.runEventLimit+19)
+	rows = append(rows,
+		store.RunEventRow{Type: events.TypeStepStarted, StepIndex: 0, StepName: "skill", StepKind: "get", StepID: 1},
+		store.RunEventRow{Type: events.TypeStepFetched, StepIndex: 0, StepName: "skill", StepKind: "get", StepID: 1, Status: "succeeded"},
+		store.RunEventRow{Type: events.TypeStepStarted, StepIndex: 1, StepName: "worker", StepKind: "across", StepID: 2, ParentStepID: 1},
+		store.RunEventRow{Type: events.TypeStepStarted, StepIndex: 0, StepName: "cell", StepKind: "agent", StepID: 3, ParentStepID: 2},
+	)
+
+	for range server.runEventLimit + 10 {
+		rows = append(rows, store.RunEventRow{Type: events.TypeAgentText, StepIndex: 0, StepName: "cell", StepKind: "agent", StepID: 3, Text: "turn"})
+	}
+
+	rows = append(rows,
+		store.RunEventRow{Type: events.TypeStepFinished, StepIndex: 0, StepName: "cell", StepKind: "agent", StepID: 3, ParentStepID: 2, Status: "errored", Text: "boom"},
+		store.RunEventRow{Type: events.TypeStepFinished, StepIndex: 1, StepName: "worker", StepKind: "across", StepID: 2, ParentStepID: 1, Status: "errored", Text: "boom"},
+		store.RunEventRow{Type: events.TypeStepStarted, StepIndex: 2, StepName: "late", StepKind: "task", StepID: 4, ParentStepID: 1},
+		store.RunEventRow{Type: events.TypeStepFinished, StepIndex: 2, StepName: "late", StepKind: "task", StepID: 4, ParentStepID: 1, Status: "succeeded"},
+		store.RunEventRow{Type: events.TypeStepFinished, StepIndex: 0, StepName: "skill", StepKind: "get", StepID: 1, Status: "succeeded"},
+	)
+
+	appendEvents(t, pipeline.Store, "run-long", rows)
+
+	err = pipeline.Store.FinishRun(ctx, "run-long", store.RunSucceeded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := get(t, server, "/p/demo/runs/run-long")
+	if code != http.StatusOK {
+		t.Fatalf("GET run = %d: %s", code, body)
+	}
+
+	if strings.Contains(body, "did not report an end") || strings.Contains(body, ` unreported`) {
+		t.Error("a step closed past the event limit reads unreported")
+	}
+
+	if !strings.Contains(body, "late") {
+		t.Error("the step after the event limit is missing")
+	}
+
+	if tag := openingTag(t, body, "step-2-worker"); !strings.Contains(tag, " failed") {
+		t.Errorf("worker row = %s, want it failed", tag)
+	}
+}
+
 // A step's output longer than one read holds is cut, and the cut says so: a log that silently ends reads as a log that ended.
 func TestAnOutputPastTheReadLimitSaysItWasCut(t *testing.T) {
 	t.Parallel()

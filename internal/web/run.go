@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/runview"
 	"github.com/jtarchie/steps/internal/scheduler"
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/labstack/echo/v5"
@@ -156,12 +157,10 @@ func (s *Server) assembleRun(c *echo.Context, run store.RunRow) (runView, error)
 	pipeline := pipelineOf(c)
 	ctx := c.Request().Context()
 
-	rows, nodes, err := readBatch(ctx, pipeline.Store, run.ID, 0, s.runEventLimit)
+	view, err := foldRun(ctx, pipeline.Store, run, s.runEventLimit, true)
 	if err != nil {
 		return runView{}, err
 	}
-
-	view := buildRunView(run, rows, nodes)
 
 	// Independent of the usage query below: a countdown on a running step
 	// needs no spend history, only the config a running step's deadline is
@@ -235,12 +234,40 @@ func (s *Server) attachDiff(c *echo.Context, view *runView) error {
 // reason: a hash comes off the event row, and only a step's rendered RESULT
 // needs the node.
 func (s *Server) priorSteps(c *echo.Context, run store.RunRow) (runView, error) {
-	rows, err := pipelineOf(c).Store.RunEvents(c.Request().Context(), run.ID, 0, s.runEventLimit)
-	if err != nil {
-		return runView{}, fmt.Errorf("web: %w", err)
+	return foldRun(c.Request().Context(), pipelineOf(c).Store, run, s.runEventLimit, false)
+}
+
+// foldRun reads a run whole, limit events at a time, as the live stream and the MCP read do. One read of limit cut a 23,000-event audit at its 5,000th: every close past it went missing, so a finished get and across read "did not report an end" with the rest of the run folded under them.
+func foldRun(ctx context.Context, st eventReader, run store.RunRow, limit int, nodes bool) (runView, error) {
+	folder := runview.NewFolder()
+
+	for after := int64(0); ; {
+		rows, err := st.RunEvents(ctx, run.ID, after, limit)
+		if err != nil {
+			return runView{}, fmt.Errorf("web: %w", err)
+		}
+
+		var results map[string]store.NodeRow
+		if nodes {
+			results, err = st.NodesByHash(ctx, hashesOf(rows))
+			if err != nil {
+				return runView{}, fmt.Errorf("web: %w", err)
+			}
+		}
+
+		folder.Add(rows, results)
+
+		if len(rows) < limit {
+			break
+		}
+
+		after = rows[len(rows)-1].Seq
 	}
 
-	return buildRunView(run, rows, nil), nil
+	view := runView{Transcript: folder.View(run)}
+	runview.GroupLoops(&view.Transcript)
+
+	return view, nil
 }
 
 // handleNode renders one merkle node: what its hash is made of, and which
