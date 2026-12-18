@@ -61,6 +61,8 @@ type graphNode struct {
 	Running     bool
 	// Line is the status line under the name: glyph, word, age, held.
 	Line string
+	// Paused draws the paused suffix as its own span: a person's pause is blue whatever color the last run left the line.
+	Paused bool
 	// Text is what a resource or spacer box prints; a job prints Name and Line.
 	Text string
 	// CheckError is the first line of why a resource's last check failed.
@@ -750,6 +752,8 @@ func (g *layout) placed(node *layoutNode, views []jobView) graphNode {
 		placed.Kind = "job"
 		placed.Status, placed.Glyph, placed.StatusClass = g.loc.word("status", word), glyph, finishedClass(view)
 		placed.Running = view.HasRun && statusWord(view.Latest.Status) == "running"
+		placed.Paused = view.Paused
+		view.Paused = false
 		placed.Line = statusLine(g.loc, view, time.Now())
 		placed.Title = nodeTitle(g.loc, view)
 		placed.Label = jobLabel(g.loc, view, time.Now())

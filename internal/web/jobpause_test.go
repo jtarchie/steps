@@ -67,7 +67,7 @@ func TestAJobsPageOffersItsOwnPause(t *testing.T) {
 		t.Error("a paused job's bar still offers to pause it")
 	}
 
-	if _, board := get(t, server, "/p/demo"); !strings.Contains(board, " · paused") {
+	if _, board := get(t, server, "/p/demo"); !strings.Contains(board, `<tspan class="dagpaused"> · paused</tspan>`) {
 		t.Error("the board's node for a paused job does not say paused")
 	}
 }
