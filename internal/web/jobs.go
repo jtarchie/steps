@@ -311,10 +311,11 @@ func (s *Server) handleRunHistory(c *echo.Context) error {
 
 	//nolint:wrapcheck // render errors surface through the shared error handler
 	return c.Render(http.StatusOK, "runs", map[string]any{
-		"Nav":   s.nav(c),
-		"Title": loc.text("tab.runs"),
-		"Runs":  runs,
-		"List":  list,
+		"Nav":        s.nav(c),
+		"Title":      loc.text("tab.runs"),
+		"Runs":       runs,
+		"List":       list,
+		"PausedJobs": readsOf(c, pipeline).pausedJobSet(c.Request().Context()),
 	})
 }
 

@@ -12,13 +12,13 @@ import (
 	"github.com/jtarchie/steps/internal/store"
 )
 
-// JobsCmd inspects and clears the watch circuit breaker.
+// JobsCmd inspects and clears the watch circuit breaker, and pauses one job by hand.
 //
 // It exists because a held job is otherwise invisible: the trigger loop stops
 // triggering it and says so once, in output that has long since scrolled past
 // by the time anyone wonders why the nightly summary stopped arriving.
 type JobsCmd struct {
-	List    JobsListCmd    `cmd:"" default:"withargs"                                                               help:"list jobs the circuit breaker is holding"`
+	List    JobsListCmd    `cmd:"" default:"withargs"                                                               help:"list jobs the circuit breaker is holding, and jobs a person paused"`
 	Release JobsReleaseCmd `cmd:"" help:"release a held job, so new versions trigger it again"`
 	Pause   JobsPauseCmd   `cmd:"" help:"stop starting runs of one job; the pipeline's other jobs go on"`
 	Unpause JobsUnpauseCmd `cmd:"" help:"let a paused job run again, starting with what queued while it was paused"`

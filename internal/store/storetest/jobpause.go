@@ -136,3 +136,22 @@ func (s suite) TestRetiringAJobTakesItsPause(t *testing.T) {
 		t.Errorf("PausedJobs = %v, want keep alone", got)
 	}
 }
+
+// TestAPausedJobsQueuedRowCanStillBeAborted: Concourse walks a paused job's pending builds for exactly this, so a build nobody wants is not waiting to start the moment the job is unpaused.
+func (s suite) TestAPausedJobsQueuedRowCanStillBeAborted(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	must(t, "PauseJob", st.PauseJob(ctx, "build"))
+	mustEnqueueJob(t, st, "build", "a version")
+
+	aborted, err := st.AbortQueuedJob(ctx, "build")
+	if err != nil || !aborted {
+		t.Fatalf("AbortQueuedJob = (%v, %v), want the pending row aborted", aborted, err)
+	}
+
+	must(t, "UnpauseJob", st.UnpauseJob(ctx, "build"))
+	assertQueueEmpty(t, st)
+}

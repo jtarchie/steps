@@ -5,9 +5,7 @@ import (
 	"time"
 )
 
-// Queue is the work list one daemon drains, and the breaker that holds a job
-// that keeps failing. Held is the breaker's word, for one job; paused is
-// Control's, for the whole pipeline.
+// Queue is the work list one daemon drains, and the breaker that holds a job that keeps failing. Held is the breaker's word, for one job; paused is a person's, for one job here (PauseJob) and for the whole pipeline in Control.
 //
 // The breaker is here rather than beside it because it decides what the queue
 // may hand out: a held job is a row that will not be claimed, so splitting

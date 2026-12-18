@@ -28,8 +28,8 @@ type barView struct {
 
 // runBar is a run page's bar. Abort while the run is live and Retry once it is
 // not, in one slot, as on Concourse's build page.
-func runBar(pipeline *Pipeline, run store.RunRow, jobDeclared bool, resume scheduler.ResumeAt) barView {
-	bar := barView{RunID: run.ID}
+func runBar(pipeline *Pipeline, run store.RunRow, jobDeclared, jobPaused bool, resume scheduler.ResumeAt) barView {
+	bar := barView{RunID: run.ID, JobPaused: jobPaused}
 
 	if jobDeclared {
 		bar.Job = run.JobName

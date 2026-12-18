@@ -179,6 +179,18 @@ func (r *pipelineReads) PausedJobs(ctx context.Context) (map[string]time.Time, e
 	return r.pausedJobs.get(func() (map[string]time.Time, error) { return r.target.Store.PausedJobs(ctx) })
 }
 
+// pausedJobSet is PausedJobs for a template, empty when the store cannot say: a button left enabled is still refused where it posts.
+func (r *pipelineReads) pausedJobSet(ctx context.Context) map[string]bool {
+	paused, _ := r.PausedJobs(ctx)
+	set := make(map[string]bool, len(paused))
+
+	for name := range paused {
+		set[name] = true
+	}
+
+	return set
+}
+
 func (r *pipelineReads) CheckErrors(ctx context.Context) ([]store.CheckError, error) {
 	rows, err := r.checkErrors.get(func() ([]store.CheckError, error) { return r.target.Store.CheckErrors(ctx) })
 

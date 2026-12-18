@@ -204,3 +204,67 @@ func TestAnAgentReadsWhichJobsArePaused(t *testing.T) {
 		}
 	}
 }
+
+// TestAReadOnlyDaemonStillTakesAJobsPauseFromATerminal: --read-only withholds the browser's controls, not the CLI's switches, and the read-only job page names this command as the way out.
+func TestAReadOnlyDaemonStillTakesAJobsPauseFromATerminal(t *testing.T) {
+	t.Parallel()
+
+	server, pipeline := testPipeline(t)
+
+	err := pipeline.Store.PauseJob(t.Context(), "build")
+	if err != nil {
+		t.Fatalf("PauseJob: %v", err)
+	}
+
+	if _, page := get(t, server, "/p/demo/jobs/build/detail"); !strings.Contains(page, "steps jobs unpause build -p demo") {
+		t.Errorf("a read-only page of a paused job does not say how to unpause it:\n%s", page)
+	}
+
+	if code := postJSON(t, server, "/api/pipelines/demo/jobs/build/unpause", ""); code != http.StatusNoContent || jobPaused(t, pipeline, "build") {
+		t.Errorf("the CLI's unpause on a read-only daemon answered %d and left the job paused or not", code)
+	}
+
+	if code := postJSON(t, server, "/api/pipelines/demo/jobs/nosuch/pause", ""); code != http.StatusNotFound {
+		t.Errorf("the CLI's pause of a job nobody declared answered %d, want 404", code)
+	}
+}
+
+// TestAPausedJobsRetriesAreDisabledWhereverTheyAreDrawn: the run page's bar, the job's history and the runs list each draw a Retry, and one left live lands the reader on a 409.
+func TestAPausedJobsRetriesAreDisabledWhereverTheyAreDrawn(t *testing.T) {
+	t.Parallel()
+
+	server, pipeline := writableServerWithPipeline(t)
+	ctx := t.Context()
+
+	err := errors.Join(
+		pipeline.Store.StartRun(ctx, store.NewRun{ID: "r1", JobName: "build", Workspace: "/tmp/ws"}),
+		pipeline.Store.FinishRun(ctx, "r1", store.RunFailed),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const disabled = "disabled title=\"the job is paused\""
+
+	pages := []string{"/p/demo/runs/r1", "/p/demo/jobs/build/detail", "/p/demo/runs"}
+
+	for _, path := range pages {
+		if _, page := get(t, server, path); strings.Contains(page, disabled) {
+			t.Fatalf("%s disables a button of a job nobody paused", path)
+		}
+	}
+
+	err = pipeline.Store.PauseJob(ctx, "build")
+	if err != nil {
+		t.Fatalf("PauseJob: %v", err)
+	}
+
+	for _, path := range pages {
+		_, page := get(t, server, path)
+
+		retry := between(t, page, "action=\"/p/demo/runs/r1/rerun\"", "</form>")
+		if !strings.Contains(retry, disabled) {
+			t.Errorf("%s draws a live Retry for a paused job:\n%s", path, retry)
+		}
+	}
+}

@@ -600,8 +600,9 @@ func (s *Server) routes() error {
 	api.POST("/pipelines/:pipeline/unpause", s.handleAPIUnpause)
 	api.POST("/pipelines/:pipeline/rename", s.handleAPIRename)
 	api.POST("/pipelines/:pipeline/jobs/:job/trigger", s.handleAPITrigger, s.controlsFirst, s.resolvePipeline)
-	api.POST("/pipelines/:pipeline/jobs/:job/pause", s.handleAPIJobPause, s.controlsFirst, s.resolvePipeline)
-	api.POST("/pipelines/:pipeline/jobs/:job/unpause", s.handleAPIJobUnpause, s.controlsFirst, s.resolvePipeline)
+	// No controlsFirst, as the pipeline's own two verbs have none: --read-only withholds the browser's controls, and a job paused before a read-only restart must still be unpausable from a terminal.
+	api.POST("/pipelines/:pipeline/jobs/:job/pause", s.handleAPIJobPause, s.resolvePipeline)
+	api.POST("/pipelines/:pipeline/jobs/:job/unpause", s.handleAPIJobUnpause, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/runs/:run/rerun", s.handleAPIRerun, s.controlsFirst, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/runs/:run/resume", s.handleAPIResume, s.controlsFirst, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/runs/:run/abort", s.handleAPIAbortRun, s.resolvePipeline)
