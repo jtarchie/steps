@@ -828,5 +828,9 @@ func statusLine(loc *locale, view jobView, now time.Time) string {
 		line += loc.text("graph.line.held")
 	}
 
+	if view.Paused {
+		line += loc.text("graph.line.paused")
+	}
+
 	return line
 }

@@ -415,7 +415,7 @@ Point an agent — Claude Code, Cursor, Claude — at `<external-url>/mcp` and a
 | Tool | Answers |
 |---|---|
 | `list_pipelines` | the pipelines you can see |
-| `get_pipeline` | its jobs, whether it is paused, which jobs are held, and each job's newest run |
+| `get_pipeline` | its jobs, whether it is paused, which jobs are held or paused, and each job's newest run |
 | `get_config` | the YAML a revision is, or a file it included; name a run to read the one it used |
 | `list_runs` | runs, newest first, filtered by job and status |
 | `get_run` | a run's steps, their statuses and errors, and which step failed |

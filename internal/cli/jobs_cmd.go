@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
+	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jtarchie/steps/internal/store"
@@ -15,8 +18,55 @@ import (
 // triggering it and says so once, in output that has long since scrolled past
 // by the time anyone wonders why the nightly summary stopped arriving.
 type JobsCmd struct {
-	List    JobsListCmd    `cmd:"" default:"withargs"                                          help:"list jobs the circuit breaker is holding"`
+	List    JobsListCmd    `cmd:"" default:"withargs"                                                               help:"list jobs the circuit breaker is holding"`
 	Release JobsReleaseCmd `cmd:"" help:"release a held job, so new versions trigger it again"`
+	Pause   JobsPauseCmd   `cmd:"" help:"stop starting runs of one job; the pipeline's other jobs go on"`
+	Unpause JobsUnpauseCmd `cmd:"" help:"let a paused job run again, starting with what queued while it was paused"`
+}
+
+// JobsPauseCmd is Concourse's pause-job. Through the daemon, unlike release: the pause is a person's act, so it is role-checked and lands in the activity log.
+type JobsPauseCmd struct {
+	TargetFlags      `embed:""`
+	PipelineNameFlag `embed:""`
+	Job              string `arg:""   help:"job to pause"`
+}
+
+// Run pauses the named job.
+func (j *JobsPauseCmd) Run(streams Streams) error {
+	return jobPauseVerb(streams.Out, j.Target, j.Pipeline, j.Job, "pause")
+}
+
+// JobsUnpauseCmd lifts it.
+type JobsUnpauseCmd struct {
+	TargetFlags      `embed:""`
+	PipelineNameFlag `embed:""`
+	Job              string `arg:""   help:"paused job to unpause"`
+}
+
+// Run unpauses the named job.
+func (j *JobsUnpauseCmd) Run(streams Streams) error {
+	return jobPauseVerb(streams.Out, j.Target, j.Pipeline, j.Job, "unpause")
+}
+
+func jobPauseVerb(out io.Writer, target, pipeline, job, verb string) error {
+	name, err := namedPipeline(pipeline, "jobs "+verb)
+	if err != nil {
+		return err
+	}
+
+	client, err := newDaemonClient(target)
+	if err != nil {
+		return err
+	}
+
+	err = client.post(pipelinePath(name, "jobs", job, verb), http.StatusNoContent)
+	if err != nil {
+		return err
+	}
+
+	sayf(out, "%sd: %s\n", verb, job)
+
+	return nil
 }
 
 // JobsListCmd is the listing, and the group's default: bare `steps jobs
@@ -44,13 +94,31 @@ func (j *JobsListCmd) Run(streams Streams) error {
 		return fmt.Errorf("could not list held jobs: %w", err)
 	}
 
+	byPerson, err := st.PausedJobs(context.Background())
+	if err != nil {
+		return fmt.Errorf("could not list paused jobs: %w", err)
+	}
+
+	writer := newTabWriter(out)
+
+	if len(byPerson) > 0 {
+		_, _ = fmt.Fprintln(writer, "PAUSED JOB\tPAUSED SINCE")
+
+		for _, name := range slices.Sorted(maps.Keys(byPerson)) {
+			_, _ = fmt.Fprintf(writer, "%s\t%s\n", name, stampSeconds(byPerson[name]))
+		}
+
+		err = flush(writer)
+		if err != nil {
+			return err
+		}
+	}
+
 	if len(paused) == 0 {
 		say(out, "no jobs are held")
 
 		return nil
 	}
-
-	writer := newTabWriter(out)
 
 	_, _ = fmt.Fprintln(writer, "JOB\tCONSECUTIVE FAILURES\tHELD SINCE")
 

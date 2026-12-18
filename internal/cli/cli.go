@@ -31,16 +31,16 @@ import (
 // default logger before any subcommand's Run method executes — see
 // InitLogging.
 type CLI struct {
-	LogLevel       string            `default:"info"                          enum:"debug,info,warn,error"                                             env:"STEPS_LOG_LEVEL"        help:"log verbosity: debug, info, warn, or error"`
+	LogLevel       string            `default:"info"                          enum:"debug,info,warn,error"                                                                      env:"STEPS_LOG_LEVEL"        help:"log verbosity: debug, info, warn, or error"`
 	Version        kong.VersionFlag  `help:"print the steps version and exit" name:"version"`
-	Run            RunCmd            `cmd:""                                  default:"withargs"                                                       help:"run a single job once"`
+	Run            RunCmd            `cmd:""                                  default:"withargs"                                                                                help:"run a single job once"`
 	Test           TestCmd           `cmd:""                                  help:"run every job (force) and verify assert directives"`
 	Validate       ValidateCmd       `cmd:""                                  help:"check a pipeline for errors without running anything"`
 	Fmt            FmtCmd            `cmd:""                                  help:"rewrite pipeline files into the standard layout"`
 	Runs           RunsCmd           `cmd:""                                  help:"show what past runs recorded"`
 	Plan           PlanCmd           `cmd:""                                  help:"show which steps a run would execute or skip"`
 	MCP            MCPCmd            `cmd:""                                  help:"inspect or authorize a pipeline's mcp_servers: entries"`
-	Jobs           JobsCmd           `cmd:""                                  help:"jobs the circuit breaker has paused, and taking one out of it"`
+	Jobs           JobsCmd           `cmd:""                                  help:"jobs the circuit breaker holds or a person paused, and releasing, pausing or unpausing one"`
 	Approvals      ApprovalsCmd      `cmd:""                                  help:"approval: steps waiting for a decision, and deciding them"`
 	Questions      QuestionsCmd      `cmd:""                                  help:"ask_user questions waiting for an answer, and answering them"`
 	Memory         MemoryCmd         `cmd:""                                  help:"what agent steps remember between runs, and deleting it"`
@@ -49,7 +49,7 @@ type CLI struct {
 	Pipeline       PipelineCmd       `cmd:""                                  help:"tell a steps web daemon which pipelines to serve"`
 	Workers        WorkersCmd        `cmd:""                                  help:"change how a steps web daemon keeps its --worker machines"`
 	Docs           DocsCmd           `cmd:""                                  help:"read the docs in the terminal (no page name lists them)"`
-	Sandbox        SandboxCmd        `cmd:""                                  help:"fence a command with Landlock (steps runs this)"                   hidden:""                    name:"__sandbox"`
+	Sandbox        SandboxCmd        `cmd:""                                  help:"fence a command with Landlock (steps runs this)"                                            hidden:""                    name:"__sandbox"`
 }
 
 // BuildVersion is the version string steps --version prints. Overridden at

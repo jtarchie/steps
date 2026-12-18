@@ -56,6 +56,8 @@ func (s suite) TestFactsAnswerWhatTheScopedReadsDo(t *testing.T) {
 	seedFacts(t, stopped, "stopped-")
 	seedFacts(t, hidden, "hidden-")
 	must(t, "Pause", stopped.Pause(ctx))
+	must(t, "PauseJob", busy.PauseJob(ctx, "build"))
+	must(t, "PauseJob", hidden.PauseJob(ctx, "build"))
 
 	const limit, history = 3, 2
 
@@ -102,6 +104,8 @@ func scopedFacts(t *testing.T, st store.Store, limit, history int) store.Pipelin
 	must(t, "PipelinePaused", err)
 	want.Held, err = st.HeldJobs(ctx)
 	must(t, "HeldJobs", err)
+	want.PausedJobs, err = st.PausedJobs(ctx)
+	must(t, "PausedJobs", err)
 	want.CheckErrors, err = st.CheckErrors(ctx)
 	must(t, "CheckErrors", err)
 	want.Approvals, err = st.Approvals(ctx, true, 0)

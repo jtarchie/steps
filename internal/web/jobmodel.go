@@ -17,6 +17,8 @@ type jobView struct {
 	Held     bool
 	Failures int
 	HeldAt   time.Time
+	// Paused is a person's pause of this job (steps jobs pause): its queued runs wait, and a trigger is refused.
+	Paused bool
 	// Upstream and Downstream are the passed: constraint graph, per resource.
 	Upstream   []edgeView
 	Downstream []edgeView
@@ -51,7 +53,7 @@ type edgeView struct {
 
 // buildJobViews assembles the board: every configured job, its latest run,
 // its breaker state, and the dependency edges in both directions.
-func buildJobViews(cfg *config.Config, latest map[string]store.RunRow, paused []store.HeldJob) []jobView {
+func buildJobViews(cfg *config.Config, latest map[string]store.RunRow, paused []store.HeldJob, byPerson map[string]time.Time) []jobView {
 	pausedBy := map[string]store.HeldJob{}
 	for _, job := range paused {
 		pausedBy[job.Name] = job
@@ -61,6 +63,7 @@ func buildJobViews(cfg *config.Config, latest map[string]store.RunRow, paused []
 
 	for _, job := range cfg.Jobs {
 		view := buildJobView(job, latest, pausedBy)
+		_, view.Paused = byPerson[job.Name]
 		view.MCP = jobMCPServers(agentDials(cfg, job))
 		views = append(views, view)
 	}

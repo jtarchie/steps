@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/jtarchie/steps/internal/store"
 )
@@ -29,7 +30,7 @@ func (r *Reader) Facts(ctx context.Context, pipelines []string, queueLimit, hist
 	`, names, func(rows *sql.Rows) (struct{}, error) {
 		var name string
 
-		held := &store.PipelineFacts{Latest: map[string]store.RunRow{}, Finished: map[string]store.RunRow{}, History: map[string][]store.RunRow{}}
+		held := &store.PipelineFacts{Latest: map[string]store.RunRow{}, Finished: map[string]store.RunRow{}, History: map[string][]store.RunRow{}, PausedJobs: map[string]time.Time{}}
 
 		err := rows.Scan(&name, &held.Paused, &held.OwnPaused)
 		facts[name] = held
@@ -46,6 +47,11 @@ func (r *Reader) Facts(ctx context.Context, pipelines []string, queueLimit, hist
 				SELECT `+nameOf+`, job_name, consecutive, paused_at FROM job_breaker t
 				WHERE pipeline_id `+named+` AND paused_at IS NOT NULL ORDER BY paused_at, rowid`,
 				names, scanHeldJob, func(f *store.PipelineFacts, job store.HeldJob) { f.Held = append(f.Held, job) })
+		},
+		func() error {
+			return perPipeline(ctx, r.db, facts, "paused jobs", `
+				SELECT `+nameOf+`, job_name, paused_at FROM job_pauses t WHERE pipeline_id `+named,
+				names, scanPausedJob, func(f *store.PipelineFacts, job pausedJob) { f.PausedJobs[job.name] = job.at })
 		},
 		func() error {
 			return perPipeline(ctx, r.db, facts, "resource check errors", `

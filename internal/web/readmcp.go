@@ -191,6 +191,11 @@ func (r readSource) Pipeline(ctx context.Context, name string) (mcpread.Pipeline
 		return mcpread.PipelineDetail{}, fmt.Errorf("web: %w", err)
 	}
 
+	byPerson, err := p.Store.PausedJobs(ctx)
+	if err != nil {
+		return mcpread.PipelineDetail{}, fmt.Errorf("web: %w", err)
+	}
+
 	detail := mcpread.PipelineDetail{Name: p.Slug, Paused: paused(ctx, p)}
 
 	revision, found, err := p.Store.CurrentRevision(ctx)
@@ -200,6 +205,8 @@ func (r readSource) Pipeline(ctx context.Context, name string) (mcpread.Pipeline
 
 	for _, job := range p.Config().Jobs {
 		row := mcpread.Job{Name: job.Name, Held: slices.ContainsFunc(held, func(h store.HeldJob) bool { return h.Name == job.Name })}
+
+		_, row.Paused = byPerson[job.Name]
 
 		if run, ran := latest[job.Name]; ran {
 			summary := runSummary(run)

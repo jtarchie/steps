@@ -91,3 +91,67 @@ func scanHeldJob(row rowScanner) (store.HeldJob, error) {
 
 	return job, err //nolint:wrapcheck // collect wraps with the thing being read
 }
+
+// unpausedJob is the claim's half of PauseJob: a paused job's rows stay pending. A row carrying its run is exempt, since that is a build already started (a restart's re-queue of one in flight), which a pause lets finish.
+const unpausedJob = `
+				  AND (tq.run_id IS NOT NULL OR NOT EXISTS (
+				      SELECT 1 FROM job_pauses AS jp
+				      WHERE jp.pipeline_id = tq.pipeline_id AND jp.job_name = tq.job_name
+				  ))`
+
+// PauseJob keeps the first stamp, as Pause does.
+func (s *Store) PauseJob(ctx context.Context, jobName string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO job_pauses (pipeline_id, job_name, paused_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+		s.pipelineID, jobName, now())
+	if err != nil {
+		return fmt.Errorf("could not pause job %q: %w", jobName, err)
+	}
+
+	return nil
+}
+
+// UnpauseJob deletes the row; its pending rows are claimable from the next drain tick.
+func (s *Store) UnpauseJob(ctx context.Context, jobName string) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM job_pauses WHERE pipeline_id = $1 AND job_name = $2`, s.pipelineID, jobName)
+	if err != nil {
+		return fmt.Errorf("could not unpause job %q: %w", jobName, err)
+	}
+
+	return nil
+}
+
+// PausedJobs reads every job a person paused.
+func (s *Store) PausedJobs(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := collect(ctx, s.db, "paused jobs",
+		`SELECT job_name, paused_at FROM job_pauses WHERE pipeline_id = $1`,
+		[]any{s.pipelineID}, func(rows *sql.Rows) (pausedJob, error) { return scanPausedJob(rows) })
+	if err != nil {
+		return nil, err
+	}
+
+	paused := make(map[string]time.Time, len(rows))
+	for _, job := range rows {
+		paused[job.name] = job.at
+	}
+
+	return paused, nil
+}
+
+type pausedJob struct {
+	name string
+	at   time.Time
+}
+
+func scanPausedJob(row rowScanner) (pausedJob, error) {
+	var (
+		job pausedJob
+		at  sql.NullTime
+	)
+
+	err := row.Scan(&job.name, &at)
+	job.at = utc(at)
+
+	return job, err //nolint:wrapcheck // collect wraps with the thing being read
+}

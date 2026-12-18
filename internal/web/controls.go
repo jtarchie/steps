@@ -101,6 +101,11 @@ func (s *Server) queueTrigger(ctx context.Context, pipeline *Pipeline, name, fro
 		return 0, pausedRefusal(ctx, pipeline)
 	}
 
+	err = refuseJobPaused(ctx, pipeline, name)
+	if err != nil {
+		return 0, err
+	}
+
 	if len(pin) > 0 {
 		return s.queuePinnedTrigger(ctx, pipeline, job, name, from, force, pin, role)
 	}
@@ -361,7 +366,77 @@ func refuseRerun(ctx context.Context, pipeline *Pipeline, run store.RunRow) erro
 		return pausedRefusal(ctx, pipeline)
 	}
 
+	return refuseJobPaused(ctx, pipeline, run.JobName)
+}
+
+// refuseJobPaused refuses a person's trigger, retry or resume of a job somebody paused, as a paused pipeline refuses them. Concourse queues the build to wait; that is the divergence docs/conformance.md records.
+func refuseJobPaused(ctx context.Context, pipeline *Pipeline, job string) error {
+	paused, err := pipeline.Store.PausedJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
+	if _, is := paused[job]; is {
+		return echo.NewHTTPError(http.StatusConflict,
+			fmt.Sprintf("job %q is paused; unpause it with steps jobs unpause %s -p %s", job, job, pipeline.Slug))
+	}
+
 	return nil
+}
+
+// setJobPaused is both front ends' pause of one job. A name the configuration lacks is refused: the row would pause nothing, and say a job is paused that no page shows.
+func setJobPaused(ctx context.Context, pipeline *Pipeline, name string, pause bool) error {
+	_, err := pipeline.Config().FindJob(name)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("no job %q in this pipeline", name))
+	}
+
+	if pause {
+		err = pipeline.Store.PauseJob(ctx, name)
+	} else {
+		err = pipeline.Store.UnpauseJob(ctx, name)
+	}
+
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
+	return nil
+}
+
+func (s *Server) handleJobPause(c *echo.Context) error { return s.setJobPausedFromPage(c, true) }
+
+func (s *Server) handleJobUnpause(c *echo.Context) error { return s.setJobPausedFromPage(c, false) }
+
+func (s *Server) setJobPausedFromPage(c *echo.Context, pause bool) error {
+	err := s.requireControls()
+	if err != nil {
+		return err
+	}
+
+	pipeline := pipelineOf(c)
+	name := c.Param("job")
+
+	err = setJobPaused(c.Request().Context(), pipeline, name, pause)
+	if err != nil {
+		return err
+	}
+
+	//nolint:wrapcheck // echo's redirect error is returned verbatim
+	return c.Redirect(http.StatusSeeOther, "/p/"+pipeline.Slug+"/jobs/"+name+"/detail")
+}
+
+func (s *Server) handleAPIJobPause(c *echo.Context) error { return s.setJobPausedFromAPI(c, true) }
+
+func (s *Server) handleAPIJobUnpause(c *echo.Context) error { return s.setJobPausedFromAPI(c, false) }
+
+func (s *Server) setJobPausedFromAPI(c *echo.Context, pause bool) error {
+	err := setJobPaused(c.Request().Context(), pipelineOf(c), c.Param("job"), pause)
+	if err != nil {
+		return err
+	}
+
+	return c.NoContent(http.StatusNoContent) //nolint:wrapcheck // echo's own response error
 }
 
 // pausedRefusal names which pause to lift: telling somebody to unpause a pipeline that is not itself paused sends them to a switch that does nothing.

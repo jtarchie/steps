@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/labstack/echo/v5"
@@ -19,6 +20,7 @@ type pipelineReads struct {
 	paused      lazy[bool]
 	own         lazy[bool]
 	held        lazy[[]store.HeldJob]
+	pausedJobs  lazy[map[string]time.Time]
 	checkErrors lazy[[]store.CheckError]
 	approvals   lazy[[]store.Approval]
 	questions   lazy[[]store.Question]
@@ -101,6 +103,7 @@ func fillReads(c *echo.Context, pipelines []*Pipeline) {
 		reads.paused.fill(known.Paused)
 		reads.own.fill(known.OwnPaused)
 		reads.held.fill(known.Held)
+		reads.pausedJobs.fill(known.PausedJobs)
 		reads.checkErrors.fill(known.CheckErrors)
 		reads.approvals.fill(known.Approvals)
 		reads.questions.fill(known.Questions)
@@ -169,6 +172,11 @@ func (r *pipelineReads) PipelinePaused(ctx context.Context) bool {
 
 func (r *pipelineReads) HeldJobs(ctx context.Context) ([]store.HeldJob, error) {
 	return r.held.get(func() ([]store.HeldJob, error) { return r.target.Store.HeldJobs(ctx) })
+}
+
+// PausedJobs is the jobs a person paused, which is not the breaker's hold.
+func (r *pipelineReads) PausedJobs(ctx context.Context) (map[string]time.Time, error) {
+	return r.pausedJobs.get(func() (map[string]time.Time, error) { return r.target.Store.PausedJobs(ctx) })
 }
 
 func (r *pipelineReads) CheckErrors(ctx context.Context) ([]store.CheckError, error) {

@@ -104,7 +104,7 @@ func (s *Server) handleRun(c *echo.Context) error {
 	// of the same edges, without the board's two store reads.
 	var job jobView
 
-	for _, candidate := range buildJobViews(cfg, nil, nil) {
+	for _, candidate := range buildJobViews(cfg, nil, nil, nil) {
 		if candidate.Name == view.Run.JobName {
 			job = candidate
 		}

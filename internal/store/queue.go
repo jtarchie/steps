@@ -56,6 +56,11 @@ type Queue interface {
 	ResetJobFailures(ctx context.Context, jobName string) error
 	IsJobHeld(ctx context.Context, jobName string) (bool, error)
 	HeldJobs(ctx context.Context) ([]HeldJob, error)
+	// PauseJob takes one job out of the rotation by a person's hand, as Concourse's pause-job does: its pending rows are not claimed until UnpauseJob, a build already running finishes, and every other job goes on. Not the breaker's hold, which any green run clears and a manual row passes. A second PauseJob keeps the first stamp.
+	PauseJob(ctx context.Context, jobName string) error
+	UnpauseJob(ctx context.Context, jobName string) error
+	// PausedJobs is every job a person paused, by name, and when.
+	PausedJobs(ctx context.Context) (map[string]time.Time, error)
 }
 
 // ClaimedJob is a queue row a worker has just taken: its job, and what the

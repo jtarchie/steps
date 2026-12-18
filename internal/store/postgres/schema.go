@@ -8,6 +8,7 @@ package postgres
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was DROP SCHEMA.
 //
+// 38 added job_pauses, as sqlite's 52 did.
 // 37 added cache_entry_trees.inline, as sqlite's 51 did.
 // 36 added run_trees, as sqlite's 50 did.
 //
@@ -49,7 +50,7 @@ package postgres
 // 7 added trigger_queue.run_id, the run a claimed row started, which a restart resumes.
 //
 // 6 added identity, which this driver creates only alongside the rest of the schema.
-const schemaVersion = 37
+const schemaVersion = 38
 
 // schema is the sqlite driver's schema in Postgres's own terms; the reason each
 // table and column exists is written there (internal/store/sqlite/schema.go)
@@ -427,6 +428,14 @@ CREATE TABLE IF NOT EXISTS job_breaker (
     FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS job_pauses (
+    pipeline_id BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    job_name    TEXT NOT NULL,
+    paused_at   TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (pipeline_id, job_name),
+    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS run_events (
     seq        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     run_id     TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -598,7 +607,9 @@ CREATE TABLE IF NOT EXISTS node_transcripts (
     PRIMARY KEY (pipeline_id, hash),
     FOREIGN KEY (pipeline_id, hash) REFERENCES nodes(pipeline_id, hash) ON DELETE CASCADE
 );
-` + ensureParents
+` + ensureParents + `
+CREATE TRIGGER ensure_job BEFORE INSERT ON job_pauses FOR EACH ROW EXECUTE FUNCTION ensure_job();
+`
 
 // ensureParents files a job or a resource in its parent table the first time a row names it, so no insert site has to. SET search_path FROM CURRENT pins each function to the schema it was created in: a session with another path (psql, a test's raw connection) writing a schema-qualified row would otherwise have the trigger look for jobs in its own. Migration 33 runs this text too, so it is frozen: a change is a new migration.
 const ensureParents = `

@@ -178,18 +178,14 @@ func followChecksIn(ctx context.Context, loc *locale, reads *pipelineReads, capa
 		return nil, echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("no job %q in this pipeline", name))
 	}
 
-	if len(job.SerialGroups) > 0 {
-		holder, err := pipeline.Store.SerialGroupHolder(ctx, name)
-		if err != nil {
-			return nil, fmt.Errorf("web: %w", err)
-		}
+	checks, err = withJobPaused(ctx, loc, reads, name, checks)
+	if err != nil {
+		return nil, err
+	}
 
-		check := followCheck{Text: loc.text("follow.check.serialfree"), Clear: true}
-		if holder != "" {
-			check = followCheck{Text: loc.text("follow.check.serialheld", holder)}
-		}
-
-		checks = append(checks, check)
+	checks, err = withSerialGroup(ctx, loc, pipeline, job, checks)
+	if err != nil {
+		return nil, err
 	}
 
 	if check, limited := maxInFlightCheckIn(loc, job, inFlight); limited {
@@ -201,6 +197,38 @@ func followChecksIn(ctx context.Context, loc *locale, reads *pipelineReads, capa
 	}
 
 	return append(checks, followCheck{Text: loc.text("follow.check.unclaimed")}), nil
+}
+
+// withSerialGroup adds the line for the job's serial group, when it has one.
+func withSerialGroup(ctx context.Context, loc *locale, pipeline *Pipeline, job *config.Job, checks []followCheck) ([]followCheck, error) {
+	if len(job.SerialGroups) == 0 {
+		return checks, nil
+	}
+
+	holder, err := pipeline.Store.SerialGroupHolder(ctx, job.Name)
+	if err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+
+	if holder != "" {
+		return append(checks, followCheck{Text: loc.text("follow.check.serialheld", holder)}), nil
+	}
+
+	return append(checks, followCheck{Text: loc.text("follow.check.serialfree"), Clear: true}), nil
+}
+
+// withJobPaused adds the line for a job a person paused, only when it holds: unlike the pipeline's pause, most jobs are never paused, and a clear line per job would be noise.
+func withJobPaused(ctx context.Context, loc *locale, reads *pipelineReads, name string, checks []followCheck) ([]followCheck, error) {
+	byPerson, err := reads.PausedJobs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+
+	if _, paused := byPerson[name]; paused {
+		checks = append(checks, followCheck{Text: loc.text("follow.check.jobpaused")})
+	}
+
+	return checks, nil
 }
 
 // maxInFlightCheck is the follow line for the job's max_in_flight, and false when it has none.

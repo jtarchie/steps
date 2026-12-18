@@ -12,6 +12,9 @@ type barView struct {
 	// Job is the job Trigger starts a new run of; empty offers no Trigger.
 	Job  string
 	Held bool
+	// Pausable offers the job's own pause, on the job's page; JobPaused is which way its button points.
+	Pausable  bool
+	JobPaused bool
 	// RunID is the run Retry re-runs; Retry is false when
 	// it cannot be: the run is live, or its job is gone.
 	RunID string

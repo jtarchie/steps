@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // Reader reads ACROSS the pipelines in one database.
@@ -43,7 +44,9 @@ type PipelineFacts struct {
 	// Paused is Control.Paused, its own pause or PauseAll's; OwnPaused is PipelinePaused.
 	Paused, OwnPaused bool
 	Held              []HeldJob
-	CheckErrors       []CheckError
+	// PausedJobs is Queue.PausedJobs.
+	PausedJobs  map[string]time.Time
+	CheckErrors []CheckError
 	// Approvals and Questions are the pending ones, oldest first.
 	Approvals []Approval
 	Questions []Question

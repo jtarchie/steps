@@ -123,6 +123,13 @@ ALTER TABLE pipelines ADD COLUMN renamed_at TEXT;`),
     PRIMARY KEY (run_id, tree)
 ) WITHOUT ROWID;`),
 	execStep(`ALTER TABLE cache_entry_trees ADD COLUMN inline BLOB;`),
+	execStep(`CREATE TABLE job_pauses (
+    pipeline_id INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    job_name    TEXT NOT NULL,
+    paused_at   TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, job_name),
+    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);` + ensureJobPausesParent),
 }
 
 func execStep(statements string) func(ctx context.Context, tx *sql.Tx) error {
