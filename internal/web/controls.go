@@ -423,7 +423,7 @@ func (s *Server) setJobPausedFromPage(c *echo.Context, pause bool) error {
 	}
 
 	//nolint:wrapcheck // echo's redirect error is returned verbatim
-	return c.Redirect(http.StatusSeeOther, "/p/"+pipeline.Slug+"/jobs/"+name+"/detail")
+	return c.Redirect(http.StatusSeeOther, returnTo(c, "/p/"+pipeline.Slug+"/jobs/"+name+"/detail"))
 }
 
 func (s *Server) handleAPIJobPause(c *echo.Context) error { return s.setJobPausedFromAPI(c, true) }

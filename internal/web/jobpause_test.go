@@ -268,3 +268,45 @@ func TestAPausedJobsRetriesAreDisabledWhereverTheyAreDrawn(t *testing.T) {
 		}
 	}
 }
+
+// TestARunsPageOffersItsJobsPause: the run page is where a reader decides a job should stop, and the button sends them back to the run they were reading.
+func TestARunsPageOffersItsJobsPause(t *testing.T) {
+	t.Parallel()
+
+	server, pipeline := writableServerWithPipeline(t)
+	ctx := t.Context()
+
+	err := errors.Join(
+		pipeline.Store.StartRun(ctx, store.NewRun{ID: "r1", JobName: "build", Workspace: "/tmp/ws"}),
+		pipeline.Store.FinishRun(ctx, "r1", store.RunFailed),
+		pipeline.Store.StartRun(ctx, store.NewRun{ID: "r2", JobName: "retired-job", Workspace: "/tmp/ws"}),
+		pipeline.Store.FinishRun(ctx, "r2", store.RunFailed),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, page := get(t, server, "/p/demo/runs/r1")
+
+	form := between(t, actionBar(t, page), "action=\"/p/demo/jobs/build/pause\"", "</form>")
+	if !strings.Contains(form, "name=\"return\" value=\"/p/demo/runs/r1\"") {
+		t.Fatalf("the run's pause of its job does not say where to come back to:\n%s", form)
+	}
+
+	code, where := postForm(t, server, "/p/demo/jobs/build/pause", map[string]string{"return": "/p/demo/runs/r1"})
+	if code != http.StatusSeeOther || where != "/p/demo/runs/r1" || !jobPaused(t, pipeline, "build") {
+		t.Fatalf("pause from a run answered %d to %q, want 303 back to the run with the job paused", code, where)
+	}
+
+	if _, where = postForm(t, server, "/p/demo/jobs/build/pause", map[string]string{"return": "//evil.example/x"}); where != "/p/demo/jobs/build/detail" {
+		t.Errorf("a return off this server was followed to %q", where)
+	}
+
+	if _, page = get(t, server, "/p/demo/runs/r1"); !strings.Contains(actionBar(t, page), "action=\"/p/demo/jobs/build/unpause\"") {
+		t.Errorf("a paused job's run does not offer to unpause it:\n%s", actionBar(t, page))
+	}
+
+	if _, page = get(t, server, "/p/demo/runs/r2"); strings.Contains(actionBar(t, page), "/jobs/retired-job/") {
+		t.Errorf("a run of a job the configuration dropped offers that job's pause:\n%s", actionBar(t, page))
+	}
+}

@@ -12,7 +12,7 @@ type barView struct {
 	// Job is the job Trigger starts a new run of; empty offers no Trigger.
 	Job  string
 	Held bool
-	// Pausable offers the job's own pause, on the job's page; JobPaused is which way its button points.
+	// Pausable offers the job's own pause, on the job's page and on a page of one of its runs; JobPaused is which way its button points.
 	Pausable  bool
 	JobPaused bool
 	// RunID is the run Retry re-runs; Retry is false when
@@ -32,7 +32,7 @@ func runBar(pipeline *Pipeline, run store.RunRow, jobDeclared, jobPaused bool, r
 	bar := barView{RunID: run.ID, JobPaused: jobPaused}
 
 	if jobDeclared {
-		bar.Job = run.JobName
+		bar.Job, bar.Pausable = run.JobName, true
 	}
 
 	if run.Status == store.RunRunning {
