@@ -147,7 +147,7 @@ func (s *Store) ClaimNextJob(ctx context.Context) (store.ClaimedJob, bool, error
 	// pipeline lock that RecordNode, Prune and RecordVersions wait on. A row
 	// enqueued after this read is claimed on the worker's next pass.
 	err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM trigger_queue WHERE pipeline_id = $1 AND status = 'pending')`,
+		`SELECT EXISTS (SELECT 1 FROM trigger_queue AS tq WHERE tq.pipeline_id = $1 AND tq.status = 'pending'`+unpausedJob+`)`,
 		s.pipelineID).Scan(&pending)
 	if err != nil {
 		return store.ClaimedJob{}, false, fmt.Errorf("could not claim next job: %w", describe(err))
@@ -181,7 +181,7 @@ func (s *Store) ClaimNextJob(ctx context.Context) (store.ClaimedJob, bool, error
 				        ON busy.pipeline_id = theirs.pipeline_id
 				       AND busy.job_name = theirs.job_name AND busy.status = 'running'
 				      WHERE mine.pipeline_id = tq.pipeline_id AND mine.job_name = tq.job_name
-				  )
+				  )`+unpausedJob+`
 				ORDER BY tq.id LIMIT 1
 				FOR UPDATE SKIP LOCKED
 			)

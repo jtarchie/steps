@@ -263,6 +263,8 @@ type jobChip struct {
 	Word    string
 	Running bool
 	Held    bool
+	// ranClass is the class its run gave it, kept when a pause took Class.
+	ranClass string
 	// Fed is a job that gets a resource passed: by the job drawn before it, which is what earns the arrow between them.
 	Fed bool
 	// Run is the finished run the cell is colored by, for Latest to follow on a red row.
@@ -281,10 +283,14 @@ func (c jobChip) Empty() int {
 	return max(laneRuns-len(c.History), 0)
 }
 
-// MapClass is the chip's tick on a map: a running job that is not red reads as running, since a map has no bar to draw under it.
+// MapClass is the chip's tick on a map: a running job that is not red reads as running, since a map has no bar to draw under it. A paused job keeps its run's tick: ticks read apart by shape, and paused has none of its own.
 func (c jobChip) MapClass() string {
 	if c.Running && !c.Red() {
 		return "st-running"
+	}
+
+	if c.Class == "st-paused" {
+		return c.ranClass
 	}
 
 	return c.Class
@@ -315,11 +321,18 @@ func jobChips(ctx context.Context, reads *pipelineReads) []jobChip {
 		heldBy[job.Name] = job
 	}
 
+	byPerson, err := reads.PausedJobs(ctx)
+	if err != nil {
+		byPerson = nil
+	}
+
 	jobs := pipeline.Config().Jobs
 	views := make([]jobView, 0, len(jobs))
 
 	for _, job := range jobs {
-		views = append(views, buildJobView(job, latest, heldBy))
+		view := buildJobView(job, latest, heldBy)
+		_, view.Paused = byPerson[job.Name]
+		views = append(views, view)
 	}
 
 	withLastFinished(ctx, reads, views)
@@ -365,6 +378,11 @@ func chipFor(view jobView) jobChip {
 
 	if chip.Held {
 		chip.Class, chip.Word = "st-held", "held"
+	}
+
+	// A person's pause is blue, as Concourse draws a paused job, but never over red: why the row is red is what the cell is for.
+	if view.Paused && !chip.Red() {
+		chip.ranClass, chip.Class, chip.Word, chip.Glyph = chip.Class, "st-paused", "paused", "⏸"
 	}
 
 	// The row's mark is its one glyph; a cell adds one only when it is why the row is red.
@@ -632,6 +650,14 @@ func (s *Server) overviewPipelines(c *echo.Context, nav navData) []overviewPipel
 
 			for _, job := range held {
 				heldJob[job.Name] = true
+			}
+		}
+
+		// A paused job's triggers queue and wait, so it promises no time either.
+		byPerson, err := reads.PausedJobs(ctx)
+		if err == nil {
+			for name := range byPerson {
+				heldJob[name] = true
 			}
 		}
 

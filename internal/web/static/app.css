@@ -780,6 +780,7 @@ svg.dag.tracing .dagedge.lit { stroke: var(--fg); }
 .dagnode.st-failed .dagstatus, .dagnode.st-errored .dagstatus { fill: var(--red); }
 .dagnode.st-aborted .dagbox, .dagnode.st-superseded .dagbox { stroke: var(--dim); }
 .dagnode .dagqueued { fill: var(--faint); }
+.dagnode .dagpaused { fill: var(--blue); }
 .dagnode.running .dagstatus { fill: var(--yellow); }
 .dagring { fill: none; stroke: var(--yellow); stroke-width: 1.5; rx: 5px; animation: dagpulse 1.6s ease-in-out infinite; }
 @keyframes dagpulse { 50% { stroke-opacity: 0.35; } }
@@ -1818,7 +1819,7 @@ pre.hl { color: var(--fg); background: var(--panel); }
 /* Windows high contrast replaces the page's colors with the system's, but not an SVG's fills: the graph kept its tints over a forced background. */
 @media (forced-colors: active) {
   .dag .dagnode .dagbox, .dag .dagres rect { fill: Canvas; stroke: CanvasText; }
-  .dag .dagnode .dagname, .dag .dagnode .dagstatus, .dag .dagnode .dagmcp, .dag .dagnode .dagqueued, .dag .dagres text { fill: CanvasText; }
+  .dag .dagnode .dagname, .dag .dagnode .dagstatus, .dag .dagnode .dagmcp, .dag .dagnode .dagqueued, .dag .dagnode .dagpaused, .dag .dagres text { fill: CanvasText; }
   .dag .dagnode:focus-visible .dagbox, .dag .dagres:focus-visible rect { stroke: Highlight; }
 }
 

@@ -5,9 +5,7 @@ import (
 	"time"
 )
 
-// Queue is the work list one daemon drains, and the breaker that holds a job
-// that keeps failing. Held is the breaker's word, for one job; paused is
-// Control's, for the whole pipeline.
+// Queue is the work list one daemon drains, and the breaker that holds a job that keeps failing. Held is the breaker's word, for one job; paused is a person's, for one job here (PauseJob) and for the whole pipeline in Control.
 //
 // The breaker is here rather than beside it because it decides what the queue
 // may hand out: a held job is a row that will not be claimed, so splitting
@@ -56,6 +54,11 @@ type Queue interface {
 	ResetJobFailures(ctx context.Context, jobName string) error
 	IsJobHeld(ctx context.Context, jobName string) (bool, error)
 	HeldJobs(ctx context.Context) ([]HeldJob, error)
+	// PauseJob takes one job out of the rotation by a person's hand, as Concourse's pause-job does: its pending rows are not claimed until UnpauseJob, a build already running finishes, and every other job goes on. Not the breaker's hold, which any green run clears and a manual row passes. A second PauseJob keeps the first stamp.
+	PauseJob(ctx context.Context, jobName string) error
+	UnpauseJob(ctx context.Context, jobName string) error
+	// PausedJobs is every job a person paused, by name, and when.
+	PausedJobs(ctx context.Context) (map[string]time.Time, error)
 }
 
 // ClaimedJob is a queue row a worker has just taken: its job, and what the

@@ -734,6 +734,7 @@ func TestFootprintForeignKeysAreDeclared(t *testing.T) {
 		{"job_concurrency", "pipeline_id", "pipelines", "CASCADE"},
 		{"job_serial_groups", "pipeline_id", "pipelines", "CASCADE"},
 		{"job_breaker", "pipeline_id", "pipelines", "CASCADE"},
+		{"job_pauses", "pipeline_id", "pipelines", "CASCADE"},
 		{"pipeline_revisions", "pipeline_id", "pipelines", "CASCADE"},
 		// RESTRICT, because pruneRevisions' hand-written exemption would otherwise be the only thing between a sweep and a daemon that restarts into nothing.
 		{"pipelines", "current_revision_id", "pipeline_revisions", "RESTRICT"},
@@ -752,6 +753,7 @@ func TestFootprintForeignKeysAreDeclared(t *testing.T) {
 		{"job_concurrency", "job_name", "jobs", "CASCADE"},
 		{"job_serial_groups", "job_name", "jobs", "CASCADE"},
 		{"job_breaker", "job_name", "jobs", "CASCADE"},
+		{"job_pauses", "job_name", "jobs", "CASCADE"},
 		{"resource_configs", "resource_name", "resources", "CASCADE"},
 		{"resource_checks", "resource_name", "resources", "CASCADE"},
 		{"resource_check_errors", "resource_name", "resources", "CASCADE"},

@@ -8,6 +8,7 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 52 added job_pauses: a person's pause of one job (store.Queue.PauseJob), apart from job_breaker because a green run clears that.
 // 51 added cache_entry_trees.inline (steps#412): a small tree's own bytes, so a get that ran on no worker files nothing in this machine's store.
 // 50 added run_trees (steps#412): what a build tree holds elsewhere, which was held.json inside the tree and kept a failed run's directory on disk to carry it.
 //
@@ -123,7 +124,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 51
+const schemaVersion = 52
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -832,6 +833,17 @@ CREATE TABLE IF NOT EXISTS job_breaker (
     FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );
 
+-- A job a person paused (PauseJob): a row while it is, none otherwise. Its
+-- own table rather than job_breaker.paused_at, which ResetJobFailures clears
+-- on any green run — a build in flight when the job was paused would unpause it.
+CREATE TABLE IF NOT EXISTS job_pauses (
+    pipeline_id INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    job_name    TEXT NOT NULL,
+    paused_at   TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, job_name),
+    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
 -- Everything a run did, in the order it did it: the persisted side of the
 -- run-event bus (internal/events). It is what makes a finished run read back
 -- exactly as it read live — a post-hoc view rebuilt from a different source
@@ -1162,7 +1174,15 @@ CREATE TABLE IF NOT EXISTS node_transcripts (
     PRIMARY KEY (pipeline_id, hash),
     FOREIGN KEY (pipeline_id, hash) REFERENCES nodes(pipeline_id, hash) ON DELETE CASCADE
 );
-` + ensureParents
+` + ensureParents + ensureJobPausesParent
+
+// ensureJobPausesParent is ensureParents for job_pauses, apart because that text is frozen; migration 52 runs this one.
+const ensureJobPausesParent = `
+CREATE TRIGGER IF NOT EXISTS ensure_parents_job_pauses BEFORE INSERT ON job_pauses BEGIN
+    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
+        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
+END;
+`
 
 // ensureParents files a job or a resource in its parent table the first time a row names it. WHERE NOT EXISTS rather than INSERT OR IGNORE: a trigger's conflict clause is replaced by the firing statement's, so under an INSERT OR REPLACE the parent would be replaced, and its cascade would delete everything recorded under it. Migration 47 runs this text too, so it is frozen: a change is a new migration that drops and recreates what it changes.
 const ensureParents = `

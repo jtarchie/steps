@@ -82,8 +82,11 @@ steps runs trigger -p <name> <job>
 steps runs abort -p <name> <run>
                             stop a run on a daemon (--queued <job> drops
                             a queued one instead)
-steps jobs -p <name>        list jobs the circuit breaker is holding
-                            (steps jobs release <job> -p <name> clears one)
+steps jobs -p <name>        list jobs the circuit breaker is holding, and
+                            jobs a person paused
+                            (steps jobs release <job> -p <name> clears one;
+                            steps jobs pause|unpause <job> -p <name> stops
+                            and restarts one job on a daemon)
 steps approvals -p <name>   list approval: steps waiting for a decision
                             (steps approvals approve|reject <id> -p <name>)
 steps questions -p <name>   list ask_user questions waiting for an answer

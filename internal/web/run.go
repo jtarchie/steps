@@ -104,7 +104,7 @@ func (s *Server) handleRun(c *echo.Context) error {
 	// of the same edges, without the board's two store reads.
 	var job jobView
 
-	for _, candidate := range buildJobViews(cfg, nil, nil) {
+	for _, candidate := range buildJobViews(cfg, nil, nil, nil) {
 		if candidate.Name == view.Run.JobName {
 			job = candidate
 		}
@@ -127,7 +127,7 @@ func (s *Server) handleRun(c *echo.Context) error {
 		"Job":       job,
 		"Approvals": approvals,
 		"Questions": questions,
-		"Bar":       runBar(pipeline, view.Run, jobErr == nil, s.resumePoint(ctx, pipeline, view.Run, nav.ReadOnly)),
+		"Bar":       runBar(pipeline, view.Run, jobErr == nil, readsOf(c, pipeline).pausedJobSet(ctx)[view.Run.JobName], s.resumePoint(ctx, pipeline, view.Run, nav.ReadOnly)),
 		"Title":     runTitle(view.Run),
 		"Crumbs": []crumb{
 			{Label: s.renderer.localeOf(c).text("tab.jobs"), URL: "/p/" + pipeline.Slug},

@@ -28,7 +28,7 @@
         <td class="dim">{{agoTag .StartedAt}}</td>
         <td class="num dim">{{elapsedTag .}}</td>
         {{/* The job page's own retry, verbatim: same route, same words, same refusal while paused. */}}
-        {{if not $.Nav.ReadOnly}}<td class="rowextra">{{if ne .Status "running"}}<form class="inline" method="post" action="/p/{{$.Nav.Current}}/runs/{{.ID}}/rerun"><button class="btn" type="submit"{{if $.Nav.Paused}} disabled title="{{t "bar.paused.title"}}"{{else}} title="{{t "bar.retry.title"}}"{{end}}>⟲ {{t "bar.retry"}}</button></form>{{end}}</td>{{end}}
+        {{if not $.Nav.ReadOnly}}<td class="rowextra">{{if ne .Status "running"}}<form class="inline" method="post" action="/p/{{$.Nav.Current}}/runs/{{.ID}}/rerun"><button class="btn" type="submit"{{if $.Nav.Paused}} disabled title="{{t "bar.paused.title"}}"{{else if index $.PausedJobs .JobName}} disabled title="{{t "bar.jobpaused.title"}}"{{else}} title="{{t "bar.retry.title"}}"{{end}}>⟲ {{t "bar.retry"}}</button></form>{{end}}</td>{{end}}
       </tr>
       {{end}}
     </tbody>

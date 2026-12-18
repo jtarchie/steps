@@ -82,6 +82,8 @@ steps pipeline list                      # what this daemon holds
 steps pipeline get -p app                # the configuration it is serving
 steps pipeline pause -p app              # stop polling, admitting and triggering
 steps pipeline unpause -p app
+steps jobs pause build -p app            # stop one job; the others go on
+steps jobs unpause build -p app
 steps pipeline rename -p app --to legacy # keeps the history and its mcp logins
 steps pipeline destroy -p app            # forgets it, everything under it, and its mcp logins
 ```
@@ -103,6 +105,18 @@ with accounts, the credentials ride in the target URL's userinfo
   and builds on unpause, and a manual trigger is refused with a message. Every
   page of that pipeline says so, and offers to release it. It is a bigger
   switch than the per-job breaker `steps jobs` reports, and unrelated to it.
+- **`steps jobs pause <job>` takes one job out of the pipeline and leaves the
+  rest running**, as Concourse's `fly pause-job` does. The job starts no new
+  run until `steps jobs unpause <job>`. A run of it already going finishes. A
+  run a new version or a cron queues for it is kept, and waits: unpausing
+  builds it. Resources are still checked, and every other job runs as usual —
+  though a job that takes versions the paused one `passed:` gets nothing new
+  until it is unpaused. The pause survives a restart and a `pipeline set`, and
+  goes with the job if a later configuration drops it. It is a person's
+  switch, separate from the circuit breaker: a green run does not lift it. One
+  thing differs from Concourse: a manual trigger, retry or resume of a paused
+  job is **refused with a message**, as on a paused pipeline, where Concourse
+  queues it to wait.
 - **`rename` keeps history**, because every recorded row reaches its pipeline
   by row id rather than by name. It is **refused while a build of the pipeline is running**, naming the builds
   — the served pipeline is rebuilt under the new name, which would cancel
@@ -576,7 +590,7 @@ the live transcript the moment a worker picks the job up — a queued job has no
 run id until then, which is why there is a waiting room rather than a
 redirect. While it waits it lists what the drain checks before claiming, each
 line `✓` clear or `⟳` blocking — the pipeline is not paused, its serial group
-is free, its `max_in_flight` has room, a worker has claimed it — so the first
+is free, its `max_in_flight` has room, a worker has claimed it, and, only when it holds, that the job is paused — so the first
 blocking line answers why it has not started, as Concourse's "preparing build"
 does. It lists only checks the drain makes: a held job is not one, because a
 person's trigger runs a held job.
@@ -593,6 +607,7 @@ Every status is one word, one glyph and one colour, on every page:
 | aborted | run | `■` dim | a person stopped it; not a failure |
 | superseded | run, step | `»` dim | a newer version of the same group replaced it ([`supersede:`](infra.md#supersede--a-newer-push-replaces-the-build-of-an-older-one)); not a failure |
 | paused | pipeline | `⏸` blue | a person paused it; an unpaused pipeline reads *active* |
+| paused | job | `⏸` blue | a person paused this job ([`steps jobs pause`](#the-rest-of-the-family)); its queued runs wait and the pipeline's other jobs run. A failed or held job stays red |
 | held | job | `⊘` red | the [circuit breaker](infra.md#circuit-breaker-max_consecutive_failures) stopped its automatic triggers |
 | unreported | step | `?` dim | the run ended before this step reported how it did |
 
@@ -649,6 +664,8 @@ Eleven controls, each doing what a CLI verb does:
   offered option, or your own words — the same row `steps questions answer` writes. See
   [agents.md](agents.md).
 - **Release** a job the circuit breaker is holding — what `steps jobs release` does.
+- **Pause job / Unpause job**, in the bar of the job's own page — what `steps jobs pause` does. The board's node then
+  reads `· paused`, the root's cell for the job turns blue, and the job's **Trigger** is disabled, saying why.
 - **Pause / Unpause** the whole pipeline — what `steps pipeline pause` throws.
   The action bar carries it on every page of the pipeline, and the root lists
   it for every pipeline at once. Each puts you back on the page you pressed it

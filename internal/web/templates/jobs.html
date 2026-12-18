@@ -13,7 +13,7 @@
       {{if .Running}}<rect class="dagring" x="{{.RingX}}" y="{{.RingY}}" width="{{.RingW}}" height="{{.RingH}}"></rect>{{end}}
       <rect class="dagbox" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"></rect>
       <text class="dagname" x="{{.TextX}}" y="{{.NameY}}">{{.Name}}</text>
-      <text class="dagstatus" x="{{.TextX}}" y="{{.StatusY}}">{{.Line}}{{with .Queued}}<tspan class="dagqueued"> · ○ {{t "jobs.queued"}}</tspan>{{end}}</text>
+      <text class="dagstatus" x="{{.TextX}}" y="{{.StatusY}}">{{.Line}}{{if .Paused}}<tspan class="dagpaused">{{t "graph.line.paused"}}</tspan>{{end}}{{with .Queued}}<tspan class="dagqueued"> · ○ {{t "jobs.queued"}}</tspan>{{end}}</text>
       {{if .MCP}}<text class="dagmcp" x="{{.TextX}}" y="{{.MCPY}}">{{.MCP}}</text>{{end}}
       {{with .Title}}<title>{{.}}</title>{{end}}
     </a>

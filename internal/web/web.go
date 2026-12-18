@@ -563,6 +563,8 @@ func (s *Server) routes() error {
 	group.POST("/approvals/:id", s.handleDecideApproval)
 	group.POST("/questions/:id", s.handleAnswerQuestion)
 	group.POST("/jobs/:job/release", s.handleRelease)
+	group.POST("/jobs/:job/pause", s.handleJobPause)
+	group.POST("/jobs/:job/unpause", s.handleJobUnpause)
 	group.POST("/resources/:resource/check", s.handleCheck)
 	// The pipeline-level breaker, reachable from a browser at last: /api holds the same two verbs and refuses a page by design, so the UI could say a pipeline was paused and not offer to release it. See docs/web.md.
 	group.POST("/pause", s.handlePause)
@@ -598,6 +600,9 @@ func (s *Server) routes() error {
 	api.POST("/pipelines/:pipeline/unpause", s.handleAPIUnpause)
 	api.POST("/pipelines/:pipeline/rename", s.handleAPIRename)
 	api.POST("/pipelines/:pipeline/jobs/:job/trigger", s.handleAPITrigger, s.controlsFirst, s.resolvePipeline)
+	// No controlsFirst, as the pipeline's own two verbs have none: --read-only withholds the browser's controls, and a job paused before a read-only restart must still be unpausable from a terminal.
+	api.POST("/pipelines/:pipeline/jobs/:job/pause", s.handleAPIJobPause, s.resolvePipeline)
+	api.POST("/pipelines/:pipeline/jobs/:job/unpause", s.handleAPIJobUnpause, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/runs/:run/rerun", s.handleAPIRerun, s.controlsFirst, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/runs/:run/resume", s.handleAPIResume, s.controlsFirst, s.resolvePipeline)
 	api.POST("/pipelines/:pipeline/runs/:run/abort", s.handleAPIAbortRun, s.resolvePipeline)

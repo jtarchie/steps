@@ -33,7 +33,12 @@ func (s *Server) handleJobs(c *echo.Context) error {
 		return fmt.Errorf("web: %w", err)
 	}
 
-	views := buildJobViews(pipeline.Config(), latest, paused)
+	byPerson, err := reads.PausedJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
+	views := buildJobViews(pipeline.Config(), latest, paused, byPerson)
 	withLastFinished(ctx, reads, views)
 
 	failing, err := reads.CheckErrors(ctx)
@@ -220,7 +225,12 @@ func (s *Server) handleJobDetail(c *echo.Context) error {
 	// recomputing, so the board and this page can never disagree.
 	var view jobView
 
-	for _, candidate := range buildJobViews(cfg, latest, paused) {
+	byPerson, err := readsOf(c, pipeline).PausedJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
+	for _, candidate := range buildJobViews(cfg, latest, paused, byPerson) {
 		if candidate.Name == job.Name {
 			view = candidate
 		}
@@ -238,7 +248,7 @@ func (s *Server) handleJobDetail(c *echo.Context) error {
 		"Title":    job.Name,
 		"Crumbs":   []crumb{{Label: s.renderer.localeOf(c).text("tab.jobs"), URL: "/p/" + pipeline.Slug}, {Label: job.Name, URL: "/p/" + pipeline.Slug + "/jobs/" + job.Name}, {Label: s.renderer.localeOf(c).text("job.crumb.detail")}},
 		"Job":      view,
-		"Bar":      barView{Job: job.Name, Held: view.Held},
+		"Bar":      barView{Job: job.Name, Held: view.Held, Pausable: true, JobPaused: view.Paused},
 		"Runs":     runs,
 		"Versions": versions,
 		"Spark":    sparkline(runs),
@@ -301,10 +311,11 @@ func (s *Server) handleRunHistory(c *echo.Context) error {
 
 	//nolint:wrapcheck // render errors surface through the shared error handler
 	return c.Render(http.StatusOK, "runs", map[string]any{
-		"Nav":   s.nav(c),
-		"Title": loc.text("tab.runs"),
-		"Runs":  runs,
-		"List":  list,
+		"Nav":        s.nav(c),
+		"Title":      loc.text("tab.runs"),
+		"Runs":       runs,
+		"List":       list,
+		"PausedJobs": readsOf(c, pipeline).pausedJobSet(c.Request().Context()),
 	})
 }
 

@@ -75,7 +75,9 @@ type PipelineDetail struct {
 type Job struct {
 	Name string `json:"name"`
 	// Held is a job its breaker stopped after failing in a row.
-	Held   bool `json:"held"`
+	Held bool `json:"held"`
+	// Paused is a job a person paused: its queued runs wait and a trigger is refused, while the pipeline's other jobs run.
+	Paused bool `json:"paused"`
 	Latest *Run `json:"latest,omitempty"`
 }
 

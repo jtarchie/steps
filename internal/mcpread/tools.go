@@ -222,7 +222,7 @@ type versionsOut struct {
 
 func addTools(server *sdkmcp.Server) {
 	tool(server, "list_pipelines", "List pipelines", "The pipelines you can see, each with whether it is paused and how many jobs it has.", listPipelines)
-	tool(server, "get_pipeline", "Get a pipeline", "A pipeline's jobs, whether it is paused, which jobs are held after failing in a row, and how each job's newest run went.", getPipeline)
+	tool(server, "get_pipeline", "Get a pipeline", "A pipeline's jobs, whether it is paused, which jobs are held after failing in a row or paused by a person, and how each job's newest run went.", getPipeline)
 	tool(server, "get_config", "Get a pipeline's configuration", "The YAML a revision of a pipeline is, or a file it included, in pages. Name a run to read the configuration that run used.", getConfig)
 	tool(server, "list_runs", "List runs", "A pipeline's runs, newest first, optionally one job's and in one status, in pages.", listRuns)
 	tool(server, "get_run", "Get a run", "A run's steps, their statuses and errors, and which step failed. Read what a step printed with get_step_output.", getRun)

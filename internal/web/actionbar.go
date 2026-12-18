@@ -12,6 +12,9 @@ type barView struct {
 	// Job is the job Trigger starts a new run of; empty offers no Trigger.
 	Job  string
 	Held bool
+	// Pausable offers the job's own pause, on the job's page; JobPaused is which way its button points.
+	Pausable  bool
+	JobPaused bool
 	// RunID is the run Retry re-runs; Retry is false when
 	// it cannot be: the run is live, or its job is gone.
 	RunID string
@@ -25,8 +28,8 @@ type barView struct {
 
 // runBar is a run page's bar. Abort while the run is live and Retry once it is
 // not, in one slot, as on Concourse's build page.
-func runBar(pipeline *Pipeline, run store.RunRow, jobDeclared bool, resume scheduler.ResumeAt) barView {
-	bar := barView{RunID: run.ID}
+func runBar(pipeline *Pipeline, run store.RunRow, jobDeclared, jobPaused bool, resume scheduler.ResumeAt) barView {
+	bar := barView{RunID: run.ID, JobPaused: jobPaused}
 
 	if jobDeclared {
 		bar.Job = run.JobName
