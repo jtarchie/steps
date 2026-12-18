@@ -33,8 +33,7 @@ import (
 // happened recently; an operator wanting the whole table has sqlite.
 const historyLimit = 200
 
-// defaultRunEventLimit bounds one run's transcript, for the page and for the diff
-// that reads a prior run's steps.
+// defaultRunEventLimit is one read's batch of a run's events; the page and the diff page through a longer run (foldRun).
 //
 // A Server field (runEventLimit) so a test can shrink it on its own server. The branch worth
 // proving is that the STREAM does not inherit the page's bound — a flush past
