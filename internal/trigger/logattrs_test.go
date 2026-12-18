@@ -163,6 +163,21 @@ func TestEveryFailingCheckGetsItsOwnLine(t *testing.T) {
 	}
 }
 
+// TestAFailedCheckLogsItsStderrNotItsScript: the poll line is all a daemon's terminal shows, and the script, quoted per wrapper, buried the one line saying why.
+func TestAFailedCheckLogsItsStderrNotItsScript(t *testing.T) {
+	dir := t.TempDir()
+	cfg := loadConfig(t, dir, strings.Replace(twoBrokenFeeds, `"exit 1"`, `"printf 'fatal: no route 42\\n' >&2; exit 128"`, 1))
+	st := mustOpenStore(t, dir)
+	out := captureLog(t)
+
+	pollAndLog(t.Context(), cfg, st, Resources(cfg))
+
+	line := logLine(out.String(), "trigger.poll")
+	if !strings.Contains(line, "status 128") || !strings.Contains(line, "fatal: no route 42") || strings.Contains(line, "printf") {
+		t.Errorf("trigger.poll = %q, want the status and stderr without the script", line)
+	}
+}
+
 // TestAShutdownIsOneLineNotOnePerResource: cancelling the daemon fails every
 // check still to run, and reporting each would bury the one fact — it stopped.
 func TestAShutdownIsOneLineNotOnePerResource(t *testing.T) {

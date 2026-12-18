@@ -424,7 +424,15 @@ func pollAndLog(ctx context.Context, cfg *config.Config, st PollStore, names []s
 			failureCtx = events.WithLogAttrs(ctx, "resource", named.resource)
 		}
 
-		slog.ErrorContext(failureCtx, "trigger.poll", "error", failure)
+		// A failed check command logs its status and stderr tail, as its resource page shows it: the rendered script, quoted once per wrapper, buried the reason.
+		var logged any = failure
+
+		var command *rsrc.CheckFailure
+		if errors.As(failure, &command) {
+			logged = redact.SecretsFrom(failureCtx).String(command.Summary())
+		}
+
+		slog.ErrorContext(failureCtx, "trigger.poll", "error", logged)
 	}
 }
 
