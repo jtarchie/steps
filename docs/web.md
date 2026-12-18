@@ -664,7 +664,7 @@ Eleven controls, each doing what a CLI verb does:
   offered option, or your own words — the same row `steps questions answer` writes. See
   [agents.md](agents.md).
 - **Release** a job the circuit breaker is holding — what `steps jobs release` does.
-- **Pause job / Unpause job**, in the bar of the job's own page — what `steps jobs pause` does. The board's node then
+- **Pause job / Unpause job**, in the bar of the job's own page and of each of its runs' pages — what `steps jobs pause` does. The board's node then
   reads `· paused`, the root's cell for the job turns blue, and the job's **Trigger** is disabled, saying why.
 - **Pause / Unpause** the whole pipeline — what `steps pipeline pause` throws.
   The action bar carries it on every page of the pipeline, and the root lists
