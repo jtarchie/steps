@@ -288,10 +288,10 @@ func TestAgentUsageIsPersisted(t *testing.T) {
 		t.Errorf("recorded %d tokens, want 100 (the provider reported 60 + 40)", totals[0].Tokens)
 	}
 
-	// Unpriced, not $0.00: nothing in the request path reports dollars, and a
+	// Unpriced, not $0.00: this provider reported no price of its own, and a
 	// zero would say the run was free rather than that nobody priced it.
 	if totals[0].CostUSD != nil {
-		t.Errorf("cost = %v, want nil — no provider path reports a dollar figure yet", *totals[0].CostUSD)
+		t.Errorf("cost = %v, want nil — the provider reported no dollar figure", *totals[0].CostUSD)
 	}
 
 	assertRecordedStepUsage(t, st, totals[0].RunID)

@@ -34,9 +34,8 @@
 // http.DefaultTransport/http.DefaultClient outright.
 //
 // The reference's third piece — teeing the response body to recover
-// usage.prompt_tokens_details.cached_tokens — is deliberately not ported:
-// steps tracks no token usage anywhere, so there is nothing to stitch the
-// count onto.
+// usage.prompt_tokens_details.cached_tokens — is not needed: the chat client
+// here is steps' own and reads the usage block itself (see chatUsage).
 
 package llmclient
 

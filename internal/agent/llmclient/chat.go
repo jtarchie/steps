@@ -169,6 +169,18 @@ func (n *lenientInt) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// lenientFloat reads a JSON number and anything else as zero.
+type lenientFloat float64
+
+func (n *lenientFloat) UnmarshalJSON(data []byte) error {
+	var number float64
+	if json.Unmarshal(data, &number) == nil {
+		*n = lenientFloat(number)
+	}
+
+	return nil
+}
+
 type chatCompletion struct {
 	Model   lenientString `json:"model"`
 	Choices []struct {
@@ -190,11 +202,14 @@ type chatMessage struct {
 }
 
 type chatUsage struct {
-	PromptTokens        lenientInt `json:"prompt_tokens"`
-	CompletionTokens    lenientInt `json:"completion_tokens"`
-	TotalTokens         lenientInt `json:"total_tokens"`
+	PromptTokens     lenientInt `json:"prompt_tokens"`
+	CompletionTokens lenientInt `json:"completion_tokens"`
+	TotalTokens      lenientInt `json:"total_tokens"`
+	// Cost is the provider's own dollar price for the request. OpenRouter reports it on every response; most providers report none.
+	Cost                lenientFloat `json:"cost"`
 	PromptTokensDetails struct {
-		CachedTokens lenientInt `json:"cached_tokens"`
+		CachedTokens     lenientInt `json:"cached_tokens"`
+		CacheWriteTokens lenientInt `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails struct {
 		ReasoningTokens lenientInt `json:"reasoning_tokens"`
@@ -238,11 +253,12 @@ func (m *chatModel) convertResponse(completion *chatCompletion) (*model.LLMRespo
 	}
 
 	return &model.LLMResponse{
-		Content:       content,
-		UsageMetadata: convertUsageMetadata(completion.Usage),
-		ModelVersion:  string(completion.Model),
-		FinishReason:  convertFinishReason(string(choice.FinishReason)),
-		TurnComplete:  true,
+		Content:        content,
+		UsageMetadata:  convertUsageMetadata(completion.Usage),
+		CustomMetadata: reportedExtras(completion.Usage),
+		ModelVersion:   string(completion.Model),
+		FinishReason:   convertFinishReason(string(choice.FinishReason)),
+		TurnComplete:   true,
 	}, nil
 }
 
@@ -767,6 +783,53 @@ func convertUsageMetadata(usage chatUsage) *genai.GenerateContentResponseUsageMe
 		ThoughtsTokenCount:      int32(usage.CompletionTokensDetails.ReasoningTokens), //nolint:gosec // token counts fit
 		CachedContentTokenCount: int32(usage.PromptTokensDetails.CachedTokens),        //nolint:gosec // token counts fit
 	}
+}
+
+// The usage figures genai's metadata has no field for ride in LLMResponse.CustomMetadata under these keys.
+const (
+	costMetadataKey       = "steps.usage.cost_usd"
+	cacheWriteMetadataKey = "steps.usage.cache_write_tokens"
+)
+
+// reportedExtras is nil when the provider reported neither figure, so a response from one that prices nothing carries no metadata at all.
+func reportedExtras(usage chatUsage) map[string]any {
+	extras := map[string]any{}
+
+	if usage.Cost > 0 {
+		extras[costMetadataKey] = float64(usage.Cost)
+	}
+
+	if usage.PromptTokensDetails.CacheWriteTokens > 0 {
+		extras[cacheWriteMetadataKey] = int(usage.PromptTokensDetails.CacheWriteTokens)
+	}
+
+	if len(extras) == 0 {
+		return nil
+	}
+
+	return extras
+}
+
+// ReportedCost is the dollar price the provider itself put on the request behind resp, zero when it reported none.
+func ReportedCost(resp *model.LLMResponse) float64 {
+	if resp == nil {
+		return 0
+	}
+
+	cost, _ := resp.CustomMetadata[costMetadataKey].(float64)
+
+	return cost
+}
+
+// ReportedCacheWrite is how many prompt tokens the provider says it wrote to its cache for the request behind resp.
+func ReportedCacheWrite(resp *model.LLMResponse) int {
+	if resp == nil {
+		return 0
+	}
+
+	written, _ := resp.CustomMetadata[cacheWriteMetadataKey].(int)
+
+	return written
 }
 
 func convertRole(role string) string {

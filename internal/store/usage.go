@@ -16,7 +16,7 @@ type Usage interface {
 // out of agent_usage.
 //
 // CostUSD is a pointer because absent and zero are different answers: only a
-// CLI-backed agent reports a dollar figure at all, and rendering an unreported
+// CLI-backed agent and OpenRouter report a dollar figure at all, and rendering an unreported
 // cost as $0.00 would make an unpriced run look free.
 type AgentUsage struct {
 	RunID     string

@@ -65,6 +65,16 @@ type turn struct {
 	// what lets a test drive budget: enforcement, which counts reported usage
 	// and never an estimate.
 	usage int
+	// cost and cacheWrite ride in the usage block the way OpenRouter reports them: its own dollar price for the request, and the prompt tokens it wrote into the cache.
+	cost       float64
+	cacheWrite int
+}
+
+// costing returns tn with the provider pricing it at usd and reporting cacheWrite prompt tokens written to its cache. Only meaningful on a turn that is also spending.
+func (tn turn) costing(usd float64, cacheWrite int) turn {
+	tn.cost, tn.cacheWrite = usd, cacheWrite
+
+	return tn
 }
 
 // spending returns tn with the provider reporting total tokens for it.
@@ -84,8 +94,13 @@ func (tn turn) usageJSON() string {
 
 	prompt := tn.usage * 8 / 10
 
-	return fmt.Sprintf(`,"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}`,
-		prompt, tn.usage-prompt, tn.usage)
+	priced := ""
+	if tn.cost > 0 {
+		priced = fmt.Sprintf(`,"cost":%g,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":%d}`, tn.cost, tn.cacheWrite)
+	}
+
+	return fmt.Sprintf(`,"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d%s}`,
+		prompt, tn.usage-prompt, tn.usage, priced)
 }
 
 // says scripts a plain assistant reply — the message that ends a

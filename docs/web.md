@@ -417,8 +417,9 @@ what it spent and where it ran on its own row.
   result. They appear live while the step runs and are stored with it
   afterwards, so the node page's conversation works for a CLI step too.
 - **What a step cost**, when anything reported it. A CLI meters itself and
-  prints a figure when it exits; the HTTP paths report tokens and leave pricing
-  to whoever knows the rate card. A run where nothing reported one says
+  prints a figure when it exits, and OpenRouter prices every response; the
+  other HTTP paths report tokens and leave pricing to whoever knows the rate
+  card. A run where nothing reported one says
   `unpriced` rather than `$0.00`, which would read as free, and a run where
   only some steps did says `$0.42+3?` — a bill for three of six steps
   presented as the whole one is the same lie in the other direction.
