@@ -192,7 +192,7 @@ func (c cacheIndex) CacheEntry(ctx context.Context, kind, key string) (map[strin
 
 	out := make(map[string]workspace.CachedTree, len(trees))
 	for name, tree := range trees {
-		out[name] = workspace.CachedTree{Name: tree.Name, Digest: tree.Digest, Holder: tree.Holder}
+		out[name] = workspace.CachedTree{Name: tree.Name, Digest: tree.Digest, Holder: tree.Holder, Inline: tree.Inline}
 	}
 
 	return out, nil
@@ -201,7 +201,7 @@ func (c cacheIndex) CacheEntry(ctx context.Context, kind, key string) (map[strin
 func (c cacheIndex) RecordCacheEntry(ctx context.Context, kind, key string, trees map[string]workspace.CachedTree, keep int) ([]string, error) {
 	in := make(map[string]store.CachedTree, len(trees))
 	for name, tree := range trees {
-		in[name] = store.CachedTree{Name: tree.Name, Digest: tree.Digest, Holder: tree.Holder}
+		in[name] = store.CachedTree{Name: tree.Name, Digest: tree.Digest, Holder: tree.Holder, Inline: tree.Inline}
 	}
 
 	return c.st.RecordCacheEntry(ctx, store.CacheKind(kind), key, in, keep) //nolint:wrapcheck // the store names what it was writing

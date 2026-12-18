@@ -125,6 +125,9 @@ func resourceFetcher(t *testing.T, root string) (Provider, func() string, *int) 
 
 	t.Cleanup(func() { _ = provider.Close() })
 
+	// These are the store's failure paths, which a tree this small would otherwise never reach.
+	provider.(*isolatingProvider).cache.inlineMax = 0
+
 	fetches := 0
 
 	fetch := func(dir string) error {

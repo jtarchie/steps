@@ -146,6 +146,7 @@ CREATE INDEX idx_job_version_cursor_resource ON job_version_cursor(pipeline_id, 
     holds  TEXT NOT NULL,
     PRIMARY KEY (run_id, tree)
 )`,
+	`ALTER TABLE cache_entry_trees ADD COLUMN inline BYTEA`,
 }
 
 // migrate brings a schema from found to schemaVersion inside the caller's transaction, which also holds the schema lock — so a failed step leaves it exactly as it was, Postgres DDL being transactional.

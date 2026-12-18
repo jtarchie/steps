@@ -148,7 +148,7 @@ func TestSweepAndARefusedSpaceLogNoFailure(t *testing.T) {
 
 func TestResourceCacheLogsNoFailureWhenItWorks(t *testing.T) {
 	logs := captureSlog(t)
-	bw := cachingBuild(t, t.TempDir(), 1)
+	bw := storeFilingBuild(t, t.TempDir(), 1)
 	bw.(*isolatingBuild).cache.store.grace = 0
 
 	for _, key := range []string{"key-1", "key-2", "key-2"} {

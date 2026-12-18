@@ -33,6 +33,8 @@ type heldRecord struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"`
 	Holder string `json:"holder"`
+	// Inline is a cache entry's tree as a tar, in the index row itself; never part of a run's holds.
+	Inline string `json:"-"`
 }
 
 // RemoteArtifact is where an artifact's bytes are when they are not here.

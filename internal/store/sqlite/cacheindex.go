@@ -13,7 +13,7 @@ import (
 // CacheEntry implements store.Blobs.
 func (s *Store) CacheEntry(ctx context.Context, kind store.CacheKind, key string) (map[string]store.CachedTree, error) {
 	rows, err := collect(ctx, s.reads, "cache entry",
-		`SELECT name, tree_name, digest, holder FROM cache_entry_trees WHERE kind = ? AND key = ?`,
+		`SELECT name, tree_name, digest, holder, inline FROM cache_entry_trees WHERE kind = ? AND key = ?`,
 		[]any{string(kind), key}, scanCachedTree)
 	if err != nil {
 		return nil, err
@@ -35,7 +35,10 @@ type namedTree struct {
 func scanCachedTree(rows *sql.Rows) (namedTree, error) {
 	var row namedTree
 
-	err := rows.Scan(&row.name, &row.tree.Name, &row.tree.Digest, &row.tree.Holder)
+	var inline []byte
+
+	err := rows.Scan(&row.name, &row.tree.Name, &row.tree.Digest, &row.tree.Holder, &inline)
+	row.tree.Inline = string(inline)
 
 	return row, err //nolint:wrapcheck // collect names what it was reading
 }
@@ -96,8 +99,8 @@ func (s *Store) RecordCacheEntry(ctx context.Context, kind store.CacheKind, key 
 func insertCacheTrees(ctx context.Context, tx *sql.Tx, kind store.CacheKind, key string, trees map[string]store.CachedTree) error {
 	for name, tree := range trees {
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO cache_entry_trees (kind, key, name, tree_name, digest, holder) VALUES (?, ?, ?, ?, ?, ?)`,
-			string(kind), key, name, tree.Name, tree.Digest, tree.Holder)
+			`INSERT INTO cache_entry_trees (kind, key, name, tree_name, digest, holder, inline) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			string(kind), key, name, tree.Name, tree.Digest, tree.Holder, inlineBytes(tree.Inline))
 		if err != nil {
 			return fmt.Errorf("could not record cache entry: %w", err)
 		}
@@ -108,7 +111,7 @@ func insertCacheTrees(ctx context.Context, tx *sql.Tx, kind store.CacheKind, key
 
 // localTrees is every digest an entry names in this machine's store; the index is bounded by count, so reading all of it is cheap.
 func localTrees(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT digest FROM cache_entry_trees WHERE holder = ''`)
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT digest FROM cache_entry_trees WHERE holder = '' AND inline IS NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("could not read the cache index: %w", err)
 	}
@@ -139,4 +142,13 @@ func (s *Store) TouchCacheEntry(ctx context.Context, kind store.CacheKind, key s
 	}
 
 	return nil
+}
+
+// inlineBytes is NULL for a tree filed elsewhere, so localTrees can tell the two apart.
+func inlineBytes(inline string) []byte {
+	if inline == "" {
+		return nil
+	}
+
+	return []byte(inline)
 }
