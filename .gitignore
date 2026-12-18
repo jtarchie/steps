@@ -39,5 +39,5 @@ hack/shorts/.cache/
 # designer-skills scratch (briefs, tasks, review screenshots)
 /.design/
 
-# go-task source checksums (task lint:build)
+# go-task source checksums
 /.task/
