@@ -49,3 +49,12 @@ verifier_cap: 80
 # Model by recoverability, not cost: the search cells' claims are each re-proved by a verifier, so they take the cheaper model; quoted, since the value starts with @.
 judgment_model: "@claude/opus"
 search_model: "@claude/sonnet"
+# A @claude/ model takes no key map; for an openrouter/ model, {OPENROUTER_API_KEY: ((op:openrouter_api_key))} keeps the key off the daemon's environment.
+model_secrets: {}
+
+# The gate nothing re-derives, so the one place not to economise; its own key map, so a CLI verifier can sit beside openrouter/ agents.
+verifier_model: "@claude/opus"
+verifier_secrets: {}
+
+# Tokens, counting CLI agents too: about 2x a full Opus run (~270M), so only a runaway hits it. deepseek flash spends ~1.5B a run.
+audit_token_budget: 600000000
