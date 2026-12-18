@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,16 @@ func cachingBuild(t *testing.T, root string, maxEntries int) BuildWorkspace {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return bw
+}
+
+// storeFilingBuild is cachingBuild with the inline bound off, for a test of the store's own mechanics on a tree of a few bytes.
+func storeFilingBuild(t *testing.T, root string, maxEntries int) BuildWorkspace {
+	t.Helper()
+
+	bw := cachingBuild(t, root, maxEntries)
+	bw.(*isolatingBuild).cache.inlineMax = 0
 
 	return bw
 }
@@ -209,7 +220,7 @@ func TestSweepStaleBuildsSpareTheCache(t *testing.T) {
 
 	root := t.TempDir()
 
-	bw := cachingBuild(t, root, 10)
+	bw := storeFilingBuild(t, root, 10)
 
 	_, err := bw.FetchResource(context.Background(), "repo", "key-abc", func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "NOTES.txt"), []byte("cached"), 0o600)
@@ -290,7 +301,7 @@ func TestResourceCacheRefusesASymlinkedEntry(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	bw := cachingBuild(t, root, 10)
+	bw := storeFilingBuild(t, root, 10)
 
 	_, err := bw.FetchResource(context.Background(), "repo", "key-abc", func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "V"), []byte("real"), 0o600)
@@ -390,4 +401,116 @@ func onlyStoreTree(t *testing.T, root string) string {
 	}
 
 	return filepath.Join(root, storeDirName, trees[0])
+}
+
+// TestASmallFetchedTreeIsFiledInTheIndexNotTheStore (steps#412 rung 3): a get that ran on no worker (a cron tick) is a few small files, which ride in the entry's own row, so this machine's store holds nothing for it and the next build still skips the fetch.
+func TestASmallFetchedTreeIsFiledInTheIndexNotTheStore(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	fetches := 0
+
+	fetch := func(dir string) error {
+		fetches++
+
+		return os.WriteFile(filepath.Join(dir, "version.json"), []byte(`{"ref":"v1"}`), 0o600)
+	}
+
+	_, err := cachingBuild(t, root, 10).FetchResource(context.Background(), "tick", "key-small", fetch)
+	if err != nil {
+		t.Fatalf("FetchResource: %v", err)
+	}
+
+	if trees := storeTreesIn(t, &treeStore{dir: filepath.Join(root, storeDirName)}); len(trees) != 0 {
+		t.Errorf("the store holds %v, want nothing: a small tree is filed in the index", trees)
+	}
+
+	dir, err := cachingBuild(t, root, 10).FetchResource(context.Background(), "tick", "key-small", fetch)
+	if err != nil {
+		t.Fatalf("FetchResource (second build): %v", err)
+	}
+
+	if got := readFile(t, filepath.Join(dir, "version.json")); fetches != 1 || got != `{"ref":"v1"}` {
+		t.Errorf("the second build fetched %d times and read %q, want the first build's tree from the index", fetches, got)
+	}
+}
+
+// TestATreeOverTheInlineBoundIsFiledInTheStore: the index is rows in the state database, which a checkout must not grow.
+func TestATreeOverTheInlineBoundIsFiledInTheStore(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+
+	_, err := cachingBuild(t, root, 10).FetchResource(context.Background(), "repo", "key-big", bigFetch)
+	if err != nil {
+		t.Fatalf("FetchResource: %v", err)
+	}
+
+	onlyStoreTree(t, root)
+}
+
+// bigFetch writes a tree over inlineTreeMax, which the resource cache files in the store.
+func bigFetch(dir string) error {
+	return os.WriteFile(filepath.Join(dir, "blob.bin"), make([]byte, inlineTreeMax+1), 0o600) //nolint:wrapcheck // a fetch stand-in
+}
+
+// TestAnInlineTreeThatIsNotItsDigestIsAMiss: a row is a claim, as a store tree is (#119), so bytes that do not hash to it are fetched again instead of served.
+func TestAnInlineTreeThatIsNotItsDigestIsAMiss(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	fetches := 0
+
+	fetch := func(dir string) error {
+		fetches++
+
+		return os.WriteFile(filepath.Join(dir, "V"), []byte("real"), 0o600)
+	}
+
+	_, err := cachingBuild(t, root, 10).FetchResource(context.Background(), "tick", "key", fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	index := indexFor(root)
+	entry := index.entries[kindResource+"/key"]
+	record := entry[resourceHeldKey]
+	record.Digest = strings.Repeat("0", len(record.Digest))
+	entry[resourceHeldKey] = record
+
+	dir, err := cachingBuild(t, root, 10).FetchResource(context.Background(), "tick", "key", fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := readFile(t, filepath.Join(dir, "V")); fetches != 2 || got != "real" {
+		t.Errorf("fetched %d times and read %q, want a second fetch: the row's bytes are not its digest", fetches, got)
+	}
+}
+
+// TestAnInlineTreeIsNotServedToAnotherRoot: the index outlives a workspace root, and a new or emptied root has always been an empty cache, which --workspace-root on a second run relies on to fetch again.
+func TestAnInlineTreeIsNotServedToAnotherRoot(t *testing.T) {
+	t.Parallel()
+
+	first, second := t.TempDir(), t.TempDir()
+	indexes.Store(second, indexFor(first))
+
+	fetches := 0
+
+	fetch := func(dir string) error {
+		fetches++
+
+		return os.WriteFile(filepath.Join(dir, "V"), []byte("real"), 0o600)
+	}
+
+	for _, root := range []string{first, second} {
+		_, err := cachingBuild(t, root, 10).FetchResource(context.Background(), "tick", "key", fetch)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if fetches != 2 {
+		t.Errorf("fetched %d times across two roots sharing an index, want 2", fetches)
+	}
 }

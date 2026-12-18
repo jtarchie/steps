@@ -122,6 +122,7 @@ ALTER TABLE pipelines ADD COLUMN renamed_at TEXT;`),
     holds  TEXT NOT NULL,
     PRIMARY KEY (run_id, tree)
 ) WITHOUT ROWID;`),
+	execStep(`ALTER TABLE cache_entry_trees ADD COLUMN inline BLOB;`),
 }
 
 func execStep(statements string) func(ctx context.Context, tx *sql.Tx) error {

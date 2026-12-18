@@ -27,6 +27,8 @@ type CachedTree struct {
 	Name   string
 	Digest string
 	Holder string
+	// Inline is the tree itself as a tar, for one small enough to ride in its row: nothing is in the store or on a holder (steps#412).
+	Inline string
 }
 
 // Released is RecordCacheEntry's answer from the local digests the index named before and after the change.

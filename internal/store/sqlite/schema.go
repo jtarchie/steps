@@ -8,6 +8,7 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 51 added cache_entry_trees.inline (steps#412): a small tree's own bytes, so a get that ran on no worker files nothing in this machine's store.
 // 50 added run_trees (steps#412): what a build tree holds elsewhere, which was held.json inside the tree and kept a failed run's directory on disk to carry it.
 //
 // 49 added resource_configs.filed_at: when a resource's configuration was filed, which is where its history here begins. NULL is a row filed before then, and reads as no known beginning.
@@ -122,7 +123,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 50
+const schemaVersion = 51
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -348,6 +349,7 @@ CREATE TABLE IF NOT EXISTS cache_entry_trees (
     tree_name TEXT NOT NULL DEFAULT '',
     digest    TEXT NOT NULL,
     holder    TEXT NOT NULL DEFAULT '',
+    inline    BLOB,
     PRIMARY KEY (kind, key, name),
     FOREIGN KEY (kind, key) REFERENCES cache_entries(kind, key) ON DELETE CASCADE
 );

@@ -23,7 +23,8 @@ func (s suite) TestCacheEntryRoundTrip(t *testing.T) {
 		t.Fatalf("CacheEntry of an unknown key = %v, %v; want empty, nil", got, err)
 	}
 
-	first := map[string]store.CachedTree{"out": {Digest: "d1"}, "logs": {Name: "logs", Digest: "d2", Holder: "local:"}}
+	// Inline is a tar, so bytes no text column would keep.
+	first := map[string]store.CachedTree{"out": {Digest: "d1", Inline: "tar\x00\xff bytes"}, "logs": {Name: "logs", Digest: "d2", Holder: "local:"}}
 
 	_, err = st.RecordCacheEntry(ctx, store.CacheStep, "key-1", first, 10)
 	if err != nil {
@@ -153,5 +154,23 @@ func assertCacheEntry(t *testing.T, st store.Store, kind store.CacheKind, key st
 
 	if !maps.Equal(got, want) {
 		t.Fatalf("CacheEntry(%s, %q) = %v, want %v", kind, key, got, want)
+	}
+}
+
+// TestAnInlineTreeIsNotAStoreTree: released names trees for the store to remove, and an inline tree was never in it; naming it could remove a store tree another database sharing the root filed under the same digest.
+func (s suite) TestAnInlineTreeIsNotAStoreTree(t *testing.T) {
+	t.Parallel()
+
+	st := s.open(t, "test")
+	ctx := ctxFor(t)
+
+	_, err := st.RecordCacheEntry(ctx, store.CacheResource, "inline", map[string]store.CachedTree{"tree": {Digest: "d-inline", Inline: "tar"}}, 10)
+	if err != nil {
+		t.Fatalf("RecordCacheEntry: %v", err)
+	}
+
+	released, err := st.RecordCacheEntry(ctx, store.CacheResource, "inline", map[string]store.CachedTree{"tree": {Digest: "d-next", Holder: "local:"}}, 10)
+	if err != nil || len(released) != 0 {
+		t.Errorf("replacing an inline tree released %v (%v), want nothing", released, err)
 	}
 }

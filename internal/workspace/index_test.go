@@ -70,7 +70,7 @@ func (m *memIndex) local() map[string]bool {
 
 	for _, trees := range m.entries {
 		for _, tree := range trees {
-			if tree.Holder == "" {
+			if tree.Holder == "" && tree.Inline == "" {
 				digests[tree.Digest] = true
 			}
 		}
