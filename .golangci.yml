@@ -647,6 +647,7 @@ linters:
             # below; see SSMDial and IAPDial.
             - "!**/internal/venue/ssmdial/**"
             - "!**/internal/venue/iapdial/**"
+            - "!**/internal/venue/flydial/**"
           allow:
             # testdocker is test-only: whether a daemon is reachable, and a tree in a volume.
             - "github.com/jtarchie/steps/internal/testdocker$"
@@ -675,6 +676,8 @@ linters:
             # metadata, guest attributes) and the ADC credential chain that
             # signs for both it and the relay. Pure Go, like the AWS pair.
             - "github.com/jtarchie/steps/internal/venue/iapdial$"
+            # flydial is the fly:// tunnel; its control plane is plain net/http, so nothing else comes with it.
+            - "github.com/jtarchie/steps/internal/venue/flydial$"
             - "google.golang.org/api"
             - "golang.org/x/oauth2"
             # godo is TEST-only: the do:// fake serves its types, an independent reading of the wire that do.go's hand-written ones are held to. Production speaks the four droplet calls over net/http with the oauth2 static token source above.
@@ -781,6 +784,16 @@ linters:
           allow:
             - "$gostd"
             - "github.com/gorilla/websocket"
+            - "go.uber.org/goleak"
+        # flydial is a PORT of flyctl's token-gateway WireGuard client, on the same terms as iapdial: no published specification, and flyctl's own package drags in flyctl internals. Its allow-list is the websocket plus wireguard-go and the gVisor netstack it runs on, all pure Go so CGO_ENABLED=0 holds.
+        FlyDial:
+          files:
+            - "**/internal/venue/flydial/**"
+          allow:
+            - "$gostd"
+            - "github.com/gorilla/websocket"
+            - "golang.org/x/crypto/curve25519"
+            - "golang.zx2c4.com/wireguard"
             - "go.uber.org/goleak"
         # compress is the zstd wrap around wire's tar stream for the step cache's blobs, its own package so wire stays stdlib-only. Pure Go so CGO_ENABLED=0 holds.
         Compress:

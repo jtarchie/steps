@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -37,6 +38,10 @@ type Server struct {
 	// Must stay zero: OpenSSH ignores env requests without AcceptEnv, so a venue relying on them would pass here and fail in production.
 	EnvRequests  atomic.Int64
 	StreamLocals atomic.Int64
+	// TCPForward answers a direct-tcpip channel, set before any client dials; nil refuses them, as an sshd with AllowTcpForwarding off does.
+	TCPForward func(ctx context.Context, address string) (net.Conn, error)
+	// RefuseStreamLocal makes the server refuse unix-socket forwards, as Fly's built-in ssh server does.
+	RefuseStreamLocal bool
 
 	listener net.Listener
 	conns    sync.WaitGroup
@@ -231,7 +236,15 @@ func (s *Server) serve(conn net.Conn, config *ssh.ServerConfig) {
 
 			open.Go(func() { s.session(channel, channelRequests) })
 		case "direct-streamlocal@openssh.com":
+			if s.RefuseStreamLocal {
+				_ = newChannel.Reject(ssh.UnknownChannelType, "unexpected channel type: direct-streamlocal@openssh.com")
+
+				continue
+			}
+
 			open.Go(func() { s.streamLocal(newChannel) })
+		case "direct-tcpip":
+			open.Go(func() { s.directTCP(newChannel) })
 		default:
 			_ = newChannel.Reject(ssh.UnknownChannelType, "only session and direct-streamlocal channels")
 		}
@@ -263,6 +276,39 @@ func (s *Server) streamLocal(newChannel ssh.NewChannel) {
 
 		return
 	}
+
+	s.StreamLocals.Add(1)
+	forward(newChannel, socket)
+}
+
+// directTCP forwards to wherever TCPForward says the named address lives.
+func (s *Server) directTCP(newChannel ssh.NewChannel) {
+	var request struct {
+		Host       string
+		Port       uint32
+		OriginHost string
+		OriginPort uint32
+	}
+
+	err := ssh.Unmarshal(newChannel.ExtraData(), &request)
+	if err != nil || s.TCPForward == nil {
+		_ = newChannel.Reject(ssh.Prohibited, "direct-tcpip is not allowed")
+
+		return
+	}
+
+	target, err := s.TCPForward(context.Background(), net.JoinHostPort(request.Host, strconv.FormatUint(uint64(request.Port), 10)))
+	if err != nil {
+		_ = newChannel.Reject(ssh.ConnectionFailed, err.Error())
+
+		return
+	}
+
+	forward(newChannel, target)
+}
+
+// forward joins an accepted channel to socket until both directions end.
+func forward(newChannel ssh.NewChannel, socket net.Conn) {
 	defer func() { _ = socket.Close() }()
 
 	channel, channelRequests, err := newChannel.Accept()
@@ -270,8 +316,6 @@ func (s *Server) streamLocal(newChannel ssh.NewChannel) {
 		return
 	}
 	defer func() { _ = channel.Close() }()
-
-	s.StreamLocals.Add(1)
 
 	// Requests close with the channel, not on EOF: a client that hangs up closes the socket as OpenSSH does, while a half-close still only half-closes.
 	go func() {
@@ -284,7 +328,9 @@ func (s *Server) streamLocal(newChannel ssh.NewChannel) {
 	// Half-close each way, so an HTTP hijack (docker attach) still sees EOF on stdin.
 	copies.Go(func() {
 		_, _ = io.Copy(socket, channel)
-		_ = socket.(*net.UnixConn).CloseWrite()
+		if half, ok := socket.(interface{ CloseWrite() error }); ok {
+			_ = half.CloseWrite()
+		}
 	})
 	copies.Go(func() {
 		_, _ = io.Copy(channel, socket)

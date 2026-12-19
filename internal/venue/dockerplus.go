@@ -66,6 +66,8 @@ type plusSession struct {
 	// reach is nil for local:, whose daemon is this machine's.
 	reach  func(context.Context, Worker) (*ssh.Client, error)
 	socket string
+	// daemonNetwork is how the ssh server is asked to reach the daemon: its unix socket, or for fly://, whose ssh server forwards no socket, a TCP port on the machine's loopback.
+	daemonNetwork string
 	// workerWait is reachWaiting's first pause, a field so a test need not sit through a second of it.
 	workerWait time.Duration
 	// namespace keeps workers sharing one daemon from sharing its cache.
@@ -130,7 +132,7 @@ type plusSession struct {
 
 // newPlusSession picks how the worker's sshd is reached, and for a machine steps provisioned, how it hears of its own reclamation.
 func newPlusSession(worker Worker, spec shell.RunnerSpec) *plusSession {
-	s := &plusSession{worker: worker, spec: spec, conn: &liveSSH{}, kept: map[string]bool{}, uppers: map[string]string{}, socket: worker.Socket, workerWait: workerWaitFirst}
+	s := &plusSession{worker: worker, spec: spec, conn: &liveSSH{}, kept: map[string]bool{}, uppers: map[string]string{}, socket: worker.Socket, daemonNetwork: "unix", workerWait: workerWaitFirst}
 
 	switch worker.Scheme {
 	case SchemeAWS:
@@ -140,6 +142,9 @@ func newPlusSession(worker Worker, spec shell.RunnerSpec) *plusSession {
 	case SchemeDO:
 		// No spot capacity, so no notice to watch for.
 		s.reach, s.socket = doSSHClient, cloudDockerSocket
+	case SchemeFly:
+		// No spot capacity either.
+		s.reach, s.socket, s.daemonNetwork = flySSHClient, flyDaemon, "tcp"
 	case SchemeLocal:
 		// This machine's own daemon, no ssh; the root names a cache of its own, so two local: workers on one daemon are two caches.
 		s.namespace = localNamespace(worker.Root)
@@ -778,7 +783,7 @@ func (s *plusSession) daemonDialer(ctx context.Context) (func(context.Context) (
 
 	// Through whichever connection is current, so a redial reaches the daemon without rebuilding what was made on it.
 	return func(ctx context.Context) (net.Conn, error) {
-		return s.conn.current().DialContext(ctx, "unix", s.socket)
+		return s.conn.current().DialContext(ctx, s.daemonNetwork, s.socket)
 	}, nil
 }
 

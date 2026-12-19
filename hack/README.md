@@ -52,6 +52,9 @@ eval "$(aws configure export-credentials --profile cli --format env)"   # the be
 PAYLOAD=64M task bench:artifacts      # both clouds; drop PAYLOAD for the 256M default
 go test ./internal/venue -run 'TestRealAWS|TestRealGCP|TestRealDO' -v
 go test ./e2e -run 'TestRealAWS|TestRealGCP' -v
+
+# Fly needs no fixture: an organization and a token for it
+STEPS_TEST_FLY_ORG=personal FLY_API_TOKEN="$(fly tokens create org -o personal)" go test ./internal/venue ./e2e -run 'TestFlyReal|TestRealFly' -v
 ```
 
 ## Down
@@ -67,6 +70,7 @@ AWS_PROFILE=cli aws ec2 describe-instances --region us-east-2 \
   --query 'Reservations[].Instances[].InstanceId' --output text
 gcloud compute instances list; gcloud compute disks list
 doctl compute droplet list --tag-name steps
+fly apps list | grep '^steps-'
 ```
 
 To retire the AWS key later: `aws iam delete-access-key --user-name steps-bench --access-key-id <id>`, `aws iam detach-user-policy --user-name steps-bench --policy-arn arn:aws:iam::aws:policy/AdministratorAccess`, then `aws iam delete-user --user-name steps-bench`.

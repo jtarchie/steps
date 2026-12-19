@@ -13,7 +13,7 @@ package config
 //     its tools run in.
 //
 // Placement needs no rule of its own: a docker+ worker (docker+ssh://, aws://,
-// gcp://, do://, local:) runs only steps with an image:, which is already the
+// gcp://, do://, fly://, local:) runs only steps with an image:, which is already the
 // fence, and a bare ssh:// worker runs only steps without one.
 
 import (

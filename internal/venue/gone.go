@@ -118,7 +118,7 @@ func goneAsk(worker Worker) func(context.Context, Worker) (string, bool, error) 
 		return gceGoneAway
 	case SchemeAWS:
 		return ec2GoneAway
-	case SchemeLocal, SchemeSSH, SchemeDockerSSH, SchemeDO:
+	case SchemeLocal, SchemeSSH, SchemeDockerSSH, SchemeDO, SchemeFly:
 		return nil
 	}
 

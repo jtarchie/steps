@@ -91,7 +91,7 @@ jobs:
 
 A `uri:` that is a path on this machine (an absolute or relative path, or `file://`, which `fetch: true` always is) is refused under an image: the container cannot see the path. Give a remote uri, or drop the image.
 
-Placed by [`tags:`](infra.md#remote-workers-tags) (the resource's, an inherited one, or `steps web --default-tag`) on a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`), a git resource with no image runs in `buildpack-deps:bookworm-scm`, Docker's official image with `git` and `ssh`, rather than being refused; the check, get and put all run there. An entry with `image:` still wins. On `ssh://` it runs the worker's own `git`, as here. The default image is not part of the resource's [version history](#version-history), so moving a resource onto a worker keeps it. A `uri:` that is a path on this machine is the same problem there: the worker cannot see it.
+Placed by [`tags:`](infra.md#remote-workers-tags) (the resource's, an inherited one, or `steps web --default-tag`) on a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`, `fly://`), a git resource with no image runs in `buildpack-deps:bookworm-scm`, Docker's official image with `git` and `ssh`, rather than being refused; the check, get and put all run there. An entry with `image:` still wins. On `ssh://` it runs the worker's own `git`, as here. The default image is not part of the resource's [version history](#version-history), so moving a resource onto a worker keeps it. A `uri:` that is a path on this machine is the same problem there: the worker cannot see it.
 
 ### Paths
 
@@ -612,7 +612,7 @@ jobs:
         run: cd pr && git diff --name-only "$(cat pr.mergebase)" HEAD
 ```
 
-A placed clone needs an image, which needs a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`). The image needs `git`, `sh` and `tar` (the metadata files go into the tree as one archive); its `ENTRYPOINT` is not run. The default tree checkout and a `checkout: git` with no image are fetched by steps itself and cannot be placed: a tag on them is refused at load. Each placed get clones afresh; a warm worker does not yet reuse the previous clone.
+A placed clone needs an image, which needs a worker that runs containers (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`, `fly://`). The image needs `git`, `sh` and `tar` (the metadata files go into the tree as one archive); its `ENTRYPOINT` is not run. The default tree checkout and a `checkout: git` with no image are fetched by steps itself and cannot be placed: a tag on them is refused at load. Each placed get clones afresh; a warm worker does not yet reuse the previous clone.
 
 **Being assigned is a trigger.** An assignment brings a pull request into the filtered set, which makes it a version the resource has never seen:
 
@@ -2384,7 +2384,7 @@ The check lists the bucket from the steps process, which is the only part that n
 
 - **With no `tags:`**, `curl` runs on this machine, which needs it installed.
 - **On an `ssh://` worker**, `curl` runs on the worker, which needs it installed.
-- **On a worker that runs containers** (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`), it runs in a `curlimages/curl` container there.
+- **On a worker that runs containers** (`local:`, `docker+ssh://`, `aws://`, `gcp://`, `do://`, `fly://`), it runs in a `curlimages/curl` container there.
 
 So a placed get or put moves the object straight between the bucket and the worker; it never passes through the machine steps runs on, and on a docker worker what a get fetched stays there for the next step placed on it, as [any placed get's tree does](infra.md#remote-workers-tags). The credential never leaves the steps process: a worker holds a link to one object that stops working after an hour.
 

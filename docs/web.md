@@ -1326,7 +1326,7 @@ and on a network of its own (not `network: host` or `network: container:<name>`,
 which reach the daemon's loopback and a cloud's metadata address), or under [`sandbox: true`](infra.md#host-sandbox-sandbox) on a daemon whose
 machine has the sandbox: darwin, or linux with Landlock (kernel 6.2+). Elsewhere,
 a linux kernel without Landlock included, a sandboxed command is listed.
-A step placed on a `docker+ssh://`, `aws://`, `gcp://`, `do://` or `local:`
+A step placed on a `docker+ssh://`, `aws://`, `gcp://`, `do://`, `fly://` or `local:`
 worker runs in its image, so it counts as fenced; one on a bare `ssh://` worker
 does not. Anything that runs no command has nothing to fence: an `expr:`
 resource, steps' other built-ins, `approval:`, `load_var:`, an agent whose

@@ -32,11 +32,12 @@ func TestMain(m *testing.M) {
 // the strict check, which is what catches this package's own session
 // goroutines.
 func sdkPoolIgnores() []goleak.Option {
-	if os.Getenv("STEPS_TEST_AWS_INSTANCE") == "" && os.Getenv("STEPS_TEST_GCP_INSTANCE") == "" {
+	if os.Getenv("STEPS_TEST_AWS_INSTANCE") == "" && os.Getenv("STEPS_TEST_GCP_INSTANCE") == "" && os.Getenv("STEPS_TEST_FLY_ORG") == "" {
 		return nil
 	}
 
 	return []goleak.Option{
+		goleak.IgnoreAnyFunction("net/http/internal/http2.(*clientConnReadLoop).run"),
 		goleak.IgnoreTopFunction("net/http.(*persistConn).readLoop"),
 		goleak.IgnoreTopFunction("net/http.(*persistConn).writeLoop"),
 		goleak.IgnoreAnyFunction("internal/poll.runtime_pollWait"),
