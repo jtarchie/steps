@@ -55,6 +55,10 @@ go test ./e2e -run 'TestRealAWS|TestRealGCP' -v
 
 # Fly needs no fixture: an organization and a token for it
 STEPS_TEST_FLY_ORG=personal FLY_API_TOKEN="$(fly tokens create org -o personal)" go test ./internal/venue ./e2e -run 'TestFlyReal|TestRealFly' -v
+
+# the ?app= path: an app of your own and a deploy token for it
+fly apps create steps-test-shared --network steps-test-shared
+STEPS_TEST_FLY_APP=steps-test-shared FLY_API_TOKEN="$(fly tokens create deploy -a steps-test-shared)" go test ./internal/venue -run TestFlyRealRunsInASharedApp -v
 ```
 
 ## Down

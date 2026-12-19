@@ -20,6 +20,7 @@ How a `fly://` worker works, what to set up on the Fly.io side, and a pipeline t
 - **Size.** A Fly preset, `shared-cpu-Nx` or `performance-Nx`. Below `performance-8x` the volume writes slowly enough to halve image pulls (measured in [#426](https://github.com/jtarchie/steps/issues/426)), which is why the default is that large.
 - **Disk.** A Fly **volume** (a persistent disk) mounted where Docker keeps images and step data. It is created with the Machine and deleted with it.
 - `?idle=`, `?exclusive`, `?max=` and `?min=` work exactly as on the other clouds.
+- `?app=` puts Machines in an app you created, so a much smaller token is enough. See [One app, or an app per Machine](#one-app-or-an-app-per-machine).
 
 ## What happens, and what it costs you in trust
 
@@ -48,7 +49,36 @@ Three honest differences from the other clouds:
 
 If the tunnel is lost — a laptop that slept, a network that changed — the next step opens a new one to the same Machine. Fly grants a tunnel session for as long as the token lives, up to 24 hours (measured); a Machine kept warm past that under `steps web` has its session extended, and failing that gets a new tunnel on the next dial.
 
+## One app, or an app per Machine
+
+A Fly **app** is the container Machines live in, and steps can use one two ways.
+
+| Question | `fly://launch/` | `fly://launch/?app=steps-workers` |
+|---|---|---|
+| The app | created for each Machine, deleted with it | yours, created once; steps never creates or deletes it |
+| Token needed | an **organization token**, which can act on every app in the organization | a **deploy token** for that one app, which can touch nothing else |
+| Giving a Machine back | one call: delete the app, and the Machine and volume go with it | two calls: destroy the Machine, then delete its volume once Fly lets go of it |
+| What a crash can leave | an app named `steps-…` | a Machine, or a volume with no Machine; the restart sweep deletes both |
+| Network | each Machine alone on its own private network | every Machine from the mapping on the app's one network |
+
+Pick `?app=` when the daemon's token should not reach your other apps. Pick the default when you would rather have nothing to create and each job isolated from the next.
+
+To use `?app=`, create the app on a private network of its own, and a token for it:
+
+```bash
+fly apps create steps-workers --network steps-workers
+export FLY_API_TOKEN="$(fly tokens create deploy -a steps-workers)"
+```
+
+```bash
+steps web --worker "fly=fly://launch/?app=steps-workers&idle=10m"
+```
+
+`?org=` is refused with `?app=`: the app already belongs to an organization. Keep the app for steps alone. The sweep only deletes what carries this daemon's own marks, but one ssh certificate logs in to every Machine in the app.
+
 ## Setting up Fly.io
+
+This is for the default, an app per Machine. For `?app=`, the section above is the whole setup.
 
 One API token, scoped to an organization, exported where steps runs:
 
@@ -105,13 +135,19 @@ Fly bills a Machine per second while it runs and a volume per provisioned GB. An
 
 Every Machine steps creates carries metadata set in the create request itself: `steps-worker` (which mapping, as a hash), `steps-host` and `steps-pid` (which process), and under `steps web`, `steps-owner` (`<daemon id>-launch-<unix seconds>`).
 
-A restarted `steps web` finds its own: before serving any pipeline it lists the `steps-` apps in every organization a `fly://` mapping names and deletes each one whose Machine carries its own `steps-owner` stamp, was created within fifteen minutes of that stamp, is in a region a mapping names, and has the image and size a mapping there launches. Metadata alone is never proof, since anyone holding the token could write it.
+Under `?app=` a volume is named for the daemon that made it (`steps_<hash>`, or `steps_run` from a one-shot `steps run`), because a Fly volume carries no metadata. A restarted `steps web` deletes its own stamped Machines in that app, each with its volume, and then any volume under its own name that no Machine holds.
+
+Without `?app=`, a restarted `steps web` finds its own: before serving any pipeline it lists the `steps-` apps in every organization a `fly://` mapping names and deletes each one whose Machine carries its own `steps-owner` stamp, was created within fifteen minutes of that stamp, is in a region a mapping names, and has the image and size a mapping there launches. Metadata alone is never proof, since anyone holding the token could write it.
 
 Anything else — a one-shot `steps run` killed mid-job, say — is listed by name:
 
 ```bash
 fly apps list | grep '^steps-'
 fly apps destroy steps-0123456789abcdef --yes
+
+# under ?app=
+fly machine list -a steps-workers
+fly volumes list -a steps-workers
 ```
 
 ## When it does not work
@@ -119,6 +155,10 @@ fly apps destroy steps-0123456789abcdef --yes
 **`no Fly token`** — neither `FLY_API_TOKEN` nor `FLY_ACCESS_TOKEN` is set in the environment steps runs in.
 
 **`the token cannot see an organization named …`** — `?org=` names an organization the token was not created for, or the default `personal` is not the one you meant.
+
+**`the token sees no app named …`** — `?app=` names an app that does not exist, or one the token is not for. The message carries the command that creates it.
+
+**`deleting volume … which bills until it is gone`** — under `?app=`, Fly kept refusing to delete a volume for a minute after its Machine was destroyed. Delete it by hand with `fly volumes destroy`; the next `steps web` start would also find it.
 
 **`creating a Fly app for …`** — the token cannot create apps: a deploy token, or a read-only one.
 

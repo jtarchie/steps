@@ -120,6 +120,8 @@ type Worker struct {
 	Org string
 	// Disk is the size in GB of the volume a fly:// Machine keeps docker's data on.
 	Disk int
+	// App is the existing Fly app a fly:// Machine is created in; empty gives each Machine an app of its own.
+	App string
 	// Project is the GCP project a gcp:// worker lives in. Empty falls back
 	// to the ambient project — the CLOUDSDK/GOOGLE_CLOUD env vars, then what
 	// the application default credentials name.
@@ -197,7 +199,7 @@ func (w Worker) registryKey() string {
 		}
 
 		if w.Scheme == SchemeFly {
-			key += "&org=" + w.Org + "&disk=" + strconv.Itoa(w.Disk)
+			key += "&org=" + w.Org + "&app=" + w.App + "&disk=" + strconv.Itoa(w.Disk)
 		}
 
 		return key
@@ -533,6 +535,7 @@ var queryKeys = map[string][]Scheme{
 	"size":        {SchemeDO, SchemeFly},
 	"org":         {SchemeFly},
 	"disk":        {SchemeFly},
+	"app":         {SchemeFly},
 	"capacity":    {SchemeAWS},
 	"idle":        {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
 	"exclusive":   {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
@@ -558,7 +561,7 @@ var removedKeys = map[string]string{
 // staticURL strips exactly this set when it rebuilds an acquired worker's URL, and it lives here rather than there so the two facts cannot drift: version= was added to queryKeys without being added to the strip list, and the resulting URL launched a billed instance and then failed to re-parse.
 //
 //nolint:gochecknoglobals // as queryKeys: a fact about the grammar, not state
-var acquisitionKeys = []string{"capacity", "idle", "version", "exclusive", "max", "min", "size", "org", "disk"}
+var acquisitionKeys = []string{"capacity", "idle", "version", "exclusive", "max", "min", "size", "org", "disk", "app"}
 
 // checkQueryKeys refuses an option the grammar does not know, or one that
 // describes a different scheme than the mapping uses.

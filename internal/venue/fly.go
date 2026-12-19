@@ -7,16 +7,20 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,6 +69,7 @@ var (
 	flyReadyPoll    = time.Second
 	// flyDialTimeout is short because a dial into a dead tunnel never answers, and waiting it out is what delays opening a new one.
 	flyDialTimeout = 10 * time.Second
+	flyVolumeWait  = time.Minute
 )
 
 // flyTunnel is the slice of flydial.Tunnel the venue uses, so a test dials a local sshd instead.
@@ -77,7 +82,9 @@ type flyTunnel interface {
 // flyMachine is what this process knows about a Machine it launched: Fly keeps none of the connection state, and the ssh host key changes on every boot.
 type flyMachine struct {
 	app, id, org string
-	address      string
+	// network is the private network the app was created on, which the tunnel has to ask for by name.
+	network string
+	address string
 
 	mu      sync.Mutex
 	tunnel  flyTunnel
@@ -85,7 +92,7 @@ type flyMachine struct {
 	ready   atomic.Bool
 }
 
-// flyMachines maps a launched Machine's app name to its flyMachine, from create until the app is deleted.
+// flyMachines maps a launched Machine's instance name to its flyMachine, from create until it is deleted: its own app's name, or under ?app= its Machine id.
 var flyMachines sync.Map //nolint:gochecknoglobals // per-process memory of the Machines this process launched
 
 // applyFly reads fly://launch/[image]. Anything else is the URL a launched Machine resolved to, which checkFly admits only for one this process launched.
@@ -116,10 +123,9 @@ func flyDefaults(worker Worker, query url.Values) (Worker, error) {
 		return worker, nil
 	}
 
-	worker.Org = query.Get("org")
-
-	if !query.Has("org") {
-		worker.Org = flyDefaultOrg
+	worker, err := flyAppOrOrg(worker, query)
+	if err != nil {
+		return Worker{}, err
 	}
 
 	if !query.Has("region") {
@@ -139,6 +145,22 @@ func flyDefaults(worker Worker, query url.Values) (Worker, error) {
 		}
 
 		worker.Disk = disk
+	}
+
+	return worker, nil
+}
+
+// flyAppOrOrg reads where a launch goes: ?app= names an existing app, which already has an organization, and otherwise ?org= names where each Machine's own app is created.
+func flyAppOrOrg(worker Worker, query url.Values) (Worker, error) {
+	worker.Org, worker.App = query.Get("org"), query.Get("app")
+
+	switch {
+	case query.Has("app") && query.Has("org"):
+		return Worker{}, fmt.Errorf("%w %q: app= names an app that already belongs to an organization, so org= cannot be chosen with it", ErrWorker, worker.URL)
+	case query.Has("app") && !flyOrgSlug.MatchString(worker.App):
+		return Worker{}, fmt.Errorf("%w %q: %q cannot name a Fly app", ErrWorker, worker.URL, worker.App)
+	case !query.Has("app") && !query.Has("org"):
+		worker.Org = flyDefaultOrg
 	}
 
 	return worker, nil
@@ -167,6 +189,11 @@ func checkFly(worker Worker) error {
 		{"size (shared-cpu-Nx or performance-Nx)", worker.Size, flySizeShape},
 		{"organization slug", worker.Org, flyOrgSlug},
 	} {
+		// The app owns the organization under ?app=, so there is no slug to judge.
+		if field.shape == flyOrgSlug && worker.App != "" {
+			continue
+		}
+
 		if !field.shape.MatchString(field.value) {
 			return fmt.Errorf("%w %q: %q cannot name a Fly %s", ErrWorker, worker.URL, field.value, field.what)
 		}
@@ -220,7 +247,7 @@ func flyAuthorization(token string) string {
 func flyFor(worker Worker) (*flyClient, error) {
 	token := cmp.Or(os.Getenv("FLY_API_TOKEN"), os.Getenv("FLY_ACCESS_TOKEN"))
 	if token == "" {
-		return nil, fmt.Errorf("%w %q: no Fly token — set FLY_API_TOKEN to an organization token (fly tokens create org), since a deploy token cannot create the app each Machine lives in", ErrWorker, worker.URL)
+		return nil, fmt.Errorf("%w %q: no Fly token — set FLY_API_TOKEN to an organization token (fly tokens create org), or with ?app= to a deploy token for that app (fly tokens create deploy)", ErrWorker, worker.URL)
 	}
 
 	// Its own bound, since a daemon's step may have no deadline.
@@ -243,10 +270,11 @@ func (e *flyAPIError) Error() string {
 	return fmt.Sprintf("%s %s: %d %s", e.method, e.path, e.status, e.message)
 }
 
-func flyStatus(err error, status int) bool {
+// flyGone is a 404: for a delete, the outcome it wanted.
+func flyGone(err error) bool {
 	var apiErr *flyAPIError
 
-	return errors.As(err, &apiErr) && apiErr.status == status
+	return errors.As(err, &apiErr) && apiErr.status == http.StatusNotFound
 }
 
 func (c *flyClient) send(ctx context.Context, method, address, path string, in, out any) error {
@@ -426,7 +454,7 @@ func (c *flyClient) createApp(ctx context.Context, name, org string) error {
 func (c *flyClient) deleteApp(name string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		err := c.call(ctx, http.MethodDelete, "/v1/apps/"+name+"?force=true", nil, nil)
-		if err != nil && !flyStatus(err, http.StatusNotFound) {
+		if err != nil && !flyGone(err) {
 			return fmt.Errorf("deleting app %s: %w", name, err)
 		}
 
@@ -434,14 +462,114 @@ func (c *flyClient) deleteApp(name string) func(context.Context) error {
 	}
 }
 
-func (c *flyClient) createVolume(ctx context.Context, app, region string, sizeGB int, guest flyGuest) (string, error) {
+// flyApp is the slice of the API's app object steps reads for an app it did not create.
+type flyApp struct {
+	Network      string `json:"network"`
+	Organization struct {
+		Slug string `json:"slug"`
+	} `json:"organization"`
+}
+
+func (c *flyClient) app(ctx context.Context, name string) (flyApp, error) {
+	var app flyApp
+
+	err := c.call(ctx, http.MethodGet, "/v1/apps/"+name, nil, &app)
+
+	return app, err
+}
+
+// flyVolumeInfo is the slice of the API's volume object the sweep reads.
+type flyVolumeInfo struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	State    string  `json:"state"`
+	Region   string  `json:"region"`
+	Attached *string `json:"attached_machine_id"`
+}
+
+func (c *flyClient) volumes(ctx context.Context, app string) ([]flyVolumeInfo, error) {
+	var volumes []flyVolumeInfo
+
+	err := c.call(ctx, http.MethodGet, "/v1/apps/"+app+"/volumes", nil, &volumes)
+	if err != nil {
+		return nil, fmt.Errorf("listing volumes in %s: %w", app, err)
+	}
+
+	return volumes, nil
+}
+
+// deleteMachine gives back one Machine and its volume in an app that outlives them. Either id may be empty, for a launch that failed partway. A 404 is the outcome it wanted.
+func (c *flyClient) deleteMachine(app, id, volume string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if id != "" {
+			err := c.call(ctx, http.MethodDelete, "/v1/apps/"+app+"/machines/"+id+"?force=true", nil, nil)
+			if err != nil && !flyGone(err) {
+				return fmt.Errorf("destroying Machine %s in %s: %w", id, app, err)
+			}
+		}
+
+		if volume == "" {
+			return nil
+		}
+
+		var refused error
+
+		// Fly answers a forced destroy before the Machine has let go of its volume, and refuses to delete the volume until it has.
+		err := pollUntil(ctx, flyVolumeWait, flyReadyPoll, func(ctx context.Context) (bool, error) {
+			refused = c.call(ctx, http.MethodDelete, "/v1/apps/"+app+"/volumes/"+volume, nil, nil)
+
+			return refused == nil || flyGone(refused), nil
+		})
+		if err != nil {
+			return fmt.Errorf("deleting volume %s in %s, which bills until it is gone: %w", volume, app, errors.Join(err, refused))
+		}
+
+		return nil
+	}
+}
+
+// removeMachine is deleteMachine for a Machine found by listing, whose volume has to be read off it first.
+func (c *flyClient) removeMachine(app string) func(id string) func(context.Context) error {
+	return func(id string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			machine, err := c.machine(ctx, app, id)
+			if flyGone(err) {
+				return nil
+			}
+
+			if err != nil {
+				return fmt.Errorf("reading Machine %s in %s: %w", id, app, err)
+			}
+
+			volume := ""
+			if machine.Config != nil && len(machine.Config.Mounts) > 0 {
+				volume = machine.Config.Mounts[0].Volume
+			}
+
+			return c.deleteMachine(app, id, volume)(ctx)
+		}
+	}
+}
+
+// flyVolumeName names a shared app's volumes after the daemon that made them, since a volume carries no metadata and one left without a Machine has nothing else to say whose it is.
+func flyVolumeName(owner string) string {
+	if owner == "" {
+		return "steps_run"
+	}
+
+	sum := sha256.Sum256([]byte(owner))
+
+	return "steps_" + hex.EncodeToString(sum[:6])
+}
+
+func (c *flyClient) createVolume(ctx context.Context, app, name, region string, sizeGB int, guest flyGuest) (string, error) {
 	var answer struct {
 		ID string `json:"id"`
 	}
 
 	// A Machine is pinned to the host its volume lands on, so the volume has to be asked for where that Machine's shape still fits.
 	err := c.call(ctx, http.MethodPost, "/v1/apps/"+app+"/volumes", map[string]any{
-		"name": flyVolume, "region": region, "size_gb": sizeGB, "compute": guest, "auto_backup_enabled": false,
+		"name": name, "region": region, "size_gb": sizeGB, "compute": guest, "auto_backup_enabled": false,
 	}, &answer)
 	if err != nil {
 		return "", err
@@ -501,7 +629,56 @@ func flyMetadata(ctx context.Context, worker Worker) map[string]string {
 	return labels
 }
 
-// acquireFly creates an app, a volume and a Machine, waits for the Machine to start, and deletes the app at release.
+// flyPlace is where a launch goes: an app of its own that is deleted with it, or under ?app= one that outlives it.
+type flyPlace struct {
+	app, org, network string
+	shared            bool
+}
+
+func (c *flyClient) place(ctx context.Context, worker Worker) (flyPlace, error) {
+	if worker.App == "" {
+		org, err := c.org(ctx, worker.Org)
+		if err != nil {
+			return flyPlace{}, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+		}
+
+		app, err := flyAppName()
+
+		return flyPlace{app: app, org: org.RawSlug, network: app}, err
+	}
+
+	app, err := c.app(ctx, worker.App)
+	if flyGone(err) {
+		return flyPlace{}, fmt.Errorf("%w %q: the token sees no app named %s — create it once, as: fly apps create %s --network %s", ErrWorker, worker.URL, worker.App, worker.App, worker.App)
+	}
+
+	if err != nil {
+		return flyPlace{}, fmt.Errorf("%w %q: reading app %s: %w", ErrWorker, worker.URL, worker.App, err)
+	}
+
+	org, err := c.org(ctx, app.Organization.Slug)
+	if err != nil {
+		return flyPlace{}, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
+	}
+
+	return flyPlace{app: worker.App, org: org.RawSlug, network: app.Network, shared: true}, nil
+}
+
+// flyLaunched is what one launch has made so far, so a failure partway gives back exactly that.
+type flyLaunched struct {
+	volume  string
+	machine *flyMachineInfo
+}
+
+func (l *flyLaunched) id() string {
+	if l.machine == nil {
+		return ""
+	}
+
+	return l.machine.ID
+}
+
+// acquireFly creates a volume and a Machine, in an app of their own unless ?app= names one, waits for the Machine to start, and gives back at release whatever it created.
 func acquireFly(ctx context.Context, worker Worker) (Worker, func(context.Context) error, error) {
 	if !worker.needsAcquisition() {
 		return worker, nil, nil
@@ -512,79 +689,92 @@ func acquireFly(ctx context.Context, worker Worker) (Worker, func(context.Contex
 		return Worker{}, nil, err
 	}
 
-	org, err := api.org(ctx, worker.Org)
-	if err != nil {
-		return Worker{}, nil, fmt.Errorf("%w %q: %w", ErrWorker, worker.URL, err)
-	}
-
-	app, err := flyAppName()
+	place, err := api.place(ctx, worker)
 	if err != nil {
 		return Worker{}, nil, err
 	}
 
-	guest := flyGuestFor(worker.Size)
-
 	// Named before the money is spent.
-	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: creating Fly app %s (%s, %s with %d GB in %s)", worker.URL, app, worker.Template, worker.Size, worker.Disk, worker.Region))
+	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: creating a Machine in Fly app %s (%s, %s with %d GB in %s)", worker.URL, place.app, worker.Template, worker.Size, worker.Disk, worker.Region))
 
-	// Not the caller's context: cancelled once Fly has accepted, a create errors with nothing to name what it made. Bounded instead, and every failure deletes the app by the name chosen here.
+	// Not the caller's context: cancelled once Fly has accepted, a create errors with nothing to name what it made. Bounded instead, and every failure gives back what launched records.
 	createCtx, cancelCreate := context.WithTimeout(context.WithoutCancel(ctx), acquireTimeout)
 	defer cancelCreate()
 
-	remove := api.deleteApp(app)
+	launched := &flyLaunched{}
 
-	machine, err := flyCreate(createCtx, api, worker, app, org.RawSlug, guest, flyMetadata(ctx, worker))
+	remove := api.deleteApp(place.app)
+	if place.shared {
+		remove = func(ctx context.Context) error {
+			return api.deleteMachine(place.app, launched.id(), launched.volume)(ctx)
+		}
+	}
+
+	err = flyCreate(createCtx, api, worker, place, launched, flyMetadata(ctx, worker), ownerOf(ctx))
 	if err == nil {
-		err = flyWaitStarted(ctx, api, worker, app, machine.ID)
+		err = flyWaitStarted(ctx, api, worker, place.app, launched.id())
 	}
 
 	if err != nil {
 		//nolint:contextcheck // as cleanupAfterFailure: the caller's context may be the problem
-		cleanupAfterFailure(worker, app, "venue.delete_failed", remove)
+		cleanupAfterFailure(worker, place.app, "venue.delete_failed", remove)
 
 		return Worker{}, nil, err
 	}
 
-	held := &flyMachine{app: app, id: machine.ID, org: org.RawSlug, address: net.JoinHostPort(machine.PrivateIP, "22")}
-	flyMachines.Store(app, held)
+	instance := place.app
+	if place.shared {
+		instance = launched.id()
+	}
 
-	release := cleanupRelease(worker, app, "deleting", "deleted", func(ctx context.Context) error {
+	held := &flyMachine{app: place.app, id: launched.id(), org: place.org, network: place.network, address: net.JoinHostPort(launched.machine.PrivateIP, "22")}
+	flyMachines.Store(instance, held)
+
+	release := cleanupRelease(worker, instance, "deleting", "deleted", func(ctx context.Context) error {
 		held.closeTunnel()
 
 		err := remove(ctx)
 		if err == nil {
-			flyMachines.Delete(app)
+			flyMachines.Delete(instance)
 		}
 
 		return err
 	})
 
-	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: launched Machine %s in app %s", worker.URL, machine.ID, app))
+	events.Note(ctx, events.NoteInfo, fmt.Sprintf("worker %s: launched Machine %s in app %s", worker.URL, launched.id(), place.app))
 
-	return worker.asStatic(app), release, nil
+	return worker.asStatic(instance), release, nil
 }
 
-func flyCreate(ctx context.Context, api *flyClient, worker Worker, app, org string, guest flyGuest, metadata map[string]string) (*flyMachineInfo, error) {
-	err := api.createApp(ctx, app, org)
-	if err != nil {
-		return nil, fmt.Errorf("creating a Fly app for %q: %w", worker.URL, err)
+func flyCreate(ctx context.Context, api *flyClient, worker Worker, place flyPlace, launched *flyLaunched, metadata map[string]string, owner string) error {
+	guest, volumeName := flyGuestFor(worker.Size), flyVolume
+
+	if place.shared {
+		volumeName = flyVolumeName(owner)
+	} else {
+		err := api.createApp(ctx, place.app, place.org)
+		if err != nil {
+			return fmt.Errorf("creating a Fly app for %q: %w", worker.URL, err)
+		}
 	}
 
-	volume, err := api.createVolume(ctx, app, worker.Region, worker.Disk, guest)
+	var err error
+
+	launched.volume, err = api.createVolume(ctx, place.app, volumeName, worker.Region, worker.Disk, guest)
 	if err != nil {
-		return nil, fmt.Errorf("creating a %d GB volume in %s for %q: %w", worker.Disk, worker.Region, worker.URL, err)
+		return fmt.Errorf("creating a %d GB volume in %s for %q: %w", worker.Disk, worker.Region, worker.URL, err)
 	}
 
-	config := flyConfig{Image: worker.Template, Guest: guest, Mounts: []flyMount{{Volume: volume, Path: "/var/lib/docker"}}, Metadata: metadata}
+	config := flyConfig{Image: worker.Template, Guest: guest, Mounts: []flyMount{{Volume: launched.volume, Path: "/var/lib/docker"}}, Metadata: metadata}
 	config.Init.Cmd = []string{"dockerd", "--host=unix:///var/run/docker.sock", "--host=tcp://" + flyDaemon}
 	config.Restart.Policy = "no"
 
-	machine, err := api.createMachine(ctx, app, worker.Region, config)
+	launched.machine, err = api.createMachine(ctx, place.app, worker.Region, config)
 	if err != nil {
-		return nil, fmt.Errorf("creating a %s Machine in %s for %q: %w", worker.Size, worker.Region, worker.URL, err)
+		return fmt.Errorf("creating a %s Machine in %s for %q: %w", worker.Size, worker.Region, worker.URL, err)
 	}
 
-	return machine, nil
+	return nil
 }
 
 // flyWaitStarted polls, because Fly's own wait call is cut off at 60 seconds whatever is asked.
@@ -644,7 +834,7 @@ func (m *flyMachine) live(ctx context.Context, api *flyClient) (flyTunnel, error
 		}
 	}
 
-	tunnel, err := flyOpenTunnel(ctx, flydial.Options{Gateway: flyGateway, Authorization: api.authorization, OrgSlug: m.org, NetworkName: m.app})
+	tunnel, err := flyOpenTunnel(ctx, flydial.Options{Gateway: flyGateway, Authorization: api.authorization, OrgSlug: m.org, NetworkName: m.network})
 	if err != nil {
 		return nil, fmt.Errorf("opening a tunnel into app %s: %w", m.app, err)
 	}
@@ -864,36 +1054,114 @@ func (c *flyClient) apps(ctx context.Context, org string) ([]string, error) {
 // flySweepable are the states a Machine bills compute in.
 var flySweepable = map[string]bool{"created": true, "starting": true, "started": true} //nolint:gochecknoglobals // a constant set
 
-// sweepFly is the startup sweep in one organization and region. Metadata is writable by anyone holding the token, so an app is this daemon's only when its Machine also has the image and size a mapping here launches.
+// sweepFly is the startup sweep in one region, once for each organization or shared app the mappings there name. Metadata is writable by anyone holding the token, so a Machine is this daemon's only when it also has the image and size a mapping here launches.
 func sweepFly(ctx context.Context, owner string, worker Worker, workers []Worker) error {
 	api, err := flyFor(worker)
 	if err != nil {
 		return err
 	}
 
-	org, err := api.org(ctx, worker.Org)
+	places := map[string][]Worker{}
+
+	for _, one := range workers {
+		if one.Rung == RungLaunch {
+			places[one.App+"/"+one.Org] = append(places[one.App+"/"+one.Org], one)
+		}
+	}
+
+	var failures []error
+
+	for _, key := range slices.Sorted(maps.Keys(places)) {
+		here := places[key]
+		if len(here) == 0 {
+			continue
+		}
+
+		shapes := map[string]bool{}
+
+		for _, one := range here {
+			shapes[one.Template+"/"+one.Size] = true
+		}
+
+		target := sweepTarget{worker: here[0], parked: map[string]bool{}, launched: func(one ownedInstance) bool { return shapes[one.template] }}
+
+		if here[0].App != "" {
+			failures = append(failures, api.sweepShared(ctx, owner, target))
+
+			continue
+		}
+
+		failures = append(failures, api.sweepOrg(ctx, owner, target))
+	}
+
+	return errors.Join(failures...)
+}
+
+func (c *flyClient) sweepOrg(ctx context.Context, owner string, target sweepTarget) error {
+	org, err := c.org(ctx, target.worker.Org)
 	if err != nil {
 		return err
 	}
 
-	shapes := map[string]bool{}
+	target.list = func(ctx context.Context) ([]ownedInstance, error) {
+		return c.stamped(ctx, org.RawSlug, target.worker.Region)
+	}
+	target.park, target.remove = c.deleteApp, c.deleteApp
 
-	for _, one := range workers {
-		if one.Rung == RungLaunch {
-			shapes[one.Template+"/"+one.Size] = true
+	return sweep(ctx, owner, target)
+}
+
+// sweepShared gives back this daemon's Machines in an app that outlives them, then the volumes a crash left with no Machine, which nothing else would ever find.
+func (c *flyClient) sweepShared(ctx context.Context, owner string, target sweepTarget) error {
+	app, region := target.worker.App, target.worker.Region
+
+	target.list = func(ctx context.Context) ([]ownedInstance, error) {
+		var machines []flyMachineInfo
+
+		err := c.call(ctx, http.MethodGet, "/v1/apps/"+app+"/machines", nil, &machines)
+		if err != nil {
+			return nil, fmt.Errorf("listing Machines in %s: %w", app, err)
 		}
+
+		var owned []ownedInstance
+
+		for _, machine := range machines {
+			if one, ok := flyOwned(machine.ID, machine, region); ok {
+				owned = append(owned, one)
+			}
+		}
+
+		return owned, nil
+	}
+	target.park, target.remove = c.removeMachine(app), c.removeMachine(app)
+
+	return errors.Join(sweep(ctx, owner, target), c.sweepVolumes(ctx, owner, target.worker))
+}
+
+// sweepVolumes deletes the volumes under this daemon's name that no Machine holds.
+func (c *flyClient) sweepVolumes(ctx context.Context, owner string, worker Worker) error {
+	app, region := worker.App, worker.Region
+
+	volumes, err := c.volumes(ctx, app)
+	failures := []error{err}
+
+	for _, volume := range volumes {
+		// Fly lists a deleted volume for a while, in a state named for its destruction, and refuses to delete it twice.
+		if volume.Name != flyVolumeName(owner) || volume.Region != region || (volume.Attached != nil && *volume.Attached != "") || strings.Contains(volume.State, "destroy") {
+			continue
+		}
+
+		err := giveBack(ctx, c.deleteMachine(app, "", volume.ID))
+		if err != nil {
+			failures = append(failures, err)
+
+			continue
+		}
+
+		slog.InfoContext(ctx, "worker.swept", "volume", volume.ID, "worker", worker.URL, "action", "removed", "why", "this daemon created it and no Machine holds it")
 	}
 
-	return sweep(ctx, owner, sweepTarget{
-		worker:   worker,
-		parked:   map[string]bool{},
-		launched: func(one ownedInstance) bool { return shapes[one.template] },
-		list: func(ctx context.Context) ([]ownedInstance, error) {
-			return api.stamped(ctx, org.RawSlug, worker.Region)
-		},
-		park:   api.deleteApp,
-		remove: api.deleteApp,
-	})
+	return errors.Join(failures...)
 }
 
 // stamped lists the stamped Machines of every steps- app in one organization and region.
@@ -927,8 +1195,8 @@ func (c *flyClient) stamped(ctx context.Context, org, region string) ([]ownedIns
 	return owned, nil
 }
 
-// flyOwned reads a Machine's stamp, creation and shape, named by its app because the app is what gets deleted. Created is its start: steps never stops a Machine.
-func flyOwned(app string, machine flyMachineInfo, region string) (ownedInstance, bool) {
+// flyOwned reads a Machine's stamp, creation and shape, under the name of whatever gets deleted: its own app, or in a shared app the Machine. Created is its start: steps never stops a Machine.
+func flyOwned(name string, machine flyMachineInfo, region string) (ownedInstance, bool) {
 	if !flySweepable[machine.State] || machine.Region != region || machine.Config == nil {
 		return ownedInstance{}, false
 	}
@@ -941,5 +1209,5 @@ func flyOwned(app string, machine flyMachineInfo, region string) (ownedInstance,
 	// Unparseable is the zero time, which no stamp owns.
 	created, _ := time.Parse(time.RFC3339, machine.Created)
 
-	return ownedInstance{name: app, stamp: value, started: created, template: machine.Config.Image + "/" + flySizeOf(machine.Config.Guest)}, true
+	return ownedInstance{name: name, stamp: value, started: created, template: machine.Config.Image + "/" + flySizeOf(machine.Config.Guest)}, true
 }

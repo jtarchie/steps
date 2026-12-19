@@ -207,7 +207,7 @@ func waitingFor(err error, worker Worker, instance string) error {
 func (w Worker) asStatic(instance string) Worker {
 	w.Rung = RungStatic
 	w.Instance = instance
-	w.Template, w.Capacity, w.Version, w.Idle, w.Exclusive, w.Max, w.Min, w.Size, w.Org, w.Disk = "", "", "", 0, false, 0, 0, "", "", 0
+	w.Template, w.Capacity, w.Version, w.Idle, w.Exclusive, w.Max, w.Min, w.Size, w.Org, w.Disk, w.App = "", "", "", 0, false, 0, 0, "", "", 0, ""
 	w.URL = staticURL(w.Scheme, instance, w.Root, w.Query)
 
 	return w
