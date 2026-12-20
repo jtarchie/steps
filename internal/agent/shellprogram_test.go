@@ -57,7 +57,6 @@ func TestShellProgramReadsPastALeadingCd(t *testing.T) {
 	chain := func(n int) string { return strings.Repeat("cd hushdir && ", n) + "make" }
 
 	for command, want := range map[string]string{
-		// skipped
 		"cd && make":              "make",
 		"cd;make":                 "make",
 		"cd sub\nmake":            "make",
@@ -71,13 +70,13 @@ func TestShellProgramReadsPastALeadingCd(t *testing.T) {
 		"cd sub && { make; }":     "make",
 		"cd sub && ! make":        "make",
 		`cd "$(git rev-parse --show-toplevel)" && make`: "make",
-		chain(maxCdSkips): "make",
-		// kept as cd
+		chain(maxCdSkips):                "make",
 		"cd hushdir":                     "cd",
 		"cd hushdir;":                    "cd",
 		"cd hushdir\n":                   "cd",
 		"cd hushdir && \n":               "cd",
 		"cd hushdir extra && make":       "cd",
+		"cd '' && make":                  "cd",
 		"cd -P hushdir && make":          "cd",
 		"cd hushdir || exit 1":           "cd",
 		"cd hushdir | make":              "cd",
@@ -90,15 +89,14 @@ func TestShellProgramReadsPastALeadingCd(t *testing.T) {
 		"cd $(mktemp -d) && make":        "cd",
 		"/usr/bin/cd hushdir && make":    "cd",
 		chain(maxCdSkips + 1):            "cd",
-		// unreadable
-		"cd x && $TOKEN":              "",
-		"cd x && $(which go)":         "",
-		`cd x && "$HOME/bin/$SECRET"`: "",
-		"cd x; env -u K git":          "",
-		"cd x && env -u K git":        "",
-		"cd 'unclosed && make":        "",
-		"cd x &&& make":               "",
-		"cd x && ;":                   "",
+		"cd x && $TOKEN":                 "",
+		"cd x && $(which go)":            "",
+		`cd x && "$HOME/bin/$SECRET"`:    "",
+		"cd x; env -u K git":             "",
+		"cd x && env -u K git":           "",
+		"cd 'unclosed && make":           "",
+		"cd x &&& make":                  "",
+		"cd x && ;":                      "",
 	} {
 		if got := shellProgram(command); got != want {
 			t.Errorf("shellProgram(%q) = %q, want %q", command, got, want)

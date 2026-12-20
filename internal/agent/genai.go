@@ -240,18 +240,13 @@ func shellProgram(command string) string {
 			continue
 		}
 
-		after, outcome := skipCd(word, rest, skips)
-		if outcome == cdUnreadable {
+		after, skipped, unreadable := skipCd(word, rest, skips)
+		if unreadable {
 			return ""
 		}
 
-		if outcome == cdSkipped {
-			// A cd with nothing after its separator (`cd sub;`, a trailing newline) ran alone: it reads cd.
-			if strings.TrimLeft(after, " \t\r\n") == "" {
-				return "cd"
-			}
-
-			rest = strings.TrimLeft(after, " \t\n({!")
+		if skipped {
+			rest = after
 			afterEnv = false
 			skips++
 
@@ -267,58 +262,35 @@ func shellProgram(command string) string {
 	}
 }
 
-// cdOutcome is what afterCd made of the text after a cd: read past it, keep cd as the program, or give up on the command.
-type cdOutcome int
-
-const (
-	cdKept cdOutcome = iota
-	cdSkipped
-	cdUnreadable
-)
-
-// skipCd decides whether word, the program shellProgram has reached, is a cd to read past: only a bare cd, and only while fewer than maxCdSkips have been. Every other word is kept.
-func skipCd(word, rest string, skips int) (next string, outcome cdOutcome) {
+// skipCd says whether word, the program shellProgram has reached, is a cd to read past: a bare cd, while fewer than maxCdSkips have been, then at most one directory word and a separator (&& but not &&&, ; but not ;; — a case terminator — or a newline) checked on the raw text, so a quoted or escaped '&&' is an argument and never a separator, then something to run: a cd with nothing after its separator (`cd sub;`, a trailing newline) ran alone. When skipped, next is what follows the separator. Anything else keeps cd, except an unclosed quote or a `&&&`, which no shell reads, and so make the command unreadable.
+func skipCd(word, rest string, skips int) (next string, skipped, unreadable bool) {
 	if word != "cd" || skips >= maxCdSkips {
-		return "", cdKept
+		return "", false, false
 	}
 
-	return afterCd(rest)
-}
+	raw := strings.TrimLeft(rest, " \t")
 
-// afterCd reads what follows a cd word: at most one directory word, then a separator (&&, ; or a newline) checked on the raw text, so a quoted or escaped '&&' is an argument and never a separator. On cdSkipped, next is the text after the separator. Anything else keeps cd, except an unclosed quote or a `&&&`, which no shell reads, and so make the command unreadable.
-func afterCd(rest string) (next string, outcome cdOutcome) {
-	if next, outcome := cdSeparator(rest); outcome != cdKept {
-		return next, outcome
+	if strings.IndexAny(raw, "&;\n") != 0 {
+		dir, after, ok := shellWord(raw)
+		if dir == "" {
+			return "", false, !ok
+		}
+
+		raw = strings.TrimLeft(after, " \t")
 	}
-
-	word, rest, ok := shellWord(rest)
-	if !ok {
-		return "", cdUnreadable
-	}
-
-	if word == "" {
-		return "", cdKept
-	}
-
-	return cdSeparator(rest)
-}
-
-// cdSeparator says whether raw text, past spaces and tabs, opens with a separator that ends a cd: && but not &&&, ; but not ;; (a case terminator), or a newline.
-func cdSeparator(raw string) (next string, outcome cdOutcome) {
-	raw = strings.TrimLeft(raw, " \t")
 
 	switch {
 	case strings.HasPrefix(raw, "&&&"):
-		return "", cdUnreadable
+		return "", false, true
 	case strings.HasPrefix(raw, "&&"):
-		return raw[2:], cdSkipped
-	case strings.HasPrefix(raw, ";;"):
-		return "", cdKept
-	case strings.HasPrefix(raw, ";"), strings.HasPrefix(raw, "\n"):
-		return raw[1:], cdSkipped
+		raw = raw[2:]
+	case strings.HasPrefix(raw, ";") && !strings.HasPrefix(raw, ";;"), strings.HasPrefix(raw, "\n"):
+		raw = raw[1:]
 	default:
-		return "", cdKept
+		return "", false, false
 	}
+
+	return strings.TrimLeft(raw, " \t\n({!"), strings.TrimLeft(raw, " \t\r\n") != "", false
 }
 
 // prefixWord says whether word comes before the program (an assignment, env itself, or one of env's argumentless flags), and whether it is an env flag that may take an argument this cannot tell from the program.
