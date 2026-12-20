@@ -166,7 +166,7 @@ func TestValidateFactoryExample(t *testing.T) {
 		t.Errorf("%s does not match steps.schema.json:\n%v", path, err)
 	}
 
-	err = stepsRun(t, []string{"validate", path, "--var", "repo=" + fakeRepo, "--var", "toolchain_image=golang:1.27"})
+	err = stepsRun(t, []string{"validate", path, "--var", "repo=" + fakeRepo, "--var", "toolchain_image=golang:1.27", "--var", "check_file=tasks/gate.yml"})
 	if err != nil {
 		t.Errorf("validate %s: %v", path, err)
 	}

@@ -30,6 +30,12 @@ func factoryAgainstFakes(t *testing.T, dir, llm, github, repo string) string {
 
 	pointed := strings.ReplaceAll(string(body), named, named+"      endpoint: "+github+"\n")
 	pointed = strings.ReplaceAll(pointed, "https://github.com/((repo)).git", repo)
+	pointed = strings.ReplaceAll(pointed, "((check_file))", "check.yml")
+
+	err = os.WriteFile(filepath.Join(dir, "check.yml"), []byte(factoryCheck), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for _, gone := range []string{
 		"      token_env: GH_TOKEN\n",
@@ -51,6 +57,22 @@ func factoryAgainstFakes(t *testing.T, dir, llm, github, repo string) string {
 	}
 
 	return writePipeline(t, dir, injectFakeProvider(t, pointed, llm, "", false))
+}
+
+// factoryCheck stands in for the repository's check document: it fails in a repository carrying check-fails, which is how a test asks for a failing one.
+const factoryCheck = "inputs: [repo]\nrun: test ! -e repo/check-fails\n"
+
+// commitOnMain commits one file to the fixture's main branch.
+func commitOnMain(t *testing.T, repo, name, content string) {
+	t.Helper()
+
+	err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gitOut(t, repo, "add", name)
+	gitOut(t, repo, "commit", "-q", "-m", "Add "+name)
 }
 
 func runFactory(t *testing.T, path, job string) error {
@@ -203,11 +225,17 @@ func builderScript(req capturedRequest) turn {
 
 		return callsTool("write_file", map[string]any{"path": "steps-work/plan.md", "content": "Add cache.txt.\n"})
 	case strings.Contains(system, "You change code"):
-		return callsTool("write_file", map[string]any{"path": "cache.txt", "content": requestedChange(req) + "\n"})
+		return callsTools(
+			call("write_file", map[string]any{"path": "cache.txt", "content": requestedChange(req) + "\n"}),
+			call("write_file", map[string]any{"path": "steps-work/notes.md", "content": implementerNotes}),
+		)
 	default:
 		return says("nothing asked of me")
 	}
 }
+
+// implementerNotes is what the scripted implementer reports it ran, which only the reviewer's request can carry onward.
+const implementerNotes = "Ran the unit tests; the slow suite did not finish.\n"
 
 // requestedChange is what the implementer writes: the review command when it was asked one, so the commit shows which request it answers.
 func requestedChange(req capturedRequest) string {
@@ -253,6 +281,105 @@ func TestFactoryBuildsAPromotedIssueAndNothingProposed(t *testing.T) {
 	}
 
 	assertPlanPostedOnlyOn(t, github, 12, 9)
+}
+
+// TestFactoryHandsItsAgentsTheProjectConventions: the agents load no settings, so the repository's own CLAUDE.md reaches the implementer and reviewer only as a file the pipeline hands them, and the implementer's account of what it ran reaches the reviewer who writes the pull request's notes.
+func TestFactoryHandsItsAgentsTheProjectConventions(t *testing.T) {
+	t.Parallel()
+
+	github := newFakeGitHub(t)
+	github.addIssue(fakeIssue{Number: 12, Title: "Add the cache", Body: "Cache the widgets.", Author: "jt", Labels: []string{"self-build"}})
+	github.pushBranch("issue-12", "pushed-by-the-run")
+
+	const rule = "House rule: no section banners."
+
+	repo := fixtureRepo(t, "app\n")
+	commitOnMain(t, repo, "CLAUDE.md", rule+"\n")
+
+	fake := newRoutedFakeLLM(t, builderScript)
+	path := factoryAgainstFakes(t, t.TempDir(), fake.URL, github.URL(), repo)
+
+	printed, err := runAndCapture(t, "run", path, "--job", "implement", "--var", "repo="+fakeRepo)
+	if err != nil {
+		t.Fatalf("implement: %v\n%s", err, printed)
+	}
+
+	handed := map[string]bool{}
+
+	for _, req := range fake.allRequests() {
+		system := req.systemMessage()
+
+		switch {
+		case strings.Contains(system, "You change code"):
+			handed["implementer conventions"] = handed["implementer conventions"] || req.toolResultContains(rule)
+		case strings.Contains(system, "You review"):
+			handed["reviewer conventions"] = handed["reviewer conventions"] || req.toolResultContains(rule)
+			handed["reviewer notes"] = handed["reviewer notes"] || req.toolResultContains(strings.TrimSpace(implementerNotes))
+		}
+	}
+
+	for _, want := range []string{"implementer conventions", "reviewer conventions", "reviewer notes"} {
+		if !handed[want] {
+			t.Errorf("%s: not in any request; handed %v", want, handed)
+		}
+	}
+}
+
+// TestFactoryLeavesADraftWhenItsCheckFails: the repository's check is the gate, not the reviewer's approval, so a branch that fails it is pushed for a person to see and its pull request stays a draft.
+func TestFactoryLeavesADraftWhenItsCheckFails(t *testing.T) {
+	t.Parallel()
+
+	github := newFakeGitHub(t)
+	github.addIssue(fakeIssue{Number: 12, Title: "Add the cache", Body: "Cache the widgets.", Author: "jt", Labels: []string{"self-build"}})
+	github.pushBranch("issue-12", "pushed-by-the-run")
+
+	repo := fixtureRepo(t, "app\n")
+	commitOnMain(t, repo, "check-fails", "\n")
+
+	fake := newRoutedFakeLLM(t, builderScript)
+	path := factoryAgainstFakes(t, t.TempDir(), fake.URL, github.URL(), repo)
+
+	printed, err := runAndCapture(t, "run", path, "--job", "implement", "--var", "repo="+fakeRepo)
+	if err == nil {
+		t.Fatalf("implement passed with a failing check:\n%s", printed)
+	}
+
+	opened := github.openedPRs()
+	if len(opened) != 1 || !github.prNamed(opened[0].Number).Draft {
+		t.Fatalf("opened %+v, want one pull request left a draft", opened)
+	}
+
+	if got := gitOut(t, repo, "show", "issue-12:cache.txt"); got != "cached" {
+		t.Errorf("issue-12 holds cache.txt = %q, want the reviewed work pushed for a person to see", got)
+	}
+}
+
+// TestFactoryRespondPushesNothingItsCheckFails: an answer to a review lands on a pull request that may already be ready, so one failing the check is not pushed, and the command is left unanswered to be asked again.
+func TestFactoryRespondPushesNothingItsCheckFails(t *testing.T) {
+	t.Parallel()
+
+	repo, before := repoWithBranch(t)
+	commitOnMain(t, repo, "check-fails", "\n")
+
+	github := newFakeGitHub(t)
+	github.addPR(fakePR{Number: 13, SHA: before, Title: "Add the cache", Author: "octocat", Base: "main", Head: "issue-12", Labels: []string{"factory"}})
+	github.addComment(fakeComment{ID: 1301, Number: 13, Kind: "conversation", Author: docGitHubLogin, Body: "/factory say what was asked", Updated: time.Now().UTC().Add(-time.Minute)})
+
+	fake := newRoutedFakeLLM(t, builderScript)
+	path := factoryAgainstFakes(t, t.TempDir(), fake.URL, github.URL(), repo)
+
+	printed, err := runAndCapture(t, "run", path, "--job", "respond", "--var", "repo="+fakeRepo)
+	if err == nil {
+		t.Fatalf("respond passed with a failing check:\n%s", printed)
+	}
+
+	if after := gitOut(t, repo, "rev-parse", "issue-12"); after != before {
+		t.Errorf("issue-12 moved to %s (was %s): a change failing the check was pushed", after, before)
+	}
+
+	if reactions := github.reactionsOn(1301); len(reactions) != 0 {
+		t.Errorf("reactions on the command = %+v, want none: it was not answered", reactions)
+	}
 }
 
 // assertPlanPostedOnlyOn: the plan reached the issue being built, and nothing at all reached the proposed one.

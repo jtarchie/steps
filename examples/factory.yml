@@ -2,7 +2,7 @@
 
 # A software factory over one repository (steps#139): an `epic` issue becomes proposed issues (decompose), an issue a person relabels `self-build` becomes a draft pull request (implement), and a comment starting `/factory` on that pull request becomes a commit on its branch (respond). A person is needed only to promote a proposed issue and to merge; there is no approval step, because timeouts bound the spend and merge is the approval.
 
-# Run it: `steps validate examples/factory.yml --var repo=owner/name --var toolchain_image=golang:1.27`, then `steps web` (whose durable --workspace-root keeps the step and resource caches) and `steps pipeline set -c examples/factory.yml` with the same two vars. ((toolchain_image)) is an image with sh, git and the repository's own toolchain: every command, the agents' included, runs in it, so the file serves unchanged under a daemon's default-tag. Needs docker, claude on PATH and logged in, and a secret source named `op` answering `gh_token` (a token with `repo` scope; docs/secrets.md); everything that talks to GitHub is a built-in resource type, so nothing shells out to gh. With GH_TOKEN in the daemon's environment instead, delete each `secrets:` map.
+# Run it: `steps validate examples/factory.yml --var repo=owner/name --var toolchain_image=golang:1.27 --var check_file=tasks/gate.yml`, then `steps web` (whose durable --workspace-root keeps the step and resource caches) and `steps pipeline set -c examples/factory.yml` with the same three vars. ((check_file)) names a task document beside this file (docs/agents.md, `file:`) taking the checkout as `repo`: the repository's own check, run as code after the reviewer approves, so a change that fails it is never marked ready or pushed to an open pull request; steps' own is tasks/gate.yml, the gate release.yml runs. ((toolchain_image)) is an image with sh, git and the repository's own toolchain: every command, the agents' included, runs in it, so the file serves unchanged under a daemon's default-tag. Needs docker, claude on PATH and logged in, and a secret source named `op` answering `gh_token` (a token with `repo` scope; docs/secrets.md); everything that talks to GitHub is a built-in resource type, so nothing shells out to gh. With GH_TOKEN in the daemon's environment instead, delete each `secrets:` map.
 
 # The labels are the columns: `epic` (a spec too big for one pull request), `self-build/proposed` (an issue decompose wrote, built by nothing until relabeled), `self-build` (build this one), `factory` (on every pull request the factory opened, the only place respond answers).
 
@@ -100,7 +100,7 @@ resources:
 
 # No budget: on any of them: a @claude agent spends a subscription, so a usd: ceiling would stop real work to enforce a number nobody is billed, and timeout: is the ceiling that means something.
 # image: on all four: a placed agent's file tools run in its container, so the decomposer and planner, which hold no shell, are fenced by it too.
-# No settings: on any of them: project scope would load the built repository's own .claude/ hooks, and those run on the daemon's machine, outside the image. Each agent is told to follow the repository's conventions and reads them with its file tools.
+# No settings: on any of them: project scope would load the built repository's own .claude/ hooks, and those run on the daemon's machine, outside the image. The project's CLAUDE.md, and nothing of the host's, reaches the implementer and reviewer as steps-work/conventions.md instead.
 agents:
   - name: decomposer
     source:
@@ -144,7 +144,8 @@ agents:
     attempts: 2
     system: |
       You change code in a checkout of the repository, then stop. Follow the
-      repository's own conventions and run its checks. Touch only what you were
+      repository's conventions in steps-work/conventions.md and run its checks.
+      Touch only what you were
       asked to. Do not commit, push, or open a pull request; the pipeline does
       that from your working tree. Never stop a process by pattern (pkill -f,
       killall): your own command line carries this prompt.
@@ -165,6 +166,10 @@ agents:
       and resilient? Fix what an edit can fix. Send back what an edit cannot.
       Do not commit, push, or open a pull request. Never stop a process by
       pattern (pkill -f, killall): your own command line carries this prompt.
+
+tasks:
+  - name: check
+    file: ((check_file))
 
 jobs:
   # An epic is decomposed once. The marker comment goes on BEFORE any issue is opened, because the failure worth preventing is the expensive one: an epic relabeled, or a run retried, opening a second set of children. A run that dies after the marker leaves an epic that says so and a run id to read; delete the comment to decompose again.
@@ -295,6 +300,8 @@ jobs:
           mkdir -p steps-work
           printf 'steps-work/\n.steps-agent-out/\n' >> .git/info/exclude
           cp ../issue/issue.md steps-work/issue.md
+          # The project's own CLAUDE.md and nothing of the host's: the agents load no settings (above), so this file is how the repository's conventions reach them, and context_paths: needs it to exist.
+          if [ -f CLAUDE.md ]; then cp CLAUDE.md steps-work/conventions.md; else echo "This repository has no CLAUDE.md." > steps-work/conventions.md; fi
           git rev-parse HEAD > steps-work/base
           git checkout -q -B "issue-((.:number))"
           echo "on issue-((.:number))"
@@ -332,7 +339,7 @@ jobs:
         inputs: [repo]
         outputs: [repo]
         dir: repo
-        context_paths: [steps-work/issue.md, steps-work/plan.md]
+        context_paths: [steps-work/issue.md, steps-work/plan.md, steps-work/conventions.md]
         context:
           from:
             reviewer: note
@@ -340,7 +347,12 @@ jobs:
           - |
             Execute the plan in steps-work/plan.md. If a reviewer note is in your
             context, this is a second pass: the tree already holds your earlier
-            work, so read `git diff` first and continue from it.
+            work, so read `git diff` first and continue from it. Before you stop,
+            write steps-work/notes.md: each check you ran and what it said, and
+            anything you could not run or that did not pass.
+        assert:
+          files: [repo/steps-work/notes.md]
+          nudge: true
       - task: commit
         image: "((toolchain_image))"
         inputs: [repo, issue]
@@ -378,14 +390,15 @@ jobs:
         inputs: [repo]
         outputs: [repo]
         dir: repo
-        context_paths: [steps-work/issue.md]
+        context_paths: [steps-work/issue.md, steps-work/conventions.md, steps-work/notes.md]
         max_visits: 2
         verdicts:
           - approve: next
           - revise: implementer
         messages:
           - |
-            The issue is above. The implementation is the commits on this branch
+            The issue is above, with the repository's conventions and the
+            implementer's account of what it ran (steps-work/notes.md). The implementation is the commits on this branch
             since steps-work/base (`git log`, `git diff "$(cat steps-work/base)"`). Fix
             what an edit can fix and leave the fixes in the tree. Then decide, and
             call the verdict tool.
@@ -397,8 +410,8 @@ jobs:
             Otherwise write steps-work/pr-body.md and call it with `approve`. It has
             exactly three sections: "## What" (what changes for someone using the
             project, in plain words), "## Why" (the problem it fixes), "## Notes"
-            (what you verified, what you could not, and any decision a reviewer
-            should check). Under 150 words. No "Closes #n" line: the pipeline adds it.
+            (what you verified, what you could not, anything steps-work/notes.md
+            says did not pass, and any decision a reviewer should check). Under 150 words. No "Closes #n" line: the pipeline adds it.
       - task: finish
         image: "((toolchain_image))"
         inputs: [repo, issue]
@@ -420,6 +433,8 @@ jobs:
         params:
           repository: repo
           branch: issue-((.:number))
+      # The gate is code, not a model: an approval is the reviewer's opinion, and the repository's check is what a merge needs. After the push, so a failure leaves the whole branch on a draft for a /factory comment to fix.
+      - task: check
       - put: ready
         resource: pr
         inputs: [said]
@@ -476,6 +491,8 @@ jobs:
           printf 'steps-work/\n.steps-agent-out/\n' >> .git/info/exclude
           { printf '# Review comment by %s on pull request #%s\n\n' "$(cat ../steer/comment.author)" "$(cat ../steer/pr.number)"; cat ../steer/comment.body; printf '\n'; } > steps-work/request.md
           test ! -f ../steer/thread.json || cp ../steer/thread.json steps-work/thread.json
+          # The project's own CLAUDE.md, as in implement.
+          if [ -f CLAUDE.md ]; then cp CLAUDE.md steps-work/conventions.md; else echo "This repository has no CLAUDE.md." > steps-work/conventions.md; fi
           echo "on $head, rebased onto $(git rev-parse --short "$base")"
       - load_var: head
         inputs: [said]
@@ -489,7 +506,7 @@ jobs:
         inputs: [repo]
         outputs: [repo]
         dir: repo
-        context_paths: [steps-work/request.md]
+        context_paths: [steps-work/request.md, steps-work/conventions.md]
         context:
           from:
             reviewer: note
@@ -505,7 +522,7 @@ jobs:
         inputs: [repo]
         outputs: [repo]
         dir: repo
-        context_paths: [steps-work/request.md]
+        context_paths: [steps-work/request.md, steps-work/conventions.md]
         max_visits: 2
         verdicts:
           - approve: next
@@ -529,6 +546,8 @@ jobs:
           git commit -q -m "Address review on #$(cat ../steer/pr.number)" -m "Answers $(cat ../steer/comment.url)"
           printf 'Addressed in %s.\n' "$(git rev-parse HEAD)" > ../said/reply.md
           echo "committed $(git rev-parse --short HEAD)"
+      # Before the push, unlike implement's: this pull request may already be ready, and a change failing the check must not reach it.
+      - task: check
       # The branch was rebased, so this is a forced push, leased on the sha checkout fetched (not the rebased one): it refuses to overwrite a commit somebody pushed since.
       - put: branch
         inputs: [repo]
