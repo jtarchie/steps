@@ -53,6 +53,8 @@ const (
 	SchemeGCP Scheme = "gcp"
 	// SchemeDO launches a DigitalOcean droplet for the job and reaches its docker daemon over ssh to its public address.
 	SchemeDO Scheme = "do"
+	// SchemeFly launches a Fly Machine running dockerd for the job and reaches it by a TCP forward over Fly's ssh, inside a WireGuard tunnel.
+	SchemeFly Scheme = "fly"
 	// SchemeDockerSSH drives the worker's docker daemon through its socket, forwarded over ssh: every placed step is a container, and nothing but the step's files reaches the machine (steps#206).
 	SchemeDockerSSH Scheme = "docker+ssh"
 )
@@ -112,8 +114,14 @@ type Worker struct {
 	Min int
 	// Region overrides the ambient AWS region for an aws:// worker, and is the region a do:// droplet is created in.
 	Region string
-	// Size is a do:// droplet's size slug.
+	// Size is a do:// droplet's size slug, or a fly:// Machine's preset.
 	Size string
+	// Org is the Fly organization a fly:// Machine is created in.
+	Org string
+	// Disk is the size in GB of the volume a fly:// Machine keeps docker's data on.
+	Disk int
+	// App is the existing Fly app a fly:// Machine is created in; empty gives each Machine an app of its own.
+	App string
 	// Project is the GCP project a gcp:// worker lives in. Empty falls back
 	// to the ambient project — the CLOUDSDK/GOOGLE_CLOUD env vars, then what
 	// the application default credentials name.
@@ -188,6 +196,10 @@ func (w Worker) registryKey() string {
 
 		if w.Size != "" {
 			key += "&size=" + w.Size
+		}
+
+		if w.Scheme == SchemeFly {
+			key += "&org=" + w.Org + "&app=" + w.App + "&disk=" + strconv.Itoa(w.Disk)
 		}
 
 		return key
@@ -383,6 +395,8 @@ func checkScheme(worker Worker) error {
 		return checkGCP(worker)
 	case SchemeDO:
 		return checkDO(worker)
+	case SchemeFly:
+		return checkFly(worker)
 	case SchemeLocal, SchemeSSH, SchemeDockerSSH:
 		return nil
 	default:
@@ -415,8 +429,9 @@ func applyQuery(worker Worker, parsed *url.URL) (Worker, error) {
 	worker.Zone = query.Get("zone")
 	worker.Size = query.Get("size")
 
-	if worker.Scheme == SchemeDO {
-		worker = doDefaults(worker, query)
+	worker, err = launchDefaults(worker, query)
+	if err != nil {
+		return Worker{}, err
 	}
 
 	worker.Socket = query.Get("sock")
@@ -516,13 +531,16 @@ var queryKeys = map[string][]Scheme{
 	"hostkey":     {SchemeSSH, SchemeGCP, SchemeDockerSSH},
 	"ssh_config":  {SchemeSSH, SchemeDockerSSH},
 	"sock":        {SchemeDockerSSH},
-	"region":      {SchemeAWS, SchemeDO},
-	"size":        {SchemeDO},
+	"region":      {SchemeAWS, SchemeDO, SchemeFly},
+	"size":        {SchemeDO, SchemeFly},
+	"org":         {SchemeFly},
+	"disk":        {SchemeFly},
+	"app":         {SchemeFly},
 	"capacity":    {SchemeAWS},
-	"idle":        {SchemeAWS, SchemeGCP, SchemeDO},
-	"exclusive":   {SchemeAWS, SchemeGCP, SchemeDO},
-	"max":         {SchemeAWS, SchemeGCP, SchemeDO},
-	"min":         {SchemeAWS, SchemeGCP, SchemeDO},
+	"idle":        {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"exclusive":   {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"max":         {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"min":         {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
 	"version":     {SchemeAWS},
 	"project":     {SchemeGCP},
 	"zone":        {SchemeGCP},
@@ -543,7 +561,7 @@ var removedKeys = map[string]string{
 // staticURL strips exactly this set when it rebuilds an acquired worker's URL, and it lives here rather than there so the two facts cannot drift: version= was added to queryKeys without being added to the strip list, and the resulting URL launched a billed instance and then failed to re-parse.
 //
 //nolint:gochecknoglobals // as queryKeys: a fact about the grammar, not state
-var acquisitionKeys = []string{"capacity", "idle", "version", "exclusive", "max", "min", "size"}
+var acquisitionKeys = []string{"capacity", "idle", "version", "exclusive", "max", "min", "size", "org", "disk", "app"}
 
 // checkQueryKeys refuses an option the grammar does not know, or one that
 // describes a different scheme than the mapping uses.
@@ -654,6 +672,20 @@ func checkHostKey(worker Worker) error {
 	return nil
 }
 
+// launchDefaults fills in the shape a do:// or fly:// launch leaves unsaid; the other clouds keep theirs in a template.
+func launchDefaults(worker Worker, query url.Values) (Worker, error) {
+	switch worker.Scheme {
+	case SchemeDO:
+		return doDefaults(worker, query), nil
+	case SchemeFly:
+		return flyDefaults(worker, query)
+	case SchemeLocal, SchemeSSH, SchemeDockerSSH, SchemeAWS, SchemeGCP:
+		return worker, nil
+	}
+
+	return worker, nil
+}
+
 // applyScheme fills in whatever a scheme needs from the parsed URL.
 func applyScheme(worker Worker, parsed *url.URL) (Worker, error) {
 	switch worker.Scheme {
@@ -663,25 +695,29 @@ func applyScheme(worker Worker, parsed *url.URL) (Worker, error) {
 		return applyGCP(worker, parsed)
 	case SchemeDO:
 		return applyDO(worker, parsed)
+	case SchemeFly:
+		return applyFly(worker, parsed)
 	case SchemeSSH:
 		return applySSH(worker, parsed)
 	case SchemeDockerSSH:
 		return applyDockerSSH(worker, parsed)
 	case SchemeLocal:
-		// local://something is a mapping that looks like it names a machine
-		// and does not. Refusing beats running it here and letting the author
-		// believe otherwise.
-		if parsed.Host != "" || parsed.Opaque != "" {
-			return Worker{}, fmt.Errorf("%w %q: local: takes no host — it means this machine; local:/path names the disk", ErrWorker, worker.URL)
-		}
-
-		// The path names the worker, and it is what gives two local: workers separate caches on one daemon — without it any test of "the other worker is cold" proves nothing.
-		worker.Root = parsed.Path
-
-		return worker, nil
+		return applyLocal(worker, parsed)
 	default:
-		return Worker{}, fmt.Errorf("%w %q: unknown scheme %q, want local:, ssh://, docker+ssh://, aws://, gcp:// or do://", ErrWorker, worker.URL, parsed.Scheme)
+		return Worker{}, fmt.Errorf("%w %q: unknown scheme %q, want local:, ssh://, docker+ssh://, aws://, gcp://, do:// or fly://", ErrWorker, worker.URL, parsed.Scheme)
 	}
+}
+
+func applyLocal(worker Worker, parsed *url.URL) (Worker, error) {
+	// local://something looks like it names a machine and does not, and refusing beats running it here while the author believes otherwise.
+	if parsed.Host != "" || parsed.Opaque != "" {
+		return Worker{}, fmt.Errorf("%w %q: local: takes no host — it means this machine; local:/path names the disk", ErrWorker, worker.URL)
+	}
+
+	// The path names the worker, and it is what gives two local: workers separate caches on one daemon — without it any test of "the other worker is cold" proves nothing.
+	worker.Root = parsed.Path
+
+	return worker, nil
 }
 
 func applySSH(worker Worker, parsed *url.URL) (Worker, error) {
@@ -722,7 +758,7 @@ func (w Worker) String() string { return w.URL }
 
 // dockerPlus reports a worker whose every step runs in a container on its own daemon: docker+ssh://, and aws://, gcp:// and do://, whose machines have docker.
 func (w Worker) dockerPlus() bool {
-	return w.Scheme == SchemeDockerSSH || w.Scheme == SchemeAWS || w.Scheme == SchemeGCP || w.Scheme == SchemeDO || w.Scheme == SchemeLocal
+	return w.Scheme == SchemeDockerSSH || w.Scheme == SchemeAWS || w.Scheme == SchemeGCP || w.Scheme == SchemeDO || w.Scheme == SchemeFly || w.Scheme == SchemeLocal
 }
 
 // Address is the machine, without the credentials for reaching it.
@@ -736,7 +772,7 @@ func (w Worker) Address() string {
 		return "local:" + w.Root
 	}
 
-	if w.Scheme == SchemeAWS || w.Scheme == SchemeGCP || w.Scheme == SchemeDO {
+	if w.Scheme == SchemeAWS || w.Scheme == SchemeGCP || w.Scheme == SchemeDO || w.Scheme == SchemeFly {
 		// The rung is part of the address: a machine that was launched for
 		// this job is a different fact about where a step ran than one that
 		// was already up, and the run record has to be able to say which.

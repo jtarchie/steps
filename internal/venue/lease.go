@@ -135,24 +135,27 @@ func (r *Registry) Sweep(ctx context.Context, workers map[string]Worker) error {
 			continue
 		}
 
-		first := here[0]
-
-		var err error
-
-		switch first.Scheme {
-		case SchemeAWS:
-			err = sweepEC2(ctx, r.owner, first, here)
-		case SchemeGCP:
-			err = sweepGCE(ctx, r.owner, first, here)
-		case SchemeDO:
-			err = sweepDO(ctx, r.owner, first, here)
-		case SchemeLocal, SchemeSSH, SchemeDockerSSH:
-		}
-
-		failures = append(failures, err)
+		failures = append(failures, sweepLocation(ctx, r.owner, here[0], here))
 	}
 
 	return errors.Join(failures...)
+}
+
+func sweepLocation(ctx context.Context, owner string, first Worker, here []Worker) error {
+	switch first.Scheme {
+	case SchemeAWS:
+		return sweepEC2(ctx, owner, first, here)
+	case SchemeGCP:
+		return sweepGCE(ctx, owner, first, here)
+	case SchemeDO:
+		return sweepDO(ctx, owner, first, here)
+	case SchemeFly:
+		return sweepFly(ctx, owner, first, here)
+	case SchemeLocal, SchemeSSH, SchemeDockerSSH:
+		return nil
+	}
+
+	return nil
 }
 
 // NewRegistryWith exists for a borrowable venue that is not a cloud — the only way to prove sharing without an account.
