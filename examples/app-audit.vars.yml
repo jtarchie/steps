@@ -20,6 +20,12 @@ probe_cpu: 2048
 probe_memory: 4294967296
 probe_parallel: 3
 audit_worker: audit
+
+# The quick job: at most quick_units assignments (no more than sweep_cap, which validate-plan enforces), quick_parallel cells at once, each sweep and verifier cell stopped at quick_cell_timeout.
+quick_units: 24
+quick_parallel: 24
+quick_cell_timeout: 5m
+quick_timeout: 45m
 audit_timeout: 72h
 
 # The tools image and the target's scripts: this repository's reference copies, examples/audit-tools and examples/audit-target. For your own target, point these at a repository of yours holding a copy of each.

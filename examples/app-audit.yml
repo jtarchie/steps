@@ -892,7 +892,9 @@ jobs:
   - name: audit
     # One at a time, the CLI-agent rule: @claude/opus is a local CLI session,
     # so concurrent builds contend for one machine and one subscription.
-    max_in_flight: 1
+    # A group, which also means one at a time: the quick job takes its run number from the same archive.
+    serial_groups: [archive]
+
     # ((audit_timeout)): a job killed before the archive put loses the whole run, and on a subscription a
     # long run costs nothing extra. Serial (probe_parallel 1) a run that fills every cap is ~250 cells, so 12h was too short and 72h can be.
     timeout: ((audit_timeout))
@@ -900,29 +902,35 @@ jobs:
     budget:
       tokens: ((audit_token_budget))
     plan:
-      - get: skill
+      - &get-skill
+        get: skill
         # Per step, not on the job: tools-image's registry get runs in the daemon and refuses a tag, and a `do:` around the rest would take `to:` from the loop.
         tags: [((audit_worker))]
-      - get: repo
+      - &get-repo
+        get: repo
         tags: [((audit_worker))]
 
       # The build_command's own scripts live in the tools repository, under ((target_dir)); the build copies what the probes
       # need into bin/. Its paths: include target_dir, so the version fetched is never older than a change to them.
-      - get: src
+      - &get-src
+        get: src
         resource: audit-src
         tags: [((audit_worker))]
 
       # The probe image, built by the build-tools job. This get depends on
       # that job's put having pushed a version. The audit uses it by name
       # ((probe_image)); the get documents the dependency.
-      - get: tools-image
+      - &get-tools
+        get: tools-image
         passed: [build-tools]
 
       # Earlier operator notes, so this run has deployment context.
-      - get: store
+      - &get-store
+        get: store
         tags: [((audit_worker))]
         resource: archive
-      - task: prior
+      - &prior
+        task: prior
         tags: [((audit_worker))]
 
       # ── build the target ────────────────────────────────────────────────
@@ -930,7 +938,8 @@ jobs:
       # the one a probe boots. Network on: dependency fetch (bundle, yarn, go mod) is part of building and only
       # probing is fenced. repo is an OUTPUT because a build may scrub it (of committed
       # secrets, say): the agents then read the scrubbed copy. `env:` names the build's credentials; no probe gets any.
-      - task: build
+      - &build
+        task: build
         tags: [((audit_worker))]
         image: tools-image
         user: ((probe_user))
@@ -949,7 +958,8 @@ jobs:
           echo "build ok: $(ls ../bin | head -5)"
 
       # ── phase 1: reconnaissance ─────────────────────────────────────────
-      - agent: recon
+      - &recon
+        agent: recon
         tags: [((audit_worker))]
         image: tools-image
         inputs: [skill, repo, bin, operator, prior]
@@ -1024,7 +1034,8 @@ jobs:
             plan/units/index.json: array<string>
 
       # Gate: validate the coverage ledger before planner r1 sees it.
-      - task: validate-plan
+      - &validate-plan
+        task: validate-plan
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -1051,7 +1062,7 @@ jobs:
           stdout: "plan ok:"
 
       # Recon's assignments were validated and then read by nothing; this round hunts them, so the ledger's units are looked at.
-      - try:
+      - try: &sweep-cell
           agent: worker
           tags: [((audit_worker))]
           image: tools-image
@@ -1115,13 +1126,14 @@ jobs:
               and stays planned: do not claim coverage you did not do.
 
               No candidates is a correct answer. Stop when every id has a record.
-        across:
+        across: &by-unit
           - var: unit
             from_file: plan/units/index.json
         max_in_flight: ((probe_parallel))
 
       # Code writes the ledger from the workers' records; a unit with a malformed record stays planned.
-      - task: merge-coverage
+      - &merge-coverage
+        task: merge-coverage
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -1351,7 +1363,8 @@ jobs:
               inputs: [archive]
 
       # A run once went green after an expired claude login killed 13 of 39 sweep workers and 9 of 10 spot-checks, because try: cannot tell a cell that never ran from one that found nothing. Placed after the stash so a tripped gate still leaves the survivors' results in the archive.
-      - task: sweep-gate
+      - &sweep-gate
+        task: sweep-gate
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -1709,7 +1722,8 @@ jobs:
           shape:
             queue/index.json: array<string>
 
-      - task: validate-queue
+      - &validate-queue
+        task: validate-queue
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -1732,7 +1746,7 @@ jobs:
           stdout: "queue ok:"
 
       # ── phase 4: one fresh verifier per candidate ───────────────────────
-      - try:
+      - try: &verify-cell
           agent: verifier
           tags: [((audit_worker))]
           image: tools-image
@@ -1745,7 +1759,7 @@ jobs:
             - operator/context.md
             - "queue/{{ .vars.candidate }}.json"
           messages:
-            - |
+            - &verify-message |
               You are verifier v-{{ .vars.candidate }}. The queue entry in your
               context points at the candidate and its evidence under candidates0/, spot/ or rounds/.
               Read it there. It is a CLAIM. Re-run its probe and try to disprove it.
@@ -1772,7 +1786,7 @@ jobs:
               A stated fact can settle a blocker that turns on exactly that fact.
               Say so with "Operator-stated:" prefix. It never stands in for a
               source trace.
-        across:
+        across: &by-candidate
           - var: candidate
             from_file: queue/index.json
         max_in_flight: ((probe_parallel))
@@ -1808,7 +1822,8 @@ jobs:
         run: ": > recheck/errors.txt"
 
       # repo is an input and never an output: a recorder without the checkout guessed a directory for a bare filename and said it could confirm no path or line (steps#365).
-      - agent: recorder
+      - &recorder
+        agent: recorder
         tags: [((audit_worker))]
         inputs: [skill, repo, plan, queue, verdicts, findings, recheck]
         outputs: [findings]
@@ -1848,7 +1863,8 @@ jobs:
             findings/findings.json: array<object>
 
       # The validator demands fingerprint order, and in a trace of two or more steps it fixes each step's kind by position (entrypoint, propagation..., sink); code does both, because one middle step a recorder called a sink failed the gate after a seven-hour run and no report was written (steps#361). A one-step trace may be either end, so it is left alone.
-      - task: sort-findings
+      - &sort-findings
+        task: sort-findings
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -1904,7 +1920,8 @@ jobs:
               inputs: [archive]
 
       # The ledger was last written before the hunting rounds, so a unit a round finished still read deferred or blocked, and nothing wrote a run status (one run's report said a probed unit was "never looked at"). Code folds the rounds' coverage records in, only onto units still open, and decides the status: complete means every unit is finished, every queued candidate has a verdict and every candidate unit's fingerprint reached one. It never means a critic passed the ledger: none runs here.
-      - task: reconcile
+      - &reconcile
+        task: reconcile
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -2010,7 +2027,8 @@ jobs:
           stdout: "reconciled:"
 
       # Apart from the records' gate: the ledger is code's (reconcile), so a recorder pass cannot repair it and its failure must not buy one.
-      - task: validate-ledger
+      - &validate-ledger
+        task: validate-ledger
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -2018,7 +2036,8 @@ jobs:
         run: node skill/skills/security-audit/validate-coverage-ledger.cjs status/coverage-ledger.json
 
       # Never fails: it only writes what the validator said where the recorder reads it, because a failed step's outputs are not something to build a route on.
-      - task: check-findings
+      - &check-findings
+        task: check-findings
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -2029,7 +2048,8 @@ jobs:
           echo "checked: $(grep -c . recheck/errors.txt || true) lines from the validator"
 
       # One route back, not a retry loop: any schema slip a model made is worth one more recorder pass against a run of hours, and a second refusal is a real failure (steps#361). The records are already stashed, so that failure loses nothing.
-      - task: validate-findings
+      - &validate-findings
+        task: validate-findings
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -2045,7 +2065,8 @@ jobs:
           stdout: "findings ok:"
 
       # ── phase 6: render detail from records (code, not a model) ─────────
-      - task: render
+      - &render
+        task: render
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -2100,7 +2121,8 @@ jobs:
           stdout: "rendered:"
 
       # ── reporter: one-page summary ──────────────────────────────────────
-      - agent: reporter
+      - &reporter
+        agent: reporter
         tags: [((audit_worker))]
         inputs: [skill, repo, plan, status, findings, report]
         outputs: [report]
@@ -2143,7 +2165,8 @@ jobs:
           files: [report/REPORT.md, report/FINDINGS-DETAIL.md, report/NEEDS-VALIDATION.md]
 
       # ── count and summarize ────────────────────────────────────────────────
-      - task: count
+      - &count
+        task: count
         tags: [((audit_worker))]
         image: node:24-slim
         network: none
@@ -2187,16 +2210,19 @@ jobs:
         assert:
           stdout: "counted:"
 
-      - task: summary
+      - &summary
+        task: summary
         tags: [((audit_worker))]
         volatile: true
 
-      - put: archive
+      - &put-archive
+        put: archive
         tags: [((audit_worker))]
         inputs: [archive]
 
       # Last, so a partial run still archives its report and logs its summary before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green. One loss never fails a run by itself: on a queue under ten, one in ten rounds to none.
-      - task: verify-gate
+      - &verify-gate
+        task: verify-gate
         tags: [((audit_worker))]
         image: alpine:3.21
         network: none
@@ -2232,3 +2258,321 @@ jobs:
       network: none
       run: |
         echo "app-audit: infrastructure said no — steps runs steps -p app-audit; raw results the run stashed before that are under the archive's newest run-N/raw/"
+
+  # A short pass over what changed since the last audited commit: one sweep of small cells, each verifier writes its own record, and code does the bookkeeping the audit job gives to agents. No spot-check and no hunting rounds (they found 47 of one run's 80 candidates), so this finds the shallow part and audit stays the deep one.
+  - name: quick
+    serial_groups: [archive]
+
+    # A ceiling, not the target: a job killed before the archive put keeps nothing.
+    timeout: ((quick_timeout))
+    budget:
+      tokens: ((audit_token_budget))
+    plan:
+      - *get-skill
+      - *get-repo
+      - *get-src
+      - *get-tools
+      - *get-store
+      - *prior
+      - *build
+
+      # The get is one shallow commit, so the base commit is fetched by id, which is why this task has the network and the repository's token; no earlier run, a base the remote dropped or no change at all widens the scope to the whole tree, never fails the run.
+      - task: scope
+        tags: [((audit_worker))]
+        image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
+        env: ((github_env))
+        secrets: ((github_secrets))
+        timeout: 5m
+        inputs: [repo, prior]
+        outputs: [scope]
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import glob, json, os, re, subprocess
+          env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+          cfg = ["-c", "safe.directory=*", "-c", "credential.helper="]
+          # The helper reads the token from the environment when git asks, so it is never in argv.
+          if os.environ.get("GH_TOKEN"):
+              cfg += ["-c", 'credential.helper=!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f']
+          def git(*a):
+              r = subprocess.run(["git", *cfg, "-C", "repo", *a], env=env, capture_output=True, text=True)
+              if r.returncode: raise RuntimeError(" ".join(r.stderr.split())[:300])
+              return r.stdout
+          head = git("rev-parse", "HEAD").strip()
+          runs = sorted((int(m.group(1)), d) for d in glob.glob("prior/run-*") if (m := re.fullmatch(r"prior/run-(\d+)", d)))
+          def load(f):
+              try: return json.load(open(f))
+              except Exception: return None
+          base = run = None
+          for n, d in reversed(runs):
+              ref = (load(f"{d}/run-metadata.json") or {}).get("source_ref")
+              if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{40}", ref):
+                  base, run = ref, n
+                  break
+          changed, why, patch = [], None, ""
+          if base is None: why = "no earlier run recorded the commit it audited"
+          elif base == head: why = f"run-{run} audited this same commit"
+          else:
+              try:
+                  git("fetch", "-q", "--no-tags", "--no-auto-gc", "--depth", "1", "origin", base)
+                  changed = [p for p in git("diff", "--name-only", "--no-renames", base, head).split("\n") if p]
+                  patch = git("diff", "--no-renames", base, head)
+                  if not changed: why = f"nothing differs from the commit run-{run} audited"
+              except RuntimeError as e:
+                  why = f"could not read the commit run-{run} audited ({base[:12]}): {e}"
+          known = {}
+          for n, d in runs:
+              for rec in load(f"{d}/findings.json") or []:
+                  if isinstance(rec, dict) and isinstance(rec.get("fingerprint"), str): known[rec["fingerprint"]] = dict(rec, from_run=f"run-{n}")
+          touched = set(changed)
+          files = lambda rec: {s.get("file") for s in rec.get("trace") or [] if isinstance(s, dict)}
+          prior = [r for r in known.values() if r.get("verdict") in ("confirmed", "needs_validation") and files(r) & touched]
+          json.dump({"mode": "diff" if changed else "whole", "head": head, "base": base, "base_run": f"run-{run}" if run else None, "why": why, "changed": changed}, open("scope/scope.json", "w"), indent=2)
+          json.dump(prior, open("scope/prior-findings.json", "w"), indent=2)
+          open("scope/diff.patch", "w").write(patch[:300000])
+          if changed: print(f"scope: {len(changed)} files changed since run-{run} ({base[:12]}), {len(prior)} earlier findings run through them")
+          else: print(f"scope: the whole tree ({why})")
+          PY
+        assert:
+          stdout: "scope:"
+
+      # The audit's recon with the scope in front of it and a smaller cap: what changed decides the units, and each is sized for one short cell.
+      - <<: *recon
+        inputs: [skill, repo, bin, operator, prior, scope]
+        timeout: 10m
+        context_paths:
+          - skill/skills/security-audit/SKILL.md
+          - skill/skills/security-audit/RECONNAISSANCE.md
+          - skill/skills/security-audit/ATTACK-CLASSES.md
+          - operator/context.md
+          - scope/scope.json
+        messages:
+          - |
+            QUICK security audit of ((target_name)), ((target_description)).
+            The source is under repo/. Built artifacts are under bin/.
+            The skill directory is skill/skills/security-audit/.
+            The output directory is plan/.
+
+            WORKFLOW: this is a short pass, not the skill's six-phase audit:
+            one sweep of small assignments, then verification, both run by
+            later steps. Seed the plan and stop: do NOT hunt or verify, do NOT
+            run advise.cjs, the delegate or unit-review scripts, or any
+            Task-tool sub-agent, and ignore the skill's unit-review default
+            and its diff-review mode. You have ten minutes in all, so map only
+            what the scope needs.
+
+            SCOPE: scope/scope.json, in your context, says what this pass covers.
+              mode "diff": the files in "changed" differ from the commit an
+                earlier run audited. Cover those files and the code that calls
+                them or that they call, nothing else. scope/diff.patch is the
+                change itself: read it, in slices when it is long.
+                scope/prior-findings.json lists earlier findings whose trace
+                runs through a changed file: give each one a unit that asks
+                whether the change fixed it, kept it or made it worse.
+              mode "whole": there is no usable diff ("why" says so). Cover the
+                entry surfaces an unauthenticated caller reaches first.
+            Read nothing else under prior/. Set each unit's prior_status as the
+            skill defines, from scope/prior-findings.json alone.
+
+            Boot command: ((boot_command))
+            Health check URL: ((health_url))
+            Probe base URL: ((probe_base_url))
+
+            If boot_command is set, boot the application in the background, poll
+            the health URL, and probe only the routes the scope touches. If it
+            is empty, read the source only.
+
+            Write:
+              plan/architecture.md       trust boundaries and entry surfaces the scope touches, companion selection
+              plan/coverage-ledger.json  coverage units per the skill's schema, for the scope only
+              plan/units/index.json      a JSON array of hunter assignment ids
+              plan/units/<id>.md         one brief per assignment
+
+            An assignment is what one hunter finishes in ((quick_cell_timeout)):
+            one or two closely related units. At most ((quick_units)) assignments,
+            ranked by the skill's priority rules. A unit that does not fit is
+            deferred with reason budget_cannot_reserve_critics_and_validation,
+            lowest priority first.
+
+            Each brief lists its coverage ids, the repo-relative starting paths,
+            the selected companion blocks copied verbatim, and the exclusions.
+
+            Write index.json LAST, naming only briefs you actually wrote.
+      - *validate-plan
+
+      # The audit's sweep cell under a short deadline, which the agent is told up front; the brief was cut to fit it.
+      - try:
+          <<: *sweep-cell
+          timeout: ((quick_cell_timeout))
+        across: *by-unit
+        max_in_flight: ((quick_parallel))
+      - *merge-coverage
+      - *sweep-gate
+
+      # Code, where the audit has a consolidator agent (8 minutes in one run): candidates merge on an equal fingerprint only, so two wordings of one root cause are verified twice. rounds/ is written because reconcile and count read it.
+      - task: queue
+        tags: [((audit_worker))]
+        image: node:24-slim
+        network: none
+        inputs: [candidates0]
+        outputs: [queue, rounds]
+        run: |
+          set -eu
+          node - <<'JS'
+          const fs = require("fs");
+          const tryRead = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
+          const list = (x) => (Array.isArray(x) ? x : []);
+          const fpOk = (x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/.test(x);
+          const rank = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+          const sev = (x) => rank[x] ?? 9;
+          const byFp = new Map();
+          let folded = 0, dropped = 0;
+          const units = fs.existsSync("candidates0") ? fs.readdirSync("candidates0").sort() : [];
+          for (const unit of units) {
+            for (const c of list(tryRead(`candidates0/${unit}/report.json`)?.candidates)) {
+              if (!fpOk(c?.fingerprint)) { dropped++; continue; }
+              const seen = byFp.get(c.fingerprint);
+              if (seen) {
+                folded++;
+                seen.also.push({ unit, candidate: c });
+                if (sev(c.severity) < sev(seen.severity)) seen.severity = c.severity;
+                continue;
+              }
+              byFp.set(c.fingerprint, {
+                fingerprint: c.fingerprint,
+                severity: c.severity,
+                unit,
+                note: `The worker saw its own directory as candidates0/; from here it is candidates0/${unit}/, so its candidates0/evidence/1.txt is candidates0/${unit}/evidence/1.txt.`,
+                candidate: c,
+                also: [],
+                related_fingerprints: [],
+              });
+            }
+          }
+          const entries = [...byFp.values()].sort((a, b) => sev(a.severity) - sev(b.severity) || (a.fingerprint < b.fingerprint ? -1 : 1)).slice(0, ((verifier_cap)));
+          const ids = entries.map((e, i) => `q${String(i + 1).padStart(2, "0")}-${e.fingerprint.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 48).replace(/-+$/, "")}`.replace(/-$/, ""));
+          entries.forEach((e, i) => fs.writeFileSync(`queue/${ids[i]}.json`, JSON.stringify({ id: ids[i], ...e }, null, 2)));
+          fs.writeFileSync("queue/index.json", JSON.stringify(ids));
+          fs.writeFileSync("rounds/n", "0\n");
+          fs.writeFileSync("rounds/decision", "stop: a quick audit runs no hunting rounds\n");
+          console.log(`queue built: ${ids.length} candidates from ${units.length} workers (${folded} duplicates folded, ${dropped} without a usable fingerprint, ${byFp.size - ids.length} over the cap)`);
+          JS
+        assert:
+          stdout: "queue built:"
+      - *validate-queue
+
+      # Each verifier also writes its finding's record: the audit's one recorder took 11 minutes over 77 verdicts, and the verifier already holds the schema and the evidence.
+      - try:
+          <<: *verify-cell
+          inputs: [skill, repo, bin, plan, queue, candidates0, operator]
+          timeout: ((quick_cell_timeout))
+          messages:
+            - *verify-message
+            - |
+              QUICK PASS: no recorder follows you, so you also write this
+              finding's record. After verdict.json, write verdicts/record.json:
+              ONE JSON object per report-schema.json (in your context) for your
+              verdict's branch, with verdict, fingerprint (the queue entry's),
+              title, description and that branch's required fields. A path is
+              relative to the repository root, without repo/; cite only files
+              and lines you opened. The queue entry's "note" says where the
+              worker's evidence lies, and there is no spot/ or rounds/ here.
+              You have ((quick_cell_timeout)) in all: re-run the one decisive
+              probe first, write both files, then stop.
+        across: *by-candidate
+        max_in_flight: ((quick_parallel))
+
+      # The verdict file decides which branch a record is and the queue its fingerprint, so a record that disagrees with either is corrected, not trusted.
+      - task: records
+        tags: [((audit_worker))]
+        image: node:24-slim
+        network: none
+        inputs: [queue, verdicts]
+        outputs: [findings, recheck]
+        run: |
+          set -eu
+          node - <<'JS'
+          const fs = require("fs");
+          const tryRead = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
+          const fpOk = (x) => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]*$/.test(x);
+          const ids = tryRead("queue/index.json") ?? [];
+          const out = [];
+          let bare = 0;
+          for (const id of ids) {
+            const v = tryRead(`verdicts/${id}/verdict.json`), q = tryRead(`queue/${id}.json`), r = tryRead(`verdicts/${id}/record.json`);
+            if (!["confirmed", "needs_validation", "rejected"].includes(v?.verdict)) continue;
+            if (!r || typeof r !== "object" || Array.isArray(r)) { bare++; continue; }
+            r.verdict = v.verdict;
+            if (fpOk(q?.fingerprint)) r.fingerprint = q.fingerprint;
+            out.push(r);
+          }
+          fs.writeFileSync("findings/findings.json", JSON.stringify(out, null, 2));
+          fs.writeFileSync("recheck/errors.txt", "");
+          console.log(`records: ${out.length} of ${ids.length} queued candidates (${bare} verdicts came without a record)`);
+          JS
+        assert:
+          stdout: "records:"
+
+      # Skipped on the first pass, when there is nothing to correct; validate-findings routes back here once with the validator's errors.
+      - <<: *recorder
+        when: test -s recheck/errors.txt
+        timeout: 10m
+      - *sort-findings
+      - *reconcile
+      - *validate-ledger
+      - *check-findings
+      - *validate-findings
+      - *render
+
+      # The audit's reporter told what a quick pass is, so the page does not read as an audit.
+      - <<: *reporter
+        inputs: [skill, repo, plan, status, findings, report, scope]
+        timeout: 5m
+        context_paths:
+          - findings/findings.json
+          - status/run-metadata.json
+          - status/coverage-ledger.json
+          - scope/scope.json
+        messages:
+          - |
+            Write report/REPORT.md, one page. report/FINDINGS-DETAIL.md and
+            report/NEEDS-VALIDATION.md already exist, rendered from the records.
+            Don't edit them and don't repeat their detail.
+
+            First: this was a QUICK pass, and what it covered, from
+            scope/scope.json: the commit audited ("head"), and either the files
+            that changed since the commit "base_run" audited ("base"; give the
+            count, name a few), or the whole tree and why. It was one sweep of
+            short cells with no spot-check and no hunting rounds, so a clean
+            unit means nobody found anything there in a few minutes, and the
+            full audit is the one that goes deep. Then the run status from
+            status/run-metadata.json, which code wrote: complete, or incomplete
+            with its reasons and each open unit, unverified candidate and
+            unsettled fingerprint it lists. No coverage critic ran.
+            status/coverage-ledger.json is the ledger: say how many units were
+            covered, raised a claim, were blocked, deferred or never reached.
+            Then one table of the confirmed findings, worst first: title,
+            severity, the file it's in, and the fix in one line. Then the count
+            of open questions, pointing at NEEDS-VALIDATION.md. If any record's
+            text says "Operator-stated:", say how many verdicts rest on a fact
+            the operator supplied and nobody checked. Then what this pass did
+            not reach, and whether what it found is reason to run the full audit.
+
+            No exploit steps, payloads or secret values: name a secret's file
+            and line, never its value.
+      - *count
+      - *summary
+      - *put-archive
+      - *verify-gate
+    on_failure:
+      task: say-failed
+      image: alpine:3.21
+      network: none
+      run: |
+        echo "app-audit quick: a step said no — steps runs steps -p app-audit"
+    on_error:
+      task: say-errored
+      image: alpine:3.21
+      network: none
+      run: |
+        echo "app-audit quick: infrastructure said no — steps runs steps -p app-audit"
