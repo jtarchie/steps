@@ -78,6 +78,9 @@ type fakeFly struct {
 	// noBoot skips the sshd, for the tests that never dial.
 	noBoot bool
 
+	// ghosts are apps listed under the org whose Machines list answers 404, as an app another daemon deleted between the two calls.
+	ghosts []string
+
 	tunnels []flydial.Options
 	// silent makes every dial through a tunnel opened so far fail, as a tunnel whose path died does.
 	silent map[*fakeFlyTunnel]bool
@@ -267,6 +270,10 @@ func (f *fakeFly) listApps(w http.ResponseWriter, r *http.Request) {
 		if app.org == r.URL.Query().Get("org_slug") {
 			apps = append(apps, map[string]any{"name": name})
 		}
+	}
+
+	for _, name := range f.ghosts {
+		apps = append(apps, map[string]any{"name": name})
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"total_apps": len(apps), "apps": apps})
@@ -935,12 +942,18 @@ func TestFlySweepDeletesOnlyWhatThisDaemonLaunched(t *testing.T) {
 	}
 
 	fake.apps = map[string]*fakeFlyApp{
-		"steps-ours":        {org: "acme-real", machine: machine("docker:dind", stamped, "started")},
-		"steps-other-image": {org: "acme-real", machine: machine("nginx", stamped, "started")},
-		"steps-other-owner": {org: "acme-real", machine: machine("docker:dind", map[string]string{labelOwner: stamp("someone", RungLaunch, time.Now())}, "started")},
-		"steps-stopped":     {org: "acme-real", machine: machine("docker:dind", stamped, "stopped")},
-		"website":           {org: "acme-real", machine: machine("docker:dind", stamped, "started")},
+		"steps-0000000000000001": {org: "acme-real", machine: machine("docker:dind", stamped, "started")},
+		"steps-0000000000000002": {org: "acme-real", machine: machine("nginx", stamped, "started")},
+		"steps-0000000000000003": {org: "acme-real", machine: machine("docker:dind", map[string]string{labelOwner: stamp("someone", RungLaunch, time.Now())}, "started")},
+		"steps-0000000000000004": {org: "acme-real", machine: machine("docker:dind", stamped, "stopped")},
+		"website":                {org: "acme-real", machine: machine("docker:dind", stamped, "started")},
+		// An operator's shared app named with the prefix alone, holding a Machine of ours: the issue's collision.
+		"steps-workers": {org: "acme-real", machine: machine("docker:dind", stamped, "started")},
+		"steps-0123":    {org: "acme-real", machine: machine("docker:dind", stamped, "started")},
+		// The generated shape, but more Machines than steps ever puts in an app it creates.
+		"steps-00000000000000aa": {org: "acme-real", all: []*flyMachineInfo{machine("docker:dind", stamped, "started"), machine("docker:dind", stamped, "started")}},
 	}
+	fake.ghosts = []string{"steps-00000000000000ff"}
 
 	worker, err := ParseWorker("fly://launch/")
 	if err != nil {
@@ -955,8 +968,8 @@ func TestFlySweepDeletesOnlyWhatThisDaemonLaunched(t *testing.T) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 
-	if len(fake.deletes) != 1 || fake.deletes[0] != "steps-ours" {
-		t.Errorf("deleted %v, want only steps-ours", fake.deletes)
+	if !slices.Equal(fake.deletes, []string{"steps-0000000000000001"}) {
+		t.Errorf("deleted %v, want only steps-0000000000000001", fake.deletes)
 	}
 }
 
@@ -1123,7 +1136,7 @@ func TestFlySweepCoversEveryPlaceInARegion(t *testing.T) {
 
 	fake.mu.Lock()
 	app.all = []*flyMachineInfo{{ID: "shared", State: "started", Region: "iad", Created: now, Config: config}}
-	fake.apps["steps-own"] = &fakeFlyApp{org: "acme-real", machine: &flyMachineInfo{ID: "m", State: "started", Region: "iad", Created: now, Config: config}}
+	fake.apps["steps-00000000000000ee"] = &fakeFlyApp{org: "acme-real", machine: &flyMachineInfo{ID: "m", State: "started", Region: "iad", Created: now, Config: config}}
 	fake.mu.Unlock()
 
 	workers := make([]Worker, 0, 2)
@@ -1145,8 +1158,8 @@ func TestFlySweepCoversEveryPlaceInARegion(t *testing.T) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 
-	if !slices.Equal(fake.machineDeletes, []string{"shared"}) || !slices.Equal(fake.deletes, []string{"steps-own"}) {
-		t.Errorf("gave back Machines %v and apps %v, want shared and steps-own", fake.machineDeletes, fake.deletes)
+	if !slices.Equal(fake.machineDeletes, []string{"shared"}) || !slices.Equal(fake.deletes, []string{"steps-00000000000000ee"}) {
+		t.Errorf("gave back Machines %v and apps %v, want shared and steps-00000000000000ee", fake.machineDeletes, fake.deletes)
 	}
 }
 
@@ -1349,30 +1362,60 @@ func TestFlyWorkerRefusals(t *testing.T) {
 	t.Parallel()
 
 	for mapping, want := range map[string]string{
-		"fly://launch/?region=":                            "cannot name a Fly region",
-		"fly://launch/?region=us-east":                     "cannot name a Fly region",
-		"fly://launch/?size=huge":                          "cannot name a Fly size",
-		"fly://launch/?org=Not_A_Slug":                     "cannot name a Fly organization slug",
-		"fly://launch/?disk=0":                             "is not a volume size",
-		"fly://launch/?disk=big":                           "is not a volume size",
-		"fly://launch/-bad":                                "cannot name a Fly image",
-		"fly://root@launch/":                               "a username cannot be chosen",
-		"fly://steps-never-launched":                       "one that is already running cannot be named",
-		"fly://stopped/148e21ab?app=":                      "is found through its app",
-		"fly://stopped/148e21ab":                           "is found through its app",
-		"fly://stopped/?app=workers":                       "cannot name a Fly Machine",
-		"fly://stopped/Mine?app=workers":                   "cannot name a Fly Machine",
-		"fly://stopped/148e21ab?app=w&size=performance-2x": "already has its shape",
-		"fly://stopped/148e21ab?app=w&region=iad":          "already has its shape",
-		"fly://launch/?app=w&org=acme":                     "org= cannot be chosen with it",
-		"fly://launch/?app=":                               "cannot name a Fly app",
-		"fly://launch/?app=Not_An_App":                     "cannot name a Fly app",
-		"fly://launch/?capacity=spot":                      "capacity",
-		"fly://launch/?hostkey=SHA256:abcd":                "hostkey",
+		"fly://launch/?region=":                             "cannot name a Fly region",
+		"fly://launch/?region=us-east":                      "cannot name a Fly region",
+		"fly://launch/?size=huge":                           "cannot name a Fly size",
+		"fly://launch/?org=Not_A_Slug":                      "cannot name a Fly organization slug",
+		"fly://launch/?disk=0":                              "is not a volume size",
+		"fly://launch/?disk=big":                            "is not a volume size",
+		"fly://launch/-bad":                                 "cannot name a Fly image",
+		"fly://root@launch/":                                "a username cannot be chosen",
+		"fly://steps-never-launched":                        "one that is already running cannot be named",
+		"fly://stopped/148e21ab?app=":                       "is found through its app",
+		"fly://stopped/148e21ab":                            "is found through its app",
+		"fly://stopped/?app=workers":                        "cannot name a Fly Machine",
+		"fly://stopped/Mine?app=workers":                    "cannot name a Fly Machine",
+		"fly://stopped/148e21ab?app=w&size=performance-2x":  "already has its shape",
+		"fly://stopped/148e21ab?app=w&region=iad":           "already has its shape",
+		"fly://launch/?app=w&org=acme":                      "org= cannot be chosen with it",
+		"fly://launch/?app=":                                "cannot name a Fly app",
+		"fly://launch/?app=Not_An_App":                      "cannot name a Fly app",
+		"fly://launch/?capacity=spot":                       "capacity",
+		"fly://launch/?hostkey=SHA256:abcd":                 "hostkey",
+		"fly://launch/?app=steps-0123456789abcdef":          "deletes such an app whole",
+		"fly://stopped/148e21ab?app=steps-0123456789abcdef": "deletes such an app whole",
 	} {
 		_, err := ParseWorker(mapping)
 		if !errors.Is(err, ErrWorker) || !strings.Contains(err.Error(), want) {
 			t.Errorf("ParseWorker(%q) = %v, want an invalid worker naming %q", mapping, err, want)
+		}
+	}
+}
+
+// TestFlyAcceptsASharedAppNamedWithThePrefixAlone: only the generated name shape is refused, so an existing steps-workers keeps working.
+func TestFlyAcceptsASharedAppNamedWithThePrefixAlone(t *testing.T) {
+	t.Parallel()
+
+	for _, mapping := range []string{"fly://launch/?app=steps-workers", "fly://stopped/148e21ab?app=steps-workers"} {
+		_, err := ParseWorker(mapping)
+		if err != nil {
+			t.Errorf("ParseWorker(%q) = %v, want it accepted", mapping, err)
+		}
+	}
+}
+
+// TestFlyLaunchedAppNamesMatchTheSweep: an app name the sweep cannot recognize is an app it never reclaims.
+func TestFlyLaunchedAppNamesMatchTheSweep(t *testing.T) {
+	t.Parallel()
+
+	for range 100 {
+		name, err := flyAppName()
+		if err != nil {
+			t.Fatalf("flyAppName: %v", err)
+		}
+
+		if !flyLaunchedApp.MatchString(name) {
+			t.Fatalf("flyAppName() = %q, which the org sweep would never reclaim", name)
 		}
 	}
 }

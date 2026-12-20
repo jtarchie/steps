@@ -58,12 +58,12 @@ If the tunnel is lost — a laptop that slept, a network that changed — the ne
 
 A Fly **app** is the container Machines live in, and steps can use one two ways.
 
-| Question | `fly://launch/` | `fly://launch/?app=steps-workers` |
+| Question | `fly://launch/` | `fly://launch/?app=ci-workers` |
 |---|---|---|
 | The app | created for each Machine, deleted with it | yours, created once; steps never creates or deletes it |
 | Token needed | an **organization token**, which can act on every app in the organization | a **deploy token** for that one app, which can touch nothing else |
 | Giving a Machine back | one call: delete the app, and the Machine and volume go with it | two calls: destroy the Machine, then delete its volume once Fly lets go of it |
-| What a crash can leave | an app named `steps-…` | a Machine, or a volume with no Machine; the restart sweep deletes both |
+| What a crash can leave | an app named `steps-<16 hex digits>` | a Machine, or a volume with no Machine; the restart sweep deletes both |
 | Network | each Machine alone on its own private network | every Machine from the mapping on the app's one network |
 
 Pick `?app=` when the daemon's token should not reach your other apps. Pick the default when you would rather have nothing to create and each job isolated from the next.
@@ -71,12 +71,12 @@ Pick `?app=` when the daemon's token should not reach your other apps. Pick the 
 To use `?app=`, create the app on a private network of its own, and a token for it:
 
 ```bash
-fly apps create steps-workers --network steps-workers
-export FLY_API_TOKEN="$(fly tokens create deploy -a steps-workers)"
+fly apps create ci-workers --network ci-workers
+export FLY_API_TOKEN="$(fly tokens create deploy -a ci-workers)"
 ```
 
 ```bash
-steps web --worker "fly=fly://launch/?app=steps-workers&idle=10m"
+steps web --worker "fly=fly://launch/?app=ci-workers&idle=10m"
 ```
 
 `?org=` is refused with `?app=`: the app already belongs to an organization. Keep the app for steps alone. The sweep only deletes what carries this daemon's own marks, but one ssh certificate logs in to every Machine in the app.
@@ -88,19 +88,19 @@ steps web --worker "fly=fly://launch/?app=steps-workers&idle=10m"
 Create the app, the volume and the Machine once, then stop it:
 
 ```bash
-fly apps create steps-workers --network steps-workers
-fly volumes create docker -a steps-workers -r iad -s 50 --vm-size performance-8x --yes
-fly machine run docker:dind -a steps-workers -r iad --vm-size performance-8x \
+fly apps create ci-workers --network ci-workers
+fly volumes create docker -a ci-workers -r iad -s 50 --vm-size performance-8x --yes
+fly machine run docker:dind -a ci-workers -r iad --vm-size performance-8x \
   --volume docker:/var/lib/docker --restart no --detach \
   -- dockerd --host=unix:///var/run/docker.sock --host=tcp://127.0.0.1:2375
-fly machine stop <machine id> -a steps-workers
-export FLY_API_TOKEN="$(fly tokens create deploy -a steps-workers)"
+fly machine stop <machine id> -a ci-workers
+export FLY_API_TOKEN="$(fly tokens create deploy -a ci-workers)"
 ```
 
 `fly machine run` prints the Machine id. The `dockerd` command has to be exactly this one: steps reaches Docker on `127.0.0.1:2375` inside the Machine. `--restart no` keeps Fly from starting the Machine again behind steps' back.
 
 ```bash
-steps web --worker "fly=fly://stopped/<machine id>?app=steps-workers&idle=10m"
+steps web --worker "fly=fly://stopped/<machine id>?app=ci-workers&idle=10m"
 ```
 
 What steps does with it:
@@ -179,17 +179,17 @@ A volume attached to a Machine is never touched by either rule, and neither is o
 
 A parked Machine that a crashed daemon left running is stopped by the same start-up sweep, if a `fly://stopped/` mapping still names it.
 
-Without `?app=`, a restarted `steps web` finds its own: before serving any pipeline it lists the `steps-` apps in every organization a `fly://` mapping names and deletes each one whose Machine carries its own `steps-owner` stamp, was created within fifteen minutes of that stamp, is in a region a mapping names, and has the image and size a mapping there launches. Metadata alone is never proof, since anyone holding the token could write it.
+Without `?app=`, a restarted `steps web` finds its own: before serving any pipeline it lists the apps named `steps-` plus sixteen hex digits — the name steps gives each app it creates — in every organization a `fly://` mapping names, and deletes one only when it holds a single Machine, and that Machine carries its own `steps-owner` stamp, was created within fifteen minutes of that stamp, is in a region a mapping names, and has the image and size a mapping there launches. Metadata alone is never proof, since anyone holding the token could write it. An app you created for `?app=` is never deleted, and `?app=` refuses a name of that shape.
 
 Anything else — a one-shot `steps run` killed mid-job, say — is listed by name:
 
 ```bash
-fly apps list | grep '^steps-'
+fly apps list | grep -E '^steps-[0-9a-f]{16}\b'
 fly apps destroy steps-0123456789abcdef --yes
 
 # under ?app=
-fly machine list -a steps-workers
-fly volumes list -a steps-workers
+fly machine list -a ci-workers
+fly volumes list -a ci-workers
 ```
 
 ## When it does not work
@@ -215,6 +215,8 @@ fly volumes list -a steps-workers
 **`one that is already running cannot be named`** — the mapping is `fly://<something>` with no rung. Use `fly://launch/` or `fly://stopped/<machine id>?app=<app>`.
 
 **`a parked Machine is found through its app`** — `fly://stopped/<machine id>` needs `?app=<app>`.
+
+**`has the name steps gives an app it creates for each Machine`** — `?app=` names an app called `steps-` plus sixteen hex digits, which is the name a start-up sweep deletes whole. Give the shared app another name, such as `ci-workers`.
 
 **`app … has no Machine …`** — the id is wrong, or the Machine is in another app. `fly machine list -a <app>` prints the ids.
 
