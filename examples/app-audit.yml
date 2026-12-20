@@ -1013,7 +1013,7 @@ jobs:
             Write:
               plan/architecture.md       trust boundaries, entry surfaces, companion selection
               plan/coverage-ledger.json  deterministic coverage units per the skill's schema
-              plan/units/index.json      a JSON array of hunter assignment ids
+              plan/units/index.json      a JSON array of hunter assignment ids, each lower case: ^[a-z0-9][a-z0-9_-]{0,63}$
               plan/units/<id>.md         one brief per assignment
 
             An assignment is what one hunter owns: closely related units in one
@@ -2385,7 +2385,7 @@ jobs:
             Write:
               plan/architecture.md       trust boundaries and entry surfaces the scope touches, companion selection
               plan/coverage-ledger.json  coverage units per the skill's schema, for the scope only
-              plan/units/index.json      a JSON array of hunter assignment ids
+              plan/units/index.json      a JSON array of hunter assignment ids, each lower case: ^[a-z0-9][a-z0-9_-]{0,63}$
               plan/units/<id>.md         one brief per assignment
 
             An assignment is what one hunter finishes in ((quick_cell_timeout)):
