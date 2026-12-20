@@ -212,10 +212,14 @@ func marshalSpanContent(v any) string {
 	return string(raw)
 }
 
-// shellProgram is the first program a shell command runs, past leading VAR=value assignments and an env prefix, as a basename: the one piece of a command that is low-cardinality and carries no secret. It answers "" for anything it cannot read with certainty (an expansion, an env flag taking an argument, an unclosed quote) rather than risk exporting part of a value.
+// maxCdSkips bounds how many leading `cd <dir> &&` hops shellProgram reads past: it runs inline as every tool span starts, so a command of thousands of chained cds must not cost a pass each. Past the cap the command reads `cd`, which is still true and still safe.
+const maxCdSkips = 8
+
+// shellProgram is the first program a shell command runs, past leading VAR=value assignments and an env prefix, as a basename: the one piece of a command that is low-cardinality and carries no secret. A leading `cd <dir>` followed by `&&`, `;` or a newline is read past (up to maxCdSkips of them), so `cd sub && make` reads make; its directory is never the answer, and a cd followed by anything else reads cd. It answers "" for anything it cannot read with certainty (an expansion, an env flag taking an argument, an unclosed quote) rather than risk exporting part of a value.
 func shellProgram(command string) string {
 	rest := strings.TrimLeft(command, " \t\n({!")
 	afterEnv := false
+	skips := 0
 
 	for {
 		word, next, ok := shellWord(rest)
@@ -236,6 +240,19 @@ func shellProgram(command string) string {
 			continue
 		}
 
+		after, skipped, unreadable := skipCd(word, rest, skips)
+		if unreadable {
+			return ""
+		}
+
+		if skipped {
+			rest = after
+			afterEnv = false
+			skips++
+
+			continue
+		}
+
 		program := path.Base(word)
 		if !isProgramName(program) {
 			return ""
@@ -243,6 +260,37 @@ func shellProgram(command string) string {
 
 		return program
 	}
+}
+
+// skipCd says whether word, the program shellProgram has reached, is a cd to read past: a bare cd, while fewer than maxCdSkips have been, then at most one directory word and a separator (&& but not &&&, ; but not ;; — a case terminator — or a newline) checked on the raw text, so a quoted or escaped '&&' is an argument and never a separator, then something to run: a cd with nothing after its separator (`cd sub;`, a trailing newline) ran alone. When skipped, next is what follows the separator. Anything else keeps cd, except an unclosed quote or a `&&&`, which no shell reads, and so make the command unreadable.
+func skipCd(word, rest string, skips int) (next string, skipped, unreadable bool) {
+	if word != "cd" || skips >= maxCdSkips {
+		return "", false, false
+	}
+
+	raw := strings.TrimLeft(rest, " \t")
+
+	if strings.IndexAny(raw, "&;\n") != 0 {
+		dir, after, ok := shellWord(raw)
+		if dir == "" {
+			return "", false, !ok
+		}
+
+		raw = strings.TrimLeft(after, " \t")
+	}
+
+	switch {
+	case strings.HasPrefix(raw, "&&&"):
+		return "", false, true
+	case strings.HasPrefix(raw, "&&"):
+		raw = raw[2:]
+	case strings.HasPrefix(raw, ";") && !strings.HasPrefix(raw, ";;"), strings.HasPrefix(raw, "\n"):
+		raw = raw[1:]
+	default:
+		return "", false, false
+	}
+
+	return strings.TrimLeft(raw, " \t\n({!"), strings.TrimLeft(raw, " \t\r\n") != "", false
 }
 
 // prefixWord says whether word comes before the program (an assignment, env itself, or one of env's argumentless flags), and whether it is an env flag that may take an argument this cannot tell from the program.

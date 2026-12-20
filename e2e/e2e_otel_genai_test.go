@@ -537,3 +537,52 @@ jobs:
 		}
 	}
 }
+
+// TestOTelNamesTheProgramPastALeadingCd: a run_shell command that opens with `cd <dir> &&` is named by the program after it, and the directory — which carries the marker here — is never exported, with content capture off.
+func TestOTelNamesTheProgramPastALeadingCd(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	fake := newFakeLLM(t,
+		callsTool("run_shell", map[string]any{"command": `cd "$(dirname hushfile)" && SECRETISH="hush value" true --flagged`}),
+		says("Ran it."),
+	)
+
+	mustRun(t, writePipeline(t, t.TempDir(), fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: runner
+  source:
+    endpoint: %s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools: [run_shell]
+
+jobs:
+- name: build
+  plan:
+  - agent: runner
+    messages:
+      - Run the command.
+`, fake.URL)))
+
+	spans, _ := collector.snapshot()
+	tool := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "execute_tool run_shell")
+
+	if got := spanAttr(tool, "process.executable.name"); got != "true" {
+		t.Errorf("process.executable.name = %q, want true", got)
+	}
+
+	if got := spanAttr(tool, "gen_ai.tool.call.arguments"); got != "" {
+		t.Errorf("gen_ai.tool.call.arguments = %q, want it absent with content capture off", got)
+	}
+
+	for _, attr := range tool.GetAttributes() {
+		value := attr.GetValue().GetStringValue()
+		if strings.Contains(value, "hush") || strings.Contains(value, "flagged") {
+			t.Errorf("%s = %q carries part of the command beyond its program", attr.GetKey(), value)
+		}
+	}
+}
