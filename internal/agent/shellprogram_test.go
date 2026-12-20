@@ -74,6 +74,9 @@ func TestShellProgramReadsPastALeadingCd(t *testing.T) {
 		chain(maxCdSkips): "make",
 		// kept as cd
 		"cd hushdir":                     "cd",
+		"cd hushdir;":                    "cd",
+		"cd hushdir\n":                   "cd",
+		"cd hushdir && \n":               "cd",
 		"cd hushdir extra && make":       "cd",
 		"cd -P hushdir && make":          "cd",
 		"cd hushdir || exit 1":           "cd",
@@ -95,7 +98,7 @@ func TestShellProgramReadsPastALeadingCd(t *testing.T) {
 		"cd x && env -u K git":        "",
 		"cd 'unclosed && make":        "",
 		"cd x &&& make":               "",
-		"cd x;":                       "",
+		"cd x && ;":                   "",
 	} {
 		if got := shellProgram(command); got != want {
 			t.Errorf("shellProgram(%q) = %q, want %q", command, got, want)

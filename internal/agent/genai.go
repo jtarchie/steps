@@ -246,6 +246,11 @@ func shellProgram(command string) string {
 		}
 
 		if outcome == cdSkipped {
+			// A cd with nothing after its separator (`cd sub;`, a trailing newline) ran alone: it reads cd.
+			if strings.TrimLeft(after, " \t\r\n") == "" {
+				return "cd"
+			}
+
 			rest = strings.TrimLeft(after, " \t\n({!")
 			afterEnv = false
 			skips++
