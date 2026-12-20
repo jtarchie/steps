@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +63,7 @@ type fakeFly struct {
 	deletes   []string
 	// machineDeletes and volumeDeletes are what was given back inside an app that stayed.
 	machineDeletes, volumeDeletes []string
+	calls                         []string
 	// holdVolume is how many volume deletes are refused after its Machine is destroyed, as Fly refuses until the Machine has let go.
 	holdVolume int
 	certs      []map[string]any
@@ -133,6 +135,9 @@ func newFakeFly(t *testing.T) *fakeFly {
 
 	shrinkAcquireWaits(t)
 
+	// Each fake signs with an authority of its own, and a certificate cached under an app name another test also used would be refused here.
+	flyCerts.Clear()
+
 	t.Setenv("FLY_API_TOKEN", "fm2_test")
 	t.Setenv("FLY_ACCESS_TOKEN", "")
 
@@ -173,6 +178,10 @@ func (f *fakeFly) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps", locked(f.createApp))
 	mux.HandleFunc("DELETE /v1/apps/{app}", locked(f.deleteApp))
 	mux.HandleFunc("GET /v1/apps/{app}", locked(f.getApp))
+	mux.HandleFunc("POST /v1/apps/{app}/machines/{id}/start", locked(f.startMachine))
+	mux.HandleFunc("POST /v1/apps/{app}/machines/{id}/stop", locked(f.stopMachine))
+	mux.HandleFunc("POST /v1/apps/{app}/machines/{id}/metadata/{key}", locked(f.setMetadata))
+	mux.HandleFunc("DELETE /v1/apps/{app}/machines/{id}/metadata/{key}", locked(f.setMetadata))
 	mux.HandleFunc("GET /v1/apps/{app}/volumes", locked(f.listVolumes))
 	mux.HandleFunc("DELETE /v1/apps/{app}/volumes/{id}", locked(f.deleteVolume))
 	mux.HandleFunc("DELETE /v1/apps/{app}/machines/{id}", locked(f.deleteMachine))
@@ -312,6 +321,86 @@ func (f *fakeFly) createVolume(w http.ResponseWriter, r *http.Request) {
 	volume := flyVolumeInfo{ID: "vol_" + strconv.Itoa(len(app.volumes)), Name: name, Region: region}
 	app.stored = append(app.stored, volume)
 	writeJSON(w, http.StatusOK, map[string]any{"id": volume.ID})
+}
+
+// parkedOf answers 404 for a Machine the app does not hold.
+func (f *fakeFly) parkedOf(w http.ResponseWriter, r *http.Request) (*fakeFlyApp, *flyMachineInfo) {
+	app, ok := f.apps[r.PathValue("app")]
+	if !ok || app.find(r.PathValue("id")) == nil {
+		http.Error(w, `{"error":"machine not found"}`, http.StatusNotFound)
+
+		return nil, nil
+	}
+
+	return app, app.find(r.PathValue("id"))
+}
+
+// startMachine boots a new sshd, because a Machine's ssh host key changes on every start.
+func (f *fakeFly) startMachine(w http.ResponseWriter, r *http.Request) {
+	app, machine := f.parkedOf(w, r)
+	if machine == nil {
+		return
+	}
+
+	if machine.State != "stopped" {
+		http.Error(w, `{"error":"machine still active, refusing to start"}`, http.StatusPreconditionFailed)
+
+		return
+	}
+
+	machine.State = "started"
+	machine.Events = append([]flyEvent{{Type: "start", Timestamp: time.Now().UnixMilli()}}, machine.Events...)
+	f.calls = append(f.calls, "start")
+
+	if !f.noBoot {
+		if app.sshds == nil {
+			app.sshds = map[string]*testSSHD{}
+		}
+
+		app.sshds[machine.ID] = f.boot() //nolint:contextcheck // the sshd lives as long as the test, not the request
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"previous_state": "stopped"})
+}
+
+func (f *fakeFly) stopMachine(w http.ResponseWriter, r *http.Request) {
+	_, machine := f.parkedOf(w, r)
+	if machine == nil {
+		return
+	}
+
+	machine.State = "stopping"
+	f.calls = append(f.calls, "stop")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (f *fakeFly) setMetadata(w http.ResponseWriter, r *http.Request) {
+	_, machine := f.parkedOf(w, r)
+	if machine == nil {
+		return
+	}
+
+	if r.Method == http.MethodDelete {
+		delete(machine.Config.Metadata, r.PathValue("key"))
+		f.calls = append(f.calls, "unstamp")
+		w.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+
+	var body struct {
+		Value string `json:"value"`
+	}
+
+	_ = json.NewDecoder(r.Body).Decode(&body)
+
+	if machine.Config.Metadata == nil {
+		machine.Config.Metadata = map[string]string{}
+	}
+
+	machine.Config.Metadata[r.PathValue("key")] = body.Value
+	f.calls = append(f.calls, "stamp")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (f *fakeFly) getApp(w http.ResponseWriter, r *http.Request) {
@@ -493,6 +582,14 @@ func (f *fakeFly) getMachine(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case f.state != "":
 		machine.State = f.state
+	case machine.State == "stopping":
+		// One read of stopping, as a stop in flight gives, and then it has landed.
+		writeJSON(w, http.StatusOK, machine)
+
+		machine.State = "stopped"
+
+		return
+	case machine.State == "stopped":
 	case app.gets <= f.startingPolls:
 		machine.State = "starting"
 	default:
@@ -1053,6 +1150,173 @@ func TestFlySweepCoversEveryPlaceInARegion(t *testing.T) {
 	}
 }
 
+const parkedFlyMachine = "0123456789abcd"
+
+// parkFlyMachine puts a Machine the operator created into the shared app, in the given state.
+func parkFlyMachine(fake *fakeFly, state string, metadata map[string]string, started time.Time) *flyMachineInfo {
+	app := sharedFlyApp(fake)
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	machine := &flyMachineInfo{
+		ID: parkedFlyMachine, State: state, Region: "iad", PrivateIP: "fdaa:0:9::2", Created: time.Now().Add(-48 * time.Hour).UTC().Format(time.RFC3339),
+		Config: &flyConfig{Image: "docker:dind", Guest: flyGuestFor(flyDefaultSize), Metadata: metadata},
+	}
+	if !started.IsZero() {
+		machine.Events = []flyEvent{{Type: "start", Timestamp: started.UnixMilli()}}
+	}
+
+	app.all = []*flyMachineInfo{machine}
+
+	return machine
+}
+
+func (f *fakeFly) assertCalls(t *testing.T, want ...string) {
+	t.Helper()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if !slices.Equal(f.calls, want) {
+		t.Errorf("calls on the parked Machine = %v, want %v", f.calls, want)
+	}
+
+	if len(f.machineDeletes)+len(f.volumeDeletes)+len(f.deletes) != 0 {
+		t.Errorf("deleted Machines %v, volumes %v, apps %v: a parked Machine is the operator's to delete", f.machineDeletes, f.volumeDeletes, f.deletes)
+	}
+}
+
+// TestFlyStartsAParkedMachineAndStopsItAfter runs two jobs on one parked Machine: stamped before it is started, stopped and unstamped after, and started again while the first stop is still landing, with the new ssh host key every boot brings.
+func TestFlyStartsAParkedMachineAndStopsItAfter(t *testing.T) {
+	fake := newFakeFly(t)
+	fake.dockerSocket = hostDockerSocket(t)
+	parkFlyMachine(fake, "stopped", nil, time.Time{})
+
+	mapping := "fly://stopped/" + parkedFlyMachine + "?app=workers&idle=0s"
+
+	for _, want := range [][]string{{"stamp", "start", "unstamp", "stop"}, {"stamp", "start", "unstamp", "stop", "stamp", "start", "unstamp", "stop"}} {
+		leases, resolved := resolveFly(t, mapping)
+
+		if got := runOnFly(t, resolved, "cat data/seed.txt > out/report.txt"); got != "seed\n" {
+			t.Fatalf("out/report.txt = %q, want %q", got, "seed\n")
+		}
+
+		if resolved.Instance != parkedFlyMachine || resolved.URL != "fly://"+parkedFlyMachine {
+			t.Errorf("resolved to %q, want the parked Machine", resolved.URL)
+		}
+
+		err := leases.ReleaseAll(context.Background())
+		if err != nil {
+			t.Fatalf("ReleaseAll: %v", err)
+		}
+
+		fake.assertCalls(t, want...)
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if len(fake.tunnels) != 2 || fake.tunnels[1].NetworkName != "workers-net" {
+		t.Errorf("tunnels = %+v, want one for each life, into the app's network", fake.tunnels)
+	}
+}
+
+// TestFlyStopsARunningParkedMachineOnlyWhenItStartedIt: a Machine found running may be anybody's work in progress, and only this daemon's stamp, set at the start the Machine itself reports, makes it this daemon's to stop.
+func TestFlyStopsARunningParkedMachineOnlyWhenItStartedIt(t *testing.T) {
+	now := time.Now()
+	ours := map[string]string{labelOwner: stamp("ownerid", RungStopped, now)}
+
+	for name, tc := range map[string]struct {
+		metadata map[string]string
+		started  time.Time
+		want     []string
+	}{
+		"no stamp":                         {nil, now, nil},
+		"this daemon's stamp and start":    {ours, now, []string{"unstamp", "stop"}},
+		"another daemon's stamp":           {map[string]string{labelOwner: stamp("someone", RungStopped, now)}, now, nil},
+		"a start long after its own stamp": {ours, now.Add(time.Hour), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeFly(t)
+			fake.noBoot = true
+			parkFlyMachine(fake, "started", maps.Clone(tc.metadata), tc.started)
+
+			leases, _ := resolveFly(t, "fly://stopped/"+parkedFlyMachine+"?app=workers&idle=0s")
+
+			err := leases.ReleaseAll(context.Background())
+			if err != nil {
+				t.Fatalf("ReleaseAll: %v", err)
+			}
+
+			fake.assertCalls(t, tc.want...)
+		})
+	}
+}
+
+// TestFlySweepParksOnlyTheMachinesItsMappingsName: a stamp is writable by anyone holding the token, so it stops a Machine only when a mapping also names that Machine.
+func TestFlySweepParksOnlyTheMachinesItsMappingsName(t *testing.T) {
+	fake := newFakeFly(t)
+	fake.noBoot = true
+
+	now := time.Now()
+	stamped := func() map[string]string { return map[string]string{labelOwner: stamp("ownerid", RungStopped, now)} }
+	named := parkFlyMachine(fake, "started", stamped(), now)
+
+	fake.mu.Lock()
+	app := fake.apps["workers"]
+	unnamed := &flyMachineInfo{ID: "ffffffffffffff", State: "started", Region: "iad", Config: &flyConfig{Image: "docker:dind", Metadata: stamped()}, Events: named.Events}
+	app.all = append(app.all, unnamed)
+	app.stored = []flyVolumeInfo{{ID: "vol_old", Name: flyVolumePrefix + "run", Region: "iad", Created: now.Add(-time.Hour).UTC().Format(time.RFC3339)}}
+	fake.mu.Unlock()
+
+	worker := mustParse(t, "fly://stopped/"+parkedFlyMachine+"?app=workers")
+
+	err := sweepFly(context.Background(), "ownerid", worker, []Worker{worker})
+	if err != nil {
+		t.Fatalf("sweepFly: %v", err)
+	}
+
+	fake.assertCalls(t, "unstamp", "stop")
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+
+	if named.State != "stopping" || unnamed.State != "started" {
+		t.Errorf("the named Machine is %s and the unnamed one %s, want only the named one stopped", named.State, unnamed.State)
+	}
+}
+
+// TestFlyLaunchIntoASharedAppClearsOldLeftovers: a one-shot run that was killed has no daemon to come back for its volume, so the next launch into the app deletes it, and leaves one young enough to be a launch still under way.
+func TestFlyLaunchIntoASharedAppClearsOldLeftovers(t *testing.T) {
+	fake := newFakeFly(t)
+	fake.noBoot = true
+	app := sharedFlyApp(fake)
+
+	at := func(age time.Duration) string { return time.Now().Add(-age).UTC().Format(time.RFC3339) }
+
+	fake.mu.Lock()
+	app.stored = []flyVolumeInfo{
+		{ID: "vol_old_run", Name: flyVolumeName(""), Region: "iad", Created: at(time.Hour)},
+		{ID: "vol_old_daemon", Name: flyVolumeName("someone"), Region: "iad", Created: at(time.Hour)},
+		{ID: "vol_young", Name: flyVolumeName(""), Region: "iad", Created: at(time.Minute)},
+		{ID: "vol_old_data", Name: "pgdata", Region: "iad", Created: at(time.Hour)},
+	}
+	fake.mu.Unlock()
+
+	_, release, err := acquireFly(context.Background(), mustParse(t, "fly://launch/?app=workers"))
+	if err != nil {
+		t.Fatalf("acquireFly: %v", err)
+	}
+
+	err = release(context.Background())
+	if err != nil {
+		t.Fatalf("release: %v", err)
+	}
+
+	fake.assertGaveBack(t, []string{"mach1"}, []string{"vol_1", "vol_old_daemon", "vol_old_run"})
+}
+
 func TestFlyWorkerGrammar(t *testing.T) {
 	t.Parallel()
 
@@ -1085,21 +1349,26 @@ func TestFlyWorkerRefusals(t *testing.T) {
 	t.Parallel()
 
 	for mapping, want := range map[string]string{
-		"fly://launch/?region=":             "cannot name a Fly region",
-		"fly://launch/?region=us-east":      "cannot name a Fly region",
-		"fly://launch/?size=huge":           "cannot name a Fly size",
-		"fly://launch/?org=Not_A_Slug":      "cannot name a Fly organization slug",
-		"fly://launch/?disk=0":              "is not a volume size",
-		"fly://launch/?disk=big":            "is not a volume size",
-		"fly://launch/-bad":                 "cannot name a Fly image",
-		"fly://root@launch/":                "a username cannot be chosen",
-		"fly://steps-never-launched":        "only launches Machines",
-		"fly://stopped/148e21":              "only launches Machines",
-		"fly://launch/?app=w&org=acme":      "org= cannot be chosen with it",
-		"fly://launch/?app=":                "cannot name a Fly app",
-		"fly://launch/?app=Not_An_App":      "cannot name a Fly app",
-		"fly://launch/?capacity=spot":       "capacity",
-		"fly://launch/?hostkey=SHA256:abcd": "hostkey",
+		"fly://launch/?region=":                            "cannot name a Fly region",
+		"fly://launch/?region=us-east":                     "cannot name a Fly region",
+		"fly://launch/?size=huge":                          "cannot name a Fly size",
+		"fly://launch/?org=Not_A_Slug":                     "cannot name a Fly organization slug",
+		"fly://launch/?disk=0":                             "is not a volume size",
+		"fly://launch/?disk=big":                           "is not a volume size",
+		"fly://launch/-bad":                                "cannot name a Fly image",
+		"fly://root@launch/":                               "a username cannot be chosen",
+		"fly://steps-never-launched":                       "one that is already running cannot be named",
+		"fly://stopped/148e21ab?app=":                      "is found through its app",
+		"fly://stopped/148e21ab":                           "is found through its app",
+		"fly://stopped/?app=workers":                       "cannot name a Fly Machine",
+		"fly://stopped/Mine?app=workers":                   "cannot name a Fly Machine",
+		"fly://stopped/148e21ab?app=w&size=performance-2x": "already has its shape",
+		"fly://stopped/148e21ab?app=w&region=iad":          "already has its shape",
+		"fly://launch/?app=w&org=acme":                     "org= cannot be chosen with it",
+		"fly://launch/?app=":                               "cannot name a Fly app",
+		"fly://launch/?app=Not_An_App":                     "cannot name a Fly app",
+		"fly://launch/?capacity=spot":                      "capacity",
+		"fly://launch/?hostkey=SHA256:abcd":                "hostkey",
 	} {
 		_, err := ParseWorker(mapping)
 		if !errors.Is(err, ErrWorker) || !strings.Contains(err.Error(), want) {

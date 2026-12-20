@@ -58,7 +58,10 @@ STEPS_TEST_FLY_ORG=personal FLY_API_TOKEN="$(fly tokens create org -o personal)"
 
 # the ?app= path: an app of your own and a deploy token for it
 fly apps create steps-test-shared --network steps-test-shared
-STEPS_TEST_FLY_APP=steps-test-shared FLY_API_TOKEN="$(fly tokens create deploy -a steps-test-shared)" go test ./internal/venue -run TestFlyRealRunsInASharedApp -v
+STEPS_TEST_FLY_APP=steps-test-shared FLY_API_TOKEN="$(fly tokens create deploy -a steps-test-shared)" go test ./internal/venue -run 'TestFlyRealRunsInASharedApp|TestFlyRealSweepGivesBackWhatACrashLeft' -v
+
+# fly://stopped/: a parked Machine in that app, made as docs/fly-workers.md says, then
+STEPS_TEST_FLY_APP=steps-test-shared STEPS_TEST_FLY_PARKED=<machine id> FLY_API_TOKEN=... go test ./internal/venue -run TestFlyRealStartsAParkedMachineTwice -v
 ```
 
 ## Down

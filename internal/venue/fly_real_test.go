@@ -160,6 +160,64 @@ func assertFlySwept(t *testing.T, api *flyClient, app, theirs, orphan string) {
 	}
 }
 
+// TestFlyRealStartsAParkedMachineTwice is fly://stopped/ against Fly itself, opt-in: STEPS_TEST_FLY_PARKED names a stopped Machine in STEPS_TEST_FLY_APP, made with the commands docs/fly-workers.md gives. Two jobs, so the second meets the first one's stop and a new ssh host key; then a start with no release, which a restart's sweep has to park.
+func TestFlyRealStartsAParkedMachineTwice(t *testing.T) {
+	app, id := os.Getenv("STEPS_TEST_FLY_APP"), os.Getenv("STEPS_TEST_FLY_PARKED")
+	if app == "" || id == "" || os.Getenv("FLY_API_TOKEN") == "" {
+		t.Skip("no parked Fly Machine — export STEPS_TEST_FLY_PARKED and STEPS_TEST_FLY_APP, and a deploy token for the app as FLY_API_TOKEN")
+	}
+
+	mapping := "fly://stopped/" + id + "?app=" + app
+	worker := mustParse(t, mapping)
+
+	api, err := flyFor(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, word := range []string{"first", "second"} {
+		leases, resolved := resolveFly(t, mapping)
+
+		if got := runOnFly(t, resolved, "echo "+word+" > out/report.txt"); got != word+"\n" {
+			t.Fatalf("the %s job wrote %q", word, got)
+		}
+
+		err := leases.ReleaseAll(context.Background())
+		if err != nil {
+			t.Fatalf("ReleaseAll after the %s job: %v", word, err)
+		}
+
+		assertFlyParked(t, api, app, id)
+	}
+
+	resolveFly(t, mapping)
+
+	err = sweepFly(context.Background(), "ownerid", worker, []Worker{worker})
+	if err != nil {
+		t.Fatalf("sweepFly: %v", err)
+	}
+
+	assertFlyParked(t, api, app, id)
+}
+
+// assertFlyParked holds a Machine to being on its way down or down, and to carrying no stamp.
+func assertFlyParked(t *testing.T, api *flyClient, app, id string) {
+	t.Helper()
+
+	machine, err := api.machine(context.Background(), app, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if machine.State != "stopping" && machine.State != "stopped" {
+		t.Errorf("Machine %s is %s, want it stopped", id, machine.State)
+	}
+
+	if value := flyStampOf(*machine); value != "" {
+		t.Errorf("Machine %s still carries the stamp %s", id, value)
+	}
+}
+
 func assertFlyAppEmpty(t *testing.T, resolved Worker, app string) {
 	t.Helper()
 

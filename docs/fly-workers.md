@@ -2,7 +2,12 @@
 
 How a `fly://` worker works, what to set up on the Fly.io side, and a pipeline that uses one.
 
-`fly://` only **launches**: each job that needs it gets a Fly **Machine** (Fly's word for an on-demand virtual machine) running Docker, which steps creates and deletes. Setting it up takes one API token: there is no image to build, no template, no firewall rule and no inbound port.
+A `fly://` worker is a Fly **Machine** (Fly's word for an on-demand virtual machine) running Docker. There are two ways to get one:
+
+- **`fly://launch/`** creates a Machine for the job and deletes it afterwards. Nothing persists, so every job pulls its images again. Setup is one API token.
+- **`fly://stopped/<machine id>?app=<app>`** starts a Machine you created once and stops it again after the job. Its disk keeps the images and build caches between jobs, and a start takes a few seconds. See [A parked Machine](#a-parked-machine).
+
+Neither needs an image built, a template, a firewall rule or an inbound port.
 
 ## The defaults, up front
 
@@ -76,6 +81,36 @@ steps web --worker "fly=fly://launch/?app=steps-workers&idle=10m"
 
 `?org=` is refused with `?app=`: the app already belongs to an organization. Keep the app for steps alone. The sweep only deletes what carries this daemon's own marks, but one ssh certificate logs in to every Machine in the app.
 
+## A parked Machine
+
+`fly://stopped/<machine id>?app=<app>` is for work that wants a warm disk: the Machine's volume keeps every pulled image and build cache, and a stopped Machine bills only for that volume, not for CPU or memory.
+
+Create the app, the volume and the Machine once, then stop it:
+
+```bash
+fly apps create steps-workers --network steps-workers
+fly volumes create docker -a steps-workers -r iad -s 50 --vm-size performance-8x --yes
+fly machine run docker:dind -a steps-workers -r iad --vm-size performance-8x \
+  --volume docker:/var/lib/docker --restart no --detach \
+  -- dockerd --host=unix:///var/run/docker.sock --host=tcp://127.0.0.1:2375
+fly machine stop <machine id> -a steps-workers
+export FLY_API_TOKEN="$(fly tokens create deploy -a steps-workers)"
+```
+
+`fly machine run` prints the Machine id. The `dockerd` command has to be exactly this one: steps reaches Docker on `127.0.0.1:2375` inside the Machine. `--restart no` keeps Fly from starting the Machine again behind steps' back.
+
+```bash
+steps web --worker "fly=fly://stopped/<machine id>?app=steps-workers&idle=10m"
+```
+
+What steps does with it:
+
+- **Stopped:** it starts the Machine, uses it, and stops it when the job ends, or after `?idle=`.
+- **Already running:** it uses the Machine and leaves it running, with a warning, because it may be somebody else's work in progress. The exception is a Machine this same daemon started before it restarted, which it stops when the job is done.
+- **Never deleted.** The Machine, its volume and the app are yours.
+
+`?org=`, `?region=`, `?size=` and `?disk=` are refused here: a parked Machine already has its shape and its place. `fly machine update` changes them.
+
 ## Setting up Fly.io
 
 This is for the default, an app per Machine. For `?app=`, the section above is the whole setup.
@@ -135,7 +170,14 @@ Fly bills a Machine per second while it runs and a volume per provisioned GB. An
 
 Every Machine steps creates carries metadata set in the create request itself: `steps-worker` (which mapping, as a hash), `steps-host` and `steps-pid` (which process), and under `steps web`, `steps-owner` (`<daemon id>-launch-<unix seconds>`).
 
-Under `?app=` a volume is named for the daemon that made it (`steps_<hash>`, or `steps_run` from a one-shot `steps run`), because a Fly volume carries no metadata. A restarted `steps web` deletes its own stamped Machines in that app, each with its volume, and then any volume under its own name that no Machine holds.
+Under `?app=` a Fly volume carries no metadata, so its name is all there is to read. Every volume steps creates there starts `steps_`: `steps_<hash>` for a daemon, `steps_run` for a one-shot `steps run`. Two rules clean them up:
+
+- **At a daemon's start:** it deletes its own stamped Machines in that app, each with its volume, and then any volume under its own name that no Machine holds.
+- **Before every launch into the app:** any `steps_` volume that no Machine has held for 15 minutes is deleted, whoever made it. A launch attaches its volume within seconds, so one unattached that long is a leftover. This is what cleans up after a `steps run` that was killed: the next launch does it.
+
+A volume attached to a Machine is never touched by either rule, and neither is one whose name does not start `steps_`.
+
+A parked Machine that a crashed daemon left running is stopped by the same start-up sweep, if a `fly://stopped/` mapping still names it.
 
 Without `?app=`, a restarted `steps web` finds its own: before serving any pipeline it lists the `steps-` apps in every organization a `fly://` mapping names and deletes each one whose Machine carries its own `steps-owner` stamp, was created within fifteen minutes of that stamp, is in a region a mapping names, and has the image and size a mapping there launches. Metadata alone is never proof, since anyone holding the token could write it.
 
@@ -170,7 +212,13 @@ fly volumes list -a steps-workers
 
 **`opening a tunnel into app …`** — the WireGuard gateway refused the token, or UDP port 51820 outbound is blocked where steps runs.
 
-**`fly:// only launches Machines`** — the mapping names a Machine, or `stopped/`. A Machine's address and host key live only in the process that launched it, so one cannot be named from outside.
+**`one that is already running cannot be named`** — the mapping is `fly://<something>` with no rung. Use `fly://launch/` or `fly://stopped/<machine id>?app=<app>`.
+
+**`a parked Machine is found through its app`** — `fly://stopped/<machine id>` needs `?app=<app>`.
+
+**`app … has no Machine …`** — the id is wrong, or the Machine is in another app. `fly machine list -a <app>` prints the ids.
+
+**`… was already running, so steps did not start it and will not stop it`** — a warning, not a failure. Stop the Machine yourself if nothing else is using it: `fly machine stop <machine id> -a <app>`.
 
 ## See also
 
