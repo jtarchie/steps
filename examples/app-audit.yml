@@ -338,7 +338,10 @@ agents:
                     then ffuf -w list -u URL/FUZZ
         sqlmap      only on a parameter that reaches a database
         dalfox      only where input is rendered into HTML
-        playwright  chromium, only when the target serves a browser UI
+        playwright  chromium, only when the target serves a browser UI. It is
+                    installed globally: NODE_PATH=$(npm root -g) node script.js.
+                    Never link or copy node_modules into a directory you hand
+                    back: a link that points outside it loses your whole result.
       Use a tool when it answers your question, not to look busy. Save its output
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
@@ -454,7 +457,10 @@ agents:
                     then ffuf -w list -u URL/FUZZ
         sqlmap      only on a parameter that reaches a database
         dalfox      only where input is rendered into HTML
-        playwright  chromium, only when the target serves a browser UI
+        playwright  chromium, only when the target serves a browser UI. It is
+                    installed globally: NODE_PATH=$(npm root -g) node script.js.
+                    Never link or copy node_modules into a directory you hand
+                    back: a link that points outside it loses your whole result.
       Use a tool when it answers your question, not to look busy. Save its output
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
@@ -657,7 +663,10 @@ agents:
                     then ffuf -w list -u URL/FUZZ
         sqlmap      only on a parameter that reaches a database
         dalfox      only where input is rendered into HTML
-        playwright  chromium, only when the target serves a browser UI
+        playwright  chromium, only when the target serves a browser UI. It is
+                    installed globally: NODE_PATH=$(npm root -g) node script.js.
+                    Never link or copy node_modules into a directory you hand
+                    back: a link that points outside it loses your whole result.
       Use a tool when it answers your question, not to look busy. Save its output
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
