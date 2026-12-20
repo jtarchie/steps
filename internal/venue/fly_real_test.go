@@ -86,6 +86,80 @@ func TestFlyRealRunsInASharedApp(t *testing.T) {
 	assertFlyAppEmpty(t, resolved, app)
 }
 
+// TestFlyRealSweepGivesBackWhatACrashLeft leaves a launched Machine and a volume with no Machine in a shared app, as a daemon killed mid-job does, and holds a restart's sweep to deleting both and nothing of anyone else's. Opt-in as TestFlyRealRunsInASharedApp.
+func TestFlyRealSweepGivesBackWhatACrashLeft(t *testing.T) {
+	app := os.Getenv("STEPS_TEST_FLY_APP")
+	if app == "" || os.Getenv("FLY_API_TOKEN") == "" {
+		t.Skip("no shared Fly app — export STEPS_TEST_FLY_APP and a deploy token for it as FLY_API_TOKEN")
+	}
+
+	mapping := "fly://launch/?app=" + app + "&size=performance-2x&disk=10&region=" + cmpOr(os.Getenv("STEPS_TEST_FLY_REGION"), flyDefaultRegion)
+	leases, resolved := resolveFly(t, mapping)
+	swept := false
+
+	t.Cleanup(func() {
+		if !swept {
+			_ = leases.ReleaseAll(context.Background())
+		}
+	})
+
+	worker := mustParse(t, mapping)
+
+	api, err := flyFor(worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orphan, theirs := mustFlyVolume(t, api, worker, "ownerid"), mustFlyVolume(t, api, worker, "someone")
+
+	t.Cleanup(func() { _ = api.deleteMachine(app, "", theirs)(context.Background()) })
+
+	err = sweepFly(context.Background(), "ownerid", worker, []Worker{worker})
+	if err != nil {
+		t.Fatalf("sweepFly: %v", err)
+	}
+
+	swept = true
+
+	assertFlySwept(t, api, app, theirs, orphan)
+
+	machine, err := api.machine(context.Background(), app, resolved.Instance)
+	if err == nil && !strings.Contains(machine.State, "destroy") {
+		t.Errorf("Machine %s is still %s after the sweep", resolved.Instance, machine.State)
+	}
+}
+
+func mustFlyVolume(t *testing.T, api *flyClient, worker Worker, owner string) string {
+	t.Helper()
+
+	id, err := api.createVolume(context.Background(), worker.App, flyVolumeName(owner), worker.Region, 1, flyGuestFor(worker.Size))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return id
+}
+
+func assertFlySwept(t *testing.T, api *flyClient, app, theirs, orphan string) {
+	t.Helper()
+
+	volumes, err := api.volumes(context.Background(), app)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, volume := range volumes {
+		going := strings.Contains(volume.State, "destroy")
+
+		switch {
+		case volume.ID == theirs && going:
+			t.Errorf("the sweep deleted volume %s, which is named for another daemon", theirs)
+		case volume.ID != theirs && !going:
+			t.Errorf("volume %s (%s) is still %s after the sweep; the orphan was %s", volume.ID, volume.Name, volume.State, orphan)
+		}
+	}
+}
+
 func assertFlyAppEmpty(t *testing.T, resolved Worker, app string) {
 	t.Helper()
 
