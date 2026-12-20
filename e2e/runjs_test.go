@@ -189,3 +189,66 @@ jobs:
 		t.Errorf("the model was not told its script failed; tool results: %v", second.toolResults())
 	}
 }
+
+// TestRunJSTakesATopLevelReturnAsItsResult is how models write a script: as a function body ending in return. It used to fail with "Illegal return statement" and cost a turn; it runs as a function body, its tool called once, and the call recorded is the code the model sent, not the wrapper it ran in.
+func TestRunJSTakesATopLevelReturnAsItsResult(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	code := "const m = mark({});\nreturn {got: m.stdout.trim()}"
+
+	llm := newFakeLLM(t,
+		callsTool("run_js", map[string]any{"code": code}),
+		says("Done."),
+	)
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+defaults:
+  preflight:
+    disabled: true
+
+agents:
+- name: scripter
+  source:
+    endpoint: %s/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+  tools:
+  - run_js
+  - {name: mark, description: Mark it., run: echo marked}
+
+jobs:
+- name: build
+  plan:
+  - agent: scripter
+    messages:
+      - Mark it.
+    assert:
+      stdout: Done.
+`, llm.URL))
+
+	mustRun(t, path)
+
+	if got := llm.requestCount(); got != 2 {
+		t.Fatalf("provider requests = %d, want 2", got)
+	}
+
+	second := llm.request(2)
+	if !second.toolResultContains(`"got":"marked"`) || second.toolResultContains("error") {
+		t.Errorf("the script's returned value did not reach the model cleanly; tool results: %v", second.toolResults())
+	}
+
+	result := storeNodeResult(t, path, "scripter")
+	if got := strings.Count(result, `"name":"mark"`); got != 1 {
+		t.Errorf(`recorded trajectory calls "mark" %d times, want 1; result: %s`, got, result)
+	}
+
+	if !strings.Contains(result, `"name":"run_js","ok":true`) {
+		t.Errorf("the run_js call is not recorded as succeeded; result: %s", result)
+	}
+
+	if !strings.Contains(result, `return {got: m.stdout.trim()}`) || strings.Contains(result, "(function(){") {
+		t.Errorf("the recorded run_js arguments are not the model's own code; result: %s", result)
+	}
+}
