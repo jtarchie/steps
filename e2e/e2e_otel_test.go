@@ -981,3 +981,188 @@ func TestOTelSendsARunsLogLinesUnderItsTrace(t *testing.T) {
 		t.Errorf("job.run carries job=%q among %v, want build", attrs["job"], attrs)
 	}
 }
+
+func hasSpanAttr(span *tracepb.Span, key string) bool {
+	for _, attr := range span.GetAttributes() {
+		if attr.GetKey() == key {
+			return true
+		}
+	}
+
+	return false
+}
+
+// onlySpanWith is the one span carrying key.
+func onlySpanWith(t *testing.T, collector *otlpCollector, key string) *tracepb.Span {
+	t.Helper()
+
+	spans, _ := collector.snapshot()
+
+	var found []*tracepb.Span
+
+	for _, span := range spans {
+		if hasSpanAttr(span, key) {
+			found = append(found, span)
+		}
+	}
+
+	if len(found) != 1 {
+		t.Fatalf("%d spans carry %s, want one", len(found), key)
+	}
+
+	return found[0]
+}
+
+// TestOTelMeasuresAnAcrossWidth: how full a matrix kept its slots decided what to change in a long run, and had to be rebuilt from each cell's times; its span carries the cells, the limit, and the cell time average use follows from.
+func TestOTelMeasuresAnAcrossWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name, extra string
+		failing     bool
+		limit       int64
+	}{
+		{name: "concurrent", extra: "\n    max_in_flight: 2", limit: 2},
+		{name: "serial", limit: 1},
+		{name: "fail_fast", extra: "\n    max_in_flight: 2\n    fail_fast: true", failing: true, limit: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			collector := newOTLPCollector(t)
+
+			run := `sleep 0.2`
+			if tc.failing {
+				run = `sleep 0.2; [ "{{ .vars.n }}" != 2 ]`
+			}
+
+			path := pipelinePath(t, t.TempDir())
+			writePipelineFile(t, path, `jobs:
+- name: build
+  plan:
+  - task: cell
+    across:
+    - var: n
+      values: [1, 2, 3, 4]`+tc.extra+`
+    run: '`+run+`'
+`)
+
+			err := stepsRun(t, []string{"run", path, "--job", "build"})
+			if (err != nil) != tc.failing {
+				t.Fatalf("steps run: %v, want failing=%v", err, tc.failing)
+			}
+
+			matrix := onlySpanWith(t, collector, "steps.across.cells")
+
+			if got := intAttr(matrix, "steps.across.cells"); got != 4 {
+				t.Errorf("steps.across.cells = %d, want 4", got)
+			}
+
+			if got := intAttr(matrix, "steps.across.max_in_flight"); got != tc.limit {
+				t.Errorf("steps.across.max_in_flight = %d, want %d", got, tc.limit)
+			}
+
+			cellTime := doubleAttr(matrix, "steps.across.cell_time_s")
+			span := float64(matrix.GetEndTimeUnixNano()-matrix.GetStartTimeUnixNano()) / 1e9
+
+			if tc.failing {
+				if cellTime < 0.2 {
+					t.Errorf("steps.across.cell_time_s = %v, want at least the one cell that ran", cellTime)
+				}
+
+				return
+			}
+
+			if cellTime < 0.8 || cellTime > 2.5*span {
+				t.Errorf("steps.across.cell_time_s = %v over a %vs span, want at least the 0.8s the cells slept and at most %v slots' worth", cellTime, span, 2.5)
+			}
+		})
+	}
+}
+
+// TestOTelTracesAnExecsOutputStream: a tool call's docker calls covered a fraction of its time, and the rest, reading the command's output, was under no span; a remote worker's per-call overhead lives there.
+func TestOTelTracesAnExecsOutputStream(t *testing.T) {
+	requireDockerE2E(t)
+
+	collector := newOTLPCollector(t)
+
+	const (
+		secret = "sk-stream-secret-4b1d"
+		script = "sleep 0.3; echo stream-marker-done"
+	)
+
+	t.Setenv("STEPS_TEST_PASSED_THROUGH", secret)
+
+	fake := newFakeLLM(t,
+		callsTool("run_shell", map[string]any{"command": script}),
+		says("done"),
+	)
+
+	mustRun(t, dockerAgentPipeline(t, t.TempDir(), fake.URL))
+
+	spans, _ := collector.snapshot()
+	tool := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "execute_tool run_shell")
+
+	stream, start := execSpansUnder(spans, tool)
+	if stream == nil || start == nil {
+		t.Fatalf("under the tool call: stream span %v, start span %v; want both", stream != nil, start != nil)
+	}
+
+	if lasted := time.Unix(0, int64(stream.GetEndTimeUnixNano())).Sub(time.Unix(0, int64(stream.GetStartTimeUnixNano()))); lasted < 300*time.Millisecond { //nolint:gosec // unix nanoseconds fit an int64 until 2262
+		t.Errorf("the stream span lasted %v, want at least the 300ms the command took", lasted)
+	}
+
+	if stream.GetStartTimeUnixNano() < start.GetStartTimeUnixNano() {
+		t.Error("the stream span starts before the exec was started")
+	}
+
+	if got := intAttr(stream, "steps.exec.output_bytes"); got <= 0 {
+		t.Errorf("steps.exec.output_bytes = %d, want the bytes the command printed", got)
+	}
+
+	assertCommandNotExported(t, spans, stream, secret, "stream-marker")
+}
+
+// execSpansUnder is the exec stream and start spans directly under parent, either nil when missing.
+func execSpansUnder(spans []*tracepb.Span, parent *tracepb.Span) (stream, start *tracepb.Span) {
+	for _, span := range spans {
+		if string(span.GetParentSpanId()) != string(parent.GetSpanId()) {
+			continue
+		}
+
+		switch span.GetName() {
+		case "docker exec stream":
+			stream = span
+		case "POST /exec/{id}/start":
+			start = span
+		}
+	}
+
+	return stream, start
+}
+
+// assertCommandNotExported fails on any span carrying secret, or an engine span (or stream) carrying script; the tool span may carry its arguments when content capture is on.
+func assertCommandNotExported(t *testing.T, spans []*tracepb.Span, stream *tracepb.Span, secret, script string) {
+	t.Helper()
+
+	for _, span := range spans {
+		texts := []string{span.GetStatus().GetMessage()}
+		for _, attr := range span.GetAttributes() {
+			texts = append(texts, attr.GetValue().GetStringValue())
+		}
+
+		for _, event := range span.GetEvents() {
+			for _, attr := range event.GetAttributes() {
+				texts = append(texts, attr.GetValue().GetStringValue())
+			}
+		}
+
+		engine := span.GetKind() != tracepb.Span_SPAN_KIND_INTERNAL || span == stream
+
+		for _, text := range texts {
+			if strings.Contains(text, secret) {
+				t.Errorf("span %q carries the command's environment", span.GetName())
+			}
+
+			if engine && strings.Contains(text, script) {
+				t.Errorf("span %q carries the command's script", span.GetName())
+			}
+		}
+	}
+}

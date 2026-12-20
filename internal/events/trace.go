@@ -31,6 +31,29 @@ type Tracer interface {
 	CheckPolled(ctx context.Context, foundNew bool)
 	// Span opens a span named name under the one ctx is under, for a phase no outbound call's own span covers; the func ends it with the phase's error.
 	Span(ctx context.Context, name string) (context.Context, func(err error))
+	// Measure puts numbers on the open span of a run's step; it does nothing for step 0 or a step whose span is not open, and never opens one.
+	Measure(ctx context.Context, runID string, stepID int64, measures ...Measure)
+}
+
+// Measure is one number put on a step's span. Numbers only, on purpose: a string would reach a trace without the scrub every note goes through.
+type Measure struct {
+	Key     string
+	Int     int64
+	Float   float64
+	IsFloat bool
+}
+
+// IntMeasure is a whole-number Measure.
+func IntMeasure(key string, v int64) Measure { return Measure{Key: key, Int: v} }
+
+// FloatMeasure is a fractional Measure.
+func FloatMeasure(key string, v float64) Measure { return Measure{Key: key, Float: v, IsFloat: true} }
+
+// MeasureStep puts measures on the span of the step ctx names (WithStepID), when a tracer is installed and that span is open.
+func MeasureStep(ctx context.Context, measures ...Measure) {
+	if t := currentTracer(); t != nil {
+		t.Measure(ctx, RunID(ctx), StepID(ctx), measures...)
+	}
 }
 
 // ponytail: process-wide, like the tracer provider it fronts; a ctx-carried tracer would need every command's context to be built through one funnel first.

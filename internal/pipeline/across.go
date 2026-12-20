@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/merkle"
 	"github.com/jtarchie/steps/internal/outcome"
 	"github.com/jtarchie/steps/internal/shell"
@@ -165,8 +168,18 @@ func runAcrossCells(
 ) error {
 	plans := planCells(ctx, r, cells, cellParent)
 
+	// Deferred so a matrix that stopped early (fail_fast, a budget, a deadline) still says how full it ran; average slots in use is cell time over the span's length.
+	clock := &cellClock{}
+	defer func() {
+		events.MeasureStep(ctx,
+			events.IntMeasure("steps.across.cells", int64(len(cells))),
+			events.IntMeasure("steps.across.max_in_flight", int64(max(1, step.MaxInFlight))),
+			events.FloatMeasure("steps.across.cell_time_s", clock.total().Seconds()),
+		)
+	}()
+
 	if step.MaxInFlight > 1 {
-		return runAcrossCellsConcurrently(ctx, r, i, step, cells, plans, cellParent)
+		return runAcrossCellsConcurrently(ctx, r, i, step, cells, plans, cellParent, clock)
 	}
 
 	var (
@@ -189,7 +202,12 @@ func runAcrossCells(
 			break
 		}
 
-		skipped, err := runAcrossCell(cellCtx, r, i, cell, plans[index], cellParent)
+		var (
+			skipped bool
+			err     error
+		)
+
+		clock.time(func() { skipped, err = runAcrossCell(cellCtx, r, i, cell, plans[index], cellParent) })
 
 		// Settled here rather than deferred: the serial walk holds one cell at
 		// a time, and its spend is in the accumulator the moment this returns.
@@ -222,7 +240,7 @@ func runAcrossCells(
 // cancellation — because a cell running beside its siblings has exactly the
 // hazards a branch does.
 func runAcrossCellsConcurrently(
-	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, plans []cellPlan, cellParent string,
+	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, plans []cellPlan, cellParent string, clock *cellClock,
 ) error {
 	var (
 		results = make([]branchResult, len(cells))
@@ -271,8 +289,9 @@ func runAcrossCellsConcurrently(
 			// Runs before the slot is released (defers are LIFO), so the next cell admitted in the parent reads a settled reservation and this cell's real spend rather than both at once.
 			defer spend.settle()
 
-			skipped, err := runAcrossCell(runCtx, r, i, cells[index], plans[index], cellParent)
-			skips[index] = skipped
+			var err error
+
+			clock.time(func() { skips[index], err = runAcrossCell(runCtx, r, i, cells[index], plans[index], cellParent) })
 
 			settle(index, err)
 		},
@@ -281,6 +300,20 @@ func runAcrossCellsConcurrently(
 
 	return joinCells(ctx, results, skips)
 }
+
+// cellClock sums how long a matrix's cells ran, panicking ones included.
+type cellClock struct {
+	nanos atomic.Int64
+}
+
+func (c *cellClock) time(run func()) {
+	start := time.Now()
+	defer func() { c.nanos.Add(int64(time.Since(start))) }()
+
+	run()
+}
+
+func (c *cellClock) total() time.Duration { return time.Duration(c.nanos.Load()) }
 
 // joinCells is a concurrent matrix's error from its cells', in declaration order; a cell fail_fast cancelled reports but never escalates the matrix, as in combineBranchErrors.
 func joinCells(ctx context.Context, results []branchResult, skips []bool) error {

@@ -18,12 +18,25 @@ import (
 	"strings"
 
 	"github.com/moby/moby/client"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Client is a connection to one docker daemon.
 type Client struct {
 	api  *client.Client
 	host string
+	// traces is a test's provider; nil takes the process's at each call, as otelhttp does, so telemetry installed after the client was built is still seen.
+	traces trace.TracerProvider
+}
+
+func (c *Client) tracer() trace.Tracer {
+	provider := c.traces
+	if provider == nil {
+		provider = otel.GetTracerProvider()
+	}
+
+	return provider.Tracer("github.com/jtarchie/steps/internal/dockerapi")
 }
 
 // errSSHHost is a daemon reached over ssh.

@@ -17,6 +17,7 @@ import (
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
 	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/testsshd"
 )
 
@@ -443,4 +444,84 @@ func checkPhases(collector *otlpCollector) (dial, ping *tracepb.Span) {
 	}
 
 	return nil, nil
+}
+
+// assertBytesOnSpan holds a placed step's span to the bytes its placement row records, which is what steps runs where shows.
+func assertBytesOnSpan(t *testing.T, span *tracepb.Span, placed store.Placement) {
+	t.Helper()
+
+	if got := intAttr(span, "steps.worker.bytes_sent"); got != placed.BytesSent || got == 0 {
+		t.Errorf("%s steps.worker.bytes_sent = %d, want the recorded %d (and not 0)", span.GetName(), got, placed.BytesSent)
+	}
+
+	if got := intAttr(span, "steps.worker.bytes_received"); !hasSpanAttr(span, "steps.worker.bytes_received") || got != placed.BytesReceived {
+		t.Errorf("%s steps.worker.bytes_received = %d, want the recorded %d", span.GetName(), got, placed.BytesReceived)
+	}
+
+	// An ssh:// worker weighs no volumes, and nothing weighed is not zero.
+	if placed.VolumeBytes == nil && hasSpanAttr(span, "steps.worker.volume_bytes") {
+		t.Errorf("%s carries steps.worker.volume_bytes = %d for volumes nothing weighed", span.GetName(), intAttr(span, "steps.worker.volume_bytes"))
+	}
+}
+
+// TestOTelPutsAPlacedStepsBytesOnItsSpan: a slow placed step could not be told from one waiting on a transfer, because the bytes it moved were only in the state database.
+func TestOTelPutsAPlacedStepsBytesOnItsSpan(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	worker := testsshd.New(t).URLWithHostKeyPin(t)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+  - task: here
+    outputs: [seed]
+    run: head -c 4096 /dev/urandom > seed/blob
+  - task: remote
+    tags: [box]
+    inputs: [seed]
+    outputs: [back]
+    run: cp seed/blob back/blob
+`)
+
+	err := stepsRun(t, []string{"run", path, "--job", "build", "--worker", "box=" + worker})
+	if err != nil {
+		t.Fatalf("steps run: %v", err)
+	}
+
+	spans, _ := collector.snapshot()
+	assertBytesOnSpan(t, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task remote"), placementNamed(t, runPlacements(t, path), "remote"))
+
+	if here := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "task here"); hasSpanAttr(here, "steps.worker.bytes_sent") {
+		t.Error("a step that ran here carries worker bytes")
+	}
+
+	assertNoCredentialsExported(t, collector)
+}
+
+// TestOTelPutsATriggeredGetsBytesOnTheGet: a plan opening with a get fetches it inside the build it triggers, whose context names the build's steps, so the fetch's bytes must be steered onto the get's span and never the run's.
+func TestOTelPutsATriggeredGetsBytesOnTheGet(t *testing.T) {
+	collector := newOTLPCollector(t)
+
+	worker := testsshd.New(t).URLWithHostKeyPin(t)
+	path := resourceWorkerPipeline(t, t.TempDir())
+
+	err := stepsRun(t, []string{"run", path, "--job", "build", "--worker", "vpc=" + worker})
+	if err != nil {
+		t.Fatalf("steps run: %v", err)
+	}
+
+	spans, _ := collector.snapshot()
+	placements := runPlacements(t, path)
+
+	assertBytesOnSpan(t, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "get src"), placementNamed(t, placements, "src"))
+	assertBytesOnSpan(t, findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "put repo"), placementNamed(t, placements, "repo"))
+
+	for _, span := range spans {
+		if span.GetName() != "get src" && span.GetName() != "put repo" && hasSpanAttr(span, "steps.worker.bytes_sent") {
+			t.Errorf("%s carries worker bytes that were the get's or the put's", span.GetName())
+		}
+	}
+
+	assertNoCredentialsExported(t, collector)
 }

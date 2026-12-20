@@ -363,3 +363,71 @@ func TestWorkUnderACarriedTraceIsUnderTheSpanItCameFrom(t *testing.T) {
 		t.Fatalf("spans = %v, want the teardown exported under the step", spans)
 	}
 }
+
+func measuringTracer(t *testing.T) (*runTracer, *tracetest.InMemoryExporter) {
+	t.Helper()
+
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+
+	tracer, err := newRunTracer(provider.Tracer("test"), metricnoop.NewMeterProvider().Meter("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return tracer, exporter
+}
+
+func TestAMeasureLandsOnItsOpenStep(t *testing.T) {
+	t.Parallel()
+
+	tracer, exporter := measuringTracer(t)
+	ctx := tracer.StartRun(context.Background(), "r1", "build")
+	tracer.Event(ctx, events.Event{Type: events.TypeStepStarted, RunID: "r1", StepID: 1, StepKind: "task", StepName: "work", At: time.Now()})
+
+	tracer.Measure(ctx, "r1", 1, events.IntMeasure("steps.worker.bytes_sent", 42), events.FloatMeasure("steps.across.cell_time_s", 1.5))
+
+	tracer.Event(ctx, events.Event{Type: events.TypeStepFinished, RunID: "r1", StepID: 1, StepKind: "task", StepName: "work", Status: events.StatusSucceeded, At: time.Now()})
+	tracer.EndRun(ctx, "r1", events.StatusSucceeded, "")
+
+	span := spanNamed(t, exporter, "task work")
+
+	if got := attr(span, "steps.worker.bytes_sent"); got != "42" {
+		t.Errorf("bytes_sent = %q, want 42", got)
+	}
+
+	if got := attr(span, "steps.across.cell_time_s"); got != "1.5" {
+		t.Errorf("cell_time_s = %q, want 1.5", got)
+	}
+
+	for _, kv := range span.Attributes() {
+		if kv.Key == "steps.worker.bytes_sent" && kv.Value.Type().String() != "INT64" {
+			t.Errorf("bytes_sent is a %s, want an int", kv.Value.Type())
+		}
+	}
+}
+
+// A measure with nowhere open to go is dropped, and never opens an entry: one arriving after its run ended would be one nothing drains.
+func TestAMeasureWithNoOpenStepIsDropped(t *testing.T) {
+	t.Parallel()
+
+	tracer, exporter := measuringTracer(t)
+	ctx := tracer.StartRun(context.Background(), "r1", "build")
+	tracer.Event(ctx, events.Event{Type: events.TypeStepStarted, RunID: "r1", StepID: 1, StepKind: "task", StepName: "work", At: time.Now()})
+
+	tracer.Measure(ctx, "r1", 0, events.IntMeasure("steps.worker.bytes_sent", 1))
+	tracer.Measure(ctx, "elsewhere", 1, events.IntMeasure("steps.worker.bytes_sent", 2))
+	tracer.EndRun(ctx, "r1", events.StatusAborted, "")
+	tracer.Measure(ctx, "r1", 1, events.IntMeasure("steps.worker.bytes_sent", 3))
+
+	if len(tracer.open) != 0 {
+		t.Errorf("open = %v after the run ended, want nothing left", tracer.open)
+	}
+
+	for _, name := range []string{"RUN build", "task work"} {
+		if got := attr(spanNamed(t, exporter, name), "steps.worker.bytes_sent"); got != "" {
+			t.Errorf("%s carries bytes_sent = %q, want none", name, got)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -20,6 +21,9 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ContainerSpec is everything that decides how a container is configured.
@@ -403,6 +407,12 @@ func (c *Client) Exec(ctx context.Context, containerID string, opts ExecOptions)
 
 	defer attached.Close()
 
+	// The hijacked POST /exec/{id}/start span ends at its headers, before any output, so without this the stream's time is under no span at all.
+	_, stream := c.tracer().Start(ctx, "docker exec stream", trace.WithSpanKind(trace.SpanKindInternal))
+	endStream := sync.OnceFunc(func() { stream.End() })
+
+	defer endStream()
+
 	// A cancelled caller has to stop this read, and nothing else can: the
 	// output arrives on a hijacked connection, so StdCopy blocks in a socket
 	// read that no context reaches. Closing the connection is the only
@@ -419,7 +429,10 @@ func (c *Client) Exec(ctx context.Context, containerID string, opts ExecOptions)
 	// Demultiplexed: the daemon carries both streams over one connection with
 	// a frame header, so a plain copy would interleave stderr into the stdout
 	// a resource step parses.
-	_, copyErr := stdcopy.StdCopy(writerOrDiscard(opts.Stdout), writerOrDiscard(opts.Stderr), attached.Reader)
+	written, copyErr := stdcopy.StdCopy(writerOrDiscard(opts.Stdout), writerOrDiscard(opts.Stderr), attached.Reader)
+
+	endStreamSpan(stream, written, copyErr, ctx.Err() != nil)
+	endStream()
 
 	// Answered BEFORE the status is asked for, and the order is the bug this
 	// had. A copy that ended early because the CALLER gave up is not a failure
@@ -453,6 +466,26 @@ func (c *Client) Exec(ctx context.Context, containerID string, opts ExecOptions)
 	}
 
 	return inspected.ExitCode, nil
+}
+
+// streamStatusLimit bounds a failed stream's status message, as telemetry bounds a step's.
+const streamStatusLimit = 1024
+
+// endStreamSpan records how an exec's output stream ended. Nothing from the command goes on it: its script, environment and directory carry secrets.
+func endStreamSpan(span trace.Span, written int64, copyErr error, cutOff bool) {
+	span.SetAttributes(
+		attribute.Int64("steps.exec.output_bytes", written),
+		attribute.Bool("steps.exec.cut_off", copyErr != nil && cutOff),
+	)
+
+	if copyErr != nil && !cutOff {
+		text := copyErr.Error()
+		if len(text) > streamStatusLimit {
+			text = strings.ToValidUTF8(text[:streamStatusLimit], "") + "… (truncated)"
+		}
+
+		span.SetStatus(codes.Error, text)
+	}
 }
 
 // SignalledExitCode is the status reported for a command that started and was

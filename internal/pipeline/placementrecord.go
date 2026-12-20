@@ -126,12 +126,14 @@ type placedStep struct{ name, slot, node string }
 // no node for retention to reap the row alongside, and cascades off its run
 // instead.
 func recordPlacement(ctx context.Context, runner stepRunner, sink *placementSink, index int, step placedStep) {
-	if runner.st == nil {
+	placement, ok := sink.taken()
+	if !ok {
 		return
 	}
 
-	placement, ok := sink.taken()
-	if !ok {
+	measurePlacement(ctx, placement)
+
+	if runner.st == nil {
 		return
 	}
 
@@ -172,4 +174,19 @@ func recordPlacement(ctx context.Context, runner stepRunner, sink *placementSink
 	if err != nil {
 		slog.WarnContext(ctx, "job.placement_unrecorded", "job", runner.jobName, "step", step.name, "error", err)
 	}
+}
+
+// measurePlacement puts a placed step's transfer on its span, so a slow step can be told from one waiting on bytes.
+func measurePlacement(ctx context.Context, placement venue.Placement) {
+	measures := []events.Measure{
+		events.IntMeasure("steps.worker.bytes_sent", placement.BytesSent),
+		events.IntMeasure("steps.worker.bytes_received", placement.BytesReceived),
+	}
+
+	// Absent rather than zero: nil means nothing weighed the volumes.
+	if placement.VolumeBytes != nil {
+		measures = append(measures, events.IntMeasure("steps.worker.volume_bytes", *placement.VolumeBytes))
+	}
+
+	events.MeasureStep(ctx, measures...)
 }
