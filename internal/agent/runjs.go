@@ -42,7 +42,7 @@ const runJSDescription = "Run a JavaScript script that calls your other tools as
 	" A tool that fails does not throw: its result carries an error field or a nonzero exit_code, exactly as you would see it, so check for it." +
 	" Each call counts against that tool's own call budget as if you had made it directly." +
 	" The value of the script's LAST expression comes back as result (it must be JSON-serializable), and anything passed to console.log as logs;" +
-	" a script that uses a top-level return instead runs as a function body, and what it returns is the result." +
+	" a script with a top-level return runs as a function body, and what it returns is the result." +
 	" The script is stopped when its time limit runs out."
 
 // describeScriptTools finishes run_js's description with what this agent's script can call and how long it has. The names are spelled out because a CLI-backed model sees its tools under a prefix (mcp__steps__read_file) that no script global carries.
@@ -185,9 +185,12 @@ func compileBody(code, prefix, suffix string) (*goja.Program, error) {
 		return nil, fmt.Errorf("as a function body: %w", err)
 	}
 
-	if !isWrapperBody(program, len(prefix), len(prefix)+len(code)) {
+	body := wrapperBody(program, len(prefix), len(prefix)+len(code))
+	if body == nil {
 		return nil, errors.New("the script does not parse as one function body")
 	}
+
+	returnLastExpression(body)
 
 	prog, err := goja.CompileAST(program, false)
 	if err != nil {
@@ -197,19 +200,37 @@ func compileBody(code, prefix, suffix string) (*goja.Program, error) {
 	return prog, nil
 }
 
-// isWrapperBody is whether program is exactly the wrapper's own function literal, starting at offset 1 and closing on the brace at end+1 (after the wrapper's newline), called with no arguments. A file.Idx is an offset plus one.
-func isWrapperBody(program *ast.Program, prefixLen, end int) bool {
+// wrapperBody is the body of the wrapper's own function literal when program is exactly that literal, its body opening at prefixLen and closing on the brace at end+2 (after the wrapper's newline), called with no arguments; nil otherwise. A file.Idx is an offset plus one.
+func wrapperBody(program *ast.Program, prefixLen, end int) *ast.BlockStatement {
 	call := onlyCall(program)
 	if call == nil || len(call.ArgumentList) != 0 {
-		return false
+		return nil
 	}
 
 	literal, ok := call.Callee.(*ast.FunctionLiteral)
 	if !ok || literal == nil || literal.Body == nil {
-		return false
+		return nil
 	}
 
-	return int(literal.Body.LeftBrace) == prefixLen && int(literal.Body.RightBrace) == end+2
+	if int(literal.Body.LeftBrace) != prefixLen || int(literal.Body.RightBrace) != end+2 {
+		return nil
+	}
+
+	return literal.Body
+}
+
+// returnLastExpression makes a body that ends in an expression return it, so a wrapped script's result is its last expression's value, as an unwrapped one's is, when no return was reached first: a model that writes await but ends on an expression would otherwise get null.
+func returnLastExpression(body *ast.BlockStatement) {
+	if len(body.List) == 0 {
+		return
+	}
+
+	last, ok := body.List[len(body.List)-1].(*ast.ExpressionStatement)
+	if !ok || last == nil {
+		return
+	}
+
+	body.List[len(body.List)-1] = &ast.ReturnStatement{Return: last.Idx0(), Argument: last.Expression}
 }
 
 // onlyCall is program's call when program is one statement that is a call, and nil otherwise.
@@ -428,7 +449,7 @@ func (s *jsScript) finished(ctx context.Context, env toolEnv, value goja.Value, 
 		result["result"] = nil
 
 		if wrapped {
-			result["note"] = "the script used a top-level return or await, so it ran as a function body; only what it returns is the result, and it returned nothing"
+			result["note"] = "the script used a top-level return or await, so it ran as a function body; its result is what it returns, or its last expression's value, and it had neither"
 		}
 
 		return result
