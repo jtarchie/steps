@@ -144,8 +144,9 @@ agents:
     attempts: 2
     system: |
       You change code in a checkout of the repository, then stop. Follow the
-      repository's conventions in steps-work/conventions.md and run its checks.
-      Touch only what you were
+      repository's conventions in steps-work/conventions.md. Run the tests for
+      the code you changed, not the whole suite: the pipeline runs the
+      repository's full check after review. Touch only what you were
       asked to. Do not commit, push, or open a pull request; the pipeline does
       that from your working tree. Never stop a process by pattern (pkill -f,
       killall): your own command line carries this prompt.
@@ -164,6 +165,8 @@ agents:
       You did not write it and owe it no loyalty. First: does it do all of what
       was asked, not the first tractable slice? Second: is it correct, secure
       and resilient? Fix what an edit can fix. Send back what an edit cannot.
+      Run the tests for the code that changed, not the whole suite: the
+      pipeline runs the repository's full check after you approve.
       Do not commit, push, or open a pull request. Never stop a process by
       pattern (pkill -f, killall): your own command line carries this prompt.
 
