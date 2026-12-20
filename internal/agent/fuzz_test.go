@@ -274,3 +274,34 @@ func FuzzParseAnswerSeed(f *testing.F) {
 		}
 	})
 }
+
+// FuzzShellProgram checks what shellProgram may export for any command: it never panics, answers "" or a plain program name, and never takes a cd's directory for the program — a directory with no control operator of its own, followed by `&& true`, reads true, cd or nothing.
+func FuzzShellProgram(f *testing.F) {
+	for _, seed := range []string{
+		"cd sub && make", "(cd sub; make)", "cd hushdir || exit 1", "cd hushdir '&&' make", `cd hushdir \&\& make`,
+		"cd hushdir ;; make", "cd x &&& make", "cd 'unclosed && make", "cd sub\r\nmake", `cd "$(git rev-parse --show-toplevel)" && make`,
+		"cd x && $TOKEN", "cd x; env -u K git", "FOO=1 env BAR=2 go vet", "hushdir", "-P hushdir", "'a b'", `\`,
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, command string) {
+		if len(command) > 4096 {
+			return
+		}
+
+		if got := shellProgram(command); got != "" && !isProgramName(got) {
+			t.Fatalf("shellProgram(%q) = %q, not a program name", command, got)
+		}
+
+		if strings.ContainsAny(command, ";&|\n") {
+			return
+		}
+
+		switch got := shellProgram("cd " + command + " && true"); got {
+		case "true", "cd", "":
+		default:
+			t.Fatalf("shellProgram(%q) = %q: the directory came out as the program", "cd "+command+" && true", got)
+		}
+	})
+}

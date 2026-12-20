@@ -212,10 +212,14 @@ func marshalSpanContent(v any) string {
 	return string(raw)
 }
 
-// shellProgram is the first program a shell command runs, past leading VAR=value assignments and an env prefix, as a basename: the one piece of a command that is low-cardinality and carries no secret. It answers "" for anything it cannot read with certainty (an expansion, an env flag taking an argument, an unclosed quote) rather than risk exporting part of a value.
+// maxCdSkips bounds how many leading `cd <dir> &&` hops shellProgram reads past: it runs inline as every tool span starts, so a command of thousands of chained cds must not cost a pass each. Past the cap the command reads `cd`, which is still true and still safe.
+const maxCdSkips = 8
+
+// shellProgram is the first program a shell command runs, past leading VAR=value assignments and an env prefix, as a basename: the one piece of a command that is low-cardinality and carries no secret. A leading `cd <dir>` followed by `&&`, `;` or a newline is read past (up to maxCdSkips of them), so `cd sub && make` reads make; its directory is never the answer, and a cd followed by anything else reads cd. It answers "" for anything it cannot read with certainty (an expansion, an env flag taking an argument, an unclosed quote) rather than risk exporting part of a value.
 func shellProgram(command string) string {
 	rest := strings.TrimLeft(command, " \t\n({!")
 	afterEnv := false
+	skips := 0
 
 	for {
 		word, next, ok := shellWord(rest)
@@ -236,12 +240,79 @@ func shellProgram(command string) string {
 			continue
 		}
 
+		after, outcome := skipCd(word, rest, skips)
+		if outcome == cdUnreadable {
+			return ""
+		}
+
+		if outcome == cdSkipped {
+			rest = strings.TrimLeft(after, " \t\n({!")
+			afterEnv = false
+			skips++
+
+			continue
+		}
+
 		program := path.Base(word)
 		if !isProgramName(program) {
 			return ""
 		}
 
 		return program
+	}
+}
+
+// cdOutcome is what afterCd made of the text after a cd: read past it, keep cd as the program, or give up on the command.
+type cdOutcome int
+
+const (
+	cdKept cdOutcome = iota
+	cdSkipped
+	cdUnreadable
+)
+
+// skipCd decides whether word, the program shellProgram has reached, is a cd to read past: only a bare cd, and only while fewer than maxCdSkips have been. Every other word is kept.
+func skipCd(word, rest string, skips int) (next string, outcome cdOutcome) {
+	if word != "cd" || skips >= maxCdSkips {
+		return "", cdKept
+	}
+
+	return afterCd(rest)
+}
+
+// afterCd reads what follows a cd word: at most one directory word, then a separator (&&, ; or a newline) checked on the raw text, so a quoted or escaped '&&' is an argument and never a separator. On cdSkipped, next is the text after the separator. Anything else keeps cd, except an unclosed quote or a `&&&`, which no shell reads, and so make the command unreadable.
+func afterCd(rest string) (next string, outcome cdOutcome) {
+	if next, outcome := cdSeparator(rest); outcome != cdKept {
+		return next, outcome
+	}
+
+	word, rest, ok := shellWord(rest)
+	if !ok {
+		return "", cdUnreadable
+	}
+
+	if word == "" {
+		return "", cdKept
+	}
+
+	return cdSeparator(rest)
+}
+
+// cdSeparator says whether raw text, past spaces and tabs, opens with a separator that ends a cd: && but not &&&, ; but not ;; (a case terminator), or a newline.
+func cdSeparator(raw string) (next string, outcome cdOutcome) {
+	raw = strings.TrimLeft(raw, " \t")
+
+	switch {
+	case strings.HasPrefix(raw, "&&&"):
+		return "", cdUnreadable
+	case strings.HasPrefix(raw, "&&"):
+		return raw[2:], cdSkipped
+	case strings.HasPrefix(raw, ";;"):
+		return "", cdKept
+	case strings.HasPrefix(raw, ";"), strings.HasPrefix(raw, "\n"):
+		return raw[1:], cdSkipped
+	default:
+		return "", cdKept
 	}
 }
 
