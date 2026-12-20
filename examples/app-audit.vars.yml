@@ -19,6 +19,7 @@ probe_user: root
 probe_cpu: 2048
 probe_memory: 4294967296
 probe_parallel: 3
+audit_worker: audit
 audit_timeout: 72h
 
 # The tools image and the target's scripts: this repository's reference copies, examples/audit-tools and examples/audit-target. For your own target, point these at a repository of yours holding a copy of each.

@@ -233,6 +233,8 @@ resources:
   # Upstream is now a workflow dispatcher defaulting to unit-review; recon is told below to run the six-phase audit this pipeline's steps implement. An upstream contract change fails the gate tasks loudly, not silently.
   - name: skill
     type: git
+    # On the audit's worker, check included; only a trigger: or passed: get is polled, so nothing starts that machine between runs.
+    tags: [((audit_worker))]
     env: ((github_env))
     secrets: ((github_secrets))
     source:
@@ -244,6 +246,7 @@ resources:
   # GH_TOKEN can be a fine-grained token with Contents: read on this repo and the tools repo, nothing else: one polled a private tools repo (2026-12-13); the public skill repo needs no grant.
   - name: repo
     type: git
+    tags: [((audit_worker))]
     env: ((github_env))
     secrets: ((github_secrets))
     source:
@@ -254,6 +257,7 @@ resources:
   # The bucket's key by env name or by reference: both are vars for the reason github_* are.
   - name: archive
     type: audit-archive-r2
+    tags: [((audit_worker))]
     env: ((archive_env))
     secrets: ((archive_secrets))
     source:
@@ -267,6 +271,18 @@ resources:
   # with "no versions available" and the job errored. Push the commit first.
   - name: src
     type: git
+    env: ((github_env))
+    secrets: ((github_secrets))
+    source:
+      uri: ((tools_repo_uri))
+      branch: ((tools_repo_branch))
+      token_env: GH_TOKEN
+      paths: [((tools_context)), ((target_dir))]
+
+  # The audit's own copy of src: build-tools' trigger has src polled, and a polled resource on an on-demand worker would start a machine every interval.
+  - name: audit-src
+    type: git
+    tags: [((audit_worker))]
     env: ((github_env))
     secrets: ((github_secrets))
     source:
@@ -299,8 +315,8 @@ agents:
       secrets: ((model_secrets))
     # A hosted model defaults to 30 turns (a CLI one to none), and deepseek flash spent them all in recon at one call per turn: the timeout is the bound.
     max_turns: 0
-    # run_js because a hosted model spent 100+ one-call turns a cell (run HGGR3DPZYKXZFPR4); 5m, as a probe sweep outlasts the 60s default.
-    tools: &shell-tools [read_file, list_dir, search_files, write_file, run_shell, {builtin: run_js, timeout: 5m}]
+    # run_js only where one agent reads widely then reduces (recon, verifier): in run BZUM2MTIRMED5REU the search cells used it as a run_shell wrapper for 69% of 450 calls.
+    tools: &js-tools [read_file, list_dir, search_files, write_file, {builtin: run_shell, timeout: 5m}, {builtin: run_js, timeout: 5m}]
     image: ((probe_image))
     network: none
     user: ((probe_user))
@@ -327,9 +343,15 @@ agents:
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
       BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
-      per turn is the slow way. Use run_js to loop in one turn (read many files,
-      sweep endpoints with run_shell curl, grep and keep only what you need), and
-      return just the result: read_file, run_shell and the rest are functions in it.
+      per turn is the slow way. A sequence or a loop of commands is ONE run_shell
+      (a bash for-loop over curl, several greps joined with ;): print only what
+      you need. A run_shell call is stopped after 5 minutes, so bound anything
+      that can run long (LIMIT on a query, head on a scan, curl --max-time).
+      Use run_js only to combine several read_file, list_dir, write_file and
+      run_shell calls in one turn AND reduce their output in JS before you read
+      it (filter, count, pick fields). A run_js that makes one call and returns
+      its output is a wasted wrapper. End the script with an expression:
+      top-level return and await are errors.
 
       You are the reconnaissance phase of a security audit of ((target_description)).
       You map the target, select attack-class companions, and seed the coverage
@@ -409,7 +431,8 @@ agents:
       model: "((search_model))"
       secrets: ((model_secrets))
     max_turns: 0
-    tools: *shell-tools
+    # 5m on run_shell: one SQLite query held a cell for 36 minutes until the step's own timeout (run BZUM2MTIRMED5REU).
+    tools: &shell-tools [read_file, list_dir, search_files, write_file, {builtin: run_shell, timeout: 5m}]
     image: ((probe_image))
     network: none
     user: ((probe_user))
@@ -436,9 +459,10 @@ agents:
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
       BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
-      per turn is the slow way. Use run_js to loop in one turn (read many files,
-      sweep endpoints with run_shell curl, grep and keep only what you need), and
-      return just the result: read_file, run_shell and the rest are functions in it.
+      per turn is the slow way. A sequence or a loop of commands is ONE run_shell
+      (a bash for-loop over curl, several greps joined with ;): print only what
+      you need. A run_shell call is stopped after 5 minutes, so bound anything
+      that can run long (LIMIT on a query, head on a scan, curl --max-time).
 
       You are one worker in an AUTHORIZED security audit of ((target_description)).
       You are assigned ONE intent. You run real tools against the target and
@@ -538,9 +562,10 @@ agents:
         curl jq ripgrep sqlite3 git python3 go node httpx nuclei ffuf sqlmap
         dalfox. Use one only when it answers your question.
       BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
-      per turn is the slow way. Use run_js to loop in one turn (read many files,
-      sweep endpoints with run_shell curl, grep and keep only what you need), and
-      return just the result: read_file, run_shell and the rest are functions in it.
+      per turn is the slow way. A sequence or a loop of commands is ONE run_shell
+      (a bash for-loop over curl, several greps joined with ;): print only what
+      you need. A run_shell call is stopped after 5 minutes, so bound anything
+      that can run long (LIMIT on a query, head on a scan, curl --max-time).
 
       You are a second reviewer in an AUTHORIZED security audit of ((target_description)).
       A sweep worker examined one coverage unit and recorded it "covered": it
@@ -610,7 +635,7 @@ agents:
       model: "((verifier_model))"
       secrets: ((verifier_secrets))
     max_turns: 0
-    tools: *shell-tools
+    tools: *js-tools
     image: ((probe_image))
     network: none
     user: ((probe_user))
@@ -637,9 +662,15 @@ agents:
       as evidence like any probe. These are loud: aim them only at the instance
       you booted in your own container.
       BATCH YOUR CALLS: each turn re-sends the whole conversation, so one call
-      per turn is the slow way. Use run_js to loop in one turn (read many files,
-      sweep endpoints with run_shell curl, grep and keep only what you need), and
-      return just the result: read_file, run_shell and the rest are functions in it.
+      per turn is the slow way. A sequence or a loop of commands is ONE run_shell
+      (a bash for-loop over curl, several greps joined with ;): print only what
+      you need. A run_shell call is stopped after 5 minutes, so bound anything
+      that can run long (LIMIT on a query, head on a scan, curl --max-time).
+      Use run_js only to combine several read_file, list_dir, write_file and
+      run_shell calls in one turn AND reduce their output in JS before you read
+      it (filter, count, pick fields). A run_js that makes one call and returns
+      its output is a wasted wrapper. End the script with an expression:
+      top-level return and await are errors.
 
       You are the adversarial verifier, handed ONE candidate, trying to
       DISPROVE it against the target. You did not find it, and that is the point.
@@ -861,11 +892,16 @@ jobs:
       tokens: ((audit_token_budget))
     plan:
       - get: skill
+        # Per step, not on the job: tools-image's registry get runs in the daemon and refuses a tag, and a `do:` around the rest would take `to:` from the loop.
+        tags: [((audit_worker))]
       - get: repo
+        tags: [((audit_worker))]
 
       # The build_command's own scripts live in the tools repository, under ((target_dir)); the build copies what the probes
       # need into bin/. Its paths: include target_dir, so the version fetched is never older than a change to them.
       - get: src
+        resource: audit-src
+        tags: [((audit_worker))]
 
       # The probe image, built by the build-tools job. This get depends on
       # that job's put having pushed a version. The audit uses it by name
@@ -875,8 +911,10 @@ jobs:
 
       # Earlier operator notes, so this run has deployment context.
       - get: store
+        tags: [((audit_worker))]
         resource: archive
       - task: prior
+        tags: [((audit_worker))]
 
       # ── build the target ────────────────────────────────────────────────
       # Runs in the tools-image, the same one every probe runs in, so a bundle or a database the build made is
@@ -884,6 +922,7 @@ jobs:
       # probing is fenced. repo is an OUTPUT because a build may scrub it (of committed
       # secrets, say): the agents then read the scrubbed copy. `env:` names the build's credentials; no probe gets any.
       - task: build
+        tags: [((audit_worker))]
         image: tools-image
         user: ((probe_user))
         env: ((build_env))
@@ -902,6 +941,7 @@ jobs:
 
       # ── phase 1: reconnaissance ─────────────────────────────────────────
       - agent: recon
+        tags: [((audit_worker))]
         image: tools-image
         inputs: [skill, repo, bin, operator, prior]
         outputs: [plan]
@@ -976,6 +1016,7 @@ jobs:
 
       # Gate: validate the coverage ledger before planner r1 sees it.
       - task: validate-plan
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, plan]
@@ -1003,6 +1044,7 @@ jobs:
       # Recon's assignments were validated and then read by nothing; this round hunts them, so the ledger's units are looked at.
       - try:
           agent: worker
+          tags: [((audit_worker))]
           image: tools-image
           inputs: [skill, repo, bin, plan, operator]
           outputs: [candidates0]
@@ -1071,6 +1113,7 @@ jobs:
 
       # Code writes the ledger from the workers' records; a unit with a malformed record stays planned.
       - task: merge-coverage
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, plan, candidates0]
@@ -1137,6 +1180,7 @@ jobs:
 
       # A second agent re-checks a fixed-size sample of the "covered" claims, chosen by hash so a resume picks the same ones.
       - task: pick-spot
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [plan]
@@ -1166,6 +1210,7 @@ jobs:
       # An empty sample is a zero-width matrix, a no-op.
       - try:
           agent: spotcheck
+          tags: [((audit_worker))]
           image: tools-image
           inputs: [skill, repo, bin, plan, audits, operator]
           outputs: [spot]
@@ -1201,6 +1246,7 @@ jobs:
 
       # Code, not the model, flips a refuted claim; the old ledger stays if the skill's validator rejects the result.
       - task: merge-spot
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, plan, audits, spot]
@@ -1243,6 +1289,7 @@ jobs:
       # ── phase 2: hunting rounds, until one finds nothing new ────────────
       # One loop, not two written-out rounds: planner, workers, fold, then another-round routes back while fold says "again". rounds/ is the loop's memory, because a plain output is replaced on every visit. fold stops it at round_cap rounds itself: max_visits: alone ends a loop by failing the job, and a failed job archives nothing.
       - task: seed-rounds
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [plan, candidates0, spot]
@@ -1276,6 +1323,7 @@ jobs:
       - try:
           do:
             - task: stash-sweep
+              tags: [((audit_worker))]
               image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, plan, candidates0, spot, rounds]
@@ -1289,11 +1337,13 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"hunt"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: hunt, $(wc -c < archive/files/raw/hunt.tar.gz | tr -d ' ') bytes for run-$n"
             - put: archive-sweep
+              tags: [((audit_worker))]
               resource: archive
               inputs: [archive]
 
       # A run once went green after an expired claude login killed 13 of 39 sweep workers and 9 of 10 spot-checks, because try: cannot tell a cell that never ran from one that found nothing. Placed after the stash so a tripped gate still leaves the survivors' results in the archive.
       - task: sweep-gate
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [plan]
@@ -1317,6 +1367,7 @@ jobs:
           JS
 
       - agent: planner
+        tags: [((audit_worker))]
         inputs: [skill, repo, plan, rounds]
         outputs: [round]
         to: {failure: end-hunt}
@@ -1402,6 +1453,7 @@ jobs:
             round/intents/index.json: array<string>
 
       - task: validate-round
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [round, rounds]
@@ -1432,6 +1484,7 @@ jobs:
       # An empty index is a zero-width matrix, a no-op: fold then says stop.
       - try:
           agent: round-worker
+          tags: [((audit_worker))]
           image: tools-image
           inputs: [skill, repo, bin, plan, round, rounds, operator]
           outputs: [candidates]
@@ -1507,6 +1560,7 @@ jobs:
 
       # Code keeps the loop's memory and decides whether to go again, so no model can talk the hunt short or keep it spinning: again while a round turned up a fingerprint nothing earlier had, or left an open ledger unit untried.
       - task: fold
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [plan, rounds, round, candidates]
@@ -1563,6 +1617,7 @@ jobs:
       - try:
           do:
             - task: stash-round
+              tags: [((audit_worker))]
               image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, plan, candidates0, spot, rounds]
@@ -1576,11 +1631,13 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"hunt"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: hunt, $(wc -c < archive/files/raw/hunt.tar.gz | tr -d ' ') bytes for run-$n"
             - put: archive-round
+              tags: [((audit_worker))]
               resource: archive
               inputs: [archive]
 
       # A consumed failure is the route back. max_visits is fold's own cap, a backstop that should never fire: the last visit goes forward, which the limit allows, and only a route back past it fails.
       - task: another-round
+        tags: [((audit_worker))]
         image: alpine:3.21
         network: none
         inputs: [rounds]
@@ -1592,6 +1649,7 @@ jobs:
 
       # Reached only by a failed planner or validate-round. Up to six planner passes stand between the first findings and the archive, and a job that fails archives nothing: so from the second round on a bad plan ends the hunt and what earlier rounds found is verified and archived. In the first round there is nothing to save, and the job fails as it did. An errored step (infrastructure) never routes here; it still fails the job.
       - task: end-hunt
+        tags: [((audit_worker))]
         image: alpine:3.21
         network: none
         inputs: [rounds]
@@ -1605,6 +1663,7 @@ jobs:
 
       # ── phase 3: consolidate every phase into a verification queue ──────
       - agent: consolidator
+        tags: [((audit_worker))]
         inputs: [plan, rounds, candidates0, spot]
         outputs: [queue]
         context_paths:
@@ -1642,6 +1701,7 @@ jobs:
             queue/index.json: array<string>
 
       - task: validate-queue
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [queue]
@@ -1665,6 +1725,7 @@ jobs:
       # ── phase 4: one fresh verifier per candidate ───────────────────────
       - try:
           agent: verifier
+          tags: [((audit_worker))]
           image: tools-image
           inputs: [skill, repo, bin, plan, queue, candidates0, spot, rounds, operator]
           outputs: [verdicts]
@@ -1711,6 +1772,7 @@ jobs:
       - try:
           do:
             - task: stash-verified
+              tags: [((audit_worker))]
               image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, queue, verdicts]
@@ -1723,12 +1785,14 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"verified"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: verified, $(wc -c < archive/files/raw/verified.tar.gz | tr -d ' ') bytes for run-$n"
             - put: archive-verified
+              tags: [((audit_worker))]
               resource: archive
               inputs: [archive]
 
       # ── phase 5: the structured record ──────────────────────────────────
       # The gate below routes back here once, so the recorder needs somewhere to read what the validator said and its own last file to correct: both must exist before the first visit, and a plain output is replaced on every visit while an input that is also an output continues.
       - task: seed-recheck
+        tags: [((audit_worker))]
         image: alpine:3.21
         network: none
         outputs: [findings, recheck]
@@ -1736,6 +1800,7 @@ jobs:
 
       # repo is an input and never an output: a recorder without the checkout guessed a directory for a bare filename and said it could confirm no path or line (steps#365).
       - agent: recorder
+        tags: [((audit_worker))]
         inputs: [skill, repo, plan, queue, verdicts, findings, recheck]
         outputs: [findings]
         context_paths:
@@ -1775,6 +1840,7 @@ jobs:
 
       # The validator demands fingerprint order, and in a trace of two or more steps it fixes each step's kind by position (entrypoint, propagation..., sink); code does both, because one middle step a recorder called a sink failed the gate after a seven-hour run and no report was written (steps#361). A one-step trace may be either end, so it is left alone.
       - task: sort-findings
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [findings]
@@ -1811,6 +1877,7 @@ jobs:
       - try:
           do:
             - task: stash-findings
+              tags: [((audit_worker))]
               image: buildpack-deps:bookworm-scm@sha256:c1074fbc2283024832adb97a9dab3f7717bbbb49e606cd00ccbfcdcb4ca92c8d
               network: none
               inputs: [store, findings]
@@ -1823,11 +1890,13 @@ jobs:
                 printf '{"run_id":"run-%s","run_status":"incomplete","incomplete_reason":"stopped_before_its_report","reached":"findings"}\n' "$n" > archive/files/run-metadata.json
                 echo "stashed: findings, $(wc -c < archive/files/raw/findings.json | tr -d ' ') bytes for run-$n"
             - put: archive-findings
+              tags: [((audit_worker))]
               resource: archive
               inputs: [archive]
 
       # The ledger was last written before the hunting rounds, so a unit a round finished still read deferred or blocked, and nothing wrote a run status (one run's report said a probed unit was "never looked at"). Code folds the rounds' coverage records in, only onto units still open, and decides the status: complete means every unit is finished, every queued candidate has a verdict and every candidate unit's fingerprint reached one. It never means a critic passed the ledger: none runs here.
       - task: reconcile
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, store, repo, plan, rounds, queue, verdicts, findings]
@@ -1933,6 +2002,7 @@ jobs:
 
       # Apart from the records' gate: the ledger is code's (reconcile), so a recorder pass cannot repair it and its failure must not buy one.
       - task: validate-ledger
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, status]
@@ -1940,6 +2010,7 @@ jobs:
 
       # Never fails: it only writes what the validator said where the recorder reads it, because a failed step's outputs are not something to build a route on.
       - task: check-findings
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, findings]
@@ -1950,6 +2021,7 @@ jobs:
 
       # One route back, not a retry loop: any schema slip a model made is worth one more recorder pass against a run of hours, and a second refusal is a real failure (steps#361). The records are already stashed, so that failure loses nothing.
       - task: validate-findings
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [skill, findings, recheck]
@@ -1965,6 +2037,7 @@ jobs:
 
       # ── phase 6: render detail from records (code, not a model) ─────────
       - task: render
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [findings]
@@ -2019,6 +2092,7 @@ jobs:
 
       # ── reporter: one-page summary ──────────────────────────────────────
       - agent: reporter
+        tags: [((audit_worker))]
         inputs: [skill, repo, plan, status, findings, report]
         outputs: [report]
         context_paths:
@@ -2061,6 +2135,7 @@ jobs:
 
       # ── count and summarize ────────────────────────────────────────────────
       - task: count
+        tags: [((audit_worker))]
         image: node:24-slim
         network: none
         inputs: [queue, findings, status, plan, rounds]
@@ -2104,13 +2179,16 @@ jobs:
           stdout: "counted:"
 
       - task: summary
+        tags: [((audit_worker))]
         volatile: true
 
       - put: archive
+        tags: [((audit_worker))]
         inputs: [archive]
 
       # Last, so a partial run still archives its report and logs its summary before going red: a verifier cell is in a try:, which tolerates an outage, so without this a third of them lost to a dropped worker read green. One loss never fails a run by itself: on a queue under ten, one in ten rounds to none.
       - task: verify-gate
+        tags: [((audit_worker))]
         image: alpine:3.21
         network: none
         inputs: [counts]
