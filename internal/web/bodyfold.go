@@ -57,16 +57,25 @@ func (b *bodyFolds) view(ctx context.Context, key string, fold func() (runView, 
 		b.inflight[key] = mine
 		b.mu.Unlock()
 
-		mine.view, mine.err = b.lead(ctx, fold)
-		mine.abandoned = mine.err != nil && ctx.Err() != nil
+		return b.settle(ctx, key, mine, fold)
+	}
+}
 
+// settle runs the leader's fold and retires it. Deferred, because the router recovers a panic and keeps serving: a fold left in inflight would hang every later request for its run until a restart. A panicked fold is abandoned, so a waiter tries for itself.
+func (b *bodyFolds) settle(ctx context.Context, key string, mine *bodyFold, fold func() (runView, error)) (runView, error) {
+	mine.abandoned = true
+
+	defer func() {
 		b.mu.Lock()
 		delete(b.inflight, key)
 		b.mu.Unlock()
 		close(mine.done)
+	}()
 
-		return mine.view, mine.err
-	}
+	mine.view, mine.err = b.lead(ctx, fold)
+	mine.abandoned = mine.err != nil && ctx.Err() != nil
+
+	return mine.view, mine.err
 }
 
 func (b *bodyFolds) lead(ctx context.Context, fold func() (runView, error)) (runView, error) {

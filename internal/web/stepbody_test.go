@@ -785,3 +785,55 @@ func TestBodyFoldsLetAReaderLeave(t *testing.T) {
 		t.Errorf("the leader got %q after a waiter left, want its own fold", view.ComparedTo)
 	}
 }
+
+// TestBodyFoldsSurviveAPanickedFold: the router recovers a panic and keeps serving, so a fold that panics must still leave the gate, or every later request for its run waits forever.
+func TestBodyFoldsSurviveAPanickedFold(t *testing.T) {
+	t.Parallel()
+
+	gate := newBodyFolds(1)
+	release := make(chan struct{})
+	panicked := make(chan any, 1)
+
+	go func() {
+		defer func() { panicked <- recover() }()
+
+		_, _ = gate.view(t.Context(), "k", func() (runView, error) {
+			<-release
+
+			panic("fold broke")
+		})
+	}()
+
+	waitFor(t, func() bool { return waitersOf(gate, "k") == 0 })
+
+	waited := make(chan runView, 1)
+
+	go func() {
+		view, _ := gate.view(t.Context(), "k", func() (runView, error) { return runView{ComparedTo: "waiter"}, nil })
+		waited <- view
+	}()
+
+	waitFor(t, func() bool { return waitersOf(gate, "k") == 1 })
+	close(release)
+
+	if got := <-panicked; got == nil {
+		t.Fatal("the leader's fold did not panic")
+	}
+
+	select {
+	case view := <-waited:
+		if view.ComparedTo != "waiter" {
+			t.Errorf("a waiter on a panicked fold got %q, want its own fold", view.ComparedTo)
+		}
+	case <-time.After(streamHangBound):
+		t.Fatal("a waiter on a panicked fold is still waiting")
+	}
+
+	later, cancel := context.WithTimeout(t.Context(), streamHangBound)
+	defer cancel()
+
+	view, err := gate.view(later, "k", func() (runView, error) { return runView{ComparedTo: "later"}, nil })
+	if err != nil || view.ComparedTo != "later" {
+		t.Errorf("a reader after a panicked fold got %q, %v; want its own fold", view.ComparedTo, err)
+	}
+}
