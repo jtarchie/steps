@@ -356,6 +356,17 @@ function word(key) { return document.body.getAttribute('data-t-' + key) || ''; }
     }
   });
 
+  // A deferred body's retry button is replaced by what it fetched, and focus
+  // on a removed element falls to <body>; it moves to the row's toggle first.
+  document.addEventListener('htmx:before:swap', function (e) {
+    var source = e.detail && e.detail.ctx && e.detail.ctx.sourceElement;
+    var stub = source && source.closest && source.closest('.steplazy');
+    if (!stub || !stub.contains(document.activeElement)) return;
+    var row = stub.closest('.step');
+    var toggle = row && row.querySelector(':scope > .stephead > button.steptoggle');
+    if (toggle) toggle.focus({preventScroll: true});
+  });
+
   document.addEventListener('click', function (e) {
     if (e.target.closest('a') || e.target.closest('[role="tab"]')) return;
     var step = toggleFrom(e.target);

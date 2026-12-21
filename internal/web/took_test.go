@@ -102,6 +102,7 @@ func TestRunPageShowsHowLongEachModelRequestTook(t *testing.T) {
 	}
 
 	_, body := get(t, server, "/p/demo/runs/run-took")
+	body = openBodies(t, server, body)
 
 	assertRequestTimes(t, turnsIn(t, body))
 }

@@ -2,9 +2,13 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/runview"
@@ -18,6 +22,74 @@ import (
 const turnRoute = "/p/:pipeline/runs/:run/turns/:seq"
 
 const eventsRoute = "/p/:pipeline/runs/:run/events"
+
+// stepBodyRoute is the pattern handleStepBody is registered under; handleError keys on it as it does on turnRoute.
+const stepBodyRoute = "/p/:pipeline/runs/:run/steps/:anchor"
+
+// stepAnchor is the shape of an anchor DefersBody can defer: an id-bearing step's. Checked before any store read, so a junk URL costs no whole-run fold; the length bound is hygiene, not a step name limit anyone meets.
+var stepAnchor = regexp.MustCompile(`^step-[1-9][0-9]{0,18}(-[a-z0-9-]*)?$`)
+
+const maxStepAnchor = 2048
+
+// stepBodyURL is where a deferred row's body is fetched from. Each segment is escaped because hx-get is a plain attribute to html/template.
+func stepBodyURL(pipeline, run, anchor string) string {
+	return "/p/" + url.PathEscape(pipeline) + "/runs/" + url.PathEscape(run) + "/steps/" + url.PathEscape(anchor)
+}
+
+// handleStepBody renders one row's body, for a row the page drew with a placeholder (DefersBody, #433). It folds the whole run, as the page does, because a body depends on events outside the step: a sub-agent's turns attach to the agent still running, and a note after the close decides whether its error is drawn. Any step with a body is served, not only a deferred one: a page drawn before a change asks for what it drew.
+func (s *Server) handleStepBody(c *echo.Context) error {
+	anchor := c.Param("anchor")
+	if len(anchor) > maxStepAnchor || !stepAnchor.MatchString(anchor) {
+		return echo.NewHTTPError(http.StatusNotFound, "no such step")
+	}
+
+	pipeline := pipelineOf(c)
+	ctx := c.Request().Context()
+
+	run, ok, err := pipeline.Store.FindRunRow(ctx, c.Param("run"))
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
+	if !ok {
+		return echo.NewHTTPError(http.StatusNotFound, "this run is no longer recorded")
+	}
+
+	view, err := s.bodyFolds.view(ctx, pipeline.Slug+"\x00"+run.ID, func() (runView, error) { return s.assembleRun(c, run) })
+	if err != nil {
+		return err
+	}
+
+	step := view.bodyAt(anchor)
+	if step == nil {
+		return echo.NewHTTPError(http.StatusNotFound, "no such step")
+	}
+
+	tmpl, ok := s.renderer.page(s.renderer.localeOf(c), "run")
+	if !ok {
+		return errors.New("web: no run template to render a step body with")
+	}
+
+	var body strings.Builder
+
+	err = tmpl.ExecuteTemplate(&body, "stepbody", stepCtx{Page: map[string]any{"Nav": navData{Current: pipeline.Slug}, "Run": view}, Step: step})
+	if err != nil {
+		return fmt.Errorf("web: could not render a step body: %w", err)
+	}
+
+	return c.HTML(http.StatusOK, body.String()) //nolint:wrapcheck // a write error surfaces through the shared error handler
+}
+
+// bodyAt is the id-bearing step with a body whose anchor is anchor, nil for none.
+func (r runView) bodyAt(anchor string) *stepView {
+	for _, step := range r.Steps {
+		if step.ID != 0 && step.Anchor() == anchor && r.StepHasBody(step) {
+			return step
+		}
+	}
+
+	return nil
+}
 
 // handleTurn renders one turn's body, which the run page draws only as a
 // summary until it is opened (lazyValue, messageValue). htmx gets the <pre>'s

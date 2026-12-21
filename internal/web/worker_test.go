@@ -257,6 +257,7 @@ func TestAStepNamesItsImageOnceWhereverItRan(t *testing.T) {
 	}
 
 	_, placed := get(t, server, "/p/demo/runs/placed")
+	placed = openBodies(t, server, placed)
 	line := strings.Index(placed, `<div class="agentmeta"><span class="seg img">image&nbsp;toolchain → alpine@sha256:abc</span> · <span class="seg">local:</span>`)
 	turn := strings.Index(placed, `<div class="turn user`)
 
@@ -266,6 +267,8 @@ func TestAStepNamesItsImageOnceWhereverItRan(t *testing.T) {
 
 	for runID, wantNote := range map[string]bool{"placed": false, "legacy": false, "other": true, "unplaced": true} {
 		_, page := get(t, server, "/p/demo/runs/"+runID)
+		page = openBodies(t, server, page)
+
 		if got := strings.Contains(page, `class="log notice">image: toolchain`); got != wantNote {
 			t.Errorf("%s: the body shows the image note = %v, want %v", runID, got, wantNote)
 		}

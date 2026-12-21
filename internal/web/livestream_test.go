@@ -137,7 +137,9 @@ func TestStreamDrawsTheSameMarkupThePageDoes(t *testing.T) {
 	}
 
 	// And the run's own facts ride along inside those rows, rather than being
-	// separately taught to a second renderer.
+	// separately taught to a second renderer. A closed agent's ride along as its placeholder, whose URL serves them.
+	opened := openBodies(t, server, stream)
+
 	for _, want := range []string{
 		"unchanged — replayed from cache",
 		"Reading the diff first.",
@@ -149,7 +151,7 @@ func TestStreamDrawsTheSameMarkupThePageDoes(t *testing.T) {
 		`<span class="on">on gpu (ssh://jt@box)</span> · <span class="img">golang:1.25</span>`,
 		"1 failed",
 	} {
-		if !strings.Contains(stream, want) {
+		if !strings.Contains(opened, want) {
 			t.Errorf("the stream never draws %q", want)
 		}
 	}

@@ -305,6 +305,11 @@ func (r runView) StepHasBody(step *stepView) bool {
 	return step.HasBody() || len(r.StepUsage(step)) > 0 || len(r.StepPlacements(step)) > 0
 }
 
+// DefersBody reports a row whose body the page leaves to the step-body route (#433): a finished agent the page draws closed. A running one is out because the stream appends turns into its body, which must therefore be drawn; an id-less one (a run recorded before step ids) because its anchor is built on the index and can repeat, so a URL keyed on it could serve another step's body.
+func (r runView) DefersBody(step *stepView) bool {
+	return step.Kind == "agent" && step.ID != 0 && !step.Running() && !step.OpenByDefault()
+}
+
 // StepNotes is the step's notes as its body shows them: without the image note a run recorded before that note carried its parts (events.ImageNote), when it names exactly the image this step's placement recorded. The row header names that image, and the note was the second of three places a reader met it.
 func (r runView) StepNotes(step *stepView) []runview.Note {
 	placed := r.StepPlacements(step)

@@ -160,7 +160,7 @@ func TestAnAgentsDigestIsWholeAtEveryWidth(t *testing.T) {
 	}
 }
 
-// On a phone a step's spend and placement wrap only between their parts: "11.5" over "KiB back" or "98%" over "cached" is a number torn from its unit.
+// On a phone a step's spend and placement wrap only between their parts: "11.5" over "KiB back" or "98%" over "cached" is a number torn from its unit. The row is opened by its link, or its placement line is not loaded at all.
 func TestAPhoneBreaksSpendAndPlacementOnlyBetweenParts(t *testing.T) {
 	ctx := browser(t)
 	server, pipeline := testPipeline(t)
@@ -178,7 +178,7 @@ func TestAPhoneBreaksSpendAndPlacementOnlyBetweenParts(t *testing.T) {
     range.selectNodeContents(e);
     return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1;
   }).map(e => e.textContent);
-})()`), chromedp.EmulateViewport(width, 812), media("dark", false), chromedp.Navigate(listener.URL+"/p/demo/runs/run-agent"))
+})()`), chromedp.EmulateViewport(width, 812), media("dark", false), chromedp.Navigate(listener.URL+"/p/demo/runs/run-agent#step-1-reviewer"), untilGone(".steplazy"))
 
 		if len(torn) > 0 {
 			t.Errorf("at %dpx these parts break across lines: %q", width, torn)
@@ -213,6 +213,7 @@ func TestAFoldedPromptSaysWhoIsSpeaking(t *testing.T) {
 	}
 
 	_, page := get(t, server, "/p/demo/runs/run-prompts")
+	page = openBodies(t, server, page)
 
 	for _, who := range []string{"system", "user"} {
 		if !strings.Contains(page, `<summary><span class="visually-hidden">`+who+`: </span>`) {

@@ -102,6 +102,7 @@ func TestARunSaysWhichMCPServersItsAgentsReach(t *testing.T) {
 	startMCPRun(t, pipeline, "run-mcp", pipeline.Config().Revision.SHA)
 
 	_, run := get(t, server, "/p/demo/runs/run-mcp")
+	run = openBodies(t, server, run)
 
 	head, _, _ := strings.Cut(run, `id="run-strip"`)
 	if !strings.Contains(head, `href="/p/demo/mcp#mcp-fastmail"`) || !strings.Contains(head, `href="/p/demo/mcp#mcp-linear"`) {

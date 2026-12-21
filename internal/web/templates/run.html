@@ -138,7 +138,12 @@
   // Follow the stream only for a reader who is already at the bottom.
   // Unconditional, it yanked the page back down every time a tool call landed
   // — so reading anything above the fold during a live run was impossible.
-  document.addEventListener('htmx:after:swap', function () {
+  // A step body the reader opened is not the stream: following it would carry
+  // them past the start of what they opened. The swap's target is the
+  // placeholder it replaced; its source is already the inserted content.
+  document.addEventListener('htmx:after:swap', function (event) {
+    var target = event.detail && event.detail.ctx && event.detail.ctx.target;
+    if (target && target.classList && target.classList.contains('steplazy')) return;
     var slack = document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
     if (slack < 120) window.scrollTo(0, document.documentElement.scrollHeight);
   });
@@ -224,10 +229,20 @@ document.addEventListener('htmx:after:swap', function () {
 {{$anchor := $step.Anchor}}
 {{/* A pass of a to: loop is a tab's panel and nothing else: its loop's head carries the tab, and the rows it holds carry their own. */}}
 {{if eq $step.Kind "pass"}}<div id="{{$anchor}}"{{if .OOB}} hx-swap-oob="outerMorph"{{end}}{{template "stepattrs" .}}><div class="substeps" id="{{$anchor}}_substeps">{{range $step.Children}}{{template "step" (stepctx $page .)}}{{end}}</div></div>{{else}}
-{{$attempts := $step.Attempts}}
 <div id="{{$anchor}}"{{if .OOB}} hx-swap-oob="outerMorph"{{end}}{{template "stepattrs" .}}>
   {{template "stephead" (stepctx $page $step)}}
-  {{if $run.StepHasBody $step}}<div class="stepbody" id="{{$anchor}}_body">
+  {{if $run.StepHasBody $step}}<div class="stepbody" id="{{$anchor}}_body">{{if $run.DefersBody $step}}{{template "steplazy" .}}{{else}}{{template "stepbody" .}}{{end}}</div>{{end}}
+  {{if $step.Container}}<div class="substeps{{if eq $step.Kind "loop"}} tabpanels{{end}}" id="{{$anchor}}_substeps">
+    {{range $step.Children}}{{template "step" (stepctx $page .)}}{{end}}
+  </div>{{end}}
+</div>{{end}}
+{{end}}
+
+{{/* A deferred body's stand-in (#433). It loads when it scrolls into view, which a closed row's never does (display:none), so opening the row by any route is the trigger. No once: a request that fails at the network level swaps nothing, and scrolling back is the retry. It swaps ITSELF, so a response landing after the stream replaced it changes a detached node. Nothing focusable, so the swap cannot drop a keyboard reader's focus. */}}
+{{define "steplazy"}}<div class="steplazy" hx-get="{{stepBodyURL .Page.Nav.Current .Page.Run.Run.ID .Step.Anchor}}" hx-trigger="intersect" hx-target="this" hx-swap="outerHTML" aria-busy="true">{{t "step.loading"}}</div>{{end}}
+
+{{/* What a row holds under its head. Its own template because the step-body route serves it alone, for a row the page drew with a placeholder (DefersBody). */}}
+{{define "stepbody"}}{{$page := .Page}}{{$step := .Step}}{{$run := .Page.Run}}{{$anchor := $step.Anchor}}{{$attempts := $step.Attempts}}
     {{with $step.Tests}}{{template "tests" .}}{{end}}
     {{/* Said once: a retried step's error is its last attempt's, and a tolerated try's is the wrapped step's, on that step's row. */}}
     {{if not (or $attempts $step.Tolerated)}}{{with $step.Error}}<div class="log"><span class="{{if $step.Superseded}}stopped{{else}}err{{end}}">{{.}}</span></div>{{end}}{{end}}
@@ -272,12 +287,7 @@ document.addEventListener('htmx:after:swap', function () {
     {{if $step.Note}}<div class="agentmeta">{{t "step.note" $step.Note}}</div>{{end}}
     {{range $run.StepUsage $step}}<div class="agentmeta">{{t "step.model" (or .ModelServed .ModelReq)}}{{if and .ModelServed (ne .ModelServed .ModelReq)}} {{t "step.askedfor" .ModelReq}}{{end}} · {{t "step.prompt" (thousands .Prompt)}} · {{t "step.completion" (thousands .Completion)}} · {{t "step.cached" (thousands .Cached)}} ({{.CachePercent}}%){{if .Reasoning}} · {{t "step.reasoning" (thousands .Reasoning)}}{{end}} · {{costOrUnpriced .Cost}}{{if .Ceiling}} {{t "step.of" .Ceiling}}{{else if $run.ConfigDrifted}} · {{th "step.ceiling" (runspan (t "step.ceiling.drift.title") (t "step.ceiling.drift"))}}{{else if .CeilingKnown}} · {{t "step.uncapped"}}{{else}} · {{th "step.ceiling" (runspan (t "step.ceiling.unknown.title") (t "step.ceiling.unknown"))}}{{end}}{{with .FinishReason}} · {{t "step.finish"}} {{end}}{{if .Truncated}}<span class="spendwarn">{{t "step.truncated" (lower .FinishReason)}}</span>{{else if .FailedAfter}}<span class="spendwarn" title="{{t "step.failedafter.title"}}">{{t "step.stepfailed" (lower .FinishReason)}}</span>{{else}}{{lower .FinishReason}}{{end}}</div>{{end}}
     {{if ne $step.Kind "agent"}}{{template "placement" (stepctx $page $step)}}{{end}}
-  </div>{{end}}
-  {{if $step.Container}}<div class="substeps{{if eq $step.Kind "loop"}} tabpanels{{end}}" id="{{$anchor}}_substeps">
-    {{range $step.Children}}{{template "step" (stepctx $page .)}}{{end}}
-  </div>{{end}}
-</div>{{end}}
-{{end}}
+  {{end}}
 
 {{/* The row's own attributes, in one place because two things draw them:
      the row, and the shell the stream sends when only these moved — a

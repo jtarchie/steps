@@ -762,6 +762,7 @@ func TestSpendPanelShowsTheCeilingWhenTheConfigStillMatches(t *testing.T) {
 	}
 
 	_, body := get(t, server, "/p/demo/runs/run-cap")
+	body = openBodies(t, server, body)
 
 	if !strings.Contains(body, "2,000,000") {
 		t.Errorf("the step's spend does not show the ceiling the step ran under: %s", body)
@@ -878,6 +879,7 @@ func TestSpendPanelWithholdsTheCeilingAfterAnEdit(t *testing.T) {
 	}
 
 	_, body := get(t, server, "/p/demo/runs/run-old")
+	body = openBodies(t, server, body)
 
 	if strings.Contains(body, "2,000,000") {
 		t.Errorf("the step's spend shows a ceiling from a config this run never opened against: %s", body)
@@ -1037,6 +1039,7 @@ func TestSpendPanelCeilingReachesAnAcrossCell(t *testing.T) {
 	}
 
 	_, body := get(t, server, "/p/demo/runs/run-cell")
+	body = openBodies(t, server, body)
 
 	if !strings.Contains(body, "2,000,000") {
 		t.Errorf("a matrix cell's row does not show the ceiling its agent runs under: %s", body)
@@ -1352,6 +1355,7 @@ func TestSpendPanelKnowsTheEnsembleJudgesCeiling(t *testing.T) {
 	}
 
 	_, body := get(t, server, "/p/demo/runs/run-judge")
+	body = openBodies(t, server, body)
 
 	if !strings.Contains(body, "123,456 tokens") {
 		t.Errorf("the step's spend does not show the judge's ceiling: %s", body)
@@ -1778,6 +1782,7 @@ func TestLiveStreamCarriesCompacted(t *testing.T) {
 	}
 
 	stream := sseHTML(streamOf(t, server, "/p/demo/runs/run-live-compact/events"))
+	stream = openBodies(t, server, stream)
 	for _, want := range []string{"compacted ×1", `class="turn compaction`, "SUMMARY-MARKER"} {
 		if !strings.Contains(stream, want) {
 			t.Errorf("the stream does not carry %q: %q", want, stream)
