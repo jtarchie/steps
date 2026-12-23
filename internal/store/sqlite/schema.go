@@ -8,6 +8,7 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 53 folded job_concurrency, job_breaker and job_pauses into jobs, and resource_configs, resource_checks and resource_check_errors into resources: each was one row per job or resource, kept apart only because the parent row did not exist until 47.
 // 52 added job_pauses: a person's pause of one job (store.Queue.PauseJob), apart from job_breaker because a green run clears that.
 // 51 added cache_entry_trees.inline (steps#412): a small tree's own bytes, so a get that ran on no worker files nothing in this machine's store.
 // 50 added run_trees (steps#412): what a build tree holds elsewhere, which was held.json inside the tree and kept a failed run's directory on disk to carry it.
@@ -124,7 +125,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 52
+const schemaVersion = 53
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -185,9 +186,14 @@ CREATE INDEX IF NOT EXISTS idx_pipelines_revision ON pipelines(current_revision_
 -- job or resource inactive and keeps every build and version until the
 -- pipeline is destroyed (atc/db/team.go, inactivateTableForPipeline).
 --
--- No writer inserts here. The ensure_parents_* triggers below file a name the
--- first time anything is recorded under it, so a row can never lack its
--- parent and no insert site has to remember one.
+-- No writer of another table inserts here. The ensure_parents_* triggers
+-- below file a name the first time anything is recorded under it, so a row
+-- can never lack its parent and no insert site has to remember one.
+--
+-- What there is exactly one of per job or per resource is a column here, not
+-- a table of its own (six were, until 53). Such a write is an upsert or an
+-- UPDATE and NEVER an INSERT OR REPLACE: replacing the row deletes it first,
+-- and the cascade takes everything recorded under the name.
 --
 -- ON UPDATE CASCADE on every reference, so renaming a job is one UPDATE here.
 --
@@ -204,12 +210,46 @@ CREATE TABLE IF NOT EXISTS jobs (
     pipeline_id INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     name        TEXT NOT NULL,
     retired     INTEGER NOT NULL DEFAULT 0,
+    -- How many builds of the job may run at once, synced from config where a
+    -- configuration is adopted (SyncJobLimits) because ClaimNextJob decides
+    -- admission in one atomic UPDATE, so every input it needs has to be
+    -- readable from SQL. serial:/serial_groups: are already folded in (see
+    -- config.Job.EffectiveMaxInFlight). NULL is a job the config gives no
+    -- limit, which the claim reads as 1.
+    max_in_flight INTEGER,
+    -- The watch circuit breaker: how many times in a row the job has failed,
+    -- and when that took it out of the rotation.
+    consecutive INTEGER NOT NULL DEFAULT 0,
+    held_at     TEXT,
+    -- When a person paused the job (PauseJob). Not held_at, which
+    -- ResetJobFailures clears on any green run: a build in flight when the
+    -- job was paused would unpause it.
+    paused_at   TEXT,
     PRIMARY KEY (pipeline_id, name)
 );
 
 CREATE TABLE IF NOT EXISTS resources (
     pipeline_id INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     name        TEXT NOT NULL,
+    -- The configuration (type and source) the version history belongs to, as
+    -- a hash. Concourse keys versions to a resource_config_scope and points
+    -- the resource at a new one when its type or source changes (steps#280);
+    -- this is that pointer, and a hash that differs on the next load empties
+    -- the history rather than letting a version from the old source answer
+    -- for the new one. NULL until a configuration is filed.
+    config_hash TEXT,
+    -- When that configuration was filed: where the history here begins. NULL
+    -- on a row filed before schema 49.
+    filed_at    TEXT,
+    -- The check CURSOR: the newest version the poller has seen, and when.
+    -- NULL until a check has succeeded.
+    checked_version_json TEXT,
+    checked_at  TEXT,
+    -- Why the last check failed, NULL while it is not failing. Apart from the
+    -- cursor because the interesting failure is usually the one on a resource
+    -- that has never succeeded at all.
+    check_error TEXT,
+    check_failed_at TEXT,
     PRIMARY KEY (pipeline_id, name)
 );
 
@@ -356,40 +396,6 @@ CREATE TABLE IF NOT EXISTS cache_entry_trees (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cache_entries_used ON cache_entries(kind, used_at);
-
--- The configuration (type and source) each resource's version history belongs to, as a hash. Concourse keys versions to a resource_config_scope and points the resource at a new one when its type or source changes (steps#280); this is that pointer, and a hash that differs on the next load empties the resource's history rather than letting a version from the old source answer for the new one.
-CREATE TABLE IF NOT EXISTS resource_configs (
-    pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    resource_name TEXT NOT NULL,
-    config_hash   TEXT NOT NULL,
-    -- When this configuration was filed: where the resource's history here begins. NULL on a row filed before schema 49.
-    filed_at      TEXT,
-    PRIMARY KEY (pipeline_id, resource_name),
-    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS resource_checks (
-    pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    resource_name TEXT NOT NULL,
-    version_json  TEXT NOT NULL,
-    checked_at    TEXT NOT NULL,
-    PRIMARY KEY (pipeline_id, resource_name),
-    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
--- Why a resource's last check failed. Apart from resource_checks rather than
--- columns on it: that row is the check CURSOR and exists only once a check has
--- succeeded, while the interesting failure is usually the one on a resource
--- that has never succeeded at all. A cleared error is a DELETE, so the table
--- holds only what is currently broken.
-CREATE TABLE IF NOT EXISTS resource_check_errors (
-    pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    resource_name TEXT NOT NULL,
-    message       TEXT NOT NULL,
-    failed_at     TEXT NOT NULL,
-    PRIMARY KEY (pipeline_id, resource_name),
-    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
 
 CREATE TABLE IF NOT EXISTS trigger_queue (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -796,21 +802,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_questions_step
 -- The waiting-on-a-person listing, which both the CLI and the web UI poll.
 CREATE INDEX IF NOT EXISTS idx_questions_pending ON questions(status, id);
 
--- How many builds of each job may run at once. Synced from config at startup,
--- for the reason job_serial_groups is: Store.ClaimNextJob decides admission in
--- one atomic UPDATE, so every input it needs has to be readable from SQL.
---
--- serial:/serial_groups: have already been folded in by the time a row is
--- written (see config.Job.EffectiveMaxInFlight), so this column is the final
--- answer rather than one of several things to combine here.
-CREATE TABLE IF NOT EXISTS job_concurrency (
-    pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    job_name      TEXT NOT NULL,
-    max_in_flight INTEGER NOT NULL,
-    PRIMARY KEY (pipeline_id, job_name),
-    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
 -- Which serial groups each job belongs to. Synced from config at startup; it
 -- lives in the database so the claim can stay a single atomic statement
 -- rather than a read-then-claim with a race in the middle.
@@ -819,28 +810,6 @@ CREATE TABLE IF NOT EXISTS job_serial_groups (
     job_name   TEXT NOT NULL,
     group_name TEXT NOT NULL,
     PRIMARY KEY (pipeline_id, job_name, group_name),
-    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
--- The watch circuit breaker: how many times in a row a job has failed, and
--- whether that has taken it out of the rotation.
-CREATE TABLE IF NOT EXISTS job_breaker (
-    pipeline_id INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    job_name    TEXT NOT NULL,
-    consecutive INTEGER NOT NULL,
-    paused_at   TEXT,
-    PRIMARY KEY (pipeline_id, job_name),
-    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
--- A job a person paused (PauseJob): a row while it is, none otherwise. Its
--- own table rather than job_breaker.paused_at, which ResetJobFailures clears
--- on any green run — a build in flight when the job was paused would unpause it.
-CREATE TABLE IF NOT EXISTS job_pauses (
-    pipeline_id INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    job_name    TEXT NOT NULL,
-    paused_at   TEXT NOT NULL,
-    PRIMARY KEY (pipeline_id, job_name),
     FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );
 
@@ -1174,17 +1143,9 @@ CREATE TABLE IF NOT EXISTS node_transcripts (
     PRIMARY KEY (pipeline_id, hash),
     FOREIGN KEY (pipeline_id, hash) REFERENCES nodes(pipeline_id, hash) ON DELETE CASCADE
 );
-` + ensureParents + ensureJobPausesParent
+` + ensureParents
 
-// ensureJobPausesParent is ensureParents for job_pauses, apart because that text is frozen; migration 52 runs this one.
-const ensureJobPausesParent = `
-CREATE TRIGGER IF NOT EXISTS ensure_parents_job_pauses BEFORE INSERT ON job_pauses BEGIN
-    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
-        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
-END;
-`
-
-// ensureParents files a job or a resource in its parent table the first time a row names it. WHERE NOT EXISTS rather than INSERT OR IGNORE: a trigger's conflict clause is replaced by the firing statement's, so under an INSERT OR REPLACE the parent would be replaced, and its cascade would delete everything recorded under it. Migration 47 runs this text too, so it is frozen: a change is a new migration that drops and recreates what it changes.
+// ensureParents files a job or a resource in its parent table the first time a row names it. WHERE NOT EXISTS rather than INSERT OR IGNORE: a trigger's conflict clause is replaced by the firing statement's, so under an INSERT OR REPLACE the parent would be replaced, and its cascade would delete everything recorded under it. Migration 47 runs this text too (with ensureParentsFolded, the triggers of the tables 53 folded away), so it is frozen: a change is a new migration that drops and recreates what it changes.
 const ensureParents = `
 CREATE TRIGGER IF NOT EXISTS ensure_parents_nodes BEFORE INSERT ON nodes BEGIN
     INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
@@ -1206,29 +1167,9 @@ CREATE TRIGGER IF NOT EXISTS ensure_parents_runs BEFORE INSERT ON runs BEGIN
     INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
         WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
 END;
-CREATE TRIGGER IF NOT EXISTS ensure_parents_job_concurrency BEFORE INSERT ON job_concurrency BEGIN
-    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
-        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
-END;
 CREATE TRIGGER IF NOT EXISTS ensure_parents_job_serial_groups BEFORE INSERT ON job_serial_groups BEGIN
     INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
         WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
-END;
-CREATE TRIGGER IF NOT EXISTS ensure_parents_job_breaker BEFORE INSERT ON job_breaker BEGIN
-    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
-        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
-END;
-CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_configs BEFORE INSERT ON resource_configs BEGIN
-    INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name
-        WHERE NOT EXISTS (SELECT 1 FROM resources WHERE pipeline_id = NEW.pipeline_id AND name = NEW.resource_name);
-END;
-CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_checks BEFORE INSERT ON resource_checks BEGIN
-    INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name
-        WHERE NOT EXISTS (SELECT 1 FROM resources WHERE pipeline_id = NEW.pipeline_id AND name = NEW.resource_name);
-END;
-CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_check_errors BEFORE INSERT ON resource_check_errors BEGIN
-    INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name
-        WHERE NOT EXISTS (SELECT 1 FROM resources WHERE pipeline_id = NEW.pipeline_id AND name = NEW.resource_name);
 END;
 CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_versions BEFORE INSERT ON resource_versions BEGIN
     INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name

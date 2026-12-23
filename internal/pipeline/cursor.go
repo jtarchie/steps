@@ -112,7 +112,7 @@ func loadVersionCursor(ctx context.Context, st store.Versions, job *config.Job, 
 }
 
 // The run and plan paths do not read the poller's check cursor
-// (resource_checks), and must not: it means "the newest version the POLLER
+// (resources.checked_version_json), and must not: it means "the newest version the POLLER
 // has dispatched" and it advances as soon as a poll enqueues work, so a job
 // re-deriving its versions against it asks a different question than the
 // poll did and gets nothing. That is not a limitation any more, because they

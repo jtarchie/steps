@@ -6,7 +6,7 @@ import (
 )
 
 // TestPolledResourceNames pins the set internal/trigger's poller checks and
-// owns the resource_checks baseline for: any resource a get step references
+// owns the check-cursor baseline for: any resource a get step references
 // with trigger: true or passed:, in first-seen order — everything else (a
 // plain get with neither) is excluded, because nothing polls it and the
 // pipeline package's per-run refresh owns showing its version instead.
@@ -119,7 +119,7 @@ jobs:
 // in_parallel:/race: branch, and GetResourceNames a few lines up already
 // walks that far for the same reason. A flat scan over job.Plan alone would
 // silently exclude it from the poller and, worse, tell recordResolvedVersion
-// it is safe to overwrite this resource's resource_checks row even though
+// it is safe to overwrite this resource's check cursor even though
 // the poller means to own it.
 func TestPolledResourceNamesReachesNestedGets(t *testing.T) {
 	t.Parallel()

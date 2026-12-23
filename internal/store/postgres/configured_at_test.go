@@ -30,7 +30,7 @@ func TestAConfigurationFiledBeforeItsTimeWasKeptHasNoBeginning(t *testing.T) {
 
 	file("a")
 
-	_, err = st.db.ExecContext(ctx, `UPDATE resource_configs SET filed_at = NULL WHERE pipeline_id = $1`, st.pipelineID)
+	_, err = st.db.ExecContext(ctx, `UPDATE resources SET filed_at = NULL WHERE pipeline_id = $1`, st.pipelineID)
 	if err != nil {
 		t.Fatal(err)
 	}

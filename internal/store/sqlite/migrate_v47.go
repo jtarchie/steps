@@ -233,4 +233,28 @@ INSERT INTO job_breaker_v47 (pipeline_id, job_name, consecutive, paused_at)
     SELECT pipeline_id, job_name, consecutive, paused_at FROM job_breaker ORDER BY rowid;
 DROP TABLE job_breaker;
 ALTER TABLE job_breaker_v47 RENAME TO job_breaker;
-` + ensureParents
+` + ensureParents + ensureParentsFolded
+
+// ensureParentsFolded is ensureParents for the five tables migration 53 folded into jobs and resources: 47 still creates them, a fresh file never does.
+const ensureParentsFolded = `
+CREATE TRIGGER IF NOT EXISTS ensure_parents_job_concurrency BEFORE INSERT ON job_concurrency BEGIN
+    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
+        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
+END;
+CREATE TRIGGER IF NOT EXISTS ensure_parents_job_breaker BEFORE INSERT ON job_breaker BEGIN
+    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
+        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
+END;
+CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_configs BEFORE INSERT ON resource_configs BEGIN
+    INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name
+        WHERE NOT EXISTS (SELECT 1 FROM resources WHERE pipeline_id = NEW.pipeline_id AND name = NEW.resource_name);
+END;
+CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_checks BEFORE INSERT ON resource_checks BEGIN
+    INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name
+        WHERE NOT EXISTS (SELECT 1 FROM resources WHERE pipeline_id = NEW.pipeline_id AND name = NEW.resource_name);
+END;
+CREATE TRIGGER IF NOT EXISTS ensure_parents_resource_check_errors BEFORE INSERT ON resource_check_errors BEGIN
+    INSERT INTO resources (pipeline_id, name) SELECT NEW.pipeline_id, NEW.resource_name
+        WHERE NOT EXISTS (SELECT 1 FROM resources WHERE pipeline_id = NEW.pipeline_id AND name = NEW.resource_name);
+END;
+`

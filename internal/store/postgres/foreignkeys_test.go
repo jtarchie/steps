@@ -98,16 +98,16 @@ var deliberateNonReferences = map[string]bool{
 
 // Named like a reference, holding no other table's key, so the foreign-key rule has nothing to say about them.
 var keylessColumns = map[string]string{
-	"node_content.content_hash":    "the table's own primary key",
-	"sessions.token_hash":          "the table's own primary key",
-	"oauth_tokens.token_hash":      "the table's own primary key",
-	"resource_configs.config_hash": "a digest of a resource's type and source, compared, never joined",
-	"job_versions.build_id":        "the build label inside a run (\"<run>#0\"), no table's key",
-	"run_steps.build_id":           "the build label inside a run (\"<run>#0\"), no table's key",
-	"run_events.step_id":           "a step's number within its run, which every event of the step repeats",
-	"run_step_outputs.step_id":     "run_events.step_id, which is no key; the run is the reference",
-	"run_placements.instance_id":   "a cloud provider's instance id",
-	"users.account_id":             "the sign-in provider's account id",
+	"node_content.content_hash":  "the table's own primary key",
+	"sessions.token_hash":        "the table's own primary key",
+	"oauth_tokens.token_hash":    "the table's own primary key",
+	"resources.config_hash":      "a digest of a resource's type and source, compared, never joined",
+	"job_versions.build_id":      "the build label inside a run (\"<run>#0\"), no table's key",
+	"run_steps.build_id":         "the build label inside a run (\"<run>#0\"), no table's key",
+	"run_events.step_id":         "a step's number within its run, which every event of the step repeats",
+	"run_step_outputs.step_id":   "run_events.step_id, which is no key; the run is the reference",
+	"run_placements.instance_id": "a cloud provider's instance id",
+	"users.account_id":           "the sign-in provider's account id",
 }
 
 // The rule's reach is derived from the catalog, not a hand list: every *_id/*_hash column references, is one of the five (which must not), or is named as holding no key.

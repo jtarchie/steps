@@ -155,3 +155,42 @@ func (s suite) TestAPausedJobsQueuedRowCanStillBeAborted(t *testing.T) {
 	must(t, "UnpauseJob", st.UnpauseJob(ctx, "build"))
 	assertQueueEmpty(t, st)
 }
+
+// TestAPauseAndAHoldAreToldApart: a person's pause and the breaker's hold are two columns of one row, and each is lifted only by its own undo. A green run releasing the pause is the bug the two were kept apart for.
+func (s suite) TestAPauseAndAHoldAreToldApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	assertOutcome(t, st, "held", false, 1, true, 1)
+	must(t, "PauseJob", st.PauseJob(ctx, "paused"))
+
+	if got := pausedJobs(t, st); len(got) != 1 || got[0] != "paused" {
+		t.Errorf("PausedJobs = %v, want paused alone: a held job is not a paused one", got)
+	}
+
+	held, err := st.HeldJobs(ctx)
+	if err != nil || len(held) != 1 || held[0].Name != "held" {
+		t.Errorf("HeldJobs = %+v (%v), want held alone: a paused job is not a held one", held, err)
+	}
+
+	must(t, "PauseJob", st.PauseJob(ctx, "held"))
+	assertOutcome(t, st, "held", true, 1, false, 0)
+	assertNotHeld(t, st, "held")
+
+	if got := pausedJobs(t, st); len(got) != 2 {
+		t.Errorf("PausedJobs after a green run = %v, want both: a green run lifts the breaker's hold, never a person's pause", got)
+	}
+
+	assertOutcome(t, st, "paused", false, 1, true, 1)
+	must(t, "UnpauseJob", st.UnpauseJob(ctx, "paused"))
+
+	stillHeld, err := st.IsJobHeld(ctx, "paused")
+	if err != nil || !stillHeld {
+		t.Errorf("IsJobHeld(paused) after UnpauseJob = (%v, %v), want the breaker's hold kept", stillHeld, err)
+	}
+
+	must(t, "ResetJobFailures", st.ResetJobFailures(ctx, "never-seen"))
+	assertNotHeld(t, st, "never-seen")
+}

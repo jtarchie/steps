@@ -8,6 +8,7 @@ package postgres
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was DROP SCHEMA.
 //
+// 39 folded six one-row-per-job and one-row-per-resource tables into jobs and resources, as sqlite's 53 did.
 // 38 added job_pauses, as sqlite's 52 did.
 // 37 added cache_entry_trees.inline, as sqlite's 51 did.
 // 36 added run_trees, as sqlite's 50 did.
@@ -50,7 +51,7 @@ package postgres
 // 7 added trigger_queue.run_id, the run a claimed row started, which a restart resumes.
 //
 // 6 added identity, which this driver creates only alongside the rest of the schema.
-const schemaVersion = 38
+const schemaVersion = 39
 
 // schema is the sqlite driver's schema in Postgres's own terms; the reason each
 // table and column exists is written there (internal/store/sqlite/schema.go)
@@ -99,12 +100,22 @@ CREATE TABLE IF NOT EXISTS jobs (
     pipeline_id BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     name        TEXT NOT NULL,
     retired     BOOLEAN NOT NULL DEFAULT false,
+    max_in_flight INTEGER,
+    consecutive INTEGER NOT NULL DEFAULT 0,
+    held_at     TIMESTAMPTZ,
+    paused_at   TIMESTAMPTZ,
     PRIMARY KEY (pipeline_id, name)
 );
 
 CREATE TABLE IF NOT EXISTS resources (
     pipeline_id BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     name        TEXT NOT NULL,
+    config_hash TEXT,
+    filed_at    TIMESTAMPTZ,
+    checked_version_json TEXT,
+    checked_at  TIMESTAMPTZ,
+    check_error TEXT,
+    check_failed_at TIMESTAMPTZ,
     PRIMARY KEY (pipeline_id, name)
 );
 
@@ -199,34 +210,6 @@ CREATE TABLE IF NOT EXISTS cache_entry_trees (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cache_entries_used ON cache_entries(kind, used_at);
-
-CREATE TABLE IF NOT EXISTS resource_configs (
-    pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    resource_name TEXT NOT NULL,
-    config_hash   TEXT NOT NULL,
-    -- When this configuration was filed: where the resource's history here begins. NULL on a row filed before schema 35.
-    filed_at      TIMESTAMPTZ,
-    PRIMARY KEY (pipeline_id, resource_name),
-    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS resource_checks (
-    pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    resource_name TEXT NOT NULL,
-    version_json  TEXT NOT NULL,
-    checked_at    TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (pipeline_id, resource_name),
-    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS resource_check_errors (
-    pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    resource_name TEXT NOT NULL,
-    message       TEXT NOT NULL,
-    failed_at     TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (pipeline_id, resource_name),
-    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
 
 CREATE TABLE IF NOT EXISTS resource_versions (
     pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
@@ -402,37 +385,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_questions_step
     ON questions(run_id, step_key) WHERE step_key <> '' AND (status IN ('pending', 'answered') OR answer <> '');
 CREATE INDEX IF NOT EXISTS idx_questions_pending ON questions(status, id);
 
-CREATE TABLE IF NOT EXISTS job_concurrency (
-    pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    job_name      TEXT NOT NULL,
-    max_in_flight INTEGER NOT NULL,
-    PRIMARY KEY (pipeline_id, job_name),
-    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
 CREATE TABLE IF NOT EXISTS job_serial_groups (
     pipeline_id BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     job_name   TEXT NOT NULL,
     group_name TEXT NOT NULL,
     PRIMARY KEY (pipeline_id, job_name, group_name),
-    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS job_breaker (
-    seq         BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
-    pipeline_id BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    job_name    TEXT NOT NULL,
-    consecutive INTEGER NOT NULL,
-    paused_at   TIMESTAMPTZ,
-    PRIMARY KEY (pipeline_id, job_name),
-    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS job_pauses (
-    pipeline_id BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
-    job_name    TEXT NOT NULL,
-    paused_at   TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (pipeline_id, job_name),
     FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );
 
@@ -607,11 +564,9 @@ CREATE TABLE IF NOT EXISTS node_transcripts (
     PRIMARY KEY (pipeline_id, hash),
     FOREIGN KEY (pipeline_id, hash) REFERENCES nodes(pipeline_id, hash) ON DELETE CASCADE
 );
-` + ensureParents + `
-CREATE TRIGGER ensure_job BEFORE INSERT ON job_pauses FOR EACH ROW EXECUTE FUNCTION ensure_job();
-`
+` + ensureParents
 
-// ensureParents files a job or a resource in its parent table the first time a row names it, so no insert site has to. SET search_path FROM CURRENT pins each function to the schema it was created in: a session with another path (psql, a test's raw connection) writing a schema-qualified row would otherwise have the trigger look for jobs in its own. Migration 33 runs this text too, so it is frozen: a change is a new migration.
+// ensureParents files a job or a resource in its parent table the first time a row names it, so no insert site has to. SET search_path FROM CURRENT pins each function to the schema it was created in: a session with another path (psql, a test's raw connection) writing a schema-qualified row would otherwise have the trigger look for jobs in its own. Migration 33 runs this text too (with ensureParentsFolded, the triggers of the tables 39 folded away), so it is frozen: a change is a new migration.
 const ensureParents = `
 CREATE FUNCTION ensure_job() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
 BEGIN
@@ -629,12 +584,16 @@ CREATE TRIGGER ensure_job BEFORE INSERT ON trigger_queue FOR EACH ROW EXECUTE FU
 CREATE TRIGGER ensure_job BEFORE INSERT ON job_versions FOR EACH ROW EXECUTE FUNCTION ensure_job();
 CREATE TRIGGER ensure_job BEFORE INSERT ON job_version_cursor FOR EACH ROW EXECUTE FUNCTION ensure_job();
 CREATE TRIGGER ensure_job BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION ensure_job();
-CREATE TRIGGER ensure_job BEFORE INSERT ON job_concurrency FOR EACH ROW EXECUTE FUNCTION ensure_job();
 CREATE TRIGGER ensure_job BEFORE INSERT ON job_serial_groups FOR EACH ROW EXECUTE FUNCTION ensure_job();
+CREATE TRIGGER ensure_resource BEFORE INSERT ON resource_versions FOR EACH ROW EXECUTE FUNCTION ensure_resource();
+CREATE TRIGGER ensure_resource BEFORE INSERT ON job_version_cursor FOR EACH ROW EXECUTE FUNCTION ensure_resource();
+`
+
+// ensureParentsFolded is ensureParents for the five tables migration 39 folded into jobs and resources: 33 still creates them, a fresh schema never does.
+const ensureParentsFolded = `
+CREATE TRIGGER ensure_job BEFORE INSERT ON job_concurrency FOR EACH ROW EXECUTE FUNCTION ensure_job();
 CREATE TRIGGER ensure_job BEFORE INSERT ON job_breaker FOR EACH ROW EXECUTE FUNCTION ensure_job();
 CREATE TRIGGER ensure_resource BEFORE INSERT ON resource_configs FOR EACH ROW EXECUTE FUNCTION ensure_resource();
 CREATE TRIGGER ensure_resource BEFORE INSERT ON resource_checks FOR EACH ROW EXECUTE FUNCTION ensure_resource();
 CREATE TRIGGER ensure_resource BEFORE INSERT ON resource_check_errors FOR EACH ROW EXECUTE FUNCTION ensure_resource();
-CREATE TRIGGER ensure_resource BEFORE INSERT ON resource_versions FOR EACH ROW EXECUTE FUNCTION ensure_resource();
-CREATE TRIGGER ensure_resource BEFORE INSERT ON job_version_cursor FOR EACH ROW EXECUTE FUNCTION ensure_resource();
 `

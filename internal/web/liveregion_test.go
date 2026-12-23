@@ -296,7 +296,7 @@ func TestNothingThatChangesLivesOutsideALiveRegion(t *testing.T) {
 				// RecordVersions, not RecordCheckedVersion: the detail page
 				// reads resource_versions (the history table), and only
 				// RecordVersions writes it — RecordCheckedVersion writes just
-				// resource_checks, the collection page's latest-only table.
+				// the check cursor, the collection page's latest-only read.
 				_, err := pipeline.Store.RecordVersions(context.Background(), "repo", []map[string]any{{"ref": "abc123"}}, 0)
 				if err != nil {
 					t.Fatalf("RecordVersions: %v", err)

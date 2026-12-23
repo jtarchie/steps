@@ -29,7 +29,7 @@ import (
 //
 // Four deliberate boundaries:
 //
-//   - The check CURSOR is read, never advanced. resource_checks doubles as
+//   - The check CURSOR is read, never advanced. The cursor doubles as
 //     the watcher's dirty baseline, and a run moving it would suppress
 //     triggers for versions no poll ever dispatched — the exact defect that
 //     split reading from writing in the first place.

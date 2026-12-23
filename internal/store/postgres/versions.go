@@ -24,11 +24,11 @@ func (s *Store) RecordCheckedVersion(ctx context.Context, resourceName string, v
 
 func recordCheckedVersion(ctx context.Context, db executor, pipelineID int64, resourceName string, versionJSON store.VersionKey) error {
 	_, err := db.ExecContext(ctx, `
-		INSERT INTO resource_checks (pipeline_id, resource_name, version_json, checked_at)
+		INSERT INTO resources (pipeline_id, name, checked_version_json, checked_at)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (pipeline_id, resource_name) DO UPDATE SET
-			version_json = excluded.version_json,
-			checked_at   = excluded.checked_at
+		ON CONFLICT (pipeline_id, name) DO UPDATE SET
+			checked_version_json = excluded.checked_version_json,
+			checked_at           = excluded.checked_at
 	`, pipelineID, resourceName, versionJSON, now())
 	if err != nil {
 		return fmt.Errorf("could not record checked version for %q: %w", resourceName, err)
@@ -44,13 +44,15 @@ func recordCheckedVersion(ctx context.Context, db executor, pipelineID int64, re
 func (s *Store) CompareAndSetCheckedVersion(ctx context.Context, swap store.CheckedSwap) (bool, error) {
 	resourceName, expected, expectedFound, next := swap.Resource, swap.Expected, swap.ExpectedFound, swap.Next
 
-	query := `UPDATE resource_checks SET version_json = $1, checked_at = $2
-		WHERE pipeline_id = $3 AND resource_name = $4 AND version_json = $5`
+	query := `UPDATE resources SET checked_version_json = $1, checked_at = $2
+		WHERE pipeline_id = $3 AND name = $4 AND checked_version_json = $5`
 	args := []any{next, now(), s.pipelineID, resourceName, expected}
 
 	if !expectedFound {
-		query = `INSERT INTO resource_checks (pipeline_id, resource_name, version_json, checked_at)
-			VALUES ($1, $2, $3, $4) ON CONFLICT (pipeline_id, resource_name) DO NOTHING`
+		query = `INSERT INTO resources (pipeline_id, name, checked_version_json, checked_at)
+			VALUES ($1, $2, $3, $4) ON CONFLICT (pipeline_id, name) DO UPDATE SET
+				checked_version_json = excluded.checked_version_json, checked_at = excluded.checked_at
+			WHERE resources.checked_version_json IS NULL`
 		args = []any{s.pipelineID, resourceName, next, now()}
 	}
 
@@ -75,7 +77,7 @@ func (s *Store) LastChecked(ctx context.Context, resourceName string) (store.Che
 	)
 
 	err := s.db.QueryRowContext(ctx,
-		`SELECT resource_name, version_json, checked_at FROM resource_checks WHERE pipeline_id = $1 AND resource_name = $2`,
+		`SELECT name, checked_version_json, checked_at FROM resources WHERE pipeline_id = $1 AND name = $2 AND checked_version_json IS NOT NULL`,
 		s.pipelineID, resourceName,
 	).Scan(&row.Name, &row.Version, &checkedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -83,7 +85,7 @@ func (s *Store) LastChecked(ctx context.Context, resourceName string) (store.Che
 	}
 
 	if err != nil {
-		return store.CheckedResource{}, false, fmt.Errorf("could not query resource_checks: %w", err)
+		return store.CheckedResource{}, false, fmt.Errorf("could not read the checked version: %w", err)
 	}
 
 	row.CheckedAt = checkedAt.UTC()
@@ -94,8 +96,8 @@ func (s *Store) LastChecked(ctx context.Context, resourceName string) (store.Che
 // CheckedResources lists every resource version the watcher has recorded.
 func (s *Store) CheckedResources(ctx context.Context) ([]store.CheckedResource, error) {
 	return collect(ctx, s.db, "resource checks",
-		`SELECT resource_name, version_json, checked_at FROM resource_checks
-		 WHERE pipeline_id = $1 ORDER BY resource_name`,
+		`SELECT name, checked_version_json, checked_at FROM resources
+		 WHERE pipeline_id = $1 AND checked_version_json IS NOT NULL ORDER BY name`,
 		[]any{s.pipelineID}, func(rows *sql.Rows) (store.CheckedResource, error) {
 			var (
 				row       store.CheckedResource
@@ -114,7 +116,7 @@ func (s *Store) CheckedResources(ctx context.Context) ([]store.CheckedResource, 
 func (s *Store) RecordCheckError(ctx context.Context, resourceName, message string) error {
 	if message == "" {
 		_, err := s.db.ExecContext(ctx,
-			`DELETE FROM resource_check_errors WHERE pipeline_id = $1 AND resource_name = $2`,
+			`UPDATE resources SET check_error = NULL, check_failed_at = NULL WHERE pipeline_id = $1 AND name = $2 AND check_error IS NOT NULL`,
 			s.pipelineID, resourceName,
 		)
 		if err != nil {
@@ -125,9 +127,9 @@ func (s *Store) RecordCheckError(ctx context.Context, resourceName, message stri
 	}
 
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO resource_check_errors (pipeline_id, resource_name, message, failed_at)
+		`INSERT INTO resources (pipeline_id, name, check_error, check_failed_at)
 		 VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (pipeline_id, resource_name) DO UPDATE SET message = excluded.message, failed_at = excluded.failed_at`,
+		 ON CONFLICT (pipeline_id, name) DO UPDATE SET check_error = excluded.check_error, check_failed_at = excluded.check_failed_at`,
 		s.pipelineID, resourceName, boundedError(message), now(),
 	)
 	if err != nil {
@@ -140,8 +142,8 @@ func (s *Store) RecordCheckError(ctx context.Context, resourceName, message stri
 // CheckErrors is every resource this pipeline cannot currently check.
 func (s *Store) CheckErrors(ctx context.Context) ([]store.CheckError, error) {
 	return collect(ctx, s.db, "resource check errors",
-		`SELECT resource_name, message, failed_at FROM resource_check_errors
-		 WHERE pipeline_id = $1 ORDER BY resource_name`,
+		`SELECT name, check_error, check_failed_at FROM resources
+		 WHERE pipeline_id = $1 AND check_error IS NOT NULL ORDER BY name`,
 		[]any{s.pipelineID}, func(rows *sql.Rows) (store.CheckError, error) { return scanCheckError(rows) })
 }
 
@@ -407,7 +409,7 @@ func (s *Store) ResourceConfiguredAt(ctx context.Context, resourceName string) (
 	var filedAt sql.NullTime
 
 	err := s.db.QueryRowContext(ctx,
-		`SELECT filed_at FROM resource_configs WHERE pipeline_id = $1 AND resource_name = $2`,
+		`SELECT filed_at FROM resources WHERE pipeline_id = $1 AND name = $2`,
 		s.pipelineID, resourceName).Scan(&filedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, nil
@@ -448,23 +450,23 @@ func (s *Store) RecordResourceConfigs(ctx context.Context, configs map[string]st
 }
 
 func fileResourceConfig(ctx context.Context, tx *sql.Tx, pipelineID int64, name, hash string) (bool, error) {
-	var filed string
+	var filed sql.NullString
 
 	err := tx.QueryRowContext(ctx,
-		`SELECT config_hash FROM resource_configs WHERE pipeline_id = $1 AND resource_name = $2`,
+		`SELECT config_hash FROM resources WHERE pipeline_id = $1 AND name = $2`,
 		pipelineID, name).Scan(&filed)
 
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	// A row with no hash is a resource something was recorded under before any configuration was filed: a first filing, which adopts what it finds.
+	case errors.Is(err, sql.ErrNoRows), err == nil && !filed.Valid:
 	case err != nil:
 		return false, fmt.Errorf("could not read the configuration of %q: %w", name, err)
-	case filed == hash:
+	case filed.String == hash:
 		return false, nil
 	default:
 		for _, statement := range []string{
 			`DELETE FROM resource_versions WHERE pipeline_id = $1 AND resource_name = $2`,
-			`DELETE FROM resource_checks WHERE pipeline_id = $1 AND resource_name = $2`,
-			`DELETE FROM resource_check_errors WHERE pipeline_id = $1 AND resource_name = $2`,
+			`UPDATE resources SET checked_version_json = NULL, checked_at = NULL, check_error = NULL, check_failed_at = NULL WHERE pipeline_id = $1 AND name = $2`,
 			`DELETE FROM job_version_cursor WHERE pipeline_id = $1 AND resource_name = $2`,
 		} {
 			_, err = tx.ExecContext(ctx, statement, pipelineID, name)
@@ -475,12 +477,12 @@ func fileResourceConfig(ctx context.Context, tx *sql.Tx, pipelineID int64, name,
 	}
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO resource_configs (pipeline_id, resource_name, config_hash, filed_at) VALUES ($1, $2, $3, now())
-		ON CONFLICT (pipeline_id, resource_name) DO UPDATE SET config_hash = excluded.config_hash, filed_at = excluded.filed_at
+		INSERT INTO resources (pipeline_id, name, config_hash, filed_at) VALUES ($1, $2, $3, now())
+		ON CONFLICT (pipeline_id, name) DO UPDATE SET config_hash = excluded.config_hash, filed_at = excluded.filed_at
 	`, pipelineID, name, hash)
 	if err != nil {
 		return false, fmt.Errorf("could not file the configuration of %q: %w", name, err)
 	}
 
-	return filed != "", nil
+	return filed.Valid, nil
 }

@@ -163,8 +163,8 @@ func (s *Store) ClaimNextJob(ctx context.Context) (store.ClaimedJob, bool, error
 			      SELECT COUNT(*) FROM trigger_queue AS r
 			      WHERE r.pipeline_id = tq.pipeline_id AND r.job_name = tq.job_name AND r.status = 'running'
 			  ) < COALESCE(
-			      (SELECT c.max_in_flight FROM job_concurrency AS c
-			       WHERE c.pipeline_id = tq.pipeline_id AND c.job_name = tq.job_name),
+			      (SELECT c.max_in_flight FROM jobs AS c
+			       WHERE c.pipeline_id = tq.pipeline_id AND c.name = tq.job_name),
 			      1
 			  )
 			  AND NOT EXISTS (
@@ -491,11 +491,14 @@ func (s *Store) SyncJobLimits(ctx context.Context, groups map[string][]string, l
 
 	defer func() { _ = tx.Rollback() }()
 
-	for _, table := range []string{"job_serial_groups", "job_concurrency"} {
-		//nolint:gosec // G202: table is a package-internal literal, never input
-		_, err = tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE pipeline_id = ?`, s.pipelineID)
+	// The limit is cleared, never the jobs row: deleting that cascades into everything recorded under the job.
+	for _, statement := range []string{
+		`DELETE FROM job_serial_groups WHERE pipeline_id = ?`,
+		`UPDATE jobs SET max_in_flight = NULL WHERE pipeline_id = ? AND max_in_flight IS NOT NULL`,
+	} {
+		_, err = tx.ExecContext(ctx, statement, s.pipelineID)
 		if err != nil {
-			return fmt.Errorf("could not clear %s: %w", table, err)
+			return fmt.Errorf("could not clear the job limits: %w", err)
 		}
 	}
 
@@ -512,7 +515,8 @@ func (s *Store) SyncJobLimits(ctx context.Context, groups map[string][]string, l
 
 	for jobName, limit := range limits {
 		_, err = tx.ExecContext(ctx,
-			`INSERT INTO job_concurrency (pipeline_id, job_name, max_in_flight) VALUES (?, ?, ?)`,
+			`INSERT INTO jobs (pipeline_id, name, max_in_flight) VALUES (?, ?, ?)
+			 ON CONFLICT (pipeline_id, name) DO UPDATE SET max_in_flight = excluded.max_in_flight`,
 			s.pipelineID, jobName, limit)
 		if err != nil {
 			return fmt.Errorf("could not record concurrency for job %q: %w", jobName, err)

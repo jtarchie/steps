@@ -130,7 +130,37 @@ ALTER TABLE pipelines ADD COLUMN renamed_at TEXT;`),
     PRIMARY KEY (pipeline_id, job_name),
     FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );` + ensureJobPausesParent),
+	execStep(`ALTER TABLE jobs ADD COLUMN max_in_flight INTEGER;
+ALTER TABLE jobs ADD COLUMN consecutive INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN held_at TEXT;
+ALTER TABLE jobs ADD COLUMN paused_at TEXT;
+UPDATE jobs SET max_in_flight = c.max_in_flight FROM job_concurrency AS c WHERE c.pipeline_id = jobs.pipeline_id AND c.job_name = jobs.name;
+UPDATE jobs SET consecutive = b.consecutive, held_at = b.paused_at FROM job_breaker AS b WHERE b.pipeline_id = jobs.pipeline_id AND b.job_name = jobs.name;
+UPDATE jobs SET paused_at = p.paused_at FROM job_pauses AS p WHERE p.pipeline_id = jobs.pipeline_id AND p.job_name = jobs.name;
+DROP TABLE job_concurrency;
+DROP TABLE job_breaker;
+DROP TABLE job_pauses;
+ALTER TABLE resources ADD COLUMN config_hash TEXT;
+ALTER TABLE resources ADD COLUMN filed_at TEXT;
+ALTER TABLE resources ADD COLUMN checked_version_json TEXT;
+ALTER TABLE resources ADD COLUMN checked_at TEXT;
+ALTER TABLE resources ADD COLUMN check_error TEXT;
+ALTER TABLE resources ADD COLUMN check_failed_at TEXT;
+UPDATE resources SET config_hash = c.config_hash, filed_at = c.filed_at FROM resource_configs AS c WHERE c.pipeline_id = resources.pipeline_id AND c.resource_name = resources.name;
+UPDATE resources SET checked_version_json = c.version_json, checked_at = c.checked_at FROM resource_checks AS c WHERE c.pipeline_id = resources.pipeline_id AND c.resource_name = resources.name;
+UPDATE resources SET check_error = e.message, check_failed_at = e.failed_at FROM resource_check_errors AS e WHERE e.pipeline_id = resources.pipeline_id AND e.resource_name = resources.name;
+DROP TABLE resource_configs;
+DROP TABLE resource_checks;
+DROP TABLE resource_check_errors;`),
 }
+
+// ensureJobPausesParent is ensureParents for job_pauses, apart because that text is frozen; migration 52 runs this one, and 53 drops the table.
+const ensureJobPausesParent = `
+CREATE TRIGGER IF NOT EXISTS ensure_parents_job_pauses BEFORE INSERT ON job_pauses BEGIN
+    INSERT INTO jobs (pipeline_id, name) SELECT NEW.pipeline_id, NEW.job_name
+        WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE pipeline_id = NEW.pipeline_id AND name = NEW.job_name);
+END;
+`
 
 func execStep(statements string) func(ctx context.Context, tx *sql.Tx) error {
 	return func(ctx context.Context, tx *sql.Tx) error {

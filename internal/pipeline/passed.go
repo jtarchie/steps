@@ -211,7 +211,7 @@ func recordPutOrder(ctx context.Context, st store.Versions, resource string, ver
 }
 
 // recordResolvedVersion mirrors a get step's fetched version into
-// resource_checks — the table the web UI's resources page reads — for a
+// the check cursor — what the web UI's resources page reads — for a
 // resource nothing polls. A resource config.Config.ResourceIsPolled (the
 // single-name form of PolledResourceNames, which internal/trigger's poller
 // uses) answers yes for is skipped: that table doubles as the poller's

@@ -136,7 +136,7 @@ ALTER TABLE resource_check_errors ADD FOREIGN KEY (pipeline_id, resource_name) R
 ALTER TABLE resource_versions ADD FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE;
 ALTER TABLE job_version_cursor ADD FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE;
 CREATE INDEX idx_job_version_cursor_resource ON job_version_cursor(pipeline_id, resource_name);
-` + ensureParents,
+` + ensureParents + ensureParentsFolded,
 	`ALTER TABLE pipelines ADD COLUMN set_by TEXT, ADD COLUMN renamed_by TEXT, ADD COLUMN renamed_at TIMESTAMPTZ`,
 	`ALTER TABLE resource_configs ADD COLUMN filed_at TIMESTAMPTZ`,
 	`CREATE TABLE run_trees (
@@ -155,6 +155,16 @@ CREATE INDEX idx_job_version_cursor_resource ON job_version_cursor(pipeline_id, 
     FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
 );
 CREATE TRIGGER ensure_job BEFORE INSERT ON job_pauses FOR EACH ROW EXECUTE FUNCTION ensure_job()`,
+	`ALTER TABLE jobs ADD COLUMN max_in_flight INTEGER, ADD COLUMN consecutive INTEGER NOT NULL DEFAULT 0, ADD COLUMN held_at TIMESTAMPTZ, ADD COLUMN paused_at TIMESTAMPTZ;
+UPDATE jobs j SET max_in_flight = c.max_in_flight FROM job_concurrency c WHERE c.pipeline_id = j.pipeline_id AND c.job_name = j.name;
+UPDATE jobs j SET consecutive = b.consecutive, held_at = b.paused_at FROM job_breaker b WHERE b.pipeline_id = j.pipeline_id AND b.job_name = j.name;
+UPDATE jobs j SET paused_at = p.paused_at FROM job_pauses p WHERE p.pipeline_id = j.pipeline_id AND p.job_name = j.name;
+DROP TABLE job_concurrency, job_breaker, job_pauses;
+ALTER TABLE resources ADD COLUMN config_hash TEXT, ADD COLUMN filed_at TIMESTAMPTZ, ADD COLUMN checked_version_json TEXT, ADD COLUMN checked_at TIMESTAMPTZ, ADD COLUMN check_error TEXT, ADD COLUMN check_failed_at TIMESTAMPTZ;
+UPDATE resources r SET config_hash = c.config_hash, filed_at = c.filed_at FROM resource_configs c WHERE c.pipeline_id = r.pipeline_id AND c.resource_name = r.name;
+UPDATE resources r SET checked_version_json = c.version_json, checked_at = c.checked_at FROM resource_checks c WHERE c.pipeline_id = r.pipeline_id AND c.resource_name = r.name;
+UPDATE resources r SET check_error = e.message, check_failed_at = e.failed_at FROM resource_check_errors e WHERE e.pipeline_id = r.pipeline_id AND e.resource_name = r.name;
+DROP TABLE resource_configs, resource_checks, resource_check_errors`,
 }
 
 // migrate brings a schema from found to schemaVersion inside the caller's transaction, which also holds the schema lock — so a failed step leaves it exactly as it was, Postgres DDL being transactional.

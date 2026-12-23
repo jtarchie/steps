@@ -30,12 +30,12 @@ func (s *Store) RecordJobOutcome(ctx context.Context, jobName string, succeeded 
 	// them cannot see a job at its limit and not yet held; it was two, and
 	// the second was a separate write for every failure past the limit.
 	err = s.db.QueryRowContext(ctx, `
-		INSERT INTO job_breaker (pipeline_id, job_name, consecutive, paused_at)
+		INSERT INTO jobs (pipeline_id, name, consecutive, held_at)
 		VALUES (?, ?, 1, CASE WHEN ? = 1 THEN ? END)
-		ON CONFLICT (pipeline_id, job_name) DO UPDATE SET
-			consecutive = job_breaker.consecutive + 1,
-			paused_at = CASE WHEN ? > 0 AND job_breaker.consecutive + 1 >= ?
-				THEN COALESCE(job_breaker.paused_at, ?) ELSE job_breaker.paused_at END
+		ON CONFLICT (pipeline_id, name) DO UPDATE SET
+			consecutive = jobs.consecutive + 1,
+			held_at = CASE WHEN ? > 0 AND jobs.consecutive + 1 >= ?
+				THEN COALESCE(jobs.held_at, ?) ELSE jobs.held_at END
 		RETURNING consecutive
 	`, s.pipelineID, jobName, maxFailures, now(), maxFailures, maxFailures, now()).Scan(&consecutive)
 	if err != nil {
@@ -50,8 +50,7 @@ func (s *Store) RecordJobOutcome(ctx context.Context, jobName string, succeeded 
 // the natural way to confirm a fix.
 func (s *Store) ResetJobFailures(ctx context.Context, jobName string) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO job_breaker (pipeline_id, job_name, consecutive, paused_at) VALUES (?, ?, 0, NULL)
-		 ON CONFLICT (pipeline_id, job_name) DO UPDATE SET consecutive = 0, paused_at = NULL`,
+		`UPDATE jobs SET consecutive = 0, held_at = NULL WHERE pipeline_id = ? AND name = ?`,
 		s.pipelineID, jobName)
 	if err != nil {
 		return fmt.Errorf("could not reset the failure count for job %q: %w", jobName, err)
@@ -65,7 +64,7 @@ func (s *Store) IsJobHeld(ctx context.Context, jobName string) (bool, error) {
 	var heldAt sql.NullString
 
 	err := s.reads.QueryRowContext(ctx,
-		`SELECT paused_at FROM job_breaker WHERE pipeline_id = ? AND job_name = ?`,
+		`SELECT held_at FROM jobs WHERE pipeline_id = ? AND name = ?`,
 		s.pipelineID, jobName).Scan(&heldAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -83,8 +82,8 @@ func (s *Store) IsJobHeld(ctx context.Context, jobName string) (bool, error) {
 // job stopped without reading a weekend of logs.
 func (s *Store) HeldJobs(ctx context.Context) ([]store.HeldJob, error) {
 	return collect(ctx, s.reads, "paused jobs",
-		`SELECT job_name, consecutive, paused_at FROM job_breaker
-		 WHERE pipeline_id = ? AND paused_at IS NOT NULL ORDER BY paused_at, rowid`,
+		`SELECT name, consecutive, held_at FROM jobs
+		 WHERE pipeline_id = ? AND held_at IS NOT NULL ORDER BY held_at, name`,
 		[]any{s.pipelineID}, func(rows *sql.Rows) (store.HeldJob, error) { return scanHeldJob(rows) })
 }
 
@@ -103,14 +102,15 @@ func scanHeldJob(row rowScanner) (store.HeldJob, error) {
 // unpausedJob is the claim's half of PauseJob: a paused job's rows stay pending. A row carrying its run is exempt, since that is a build already started (a restart's re-queue of one in flight), which a pause lets finish.
 const unpausedJob = `
 			  AND (tq.run_id IS NOT NULL OR NOT EXISTS (
-			      SELECT 1 FROM job_pauses AS jp
-			      WHERE jp.pipeline_id = tq.pipeline_id AND jp.job_name = tq.job_name
+			      SELECT 1 FROM jobs AS jp
+			      WHERE jp.pipeline_id = tq.pipeline_id AND jp.name = tq.job_name AND jp.paused_at IS NOT NULL
 			  ))`
 
 // PauseJob keeps the first stamp, as Pause does.
 func (s *Store) PauseJob(ctx context.Context, jobName string) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO job_pauses (pipeline_id, job_name, paused_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
+		`INSERT INTO jobs (pipeline_id, name, paused_at) VALUES (?, ?, ?)
+		 ON CONFLICT (pipeline_id, name) DO UPDATE SET paused_at = COALESCE(jobs.paused_at, excluded.paused_at)`,
 		s.pipelineID, jobName, nowNano())
 	if err != nil {
 		return fmt.Errorf("could not pause job %q: %w", jobName, err)
@@ -119,10 +119,10 @@ func (s *Store) PauseJob(ctx context.Context, jobName string) error {
 	return nil
 }
 
-// UnpauseJob deletes the row; its pending rows are claimable from the next drain tick.
+// UnpauseJob leaves the job's pending rows claimable from the next drain tick.
 func (s *Store) UnpauseJob(ctx context.Context, jobName string) error {
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM job_pauses WHERE pipeline_id = ? AND job_name = ?`, s.pipelineID, jobName)
+		`UPDATE jobs SET paused_at = NULL WHERE pipeline_id = ? AND name = ?`, s.pipelineID, jobName)
 	if err != nil {
 		return fmt.Errorf("could not unpause job %q: %w", jobName, err)
 	}
@@ -133,7 +133,7 @@ func (s *Store) UnpauseJob(ctx context.Context, jobName string) error {
 // PausedJobs reads every job a person paused.
 func (s *Store) PausedJobs(ctx context.Context) (map[string]time.Time, error) {
 	rows, err := collect(ctx, s.reads, "paused jobs",
-		`SELECT job_name, paused_at FROM job_pauses WHERE pipeline_id = ?`,
+		`SELECT name, paused_at FROM jobs WHERE pipeline_id = ? AND paused_at IS NOT NULL`,
 		[]any{s.pipelineID}, func(rows *sql.Rows) (pausedJob, error) { return scanPausedJob(rows) })
 	if err != nil {
 		return nil, err

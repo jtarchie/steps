@@ -44,19 +44,19 @@ func (r *Reader) Facts(ctx context.Context, pipelines []string, queueLimit, hist
 	for _, read := range []func() error{
 		func() error {
 			return perPipeline(ctx, r.db, facts, "paused jobs", `
-				SELECT `+nameOf+`, job_name, consecutive, paused_at FROM job_breaker t
-				WHERE pipeline_id `+named+` AND paused_at IS NOT NULL ORDER BY paused_at, rowid`,
+				SELECT `+nameOf+`, name, consecutive, held_at FROM jobs t
+				WHERE pipeline_id `+named+` AND held_at IS NOT NULL ORDER BY held_at, t.name`,
 				names, scanHeldJob, func(f *store.PipelineFacts, job store.HeldJob) { f.Held = append(f.Held, job) })
 		},
 		func() error {
 			return perPipeline(ctx, r.db, facts, "paused jobs", `
-				SELECT `+nameOf+`, job_name, paused_at FROM job_pauses t WHERE pipeline_id `+named,
+				SELECT `+nameOf+`, name, paused_at FROM jobs t WHERE pipeline_id `+named+` AND paused_at IS NOT NULL`,
 				names, scanPausedJob, func(f *store.PipelineFacts, job pausedJob) { f.PausedJobs[job.name] = job.at })
 		},
 		func() error {
 			return perPipeline(ctx, r.db, facts, "resource check errors", `
-				SELECT `+nameOf+`, resource_name, message, failed_at FROM resource_check_errors t
-				WHERE pipeline_id `+named+` ORDER BY resource_name`,
+				SELECT `+nameOf+`, name, check_error, check_failed_at FROM resources t
+				WHERE pipeline_id `+named+` AND check_error IS NOT NULL ORDER BY t.name`,
 				names, scanCheckError, func(f *store.PipelineFacts, failing store.CheckError) { f.CheckErrors = append(f.CheckErrors, failing) })
 		},
 		func() error {

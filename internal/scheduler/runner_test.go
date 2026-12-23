@@ -21,7 +21,7 @@ import (
 )
 
 // TestPrepareQueueSyncsConcurrency covers the admission input `steps web`
-// syncs and the web runner forgot: without job_concurrency rows,
+// syncs and the web runner forgot: without a synced max_in_flight,
 // ClaimNextJob's COALESCE defaults every job to one build at a time, so a
 // web-only deployment silently ignored max_in_flight.
 func TestAdoptingAConfigSyncsConcurrency(t *testing.T) {
@@ -61,7 +61,7 @@ jobs:
 	SyncQueueLimits(ctx, target)
 
 	// Claim two builds of the job without completing either: the second claim
-	// is the one a missing job_concurrency row denies.
+	// is the one a missing max_in_flight denies.
 	for attempt := 1; attempt <= 2; attempt++ {
 		err = st.EnqueueJob(ctx, "build", "test", "")
 		if err != nil {

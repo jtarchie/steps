@@ -567,7 +567,7 @@ func (j Job) Gets() map[string]string {
 // flatly, which was symmetric with the old Resources() before it started
 // delegating to PolledResourceNames — once the poller started reaching a
 // nested trigger:true get, a flat AffectedJobs stopped being able to find
-// the job for it, so the resource's baseline in resource_checks would
+// the job for it, so the resource's baseline in the check cursor would
 // advance on every poll while the job it was meant to trigger was never
 // enqueued.
 func (j Job) TriggersOn(resourceName string) bool {
@@ -626,7 +626,7 @@ func (c *Config) PutSteps(resource string) []Step {
 // PolledResourceNames returns every resource a get step references with
 // trigger: true or passed: anywhere in the pipeline, in first-seen order —
 // the resources internal/trigger's poller checks on an interval and owns the
-// resource_checks baseline for (internal/trigger.Resources delegates here).
+// check-cursor baseline for (internal/trigger.Resources delegates here).
 //
 // passed: counts alongside trigger: true because a constrained get needs its
 // version OBSERVED for the constraint to be judged at all, even when a

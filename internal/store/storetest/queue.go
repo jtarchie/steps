@@ -1145,3 +1145,33 @@ func (s suite) TestQueueActiveIsAPendingOrRunningRow(t *testing.T) {
 
 	assertActive(st, "", false, "an aborted row")
 }
+
+// TestSyncJobLimitsLeavesWhatElseAJobHolds: the limit is a column of the row that also holds the job's pause and its breaker, and that everything recorded under the job cascades off, so a sync clearing more than the limit would unpause a job, release a hold or take its queue on every reload.
+func (s suite) TestSyncJobLimitsLeavesWhatElseAJobHolds(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	must(t, "PauseJob", st.PauseJob(ctx, "build"))
+	assertOutcome(t, st, "build", false, 1, true, 1)
+	mustEnqueueJob(t, st, "build", "a version")
+
+	for _, limits := range []map[string]int{{"build": 2}, nil} {
+		must(t, "SyncJobLimits", st.SyncJobLimits(ctx, nil, limits))
+	}
+
+	if got := pausedJobs(t, st); len(got) != 1 || got[0] != "build" {
+		t.Errorf("PausedJobs after two syncs = %v, want build still paused", got)
+	}
+
+	held, err := st.IsJobHeld(ctx, "build")
+	if err != nil || !held {
+		t.Errorf("IsJobHeld(build) after two syncs = (%v, %v), want its hold kept", held, err)
+	}
+
+	active, err := st.QueueActive(ctx, "build")
+	if err != nil || !active {
+		t.Errorf("QueueActive(build) after two syncs = (%v, %v), want its pending row kept", active, err)
+	}
+}

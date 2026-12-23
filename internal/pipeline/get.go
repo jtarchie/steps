@@ -78,7 +78,7 @@ func (w *planWalk) triggerBuild(ctx context.Context, step config.Step, remainder
 		// A skip means this exact chain already succeeded once — the version
 		// was genuinely fetched, just not by this run. Mirrors
 		// fetchGetStepInPlace's own skip branch: without this, a job whose
-		// FIRST get is unpolled goes stale in resource_checks the moment its
+		// FIRST get is unpolled goes stale in the check cursor the moment its
 		// chain starts being cached, because this is the only skip path for
 		// that get and nothing else ever calls recordResolvedVersion again.
 		recordResolvedVersion(ctx, w.st, w.cfg, resource.Name, version, len(w.pinned) > 0)
@@ -380,7 +380,7 @@ func (w *planWalk) fetchWithHooks(
 	}
 
 	// Only now that the fetch (and its hooks) actually succeeded: recording
-	// it earlier would show resource_checks a version nothing ever fetched.
+	// it earlier would show the check cursor a version nothing ever fetched.
 	// Not a get after a put: a put is no check, and that table is the next
 	// check's cursor.
 	if _, follows := putBindingFor(hookCtx, step); !follows {
@@ -422,7 +422,7 @@ func (w *planWalk) keepInPlace(
 }
 
 // keepFetched stands in for a fetch keptFetch ruled out: it records what the
-// fetch would have, so a put's version() and resource_checks read the same,
+// fetch would have, so a put's version() and the check cursor read the same,
 // and refuses a tree that lost the artifact rather than fetching over the
 // steps' work or continuing without it. No node is recorded (the earlier
 // attempt did) and no hooks fire, as for any skip. ctx names the get's own

@@ -138,7 +138,7 @@ func TestRunRefreshesResourceHistory(t *testing.T) {
 }
 
 // TestRunDoesNotAdvanceAPolledResourcesBaseline is the counterpart: a
-// resource a get step polls (trigger: true here) keeps its resource_checks
+// resource a get step polls (trigger: true here) keeps its check cursor
 // row as the poller's dirty-bit baseline. A run recording whatever version
 // IT happened to resolve would suppress a trigger for a version no poll
 // ever dispatched — see internal/trigger.pollOnce and
@@ -254,7 +254,7 @@ jobs:
 	}
 
 	if found {
-		t.Error("resource_checks has an entry for items even though its fetch failed — a failed fetch must not be shown as the resource's checked version")
+		t.Error("the check cursor has an entry for items even though its fetch failed — a failed fetch must not be shown as the resource's checked version")
 	}
 }
 
@@ -345,7 +345,7 @@ jobs:
 }
 
 // TestRunSkipsResolvedVersionForPassedOnlyResource proves recordResolvedVersion
-// stays out of resource_checks for a resource reached only via passed: (no
+// stays out of the check cursor for a resource reached only via passed: (no
 // trigger: anywhere in the pipeline) — config.Config.ResourceIsPolled names
 // it, per PolledResourceNames' doc, as territory the poller owns. A run
 // recording its own resolved version there would corrupt the poller's
@@ -423,14 +423,14 @@ jobs:
 
 	// items is referenced only via passed: (no trigger: anywhere), so
 	// ResourceIsPolled names it — recordResolvedVersion must skip it in both
-	// jobs, leaving resource_checks untouched.
+	// jobs, leaving the check cursor untouched.
 	_, found, err := lastCheckedVersion(t, st, "items")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if found {
-		t.Error("resource_checks has an entry for items — a passed:-only resource must be left to the poller, never a run")
+		t.Error("the check cursor has an entry for items — a passed:-only resource must be left to the poller, never a run")
 	}
 }
 
@@ -439,7 +439,7 @@ jobs:
 // triggerBuild (see runTriggeredBuild's own comment on why), so once its chain
 // is cached, triggerBuild's cache-skip branch — not fetchGetStepInPlace's — is
 // the one a second, unchanged run takes. Without the call there, an unpolled
-// resource's resource_checks row goes stale the moment its job starts being
+// resource's check cursor goes stale the moment its job starts being
 // skipped, even though the job keeps succeeding on the same version.
 func TestRunRefreshesResolvedVersionOnFanOutCacheSkip(t *testing.T) {
 	dir := t.TempDir()

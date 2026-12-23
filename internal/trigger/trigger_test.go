@@ -151,7 +151,7 @@ jobs:
 // trigger:true get nested inside an in_parallel: branch — the same depth
 // Resources (via config.PolledResourceNames) already reaches. Before
 // config.Job.TriggersOn, AffectedJobs scanned job.Plan flatly: the poller
-// would check and advance resource_checks for "nested" on every version
+// would check and advance the check cursor for "nested" on every version
 // change, yet no job would ever be enqueued for it, because the top-level
 // step in job.Plan is the in_parallel: container itself (GetResourceName()
 // == "").

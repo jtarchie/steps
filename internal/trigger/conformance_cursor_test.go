@@ -16,7 +16,7 @@ import (
 // TestConformanceRunDoesNotDependOnPollerCursor pins the rule that a get
 // step's versions must not depend on how far the POLLER has advanced.
 //
-// The cursor (resource_checks) means "the newest version the poller has
+// The cursor (resources.checked_version_json) means "the newest version the poller has
 // detected and dispatched", and pollOnce advances it as soon as the affected
 // jobs are ENQUEUED — before any of them runs. A get re-derives its versions
 // by running check again, so if that re-derivation is handed the cursor it

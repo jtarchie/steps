@@ -59,11 +59,11 @@ func TestEveryStoreStatementOnAScopedTableNamesThePipeline(t *testing.T) {
 	}
 }
 
-// readEnough holds the report to floors just under the smaller driver (41 tables created, 25 scoped, 5 run-scoped, 200-odd statements); Check itself refuses a CREATE TABLE it did not parse, so these catch the walk going quiet as a whole.
+// readEnough holds the report to floors just under the smaller driver (39 tables created, 22 scoped, 6 run-scoped, 200-odd statements); Check itself refuses a CREATE TABLE it did not parse, so these catch the walk going quiet as a whole.
 func readEnough(t *testing.T, report sqlscope.Report) {
 	t.Helper()
 
-	if report.Created < 40 || report.Tables < 24 || report.RunTables < 5 || report.Statements < 200 {
+	if report.Created < 38 || report.Tables < 21 || report.RunTables < 5 || report.Statements < 200 {
 		t.Fatalf("read %d created tables, %d scoped, %d run-scoped and %d statements: the source walk has stopped working, and an empty report would pass for a clean one", report.Created, report.Tables, report.RunTables, report.Statements)
 	}
 }

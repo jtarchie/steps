@@ -1749,3 +1749,74 @@ func assertHistoryForgotten(t *testing.T, st store.Store, resource string) {
 		t.Errorf("the every: mark survived at %d; versions of the new configuration would read as built", mark)
 	}
 }
+
+// TestACheckErrorAndACheckedVersionAreToldApart: both are columns of the resource's one row, and the failure that matters is on a resource no check has succeeded for. So an error alone is not a checked version or a filed configuration, a first compare-and-set still finds nothing to lose to, and clearing the error leaves the version.
+func (s suite) TestACheckErrorAndACheckedVersionAreToldApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	must(t, "RecordCheckError", st.RecordCheckError(ctx, "push", "boom"))
+	assertOnlyFailed(t, st, "push")
+
+	moved, err := st.CompareAndSetCheckedVersion(ctx, store.CheckedSwap{Resource: "push", Next: "a"})
+	if err != nil || !moved {
+		t.Fatalf("the first compare-and-set on a resource that has only failed: moved=%v err=%v, want it to move", moved, err)
+	}
+
+	assertCheckErrors(t, st, "[push: boom]")
+
+	must(t, "RecordCheckError", st.RecordCheckError(ctx, "push", ""))
+	must(t, "RecordCheckedVersion", st.RecordCheckedVersion(ctx, "pull", "b"))
+	assertCheckErrors(t, st, "[]")
+
+	if reset := fileConfigs(t, st, map[string]string{"push": "h"}); len(reset) != 0 {
+		t.Errorf("the first configuration filed for a resource already checked reset %v; it adopts what it finds", reset)
+	}
+
+	last, found, err := st.LastChecked(ctx, "push")
+	if err != nil || !found || last.Version != "a" {
+		t.Errorf("LastChecked = %q, found %v (%v), want a kept through the cleared error and the first filing", last.Version, found, err)
+	}
+}
+
+// assertOnlyFailed: a resource with a check error and nothing else has no cursor and no filed configuration.
+func assertOnlyFailed(t *testing.T, st store.Store, resource string) {
+	t.Helper()
+
+	ctx := ctxFor(t)
+
+	_, found, err := st.LastChecked(ctx, resource)
+	if err != nil || found {
+		t.Errorf("LastChecked of a resource that has only failed = found %v (%v), want none", found, err)
+	}
+
+	checked, err := st.CheckedResources(ctx)
+	if err != nil || len(checked) != 0 {
+		t.Errorf("CheckedResources = %+v (%v), want none: a failure is not a cursor", checked, err)
+	}
+
+	filedAt, err := st.ResourceConfiguredAt(ctx, resource)
+	if err != nil || !filedAt.IsZero() {
+		t.Errorf("ResourceConfiguredAt = %v (%v), want zero: nothing filed a configuration", filedAt, err)
+	}
+}
+
+func assertCheckErrors(t *testing.T, st store.Store, want string) {
+	t.Helper()
+
+	failing, err := st.CheckErrors(ctxFor(t))
+	if err != nil {
+		t.Fatalf("CheckErrors: %v", err)
+	}
+
+	got := make([]string, 0, len(failing))
+	for _, one := range failing {
+		got = append(got, one.Name+": "+one.Message)
+	}
+
+	if fmt.Sprint(got) != want {
+		t.Errorf("CheckErrors = %v, want %s", got, want)
+	}
+}
