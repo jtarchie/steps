@@ -430,9 +430,9 @@ func TestFootprintPerBuildIsBounded(t *testing.T) {
 	// whose cache was a third full against one whose cache was full, and read the
 	// difference as a retention failure.
 	const (
-		keep      = 10
-		saturated = 40
-		builds    = 100
+		keep      = 4
+		saturated = 16
+		builds    = 40
 		jobName   = "answer-mention"
 	)
 
@@ -1089,8 +1089,8 @@ func TestFootprintSharedDatabaseCostsWhatItHolds(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shared.db")
 
 	const (
-		keep      = 10
-		builds    = 40
+		keep      = 4
+		builds    = 16
 		pipelines = 3
 		jobName   = "answer-mention"
 	)

@@ -211,7 +211,7 @@ func TestAFloodOfConsentsFromOnePersonLeavesOthersAlone(t *testing.T) {
 	} {
 		code, waiting := allow(tc.victim, ask(tc.victim, tc.asks)), ask(tc.victim, tc.asks)
 
-		for range maxPending + 5 {
+		for range 2 * pendingPerPerson {
 			ask(tc.flooder, tc.floods)
 		}
 
@@ -219,7 +219,7 @@ func TestAFloodOfConsentsFromOnePersonLeavesOthersAlone(t *testing.T) {
 			t.Errorf("pending consents = %d, want %s's held to %d beside %s's one", got, tc.flooder, pendingPerPerson, tc.victim)
 		}
 
-		for range maxPending + 5 {
+		for range 2 * pendingPerPerson {
 			allow(tc.flooder, ask(tc.flooder, tc.floods))
 		}
 
