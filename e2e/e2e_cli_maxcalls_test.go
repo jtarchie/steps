@@ -9,6 +9,8 @@ import (
 
 // TestE2ECLIAgentCallBudgetSpansTheConversation holds a CLI agent's max_calls: to the conversation, not to one child process: every message (and retry, and nudge) is a fresh child resuming the same session, and a bridge per child once handed each a fresh budget. The tool is also required:, so the second message must not demand a call its budget already forbids — the hosted path's carriedSatisfaction, on the CLI path.
 func TestE2ECLIAgentCallBudgetSpansTheConversation(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()

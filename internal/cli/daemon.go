@@ -470,7 +470,7 @@ func (d *daemon) accept(name, source string, includes map[string]string) (*confi
 		return nil, fmt.Errorf("%w: %s: %w", web.ErrRefused, name, err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(d.base)
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("%w: %s %w:\n%s", web.ErrRefused, name, errCannotRunHere, renderProblems(problems))
 	}

@@ -21,6 +21,8 @@ import (
 // text" cannot be satisfied by anything but the child conversation actually
 // running: the captured bridge response must carry what the PROVIDER said.
 func TestE2ECLIAgentDelegatesToASubAgentOverTheBridge(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -106,6 +108,8 @@ jobs:
 // disappeared: the CLI parent itself reports no tokens at all (it meters in
 // dollars), so the run's only token figure IS the delegation's.
 func TestE2ECLIAgentSubAgentSpendReachesTheJob(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -170,6 +174,8 @@ jobs:
 // under -race (as the whole suite does) and checks the accounting survives
 // both of them.
 func TestE2ECLIAgentConcurrentSubAgentCalls(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -233,6 +239,8 @@ jobs:
 // delegation is reached mid-run, which is the moment preflight exists to move
 // earlier: a dead child should cost seconds, not a whole parent conversation.
 func TestE2ECLIAgentSubAgentIsPreflighted(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	// Nothing listens here: a child that cannot be reached at all.
@@ -283,6 +291,8 @@ jobs:
 // spends fifty times the job's whole allowance and must be refused saying so,
 // which only the job's own accumulator can produce.
 func TestE2ECLIAgentSubAgentRunsUnderTheJobBudget(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -339,6 +349,8 @@ jobs:
 // into a nil recorder: a delegation that happened, spent money, and left no
 // trace in the step's transcript or the live view.
 func TestE2ECLIAgentSubAgentIsRecorded(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()

@@ -367,6 +367,8 @@ jobs:
 
 // TestAPlacedCLIAgentsProcessReadsEveryInputHere: the CLI runs in this machine's copy of the tree and reads whatever it finds there, so a held input still comes home for it.
 func TestAPlacedCLIAgentsProcessReadsEveryInputHere(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

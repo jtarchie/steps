@@ -100,7 +100,7 @@ func TestCheckEnvironmentReportsAnUnsetBearerCredential(t *testing.T) {
 		{Name: "public", Endpoint: "https://x/mcp"},
 	}}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 	if len(problems) != 1 {
 		t.Fatalf("CheckEnvironment reported %v, want exactly the bearer server", problems)
 	}
@@ -122,7 +122,7 @@ func TestCheckEnvironmentLeavesOAuthToWhoeverHoldsTheToken(t *testing.T) {
 		{Name: "linear", Endpoint: "https://x/mcp", Auth: MCPServerAuth{Type: "oauth"}},
 	}}
 
-	if problems := cfg.CheckEnvironment(); len(problems) != 0 {
+	if problems := cfg.CheckEnvironment(t.Context()); len(problems) != 0 {
 		t.Errorf("CheckEnvironment refused an oauth server: %v", problems)
 	}
 }

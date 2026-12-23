@@ -58,7 +58,7 @@ func execCLI(
 	plan cliAttempt,
 	expected []string,
 ) (cliRunResult, error) {
-	binary := config.CLIBinary(prepared.ri.CLI)
+	binary := config.CLIBinary(ctx, prepared.ri.CLI)
 	args := cliArgs(prepared, mcpConfig, plan)
 
 	slog.DebugContext(ctx, "agent.cli.exec", "agent", prepared.ri.AgentName, "binary", binary, "args", args,

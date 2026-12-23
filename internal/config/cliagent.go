@@ -18,6 +18,7 @@ package config
 // agentProviders keeps its endpoint table here and its request behavior there.
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os/exec"
@@ -53,11 +54,22 @@ var cliProviders = map[string]cliProvider{
 	"claude": {binary: "claude"},
 }
 
-// CLIBinary reports the executable backing a CLI source, or "" for an
-// unrecognized one. Exported for internal/agent (spawning, preflight) and for
-// this package's own PATH check.
-func CLIBinary(cli string) string {
-	return cliProviders[cli].binary
+// cliBinaryKey is the context key WithCLIBinary stores one CLI's executable under.
+type cliBinaryKey struct{ cli string }
+
+// WithCLIBinary has every invocation under ctx run cli as path rather than the name PATH resolves: the seam that lets a test hand its own invocation a fake while others run beside it, where editing PATH would hand it to the whole process.
+func WithCLIBinary(ctx context.Context, cli, path string) context.Context {
+	return context.WithValue(ctx, cliBinaryKey{cli}, path)
+}
+
+// CLIBinary reports the executable backing a CLI source, or "" for an unrecognized one; an override never makes an unrecognized source runnable.
+func CLIBinary(ctx context.Context, cli string) string {
+	binary := cliProviders[cli].binary
+	if path, ok := ctx.Value(cliBinaryKey{cli}).(string); ok && binary != "" {
+		return path
+	}
+
+	return binary
 }
 
 // CLIProviderNames lists every recognized CLI key; only this package's tests walk it.
@@ -376,7 +388,7 @@ func (c *Config) StepsForAgent(name string) []Step {
 // needed on the orchestrator whether or not a step names an image, and a
 // machine relying on the old exemption (a CI runner with docker and no
 // `claude` on PATH) now correctly fails here instead of at the step.
-func (c *Config) checkCLIBinaries() []Problem {
+func (c *Config) checkCLIBinaries(ctx context.Context) []Problem {
 	var problems []Problem
 
 	seen := map[string]bool{}
@@ -394,7 +406,7 @@ func (c *Config) checkCLIBinaries() []Problem {
 			continue // already a load error (see validateAgentProviders)
 		}
 
-		binary := CLIBinary(target.CLI)
+		binary := CLIBinary(ctx, target.CLI)
 
 		_, err = exec.LookPath(binary)
 		if err != nil {

@@ -244,6 +244,8 @@ func assertNamesNoHostPath(t *testing.T, said, dir string) {
 
 // TestAContainerizedCLIAgentIsHandedNoHostPath is #247's line for a CLI agent: everything steps hands the CLI — its arguments, the system prompt it appends, the message on stdin, and a bridged tool's result — names the container's working directory and nothing on this machine. What the CLI says to its own model about the directory its process started in is the CLI's, and is documented in docs/infra.md.
 func TestAContainerizedCLIAgentIsHandedNoHostPath(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

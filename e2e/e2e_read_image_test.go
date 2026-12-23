@@ -93,6 +93,8 @@ func readBridgeToolResult(t *testing.T, path string) bridgeToolResult {
 // transcript is checked in the same run, because the CLI echoes the image's
 // base64 back on its own stream and that echo must not land in the database.
 func TestE2ECLIAgentReadFileSeesAnImage(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()

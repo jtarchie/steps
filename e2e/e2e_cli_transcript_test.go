@@ -12,8 +12,6 @@ package e2e
 // These assert against the STORE rather than the page, because the store is
 // what both the live view and the replayed one read (see internal/web's
 // CLAUDE.md). A row here is a turn on both.
-//
-// Not parallel: writeFakeClaude edits PATH for the process.
 
 import (
 	"os/exec"
@@ -30,6 +28,8 @@ import (
 // agent took are on the event bus as it takes them, under the step that took
 // them.
 func TestE2ECLIAgentPublishesItsConversation(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	writeFakeClaude(t, strings.Join([]string{
@@ -77,6 +77,8 @@ func TestE2ECLIAgentPublishesItsConversation(t *testing.T) {
 // own stream — recording both views would show every verdict, every custom
 // tool, and every MCP call twice.
 func TestE2ECLIAgentRecordsABridgedCallExactlyOnce(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	// count_lines is a CUSTOM tool the pipeline grants, so it can only reach
@@ -116,6 +118,8 @@ func TestE2ECLIAgentRecordsABridgedCallExactlyOnce(t *testing.T) {
 // Every call it made still crossed the bridge, which is the only place this
 // process can see them from.
 func TestE2ECLIAgentPublishesAForkedSlashCommand(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	writeFakeClaude(t, strings.Join([]string{
@@ -163,6 +167,8 @@ func TestE2ECLIAgentPublishesAForkedSlashCommand(t *testing.T) {
 // run read back an hour later has to say what a run watched live said. The
 // node page's Conversation section reads this row.
 func TestE2ECLIAgentStoresItsTranscript(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	writeFakeClaude(t, strings.Join([]string{
@@ -215,6 +221,8 @@ func TestE2ECLIAgentStoresItsTranscript(t *testing.T) {
 // were parsed and thrown away — so the page showed a million cache-read tokens
 // as "0% cached" and priced a billable run at nothing.
 func TestE2ECLIAgentRecordsWhatItSpent(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	writeFakeClaude(t, strings.Join([]string{

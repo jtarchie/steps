@@ -8,8 +8,6 @@ package e2e
 // new one. That distinction is the whole test — a restart would re-send the
 // task to a model that has already done most of it, which is the failure mode
 // attempts: was rebuilt to stop making (see docs/attempts-timeout.md).
-//
-// Not parallel: installing a fake binary means editing PATH for the process.
 
 import (
 	"fmt"
@@ -55,6 +53,8 @@ jobs:
 // against a CLI child: the first invocation answers in prose and writes
 // nothing, and the step has to wake it up rather than accept the silence.
 func TestE2ECLIAgentNudgedIntoWritingItsFile(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "asked-once")
 
@@ -111,6 +111,8 @@ fi
 // never writes the file runs out of chances and the step fails, naming the
 // path — the same verdict a CLI step reached before the nudge existed.
 func TestE2ECLIAgentStillFailsWithoutItsFile(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	claude := writeFakeClaude(t, "echo '"+cliInitEvent("mcp__steps__write_file")+"'\necho '"+cliResultEvent("The answer is in this message.", 1)+"'")
 	path := cliAssertFilesPipeline(t, dir)
@@ -165,6 +167,8 @@ func cliSessionID(t *testing.T, argv string) string {
 // The fake fails every odd invocation and finishes every even one without
 // writing, which is the compound the multiplication needs.
 func TestE2ECLIAgentNudgeSharesTheAttemptsBudget(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	counter := filepath.Join(t.TempDir(), "invocations")
 

@@ -261,7 +261,7 @@ func TestCLIProviderTableIsResolvable(t *testing.T) {
 	t.Parallel()
 
 	for _, name := range CLIProviderNames() {
-		if CLIBinary(name) == "" {
+		if CLIBinary(t.Context(), name) == "" {
 			t.Errorf("cli %q has no binary", name)
 		}
 

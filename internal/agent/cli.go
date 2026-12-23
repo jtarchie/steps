@@ -59,7 +59,7 @@ const cliWaitDelay = 5 * time.Second
 // limit), which retries the same as a crashed process rather than as a
 // verdict.
 func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout time.Duration) (conversationResult, error) {
-	if config.CLIBinary(prepared.ri.CLI) == "" {
+	if config.CLIBinary(ctx, prepared.ri.CLI) == "" {
 		return conversationResult{}, fmt.Errorf("agent %q: no runtime for cli %q", prepared.ri.AgentName, prepared.ri.CLI)
 	}
 

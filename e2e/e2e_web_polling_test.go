@@ -66,7 +66,7 @@ func startWebIn(t *testing.T, wrap func(context.Context) context.Context, args .
 	argv := append([]string{"web", "--listen", served.addr}, args...)
 	streams := streamsFor(t)
 
-	go func() { served.done <- cli.RunContext(wrap(ctx), streams, argv) }()
+	go func() { served.done <- cli.RunContext(withFakeClaude(wrap(ctx), t), streams, argv) }()
 
 	// 30s, not 10: a --db postgres:// server opens a container's database first, and under the full suite's docker load that alone passed 10s three runs in six.
 	deadline := time.Now().Add(30 * time.Second)
@@ -910,6 +910,8 @@ jobs:
 
 // The CLI agent is the daemon's other long-lived host child, and the one the work laptop runs for an hour at a time.
 func TestDaemonCLIAgentCannotStopIt(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "pgid")
 	writeFakeClaude(t, "ps -o pgid= -p $$ > "+marker+".tmp && mv "+marker+".tmp "+marker+"\necho '"+cliInitEvent()+"'\necho '"+cliResultEvent("done", 1)+"'")

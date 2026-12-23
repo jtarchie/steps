@@ -17,6 +17,7 @@ package config
 // never sets a key, and any CI job that lints a pipeline it does not run.
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"regexp"
@@ -54,13 +55,13 @@ func (p Problem) Error() string { return p.Target + ": " + p.Detail }
 //
 // It reports every problem it finds rather than the first, since discovering
 // them one run at a time is the failure mode it exists to end.
-func (c *Config) CheckEnvironment() []Problem {
+func (c *Config) CheckEnvironment(ctx context.Context) []Problem {
 	problems := c.checkAgentCredentials()
 	problems = append(problems, c.checkResourceCredentials()...)
 	problems = append(problems, c.checkTypePullLogins()...)
 	problems = append(problems, c.checkMCPServers()...)
 
-	return append(problems, c.checkCLIBinaries()...)
+	return append(problems, c.checkCLIBinaries(ctx)...)
 }
 
 // checkAgentCredentials reports agents whose api_key_env names an unset

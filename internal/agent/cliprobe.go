@@ -26,8 +26,8 @@ import (
 // cliexec.go), whether or not the step names an image: for its tools, so
 // there is no containerized case left to probe differently — image: no
 // longer changes what question this asks.
-func probeCLI(_ context.Context, ri config.ResolvedInvocation, _ time.Duration) error {
-	binary := config.CLIBinary(ri.CLI)
+func probeCLI(ctx context.Context, ri config.ResolvedInvocation, _ time.Duration) error {
+	binary := config.CLIBinary(ctx, ri.CLI)
 	if binary == "" {
 		return fmt.Errorf("agent %q: no runtime for cli %q", ri.AgentName, ri.CLI)
 	}

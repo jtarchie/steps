@@ -137,7 +137,7 @@ func TestValidatePRReviewExample(t *testing.T) {
 
 // TestValidateAppAuditExample is TestValidatePRReviewExample's counterpart for the audit capstone, loaded with the vars file a reader is told to copy. It can never be executed by the suite (it fetches somebody else's skill repository, builds and boots a target, and runs every probe in a container), so a full validate is what can be pinned, and it is worth pinning: every matrix width is decided at run time from a file an agent writes, the shape where a typo in an artifact name survives review and fails hours into a real audit.
 func TestValidateAppAuditExample(t *testing.T) {
-	// Serial, for TestValidateFactoryExample's reason.
+	// Serial: t.Setenv below.
 	writeFakeClaude(t, "")
 
 	// The vars file takes its credentials from the environment, and validate checks each named one is set.
@@ -156,7 +156,9 @@ func TestValidateAppAuditExample(t *testing.T) {
 
 // TestValidateFactoryExample holds examples/factory.yml as written: the e2e harness runs it with image:, secrets: and token_env: stripped, so only this sees the file a reader copies.
 func TestValidateFactoryExample(t *testing.T) {
-	// Serial: full validate refuses an agent whose cli is not on PATH, and a machine without claude installed (the release gate) gets a stub, which t.Setenv puts there.
+	t.Parallel()
+
+	// Full validate refuses an agent whose cli is missing, and a machine without claude installed (the release gate) gets a stub.
 	writeFakeClaude(t, "")
 
 	path := repoFile("examples", "factory.yml")

@@ -11,14 +11,11 @@ import (
 // End-to-end coverage of CLI-backed agent steps (`source.model: "@claude/…"`).
 //
 // These are the only tests that prove the whole delegation works as one pass:
-// a pipeline YAML, a fake `claude` on PATH, and assertions at every layer the
+// a pipeline YAML, a fake `claude`, and assertions at every layer the
 // step crosses — the argument vector the child was given (which IS the
 // permission boundary), the prompt it received on stdin, the tool call it made
 // back into the parent's MCP bridge, the verdict that routed the job, and the
 // rows the store ended up with.
-//
-// They cannot be package-level parallel: installing a fake binary means
-// editing PATH for the process.
 
 // cliPipeline is the fixture: one CLI agent with a verdict route, granted two
 // built-ins and one custom tool — all three reaching the child the same way,
@@ -77,6 +74,8 @@ func cliPipelineGrantedTools() []string {
 }
 
 func TestE2ECLIAgentInvocation(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	claude := writeFakeClaude(t, "echo '"+cliInitEvent(cliPipelineGrantedTools()...)+"'\necho '"+cliResultEvent("looks fine", 2)+"'")
 	path := cliPipeline(t, dir)
@@ -136,7 +135,35 @@ func TestE2ECLIAgentInvocation(t *testing.T) {
 	}
 }
 
+// TestE2ECLIAgentPreflightAsksForTheBinaryItRuns: preflight looks for the same executable the step will spawn, so a context naming its own claude is not refused by a check that asked PATH.
+func TestE2ECLIAgentPreflightAsksForTheBinaryItRuns(t *testing.T) {
+	t.Parallel()
+
+	claude := writeFakeClaude(t, "echo '"+cliInitEvent("mcp__steps__list_dir", "mcp__steps__read_file", "mcp__steps__search_files")+"'\necho '"+cliResultEvent("done", 1)+"'")
+	path := writePipeline(t, t.TempDir(), `
+agents:
+- name: responder
+  source:
+    model: "@claude/sonnet"
+
+jobs:
+- name: build
+  plan:
+  - agent: responder
+    inputs: []
+    messages: [Say done.]
+`)
+
+	mustRun(t, path)
+
+	if got := claude.invocations(t); got != 1 {
+		t.Fatalf("the fake claude ran %d times, want 1", got)
+	}
+}
+
 func TestE2ECLIAgentVerdictRoutesTheJob(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -174,6 +201,8 @@ func TestE2ECLIAgentVerdictRoutesTheJob(t *testing.T) {
 // tool_choice across the process boundary: a step that declared verdicts: and
 // got none is a failure, not a success with an empty verdict.
 func TestE2ECLIAgentWithoutVerdictFails(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	writeFakeClaude(t, "echo '"+cliInitEvent(cliPipelineGrantedTools()...)+"'\necho '"+cliResultEvent("I have decided nothing.", 1)+"'")
 	path := cliPipeline(t, dir)
@@ -209,6 +238,8 @@ func TestE2ECLIAgentWithoutVerdictFails(t *testing.T) {
 // the kill landed. A step that merely stopped READING the stream would leave
 // the child running, and the marker would appear.
 func TestE2ECLIAgentSurplusToolFailsTheStep(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "kept-going")
 
@@ -264,6 +295,8 @@ jobs:
 // when it failed to RUN. A CLI that ran and reported a bad outcome is not
 // re-rolled (see TestE2ECLIAgentDoesNotRetryTaskFailure).
 func TestE2ECLIAgentRetriesInfrastructureFailure(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -346,6 +379,8 @@ func fieldAfter(t *testing.T, argv, flag string) string {
 // CLI ran fine and concluded the task failed — an answer, not an outage.
 // Retrying would pay twice for the same conclusion.
 func TestE2ECLIAgentDoesNotRetryTaskFailure(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	// Exits 1 the way the real binary does when it reports a task failure:
@@ -391,6 +426,8 @@ func TestE2ECLIAgentDoesNotRetryTaskFailure(t *testing.T) {
 // task failure. It retries under attempts:, ends the step errored rather
 // than failed, and is not routable by failure:.
 func TestE2ECLIAgentRetriesProviderError(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	// The literal message has no apostrophe — it is embedded inside a
@@ -462,6 +499,8 @@ func TestE2ECLIAgentRetriesProviderError(t *testing.T) {
 // the retry — the limit sentence must not linger as the step's recorded
 // answer, and the verdict the retry captures must still route the job.
 func TestE2ECLIAgentRecoversFromProviderError(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()
@@ -516,6 +555,8 @@ if [ ! -f "$0.attempted" ]; then
 // reading another cell.s captured verdict would route the wrong branch.
 // Nothing about that is exercised by a sequential test.
 func TestE2ECLIAgentsRunConcurrently(t *testing.T) {
+	t.Parallel()
+
 	requireCurl(t)
 
 	dir := t.TempDir()

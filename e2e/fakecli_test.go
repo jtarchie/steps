@@ -1,27 +1,31 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jtarchie/steps/internal/config"
 )
 
 // A stand-in for the `claude` binary, so the CLI-agent path can be exercised
 // end to end without a real coding-agent CLI (or a real model, or a network).
 //
-// It is a shell script on PATH, following internal/shell's writeFakeDocker.
+// It is a shell script the test's own invocations run in place of claude (see withFakeClaude), following internal/shell's writeFakeDocker.
 // The one thing to know about writing scripts for it: the driver hands the
 // subprocess shell.HostEnv(), an allowlist that carries no FAKE_* variables —
 // so a fixture cannot be passed in through the environment the way
 // writeFakeDocker passes one. Everything the script needs is baked into its
 // text as an absolute path instead.
 
-// fakeCLI is a fake coding-agent CLI installed on PATH, plus the files it
+// fakeCLI is a fake coding-agent CLI, plus the files it
 // records what it was asked to do into.
 type fakeCLI struct {
 	// dir holds one argv-<pid> and one prompt-<pid> file per invocation.
@@ -31,11 +35,9 @@ type fakeCLI struct {
 	dir string
 }
 
-// writeFakeClaude installs a fake `claude` on PATH whose body is the given
+// writeFakeClaude installs a fake `claude` for t's invocations whose body is the given
 // shell script. The body writes the CLI's stream-json transcript to stdout;
 // argv and stdin capture are already handled around it.
-//
-// Tests using it must not call t.Parallel: it edits PATH for the process.
 func writeFakeClaude(t *testing.T, body string) fakeCLI {
 	t.Helper()
 
@@ -56,14 +58,34 @@ cat > %[1]q/prompt-$$
 %[2]s
 `, records, body)
 
-	err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o700) //nolint:gosec // a test stub must be executable
+	path := filepath.Join(dir, "claude")
+
+	err := os.WriteFile(path, []byte(script), 0o700) //nolint:gosec // a test stub must be executable
 	if err != nil {
 		t.Fatalf("write fake claude: %v", err)
 	}
 
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeClaudes.Store(t.Name(), path)
+	t.Cleanup(func() { fakeClaudes.Delete(t.Name()) })
 
 	return claude
+}
+
+// fakeClaudes is each test's fake claude by test name, as captures is each test's stdout: a context value rather than an edited PATH, so a test with a fake runs beside the rest.
+var fakeClaudes sync.Map //nolint:gochecknoglobals // keyed per test, so it is shared by nobody
+
+// withFakeClaude is ctx running t's fake claude (its own, or the test it is a subtest of) wherever the pipeline names claude.
+func withFakeClaude(ctx context.Context, t *testing.T) context.Context {
+	t.Helper()
+
+	path, ok := nearest(&fakeClaudes, t.Name())
+	if !ok {
+		return ctx
+	}
+
+	binary, _ := path.(string)
+
+	return config.WithCLIBinary(ctx, "claude", binary)
 }
 
 // records returns the contents of every file matching prefix, one per

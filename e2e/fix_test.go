@@ -55,7 +55,7 @@ func captureStdout(t *testing.T, fn func()) string {
 func stepsRun(t *testing.T, args []string) error {
 	t.Helper()
 
-	return cli.RunContext(askNoRegistry(context.Background()), streamsFor(t), args) //nolint:wrapcheck // the test asserts on the command's own error
+	return cli.RunContext(withFakeClaude(askNoRegistry(context.Background()), t), streamsFor(t), args) //nolint:wrapcheck // the test asserts on the command's own error
 }
 
 // noRegistry answers no image lookup, so an image: tag takes the fallback (the daemon's own copy, or its pull by tag) and the suite asks no registry of its own; a test about lookups installs its own resolver.
@@ -88,11 +88,17 @@ func streamsFor(t *testing.T) cli.Streams {
 
 // captureOf is the capture open for the test called name, or for the nearest test it is a subtest of.
 func captureOf(registry *sync.Map, name string) (io.Writer, bool) {
-	for {
-		if buffer, ok := registry.Load(name); ok {
-			writer, isWriter := buffer.(io.Writer)
+	buffer, ok := nearest(registry, name)
+	writer, isWriter := buffer.(io.Writer)
 
-			return writer, isWriter
+	return writer, ok && isWriter
+}
+
+// nearest is what registry holds for the test called name, or for the nearest test it is a subtest of.
+func nearest(registry *sync.Map, name string) (any, bool) {
+	for {
+		if value, ok := registry.Load(name); ok {
+			return value, true
 		}
 
 		cut := strings.LastIndex(name, "/")

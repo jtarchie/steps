@@ -291,7 +291,7 @@ func TestGitHubTokenIsARequirement(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 
 	details := make([]string, 0, len(problems))
 	for _, problem := range problems {
@@ -306,7 +306,7 @@ func TestGitHubTokenIsARequirement(t *testing.T) {
 	t.Setenv("GH_TOKEN", "set")
 	t.Setenv("ACME_TOKEN", "set")
 
-	if problems := cfg.CheckEnvironment(); len(problems) != 0 {
+	if problems := cfg.CheckEnvironment(t.Context()); len(problems) != 0 {
 		t.Errorf("problems with both set = %v, want none", problems)
 	}
 }
@@ -362,7 +362,7 @@ func TestGitHubTokenFromSecretsIsNoPreflightProblem(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	for _, problem := range cfg.CheckEnvironment() {
+	for _, problem := range cfg.CheckEnvironment(t.Context()) {
 		if strings.Contains(problem.Detail, "ACME_TOKEN") {
 			t.Errorf("preflight reported a token the resource's secrets: provides: %s %s", problem.Target, problem.Detail)
 		}

@@ -12,13 +12,15 @@ import (
 // containerizes the step's TOOLS, while the CLI process itself stays a
 // subprocess of this one.
 //
-// One run answers both. The fake `claude` is installed on the HOST's PATH and
+// One run answers both. The fake `claude` exists only on the HOST and
 // the image has never heard of it, so the step running at all says the brain
 // stayed here; the bridged run_shell answers with a marker only a file inside
 // the image can produce, so the hands were over there. A design that
 // containerized the CLI would fail the first half, and one that ignored
 // image: for tools would fail the second.
 func TestE2ECLIAgentImagePlacesTheToolsNotTheCLI(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -71,6 +73,8 @@ jobs:
 // never touches the bridge, because the bridge is loopback on the host and the
 // CLI dialling it was never inside the container.
 func TestE2ECLIAgentImageWithNoNetworkStillReachesItsBridge(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -115,6 +119,8 @@ jobs:
 
 // TestE2ECLIAgentImageWritesThenReadsThroughVolumes is app-audit's shape on the default path: a CLI agent with no network writes a file, a custom tool reads it in the container, and the file arrives on this machine for the next step (steps#246).
 func TestE2ECLIAgentImageWritesThenReadsThroughVolumes(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -170,6 +176,8 @@ jobs:
 
 // TestE2ECLIAgentImageWithTagsPlacesItsToolsOnTheWorker is steps#241: a CLI agent that sets image: may take tags:, by the rule a hosted agent follows — the conversation stays here, the tools are placed. One run crosses every seam the issue lists: dir: is where the tools work on the worker, write_file and a custom tool share that tree, the declared file is checked after it comes home rather than against this machine's copy, and settings: project is still accepted.
 func TestE2ECLIAgentImageWithTagsPlacesItsToolsOnTheWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

@@ -16,9 +16,6 @@ import (
 // quietly meant "per attempt" would make the one real control unreliable in
 // the one situation it exists for — three attempts against a $0.50 budget
 // spending $1.50 — which is what these pin.
-//
-// They cannot be package-level parallel: installing a fake binary means
-// editing PATH for the process.
 
 // cliBudgetPipeline is one CLI agent with a dollar budget and three attempts.
 func cliBudgetPipeline(t *testing.T, dir string, usd float64) string {
@@ -84,6 +81,8 @@ func budgetArg(t *testing.T, argv string) (float64, bool) {
 }
 
 func TestE2ECLIAgentBudgetCarriesAcrossAttempts(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "first-attempt-done")
 
@@ -134,6 +133,8 @@ fi
 }
 
 func TestE2ECLIAgentBudgetExhaustionFailsTheStep(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	// 100,000 input and 20,000 output on sonnet is $0.60 — more than the whole

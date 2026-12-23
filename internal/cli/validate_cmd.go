@@ -78,7 +78,7 @@ func (v *ValidateCmd) Run(streams Streams) error {
 		return err
 	}
 
-	problems, secrets, err := v.machineProblems(out, cfg)
+	problems, secrets, err := v.machineProblems(streams, cfg)
 	if err != nil {
 		return err
 	}
@@ -187,17 +187,17 @@ func (v *ValidateCmd) fenceReport(out io.Writer, name string, cfg *config.Config
 // Live only when the local checks passed: a missing API key makes every probe
 // that would use it fail too, and reporting both would be reporting one
 // problem twice.
-func (v *ValidateCmd) machineProblems(out io.Writer, cfg *config.Config) ([]config.Problem, int, error) {
+func (v *ValidateCmd) machineProblems(streams Streams, cfg *config.Config) ([]config.Problem, int, error) {
 	if v.SyntaxOnly {
 		return nil, 0, nil
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(streams.context())
 	if len(problems) > 0 || !v.Live {
 		return problems, 0, nil
 	}
 
-	return v.liveProblems(out, cfg)
+	return v.liveProblems(streams, cfg)
 }
 
 // checkDepth refuses the two flag combinations that contradict each other.
@@ -230,7 +230,9 @@ func (v *ValidateCmd) checkDepth() error {
 // now" is a question about the file, and a validate that quietly checked one
 // job would answer a narrower question than it was asked. The probes are
 // cached for the process, so the jobs that share a model pay for it once.
-func (v *ValidateCmd) liveProblems(out io.Writer, cfg *config.Config) ([]config.Problem, int, error) {
+func (v *ValidateCmd) liveProblems(streams Streams, cfg *config.Config) ([]config.Problem, int, error) {
+	out := streams.Out
+
 	// Refused rather than answered emptily: the probes below return no
 	// problems when the pipeline has turned the check off, and the ok line
 	// would then vouch that every model and MCP server responded having
@@ -240,7 +242,7 @@ func (v *ValidateCmd) liveProblems(out io.Writer, cfg *config.Config) ([]config.
 		return nil, 0, errors.New("--live cannot probe: this pipeline sets defaults.preflight.disabled: true, so there is nothing to ask; drop --live, or turn the check back on")
 	}
 
-	ctx, cancel := Streams{Out: out}.cancellable()
+	ctx, cancel := streams.cancellable()
 	defer cancel()
 
 	// Before the probes: a model whose key is a reference is asked with that key, so the sources have to be open, and a pipeline they cannot vouch for is refused before anything is dialled.

@@ -94,7 +94,7 @@ func TestCheckAgentCredentialsSkipsASecretBackedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 	if len(problems) != 0 {
 		t.Errorf("CheckEnvironment = %v, want nothing: the key comes from a secret source", problems)
 	}

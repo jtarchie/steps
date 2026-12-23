@@ -34,7 +34,7 @@ func TestCheckCLIBinariesMissingReportsTheOrchestrator(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 	if len(problems) != 1 {
 		t.Fatalf("problems = %+v, want exactly one", problems)
 	}
@@ -47,6 +47,36 @@ func TestCheckCLIBinariesMissingReportsTheOrchestrator(t *testing.T) {
 		if !strings.Contains(problems[0].Detail, want) {
 			t.Errorf("Detail = %q, want it to contain %q", problems[0].Detail, want)
 		}
+	}
+}
+
+// TestCheckCLIBinariesAsksTheContextsBinary is the seam the end-to-end suite's fake claude stands on: the check answers for the executable the context names, never PATH's, and the override cannot conjure a CLI the table does not know.
+func TestCheckCLIBinariesAsksTheContextsBinary(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := LoadConfig(writeConfig(t, cliPipeline("")))
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+
+	fake := filepath.Join(t.TempDir(), "claude")
+
+	missing := cfg.CheckEnvironment(WithCLIBinary(t.Context(), "claude", fake))
+	if len(missing) != 1 || !strings.Contains(missing[0].Detail, fake) {
+		t.Fatalf("problems = %+v, want one naming the overridden %s", missing, fake)
+	}
+
+	err = os.WriteFile(fake, []byte("#!/bin/sh\n"), 0o700) //nolint:gosec // a test stub must be executable
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if problems := cfg.CheckEnvironment(WithCLIBinary(t.Context(), "claude", fake)); len(problems) != 0 {
+		t.Errorf("problems = %+v with the overridden binary present, want none", problems)
+	}
+
+	if got := CLIBinary(WithCLIBinary(t.Context(), "cluade", fake), "cluade"); got != "" {
+		t.Errorf("CLIBinary for an unknown cli = %q under an override, want \"\"", got)
 	}
 }
 
@@ -63,7 +93,7 @@ func TestCheckCLIBinariesContainerizedStepStillNeedsIt(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 	if len(problems) != 1 {
 		t.Fatalf("problems = %+v, want the missing-binary problem even with image: set", problems)
 	}
@@ -90,7 +120,7 @@ func TestCheckCLIBinariesPresentReportsNothing(t *testing.T) {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	if problems := cfg.CheckEnvironment(); len(problems) != 0 {
+	if problems := cfg.CheckEnvironment(t.Context()); len(problems) != 0 {
 		t.Errorf("problems = %+v, want none once claude is on PATH", problems)
 	}
 }
@@ -127,7 +157,7 @@ jobs:
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 	if len(problems) != 1 {
 		t.Fatalf("problems = %+v, want exactly one (the unset literal, once, for the used resource)", problems)
 	}
@@ -165,7 +195,7 @@ jobs:
 			t.Fatalf("LoadConfig: %v", err)
 		}
 
-		problems := cfg.CheckEnvironment()
+		problems := cfg.CheckEnvironment(t.Context())
 		if len(problems) != 1 || problems[0].Target != `resource "aliased"` {
 			t.Errorf("%s: problems = %+v, want the aliased resource's unset variable", step, problems)
 		}
@@ -188,7 +218,7 @@ jobs:
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	problems := cfg.CheckEnvironment()
+	problems := cfg.CheckEnvironment(t.Context())
 	if len(problems) != 1 || problems[0].Target != `agent "coder"` || !strings.Contains(problems[0].Detail, "$PREFLIGHT_EMPTY_AGENT_KEY is not set") {
 		t.Errorf("problems = %+v, want the empty key reported for coder", problems)
 	}
