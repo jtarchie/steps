@@ -14,6 +14,8 @@ import (
 )
 
 type isolatingBuild struct {
+	// logs is NewBuild's context, for the kept line Close logs.
+	logs      context.Context //nolint:containedctx // carried only for its values: Close takes no context
 	backend   treeBackend
 	root      string
 	artifacts string
@@ -241,7 +243,7 @@ func (b *isolatingBuild) Close() error {
 	// The provider prints its own kept-root line when it owns the root; a build under a durable root has none, so --keep-workspace is answered here.
 	if b.keep {
 		if b.announce {
-			slog.Info("workspace.kept", "dir", b.root)
+			slog.InfoContext(b.logs, "workspace.kept", "dir", b.root)
 		}
 
 		return nil

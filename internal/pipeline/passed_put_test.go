@@ -44,7 +44,7 @@ func newPutFixture(t *testing.T, yaml string) *putFixture {
 
 	t.Cleanup(func() { _ = st.Close() })
 
-	provider, err := workspace.NewProvider(nil, true)
+	provider, err := workspace.NewProvider(t.Context(), nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

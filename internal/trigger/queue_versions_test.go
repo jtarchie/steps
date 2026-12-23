@@ -152,7 +152,7 @@ func TestPollVersionsSurviveAReEnqueue(t *testing.T) {
 func runQueued(ctx context.Context, t *testing.T, cfg *config.Config, st store.Store, mayFail bool) {
 	t.Helper()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(ctx, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

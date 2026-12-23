@@ -20,7 +20,7 @@ import (
 //
 // durable gives an unset --workspace-root the default steps web has, workspace/ beside the state database, so the step and resource caches outlive the run; without it the root is a temp directory removed at exit.
 func setup(
-	cfg *config.Config, pipelinePath string, flags StateFlags, exec ExecFlags, durable bool,
+	ctx context.Context, cfg *config.Config, pipelinePath string, flags StateFlags, exec ExecFlags, durable bool,
 ) (store.Store, workspace.Provider, func(), error) {
 	name := resolvePipelineName(pipelinePath, flags.Name)
 
@@ -38,7 +38,7 @@ func setup(
 			cfg.Name, name)
 	}
 
-	st, err := openLocalState(pipelinePath, flags.DB, name)
+	st, err := openLocalState(pipelinePath, flags.DB, name) //nolint:contextcheck // the store drivers open under a background context of their own
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -46,21 +46,21 @@ func setup(
 	// This is the funnel every command that RUNS a local pipeline file comes
 	// through (run, test), and the only place holding
 	// both the YAML path and the handle to record it against.
-	err = st.SetSourcePath(context.Background(), pipelinePath)
+	err = st.SetSourcePath(ctx, pipelinePath)
 	if err != nil {
 		_ = st.Close()
 
 		return nil, nil, nil, fmt.Errorf("could not record the pipeline's source path: %w", err)
 	}
 
-	err = RecordRevision(context.Background(), st, cfg)
+	err = RecordRevision(ctx, st, cfg)
 	if err != nil {
 		_ = st.Close()
 
 		return nil, nil, nil, err
 	}
 
-	err = pipeline.Adopt(context.Background(), st, cfg)
+	err = pipeline.Adopt(ctx, st, cfg)
 	if err != nil {
 		_ = st.Close()
 
@@ -69,7 +69,7 @@ func setup(
 
 	st.HoldPins(pipeline.HeldPins(cfg, nil))
 
-	provider, err := localProvider(st, pipelinePath, flags, exec, durable)
+	provider, err := localProvider(ctx, st, pipelinePath, flags, exec, durable)
 	if err != nil {
 		_ = st.Close()
 
@@ -79,12 +79,12 @@ func setup(
 	cleanup := func() {
 		closeErr := provider.Close()
 		if closeErr != nil {
-			slog.Error("workspace.close", "error", closeErr)
+			slog.ErrorContext(ctx, "workspace.close", "error", closeErr)
 		}
 
 		closeErr = st.Close()
 		if closeErr != nil {
-			slog.Error("store.close", "error", closeErr)
+			slog.ErrorContext(ctx, "store.close", "error", closeErr)
 		}
 	}
 
@@ -92,21 +92,21 @@ func setup(
 }
 
 // localProvider is setup's workspace provider, ready to build.
-func localProvider(st store.Store, pipelinePath string, flags StateFlags, exec ExecFlags, durable bool) (workspace.Provider, error) {
+func localProvider(ctx context.Context, st store.Store, pipelinePath string, flags StateFlags, exec ExecFlags, durable bool) (workspace.Provider, error) {
 	root, check := "", workspace.Provider.Validate
 	if durable && exec.WorkspaceRoot == "" {
 		// Probe, not Validate: the sweep takes every build tree under the root, and this one holds the trees failed runs keep for --resume, of this pipeline and of any other whose state sits beside it.
 		root, check = daemonWorkspaceRoot(StatePath(pipelinePath, flags.DB)), workspace.Provider.Probe
 	}
 
-	provider, err := workspace.NewProvider(exec.workspace(root), exec.KeepWorkspace)
+	provider, err := workspace.NewProvider(ctx, exec.workspace(root), exec.KeepWorkspace)
 	if err != nil {
 		return nil, fmt.Errorf("could not build workspace provider: %w", err)
 	}
 
-	provider.Spare(resumableTrees(st))
+	provider.Spare(resumableTrees(ctx, st))
 
-	err = readyProvider(provider, check, st, exec.ArtifactStore)
+	err = readyProvider(ctx, provider, check, st, exec.ArtifactStore)
 	if err != nil {
 		return nil, err
 	}
@@ -115,11 +115,11 @@ func localProvider(st store.Store, pipelinePath string, flags StateFlags, exec E
 }
 
 // resumableTrees are the build trees this pipeline's failed and interrupted runs kept for --resume, which the stale-build sweep must leave.
-func resumableTrees(st store.Runs) []string {
-	runs, err := st.ListRuns(context.Background(), "", 0)
+func resumableTrees(ctx context.Context, st store.Runs) []string {
+	runs, err := st.ListRuns(ctx, "", 0)
 	if err != nil {
 		// ponytail: the sweep then may take a tree a later --resume needs; that resume refuses, naming the missing workspace.
-		slog.Warn("workspace.resumable_unread", "error", err)
+		slog.WarnContext(ctx, "workspace.resumable_unread", "error", err)
 
 		return nil
 	}
@@ -136,7 +136,7 @@ func resumableTrees(st store.Runs) []string {
 }
 
 // readyProvider checks a freshly built provider, indexes its caches in st and attaches --artifact-store to it, closing it on any failure: the provider owns a temp root it created and only its Close removes one, so a caller that closed its store alone left a steps-* directory behind on every attempt, with nothing to reap it.
-func readyProvider(provider workspace.Provider, check func(workspace.Provider) error, st store.Blobs, artifactStore string) error {
+func readyProvider(ctx context.Context, provider workspace.Provider, check func(workspace.Provider) error, st store.Blobs, artifactStore string) error {
 	err := check(provider)
 	if err != nil {
 		_ = provider.Close()
@@ -146,7 +146,7 @@ func readyProvider(provider workspace.Provider, check func(workspace.Provider) e
 
 	provider.AttachCacheIndex(cacheIndex{st})
 
-	err = attachArtifactStore(provider, artifactStore)
+	err = attachArtifactStore(ctx, provider, artifactStore)
 	if err != nil {
 		_ = provider.Close()
 
@@ -157,7 +157,7 @@ func readyProvider(provider workspace.Provider, check func(workspace.Provider) e
 }
 
 // attachArtifactStore mirrors the provider's step cache to --artifact-store. With no durable --workspace-root there is no step cache to mirror, which is warned about rather than refused.
-func attachArtifactStore(provider workspace.Provider, raw string) error {
+func attachArtifactStore(ctx context.Context, provider workspace.Provider, raw string) error {
 	if raw == "" {
 		return nil
 	}
@@ -167,13 +167,13 @@ func attachArtifactStore(provider workspace.Provider, raw string) error {
 		return err //nolint:wrapcheck // blobstore's own errors name the URL and the rule it broke
 	}
 
-	blobs, err := blobstore.New(context.Background(), opts)
+	blobs, err := blobstore.New(ctx, opts)
 	if err != nil {
 		return err //nolint:wrapcheck // as above
 	}
 
 	if !provider.AttachArtifactStore(blobs) {
-		slog.Warn("artifact_store.no_step_cache",
+		slog.WarnContext(ctx, "artifact_store.no_step_cache",
 			"store", raw,
 			"why", "no durable --workspace-root, so cached step outputs are not mirrored")
 	}

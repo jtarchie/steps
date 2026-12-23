@@ -41,6 +41,8 @@ func requireInPlace(t *testing.T, dir, doomed, added string) {
 
 // TestAnEditedInputStaysInDocker: the edit's tree never comes home and the next image: step is not sent it, yet that step sees the add, the delete and the untouched payload.
 func TestAnEditedInputStaysInDocker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

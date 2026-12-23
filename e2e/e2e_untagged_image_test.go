@@ -99,6 +99,8 @@ jobs:
 
 // TestAnUntaggedImageStepsCacheIsAVolume: the cache survives between runs, clear-task-cache reaches it, and this machine's workspace holds no copy of it.
 func TestAnUntaggedImageStepsCacheIsAVolume(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 

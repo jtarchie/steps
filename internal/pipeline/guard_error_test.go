@@ -108,7 +108,7 @@ func runWithGuardSpaceFailing(t *testing.T, guardErr error, source string) error
 
 	t.Cleanup(func() { _ = st.Close() })
 
-	provider, err := workspace.NewProvider(&workspace.Settings{Root: t.TempDir()}, false)
+	provider, err := workspace.NewProvider(t.Context(), &workspace.Settings{Root: t.TempDir()}, false)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}

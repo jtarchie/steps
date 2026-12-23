@@ -20,7 +20,7 @@ import (
 func guardTestBuild(t *testing.T) (workspace.BuildWorkspace, string) {
 	t.Helper()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

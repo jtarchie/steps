@@ -241,7 +241,7 @@ jobs:
 		t.Fatalf("OpenStore: %v", err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -402,7 +402,7 @@ func runFixtureBeside(t *testing.T, yaml string, wantFailure bool, beside func(s
 
 	t.Cleanup(func() { _ = st.Close() })
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}
@@ -747,7 +747,7 @@ jobs:
 func TestChainSkipPublishesTheNodeItMatched(t *testing.T) {
 	t.Parallel()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -922,7 +922,7 @@ func fixtureRunner(t *testing.T, yaml string) func() []events.Event {
 
 	t.Cleanup(func() { _ = st.Close() })
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}

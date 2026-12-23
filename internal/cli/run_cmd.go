@@ -236,7 +236,7 @@ func (r *RunCmd) runHere(streams Streams) error {
 		return err
 	}
 
-	st, provider, cleanup, err := setup(cfg, r.Path, r.StateFlags, r.ExecFlags, true)
+	st, provider, cleanup, err := setup(streams.context(), cfg, r.Path, r.StateFlags, r.ExecFlags, true)
 	if err != nil {
 		return err
 	}
@@ -363,7 +363,7 @@ func (t *TestCmd) Run(streams Streams) error {
 		return err
 	}
 
-	st, provider, cleanup, err := setup(cfg, t.Pipeline, t.StateFlags, t.ExecFlags, false)
+	st, provider, cleanup, err := setup(streams.context(), cfg, t.Pipeline, t.StateFlags, t.ExecFlags, false)
 	if err != nil {
 		return err
 	}

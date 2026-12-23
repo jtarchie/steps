@@ -95,7 +95,7 @@ func borrowedRunWith(t *testing.T, yaml string, extra map[string]string) (contex
 		t.Fatalf("LoadConfig: %v", err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

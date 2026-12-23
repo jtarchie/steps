@@ -183,11 +183,13 @@ func sanitizeLabel(label string) string {
 // unconditionally, including on the failure path — so the files an agent or
 // task had just edited when it failed, the most useful thing to look at, were
 // always already gone by the time the error reached the terminal.
-func NewProvider(ws *Settings, keep bool) (Provider, error) {
+func NewProvider(ctx context.Context, ws *Settings, keep bool) (Provider, error) {
 	provider, err := newProvider(ws, keep)
 	if err != nil {
 		return nil, err
 	}
+
+	provider.logs = context.WithoutCancel(ctx)
 
 	return provider, nil
 }
@@ -239,12 +241,12 @@ func (s *Settings) resourceCacheMax() int {
 
 // keepWorkspace reports that root is being left in place, and reports whether
 // the caller should skip removing it.
-func keepWorkspace(keep bool, root string) bool {
+func keepWorkspace(ctx context.Context, keep bool, root string) bool {
 	if !keep {
 		return false
 	}
 
-	slog.Info("workspace.kept", "dir", root)
+	slog.InfoContext(ctx, "workspace.kept", "dir", root)
 
 	return true
 }

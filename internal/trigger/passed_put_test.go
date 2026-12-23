@@ -55,7 +55,7 @@ jobs:
 		t.Fatalf("pollOnce (baseline): %v", err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ jobs:
 	st := mustOpenStore(t, dir)
 	ctx := context.Background()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ jobs:
 	st := mustOpenStore(t, dir)
 	ctx := context.Background()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

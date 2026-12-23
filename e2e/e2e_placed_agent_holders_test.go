@@ -34,6 +34,8 @@ func writesPayload() turn {
 
 // TestAPlacedAgentsOutputStaysOnItsWorker: the agent's output never lands on this machine, and the placed task after it reads the agent's bytes without being sent them.
 func TestAPlacedAgentsOutputStaysOnItsWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -266,6 +268,8 @@ func placedProducer() string {
 
 // TestAPlacedAgentReadsAHeldInputWhereItIs: the input the worker holds is never brought here to be sent back, yet the agent reads its bytes.
 func TestAPlacedAgentReadsAHeldInputWhereItIs(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -305,6 +309,8 @@ jobs:
 
 // TestAPlacedAgentPullsOnlyTheInputsItReadsHere: context_paths: and message_files: are read in this process, so the inputs they name come home; the one nothing here reads stays on the worker.
 func TestAPlacedAgentPullsOnlyTheInputsItReadsHere(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

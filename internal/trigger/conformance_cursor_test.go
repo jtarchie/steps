@@ -94,7 +94,7 @@ jobs:
 
 	// Now the worker drains it, exactly as runWorker does — after the poll
 	// has already advanced the cursor.
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

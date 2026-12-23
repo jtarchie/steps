@@ -102,7 +102,7 @@ func indexFor(root string) *memIndex {
 
 // newTestProvider is NewProvider with the root's index attached when the root is durable, as internal/cli attaches the state database.
 func newTestProvider(ws *Settings, keep bool) (Provider, error) {
-	provider, err := NewProvider(ws, keep)
+	provider, err := NewProvider(context.Background(), ws, keep)
 	if err != nil || ws == nil || ws.Root == "" {
 		return provider, err
 	}

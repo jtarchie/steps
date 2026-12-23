@@ -48,7 +48,7 @@ func TestNilConfigDefaultsToCopyIsolation(t *testing.T) {
 
 	p, err := newTestProvider(nil, false)
 	if err != nil {
-		t.Fatalf("NewProvider(nil): %v", err)
+		t.Fatalf("NewProvider(t.Context(), nil): %v", err)
 	}
 	defer func() { _ = p.Close() }()
 
@@ -700,7 +700,7 @@ func openOwnedBuild(t *testing.T) (Provider, string, string, BuildWorkspace) {
 
 	isolating, ok := p.(*isolatingProvider)
 	if !ok {
-		t.Fatalf("NewProvider(nil) = %T, want *isolatingProvider", p)
+		t.Fatalf("NewProvider(t.Context(), nil) = %T, want *isolatingProvider", p)
 	}
 
 	t.Cleanup(func() { _ = os.RemoveAll(isolating.root) })

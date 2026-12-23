@@ -296,6 +296,34 @@ jobs:
 	t.Cleanup(func() { _ = os.RemoveAll(kept) })
 }
 
+// TestATempRootSaysWhereItWasKept: steps test builds under a temp root it owns, so the provider rather than the build names the kept tree, and it says so on the invocation's own stderr.
+func TestATempRootSaysWhereItWasKept(t *testing.T) {
+	t.Parallel()
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+  - task: work
+    run: echo hi > artifact.txt
+`)
+
+	logs := captureStderr(t)
+
+	err := stepsRun(t, []string{"test", path, "--keep-workspace"})
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+
+	kept := keptWorkspaceDir(t, logs())
+	t.Cleanup(func() { _ = os.RemoveAll(kept) })
+
+	_, err = os.Stat(kept)
+	if err != nil {
+		t.Errorf("the kept root %s: %v", kept, err)
+	}
+}
+
 // Without the flag, the workspace is removed as before.
 func TestWorkspaceIsRemovedByDefault(t *testing.T) {
 	t.Parallel()

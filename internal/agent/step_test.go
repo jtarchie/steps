@@ -104,7 +104,7 @@ func TestNewToolOutputSpillDir(t *testing.T) {
 func testStepSpace(t *testing.T) workspace.StepSpace {
 	t.Helper()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}

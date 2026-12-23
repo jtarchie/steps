@@ -32,6 +32,8 @@ func untaggedProducer() string {
 
 // TestUntaggedImageStepsPassAnArtifactInsideDocker: the producer's output never comes home and the consumer is not sent it, yet the consumer reads the producer's bytes.
 func TestUntaggedImageStepsPassAnArtifactInsideDocker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -191,6 +193,8 @@ func requireNoBuildTrees(t *testing.T, dir, after string) {
 
 // TestAnUntaggedImageGetAndPutKeepTheTreeInDocker: a resource type with an image: holds its in: tree, and a put of that type is not sent a tree docker already has.
 func TestAnUntaggedImageGetAndPutKeepTheTreeInDocker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

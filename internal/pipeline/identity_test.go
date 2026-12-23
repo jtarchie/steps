@@ -320,7 +320,7 @@ func fixtureFrom(t *testing.T, pipeline string) (*config.Config, *config.Job, st
 		t.Fatalf("OpenStore: %v", err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatalf("NewProvider: %v", err)
 	}

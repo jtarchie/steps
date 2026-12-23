@@ -57,7 +57,7 @@ jobs:
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

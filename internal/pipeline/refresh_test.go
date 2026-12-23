@@ -73,7 +73,7 @@ jobs:
 func runBuild(ctx context.Context, t *testing.T, cfg *config.Config, st store.Store) error {
 	t.Helper()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(ctx, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ jobs:
 
 	ctx := context.Background()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +652,7 @@ func TestRunDoesNotRegressResolvedVersionOnAPinnedRun(t *testing.T) {
 	// A one-off, explicitly pinned rerun against the OLDER v1 — an operator
 	// re-running a stale build, say. It must fetch v1 (the pin wins), but
 	// must NOT be mistaken for a new "latest".
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -278,7 +278,8 @@ func listRuns(t *testing.T, state, name, job string) []store.RunRow {
 func newestRun(t *testing.T, state, name, job string) store.RunRow {
 	t.Helper()
 
-	deadline := time.Now().Add(10 * time.Second)
+	// A minute, not 10s: a polled trigger's run waits on the type's image pull and first check, which together took all 10s under task's load.
+	deadline := time.Now().Add(time.Minute)
 
 	for time.Now().Before(deadline) {
 		runs := listRuns(t, state, name, job)

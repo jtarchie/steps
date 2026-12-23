@@ -113,6 +113,8 @@ jobs:
 
 // TestEndToEndPlacedTaskCacheStaysOnItsWorker: the local stand-in stays empty, so a warm second run can only have come from the worker's own volume.
 func TestEndToEndPlacedTaskCacheStaysOnItsWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 
@@ -148,7 +150,7 @@ jobs:
 	}
 }
 
-// removeTaskCacheVolumes drops the cache volumes this process made, which by design nothing else ever removes.
+// removeTaskCacheVolumes drops the cache volumes t's pipelines made, which by design nothing else ever removes.
 func removeTaskCacheVolumes(t *testing.T) {
 	t.Helper()
 
@@ -171,10 +173,17 @@ func removeTaskCacheVolumes(t *testing.T) {
 	}
 
 	for _, volume := range volumes {
-		if strings.HasPrefix(volume.Name, "steps-tc-") {
+		if ownTaskCache(t, volume) {
 			_ = docker.RemoveVolume(ctx, volume.Name)
 		}
 	}
+}
+
+// ownTaskCache is whether volume is a cache one of t's pipelines made: by the pipeline label, which pipelinePath names after the test, not by this process's pid, which every parallel test shares.
+func ownTaskCache(t *testing.T, volume dockerapi.Volume) bool {
+	t.Helper()
+
+	return strings.HasPrefix(volume.Name, "steps-tc-") && strings.HasPrefix(volume.Labels["steps.task-cache.pipeline"], sanitizeForFileName(t.Name())+"-")
 }
 
 // TestEndToEndSSHWorkerTaskCacheStaysOnItsWorker: a bare ssh:// worker keeps its caches under its root, beside the builds it removes.
@@ -215,6 +224,8 @@ jobs:
 
 // TestEndToEndPlacedAgentCacheStaysOnItsWorker crosses the seam the task test does not: the agent builds its own runner spec, which must carry the keys to the worker.
 func TestEndToEndPlacedAgentCacheStaysOnItsWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 
@@ -306,6 +317,8 @@ jobs:
 
 // TestEndToEndPlacedAgentCacheNeverCrossesTheWire is the agent's own seam for the same rule: it attaches its caches itself, so it must also know not to.
 func TestEndToEndPlacedAgentCacheNeverCrossesTheWire(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 
@@ -529,6 +542,8 @@ func TestEndToEndClearTaskCacheOnACloudWorker(t *testing.T) {
 
 // TestEndToEndClearTaskCacheOnADockerWorker: the worker's volume goes, and one a container still mounts is refused by the daemon, reported, and fails the command.
 func TestEndToEndClearTaskCacheOnADockerWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 
@@ -554,7 +569,7 @@ func TestEndToEndClearTaskCacheOnADockerWorker(t *testing.T) {
 	}
 }
 
-// holdTaskCacheVolumes mounts every cache volume this process made into a never-started container, which is enough for the daemon to refuse removing them.
+// holdTaskCacheVolumes mounts every cache volume t's pipelines made into a never-started container, which is enough for the daemon to refuse removing them.
 func holdTaskCacheVolumes(t *testing.T) func() {
 	t.Helper()
 
@@ -573,7 +588,7 @@ func holdTaskCacheVolumes(t *testing.T) func() {
 	var mounts []dockerapi.Bind
 
 	for _, volume := range volumes {
-		if strings.HasPrefix(volume.Name, "steps-tc-") {
+		if ownTaskCache(t, volume) {
 			mounts = append(mounts, dockerapi.Bind{Source: volume.Name, Target: "/cache" + strconv.Itoa(len(mounts))})
 		}
 	}
@@ -582,7 +597,7 @@ func holdTaskCacheVolumes(t *testing.T) func() {
 		t.Fatal("the run left no cache volume to hold")
 	}
 
-	holder, err := docker.CreateHolder(t.Context(), "steps-test-hold-"+strconv.Itoa(os.Getpid()), dockerE2EImage, nil, mounts)
+	holder, err := docker.CreateHolder(t.Context(), "steps-test-hold-"+sanitizeForFileName(t.Name()), dockerE2EImage, nil, mounts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,6 +693,8 @@ func assertReaped(t *testing.T, placement string, run func(path string)) {
 }
 
 func TestEndToEndPlacedTaskCacheOfARemovedStepIsReaped(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 
@@ -698,6 +715,8 @@ func TestEndToEndSSHWorkerTaskCacheOfARemovedStepIsReaped(t *testing.T) {
 
 // TestEndToEndTaskCacheReapStaysInItsWorker: two local: roots on one daemon are two workers, and v2 placed on one leaves the other's caches alone.
 func TestEndToEndTaskCacheReapStaysInItsWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 

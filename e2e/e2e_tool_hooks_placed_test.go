@@ -9,6 +9,8 @@ import (
 
 // A placed agent's hook runs in its container on the worker, so what it writes into an output is held there with the agent's own files, and a step after it on the worker reads it.
 func TestAPlacedAgentsToolHooksRunBesideItsHeldOutput(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

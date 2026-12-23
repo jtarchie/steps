@@ -23,8 +23,7 @@ func runKept(t *testing.T, path string, args []string) (string, string, error) {
 
 	var err error
 
-	// The kept-workspace line is logged as the workspace closes, with no context to route it by.
-	logs := captureProcessStderr(t)
+	logs := captureStderr(t)
 	out := captureStdout(t, func() {
 		err = stepsRun(t, append([]string{path, "--keep-workspace"}, args...))
 	})
@@ -50,8 +49,12 @@ func assertNeverLanded(t *testing.T, kept string) {
 // consumes, and the megabyte crosses this machine's link without touching
 // its disk — for a get's tree and a task's output alike.
 func TestEndToEndTwoWorkersPipeThroughTheOrchestratorWithNoStore(t *testing.T) {
+	t.Parallel()
+
 	for _, get := range []bool{true, false} {
 		t.Run("get="+strconv.FormatBool(get), func(t *testing.T) {
+			t.Parallel()
+			dockerSlot(t)
 			assertPiped(t, get)
 		})
 	}
@@ -100,6 +103,8 @@ func assertPiped(t *testing.T, get bool) {
 // TestEndToEndAPlacedPutIsPipedWhatAnotherWorkerHolds: a put on b whose
 // input a holds gets it piped, alongside one made here.
 func TestEndToEndAPlacedPutIsPipedWhatAnotherWorkerHolds(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

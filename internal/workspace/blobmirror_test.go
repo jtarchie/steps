@@ -73,7 +73,7 @@ func (m *memBlobs) plant(t *testing.T, digest, content string) {
 func mirroredBuild(t *testing.T, root string, blobs BlobStore, index *memIndex) BuildWorkspace {
 	t.Helper()
 
-	provider, err := NewProvider(&Settings{Root: root}, false)
+	provider, err := NewProvider(t.Context(), &Settings{Root: root}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestStepCacheMissesWhenTheMirrorHasNoAnswer(t *testing.T) {
 func TestAttachArtifactStoreNeedsADurableRoot(t *testing.T) {
 	t.Parallel()
 
-	provider, err := NewProvider(nil, false)
+	provider, err := NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ func (d *daemon) workspaceFor(st store.Store, existing *servedPipeline) (workspa
 func (d *daemon) provider(st store.Store) (workspace.Provider, error) {
 	settings := d.exec.workspace(daemonWorkspaceRoot(d.state))
 
-	provider, err := workspace.NewProvider(settings, d.exec.KeepWorkspace)
+	provider, err := workspace.NewProvider(d.base, settings, d.exec.KeepWorkspace)
 	if err != nil {
 		return nil, fmt.Errorf("%w: workspace: %w", web.ErrRefused, err)
 	}
@@ -44,7 +44,7 @@ func (d *daemon) provider(st store.Store) (workspace.Provider, error) {
 	}
 
 	// readyProvider also attaches --artifact-store, the half the setup() path this replaced did: without it the flag mirrors nothing and warns about nothing, which reads as configured and binds nothing.
-	err = readyProvider(provider, check, st, d.exec.ArtifactStore)
+	err = readyProvider(d.base, provider, check, st, d.exec.ArtifactStore)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
 	}

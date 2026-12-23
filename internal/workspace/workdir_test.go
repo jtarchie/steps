@@ -9,7 +9,7 @@ import (
 func hostBuild(t *testing.T, root string) BuildWorkspace {
 	t.Helper()
 
-	provider, err := NewProvider(&Settings{Root: root}, false)
+	provider, err := NewProvider(t.Context(), &Settings{Root: root}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

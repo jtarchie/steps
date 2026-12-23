@@ -79,7 +79,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ jobs:
 		t.Fatal(err)
 	}
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,7 +638,7 @@ func writeEveryVersions(t *testing.T, path, versions string) {
 func mustRunEvery(ctx context.Context, t *testing.T, cfg *config.Config, job *config.Job, st store.Store, force bool) {
 	t.Helper()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(ctx, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

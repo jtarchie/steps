@@ -86,7 +86,7 @@ func newMatrixFixture(t *testing.T) matrixFixture {
 	}
 	t.Cleanup(func() { _ = inner.Close() })
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

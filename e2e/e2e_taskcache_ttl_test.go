@@ -89,6 +89,8 @@ func TestEndToEndSSHWorkerTaskCacheExpiresPastItsTTL(t *testing.T) {
 
 // TestEndToEndPlacedTaskCacheExpiresPastItsTTL: a docker worker's cache volume is emptied when its last use is past the ttl.
 func TestEndToEndPlacedTaskCacheExpiresPastItsTTL(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 
@@ -150,6 +152,8 @@ jobs:
 
 // TestEndToEndPlacedAgentCacheExpiresPastItsTTL: a placed agent builds its own runner spec, which must carry the ttl to the worker's docker.
 func TestEndToEndPlacedAgentCacheExpiresPastItsTTL(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 	t.Cleanup(func() { removeTaskCacheVolumes(t) })
 

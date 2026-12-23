@@ -336,7 +336,7 @@ func TestManualRunHonorsPassed(t *testing.T) {
 
 	recordGreen(t, st, "test", "v1", "b1")
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func TestFanOutJobsRecordGreenVersions(t *testing.T) {
 	st := mustOpenStore(t, dir)
 	ctx := context.Background()
 
-	provider, err := workspace.NewProvider(nil, false)
+	provider, err := workspace.NewProvider(t.Context(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

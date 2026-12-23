@@ -25,6 +25,8 @@ const buildDirPrefix = "b-"
 
 // isolatingProvider is the Provider, over a treeBackend.
 type isolatingProvider struct {
+	// logs is the context of the invocation that made the provider, so the kept-workspace lines Close logs reach that invocation's stderr; nil, which slog reads as background, where nothing made it through NewProvider.
+	logs     context.Context //nolint:containedctx // carried only for its values: Close takes no context
 	backend  treeBackend
 	validate func() error
 	root     string
@@ -273,6 +275,7 @@ func (p *isolatingProvider) NewBuild(ctx context.Context, label string) (BuildWo
 	slog.DebugContext(ctx, "workspace.create", "dir", root, "backend", "isolating")
 
 	return &isolatingBuild{
+		logs:    context.WithoutCancel(ctx),
 		backend: p.backend, root: root, artifacts: artifacts, stepsDir: steps,
 		keep: p.keep, keepFiles: p.keep, announce: p.keep && !p.ownsRoot, cache: p.cache, stepCache: p.stepCache, taskCaches: p.taskCaches,
 		workRoot: filepath.Join(p.root, workDirName), shelf: p.store,
@@ -295,6 +298,7 @@ func (p *isolatingProvider) reusedBuild(ctx context.Context, dir string) *isolat
 	}
 
 	return &isolatingBuild{
+		logs:    context.WithoutCancel(ctx),
 		backend: p.backend, root: dir,
 		artifacts:  filepath.Join(dir, "artifacts"),
 		stepsDir:   filepath.Join(dir, "steps"),
@@ -313,7 +317,7 @@ func (p *isolatingProvider) Close() error {
 		return nil
 	}
 
-	if keepWorkspace(p.keep, p.root) {
+	if keepWorkspace(p.logs, p.keep, p.root) {
 		return nil
 	}
 
@@ -323,7 +327,7 @@ func (p *isolatingProvider) Close() error {
 	// isolated run unresumable no matter what the provider allowed: the run
 	// row survived, pointing at a directory this line had just erased.
 	if p.retainedBuild() != "" {
-		slog.Info("workspace.kept_for_resume", "dir", p.root)
+		slog.InfoContext(p.logs, "workspace.kept_for_resume", "dir", p.root)
 
 		return nil
 	}
