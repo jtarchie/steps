@@ -100,6 +100,11 @@ func (f *fakeLinear) add(issue fakeLinearIssue) {
 		issue.CreatedAt = "2026-10-01T09:00:00.000Z"
 	}
 
+	// Its own copies: the fake edits these in place, and a fixture table hands every test the same backing arrays, so one run's removed label was missing from the next fake in the process.
+	issue.Labels = slices.Clone(issue.Labels)
+	issue.Comments = slices.Clone(issue.Comments)
+	issue.History = slices.Clone(issue.History)
+
 	f.issues = append(f.issues, &issue)
 }
 
