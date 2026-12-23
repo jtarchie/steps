@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
@@ -173,4 +174,102 @@ func TestASkipLeavesTheMarker(t *testing.T) {
 	if err != nil || !strings.Contains(string(reason), "error fetching postgres") {
 		t.Fatalf("a skipped Postgres tier left no marker saying why: %q, %v", reason, err)
 	}
+}
+
+// TestTheBinariesAreExtractedOnce: an unmarked claim holds the lock over a directory cleared of a half-extraction, a claim that ends with pg_ctl in place marks it, and a marked one is taken as it is with nothing held.
+func TestTheBinariesAreExtractedOnce(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+
+	pgCtl := filepath.Join(binariesDir(), "bin", "pg_ctl")
+	plant := func() { plantFile(t, pgCtl) }
+	locked := func() bool { return binariesLocked(t) }
+
+	plant()
+
+	done := claim(t)
+
+	if exists(pgCtl) {
+		t.Error("an unmarked claim left the half-extraction in place")
+	}
+
+	if !locked() {
+		t.Error("an unmarked claim holds no lock, so two processes could extract at once")
+	}
+
+	// An extraction that made the directory and failed before pg_ctl.
+	err := os.MkdirAll(binariesDir(), 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done(true)
+
+	if exists(filepath.Join(binariesDir(), binariesReady)) {
+		t.Error("a claim that ended with no pg_ctl marked the binaries ready")
+	}
+
+	done = claim(t)
+
+	plant()
+	done(true)
+
+	if locked() {
+		t.Error("the lock outlived the claim")
+	}
+
+	done = claim(t)
+
+	if locked() {
+		t.Error("a marked claim took the lock")
+	}
+
+	done(true)
+
+	if !exists(pgCtl) {
+		t.Error("a marked claim cleared the extracted binaries")
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+
+	return err == nil
+}
+
+func plantFile(t *testing.T, path string) {
+	t.Helper()
+
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = os.WriteFile(path, nil, 0o600)
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// binariesLocked asks for the binaries lock without waiting, through a second open file, which flock treats as another holder even in this process.
+func binariesLocked(t *testing.T) bool {
+	t.Helper()
+
+	other, err := os.OpenFile(binariesDir()+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = other.Close() }()
+
+	return syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
+}
+
+func claim(t *testing.T) func(ok bool) {
+	t.Helper()
+
+	_, done, err := claimBinaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return done
 }

@@ -112,6 +112,66 @@ func unavailable(err error) error {
 	return fmt.Errorf("%w: %w", ErrUnavailable, err)
 }
 
+// binariesDir is where every test process runs postgres from, extracted once rather than into each process's own root: the extraction is in-process xz, which -race slowed to 52s per package. Not a pid, so sweep leaves it alone.
+func binariesDir() string { return filepath.Join(workRoot(), "bin-"+string(embeddedpostgres.V17)) }
+
+// binariesReady marks binariesDir wholly extracted; pg_ctl alone could be the first file of an extraction a killed process never finished.
+const binariesReady = ".extracted"
+
+// claimBinaries returns binariesDir and the call that ends the claim. Marked, nothing is held. Unmarked, the caller holds an exclusive lock over a directory emptied of any half-extraction for the library to extract into, and done(true) marks it once pg_ctl is there, so no later process waits.
+func claimBinaries() (string, func(ok bool), error) {
+	dir := binariesDir()
+	marker := filepath.Join(dir, binariesReady)
+	nothing := func(bool) {}
+
+	_, err := os.Stat(marker)
+	if err == nil {
+		return dir, nothing, nil
+	}
+
+	err = os.MkdirAll(workRoot(), 0o700)
+	if err != nil {
+		return "", nil, fmt.Errorf("making the test postgres work directory: %w", err)
+	}
+
+	lock, err := os.OpenFile(dir+".lock", os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // a path under this fixture's own work directory
+	if err != nil {
+		return "", nil, fmt.Errorf("opening the binaries lock: %w", err)
+	}
+
+	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	if err != nil {
+		_ = lock.Close()
+
+		return "", nil, fmt.Errorf("locking the binaries: %w", err)
+	}
+
+	release := func() { _ = lock.Close() }
+
+	_, err = os.Stat(marker)
+	if err == nil {
+		release()
+
+		return dir, nothing, nil
+	}
+
+	err = os.RemoveAll(dir)
+	if err != nil {
+		release()
+
+		return "", nil, fmt.Errorf("clearing a half-extracted binaries directory: %w", err)
+	}
+
+	return dir, func(ok bool) {
+		defer release()
+
+		_, err := os.Stat(filepath.Join(dir, "bin", "pg_ctl"))
+		if ok && err == nil {
+			_ = os.WriteFile(marker, nil, 0o600)
+		}
+	}, nil
+}
+
 // startAttempts bounds the retry for a port that was free when probed and taken before Postgres bound it.
 const startAttempts = 3
 
@@ -157,6 +217,11 @@ func startOnce(settings map[string]string) (*Server, error) {
 		return nil, fmt.Errorf("port %q: %w", portText, err)
 	}
 
+	binaries, extracted, err := claimBinaries()
+	if err != nil {
+		return nil, err
+	}
+
 	root := filepath.Join(workRoot(), strconv.Itoa(os.Getpid()))
 	password := rand.Text()
 	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
@@ -164,12 +229,14 @@ func startOnce(settings map[string]string) (*Server, error) {
 		Port(uint32(port)).
 		Password(password).
 		RuntimePath(filepath.Join(root, "run")).
+		BinariesPath(binaries).
 		DataPath(filepath.Join(root, "data")).
 		StartParameters(settings).
 		StartTimeout(3 * time.Minute).
 		Logger(io.Discard))
 
 	err = startDB(db)
+	extracted(err == nil)
 
 	// embedded-postgres fetches its binaries with http.DefaultClient on a cold cache, and the kept-alive HTTP/2 connection is a goroutine a caller's goleak check then finds.
 	http.DefaultClient.CloseIdleConnections()
