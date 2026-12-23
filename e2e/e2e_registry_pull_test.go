@@ -117,6 +117,8 @@ jobs:
 
 // TestEndToEndAPrivateImageByNameSaysWhereTheLoginGoes: an image: string pulls anonymously, so a private one is refused by its registry, and the error says to fetch it through a registry-image get rather than to log docker in.
 func TestEndToEndAPrivateImageByNameSaysWhereTheLoginGoes(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	repository, digest := privateImage(t)

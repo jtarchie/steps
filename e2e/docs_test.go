@@ -73,6 +73,8 @@ func yamlStringAsJSONValue(t *testing.T, source string) any {
 // validation (they need docker, the network, or real credentials); run
 // blocks execute end to end via the same cli.Run the CLI uses.
 func TestDocsExamples(t *testing.T) {
+	t.Parallel()
+
 	schema := loadSchema(t)
 
 	for _, block := range mustBlocks(t) {
@@ -158,6 +160,7 @@ func runDocBlock(t *testing.T, schema *jsonschema.Schema, block docs.Block) {
 	// local: is a docker+ worker on this machine's daemon, so a placed example runs only where one answers, as does an untagged image: one; it is validated everywhere above.
 	if blockNeedsDocker(scenario, block) {
 		testdocker.Require(t)
+		dockerSlot(t)
 	}
 
 	skipInProcessSandbox(t, block.Body)

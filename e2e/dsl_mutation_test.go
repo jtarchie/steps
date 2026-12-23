@@ -184,6 +184,8 @@ var stepOperators = []stepOperator{
 // TestDSLMutation breaks each config.Step field once and requires the corpus
 // to notice.
 func TestDSLMutation(t *testing.T) {
+	t.Parallel()
+
 	blocks := runnableBlocks(t)
 
 	// Guarded because the operators run concurrently: each is an independent

@@ -539,6 +539,8 @@ func runPins(t *testing.T, run string) []string {
 
 // TestAFinishedRunReleasesWhatItPinned: a run that succeeds gives its held outputs back to eviction, so pins never outlast the run that needed them.
 func TestAFinishedRunReleasesWhatItPinned(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -561,8 +563,13 @@ jobs:
 
 // TestAFailedRunKeepsItsPinsForTheResume: the failed run's held output stays pinned for --resume, and the resume, another process, releases it once it succeeds.
 func TestAFailedRunKeepsItsPinsForTheResume(t *testing.T) {
+	t.Parallel()
+
 	for name, get := range resumeBuilds {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dockerSlot(t)
+
 			assertResumeReleasesPins(t, get)
 		})
 	}

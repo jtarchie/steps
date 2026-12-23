@@ -3,8 +3,10 @@ package e2e
 import (
 	"context"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +33,21 @@ FROM ` + kanikoBase + `
 COPY --from=build /arch /arch
 COPY hello /hello
 `
+
+// kanikoPasswordOnce exports the registry password once for the whole process: every kaniko test wants the same value, so leaving it set is what lets them run in parallel, which t.Setenv refuses.
+var kanikoPasswordOnce sync.Once //nolint:gochecknoglobals // one export the package's kaniko tests share by design
+
+// exportKanikoPassword sets KANIKO_REGISTRY_PASSWORD, the name kanikoPipeline's password_env reads, to the test registry's password.
+func exportKanikoPassword(t *testing.T) {
+	t.Helper()
+
+	kanikoPasswordOnce.Do(func() {
+		err := os.Setenv("KANIKO_REGISTRY_PASSWORD", testdocker.RegistryPassword) //nolint:usetesting // deliberately process-wide; see kanikoPasswordOnce
+		if err != nil {
+			t.Fatalf("export the kaniko password: %v", err)
+		}
+	})
+}
 
 const kanikoBase = "public.ecr.aws/docker/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
 
@@ -79,8 +96,10 @@ jobs:
 
 // TestEndToEndKanikoBuildPushesAnImageATaskRuns: @builtin/kaniko-build builds a multi-stage Debian Dockerfile without privilege, the registry-image put pushes its tarball, and the pushed digest runs as a task's image, built for the daemon's own architecture.
 func TestEndToEndKanikoBuildPushesAnImageATaskRuns(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
-	t.Setenv("KANIKO_REGISTRY_PASSWORD", testdocker.RegistryPassword)
+	exportKanikoPassword(t)
 
 	_, arch := testdocker.Platform(t.Context(), t)
 	repository := testdocker.Registry(t) + "/kaniko/app-" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -99,8 +118,10 @@ func TestEndToEndKanikoBuildPushesAnImageATaskRuns(t *testing.T) {
 
 // TestEndToEndKanikoBuildTakesATargetAndADockerfileOutsideTheContext: DOCKERFILE and TARGET mean what they mean to oci-build, so the image is the named stage alone.
 func TestEndToEndKanikoBuildTakesATargetAndADockerfileOutsideTheContext(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
-	t.Setenv("KANIKO_REGISTRY_PASSWORD", testdocker.RegistryPassword)
+	exportKanikoPassword(t)
 
 	path := writePipeline(t, t.TempDir(), kanikoPipelineWith(testdocker.Registry(t)+"/kaniko/target",
 		"src/Dockerfile.kaniko", "{CONTEXT: src/app, DOCKERFILE: src/Dockerfile.kaniko, TARGET: build}",
@@ -114,8 +135,10 @@ func TestEndToEndKanikoBuildTakesATargetAndADockerfileOutsideTheContext(t *testi
 
 // TestEndToEndKanikoBuildIsReproducibleAndCached: two cold builds of one context push one digest, and a forced rebuild beside the first reads its base image and its RUN layer from the caches: path rather than fetching and running them again.
 func TestEndToEndKanikoBuildIsReproducibleAndCached(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
-	t.Setenv("KANIKO_REGISTRY_PASSWORD", testdocker.RegistryPassword)
+	exportKanikoPassword(t)
 
 	registry := testdocker.Registry(t)
 	first := writePipeline(t, t.TempDir(), kanikoPipeline(registry+"/kaniko/first"))
@@ -158,6 +181,8 @@ func TestEndToEndKanikoBuildIsReproducibleAndCached(t *testing.T) {
 
 // TestEndToEndKanikoBuildStopsWhenCancelled: with no init, the task's shell is PID 1, which ignores a TERM it has no handler for, so a cancelled build waited out the grace and was killed. It exits 143, the TERM it forwarded, where the grace's force removal is a 137.
 func TestEndToEndKanikoBuildStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	path := writePipeline(t, t.TempDir(), `

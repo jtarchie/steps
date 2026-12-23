@@ -162,6 +162,8 @@ jobs:
 // the build fails naming the input and the holder — with nothing half-placed
 // on the consumer.
 func TestEndToEndAHolderThatLostTheTreeFailsThePipedConsumerByName(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

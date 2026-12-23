@@ -56,6 +56,8 @@ type mutant struct {
 // TestAssertMutation is the whole suite: every assertion in every executed
 // doc block, broken one at a time.
 func TestAssertMutation(t *testing.T) {
+	t.Parallel()
+
 	total := 0
 
 	for _, block := range mustBlocks(t) {

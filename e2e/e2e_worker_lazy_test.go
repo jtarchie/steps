@@ -150,6 +150,8 @@ jobs:
 // reader, and the build fails naming the artifact and the machine rather
 // than running the reader against nothing.
 func TestEndToEndAHolderThatLostTheTreeFailsTheBuildByName(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

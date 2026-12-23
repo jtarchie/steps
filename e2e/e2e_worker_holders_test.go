@@ -173,6 +173,8 @@ func assertPublished(t *testing.T, dir string) {
 // stays on the worker, so the consumer's offer for it is answered "already
 // here" and only the consumer's empty output directory crosses.
 func TestEndToEndPlacedGetFeedsThePlacedTaskWithoutResending(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -197,6 +199,8 @@ func TestEndToEndPlacedGetFeedsThePlacedTaskWithoutResending(t *testing.T) {
 // only a get's — a task's declared outputs come home and are consumed by the
 // next placed step exactly the same way.
 func TestEndToEndPlacedTaskOutputFeedsTheNextPlacedTask(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()
@@ -221,6 +225,8 @@ func TestEndToEndPlacedTaskOutputFeedsTheNextPlacedTask(t *testing.T) {
 // placed elsewhere gets the whole tree, which is what makes the two
 // assertions above mean "kept on the worker" rather than "kept somewhere".
 func TestEndToEndAnotherWorkerIsStillCold(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

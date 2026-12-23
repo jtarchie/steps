@@ -155,6 +155,8 @@ jobs:
 
 // The seam: a cancel that stopped at the orchestrator leaves the worker's process running — on a real worker, billing — under a run that reads aborted.
 func TestAbortReachesAPlacedStepOnAWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	dir := t.TempDir()

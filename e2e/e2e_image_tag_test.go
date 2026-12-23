@@ -101,6 +101,8 @@ func fileLayer(t *testing.T, path, content string) v1.Layer {
 
 // TestEndToEndATagThatMovesRunsTheNewImage: an image: tag is checked on every run and each digest it names filed in version_history, so after it moves the next run pulls the new digest and runs a step its cache would otherwise have skipped (#403).
 func TestEndToEndATagThatMovesRunsTheNewImage(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	repository := testdocker.OpenRegistry(t) + "/moving/busybox-" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -163,6 +165,8 @@ func imageVersions(t *testing.T, st store.Versions, image string) []string {
 
 // TestEndToEndARegistryDownOnTheFirstCheckRunsWhatTheDaemonPulls: with no digest ever filed and the check failing, the step still runs — the daemon pulls the tag — under the same digest an online run hashes, and nothing is filed as a version no check reported.
 func TestEndToEndARegistryDownOnTheFirstCheckRunsWhatTheDaemonPulls(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	repository := testdocker.OpenRegistry(t) + "/down/busybox-" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -189,6 +193,8 @@ jobs:
 
 // TestEndToEndAServedRunChecksItsImageAndThePollerNever: under steps web the job's run checks the tag, and the poll after it leaves the hidden resource alone, while it keeps checking the pipeline's own.
 func TestEndToEndAServedRunChecksItsImageAndThePollerNever(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	repository := testdocker.OpenRegistry(t) + "/served/busybox-" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -276,6 +282,8 @@ func (c *countingResolver) ImageDigest(ctx context.Context, image string) (strin
 
 // TestEndToEndAPinnedImageAsksNoRegistry: repo:tag@sha256:… is the author's pin, so the run makes no check for it, while a tag beside it in the same job is checked once.
 func TestEndToEndAPinnedImageAsksNoRegistry(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
 	requireDockerE2E(t)
 
 	repository := testdocker.OpenRegistry(t) + "/pinned/busybox-" + strconv.FormatInt(time.Now().UnixNano(), 36)
