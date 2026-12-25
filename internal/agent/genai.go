@@ -142,6 +142,7 @@ type toolSpan struct {
 	agentName string
 	started   time.Time
 	capture   bool
+	waited    func()
 }
 
 func startToolSpan(ctx context.Context, name, id string, args map[string]any) (context.Context, *toolSpan) {
@@ -174,12 +175,15 @@ func startToolSpan(ctx context.Context, name, id string, args map[string]any) (c
 	}
 
 	ctx, ts.span = otel.Tracer(llmclient.TelemetryScope).Start(ctx, "execute_tool "+name, trace.WithAttributes(attrs...))
+	ts.waited = clockWait(ctx, name)
 
 	return ctx, ts
 }
 
 // end marks a tool that answered {"error": ...} as failed — the tool contract's only failure — and leaves the invoke_agent above it alone, since a model that reads the error and recovers has not failed.
 func (ts *toolSpan) end(ctx context.Context, response map[string]any) {
+	ts.waited()
+
 	attrs := []attribute.KeyValue{attribute.String("gen_ai.tool.name", ts.name)}
 	if ts.agentName != "" {
 		attrs = append(attrs, attribute.String("gen_ai.agent.name", ts.agentName))

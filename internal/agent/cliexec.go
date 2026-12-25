@@ -354,10 +354,6 @@ const cliUnboundedToolTimeout = 24 * time.Hour
 // exact failure this function exists to prevent, in precisely the case where
 // somebody had thought about it.
 func cliToolTimeoutEnv(ri config.ResolvedInvocation) []string {
-	if operator := os.Getenv(cliMCPToolTimeoutEnv); operator != "" {
-		return []string{cliMCPToolTimeoutEnv + "=" + operator}
-	}
-
 	bound := agentTimeout(ri.Timeout)
 	if bound == noAgentDeadline {
 		bound = cliUnboundedToolTimeout
@@ -370,7 +366,21 @@ func cliToolTimeoutEnv(ri config.ResolvedInvocation) []string {
 		bound = ask
 	}
 
-	return []string{fmt.Sprintf("%s=%d", cliMCPToolTimeoutEnv, (bound + cliToolTimeoutMargin).Milliseconds())}
+	widened := strconv.FormatInt((bound + cliToolTimeoutMargin).Milliseconds(), 10)
+
+	// Both of the child's limits, or the idle one cuts a quiet run_shell off at five minutes under a timeout: that allowed forty (#440).
+	env := make([]string, 0, 2)
+
+	for _, name := range []string{cliMCPToolTimeoutEnv, cliMCPToolIdleTimeoutEnv} {
+		value := widened
+		if operator := os.Getenv(name); operator != "" {
+			value = operator
+		}
+
+		env = append(env, name+"="+value)
+	}
+
+	return env
 }
 
 // cliStderrLogger turns the CLI's stderr into debug records line by line,

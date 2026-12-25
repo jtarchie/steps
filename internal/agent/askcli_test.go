@@ -103,8 +103,8 @@ func TestCLIToolTimeoutCoversAParkedQuestion(t *testing.T) {
 	}}
 
 	env := cliToolTimeoutEnv(ri)
-	if len(env) != 1 {
-		t.Fatalf("cliToolTimeoutEnv = %v, want one entry", env)
+	if len(env) != 2 {
+		t.Fatalf("cliToolTimeoutEnv = %v, want the tool timeout and the idle timeout", env)
 	}
 
 	// max(the default step timeout, the ask_user wait + a margin) + a margin.
@@ -121,7 +121,7 @@ func TestCLIToolTimeoutCoversAParkedQuestion(t *testing.T) {
 	t.Setenv(cliMCPToolTimeoutEnv, "1000")
 
 	forwarded := cliToolTimeoutEnv(ri)
-	if len(forwarded) != 1 || forwarded[0] != cliMCPToolTimeoutEnv+"=1000" {
+	if len(forwarded) != 2 || forwarded[0] != cliMCPToolTimeoutEnv+"=1000" {
 		t.Errorf("cliToolTimeoutEnv = %v, want the operator's own value forwarded to the child", forwarded)
 	}
 
@@ -139,7 +139,7 @@ func TestCLIToolTimeoutCoversAParkedQuestion(t *testing.T) {
 // the CLI's own un-widened default. Before the flip this returned nil.
 func TestCLIToolTimeoutCoversEveryToolNow(t *testing.T) {
 	env := cliToolTimeoutEnv(config.ResolvedInvocation{})
-	if len(env) != 1 {
+	if len(env) != 2 {
 		t.Fatalf("cliToolTimeoutEnv = %v, want one entry even with no ask_user grant", env)
 	}
 
@@ -162,5 +162,21 @@ func TestCLIToolTimeoutCoversEveryToolNow(t *testing.T) {
 	uncapped := cliToolTimeoutEnv(config.ResolvedInvocation{Timeout: "0"})
 	if got := uncapped[0]; got != cliMCPToolTimeoutEnv+"="+strconv.FormatInt((cliUnboundedToolTimeout+cliToolTimeoutMargin).Milliseconds(), 10) {
 		t.Errorf("cliToolTimeoutEnv(timeout: 0) = %q, want the unbounded ceiling plus a margin", got)
+	}
+}
+
+// The CLI has a second limit under the one above: a tool call that sends no response or progress for five minutes is dropped, whatever MCP_TOOL_TIMEOUT says. The bridge sends no progress, so a quiet run_shell is idle for as long as it runs (#440).
+func TestCLIToolTimeoutWidensTheIdleLimitToo(t *testing.T) {
+	env := cliToolTimeoutEnv(config.ResolvedInvocation{Timeout: "40m"})
+
+	want := strconv.FormatInt((40*time.Minute + cliToolTimeoutMargin).Milliseconds(), 10)
+	if len(env) != 2 || env[1] != cliMCPToolIdleTimeoutEnv+"="+want {
+		t.Fatalf("cliToolTimeoutEnv = %v, want %s=%s beside the tool timeout", env, cliMCPToolIdleTimeoutEnv, want)
+	}
+
+	t.Setenv(cliMCPToolIdleTimeoutEnv, "0")
+
+	if forwarded := cliToolTimeoutEnv(config.ResolvedInvocation{Timeout: "40m"}); forwarded[1] != cliMCPToolIdleTimeoutEnv+"=0" || forwarded[0] != env[0] {
+		t.Errorf("cliToolTimeoutEnv = %v, want the operator's idle limit forwarded and the tool timeout left as computed", forwarded)
 	}
 }

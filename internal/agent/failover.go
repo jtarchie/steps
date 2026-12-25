@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/jtarchie/steps/internal/agent/llmclient"
 
@@ -76,6 +77,12 @@ func runPreparedWithFailover(ctx context.Context, prepared preparedAgentStep) (_
 			err = errors.Join(err, syncErr)
 		}
 	}()
+
+	// From here, not from the step's start: the wait for a worker above is not the timeout's.
+	ctx, clock := withStepClock(ctx)
+	clockStarted := time.Now()
+
+	defer func() { err = clock.explain(ctx, err, timeout, time.Since(clockStarted)) }()
 
 	if prepared.ri.CLI != "" {
 		res, err := runCLIConversation(ctx, prepared, timeout)

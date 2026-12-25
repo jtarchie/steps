@@ -45,6 +45,8 @@ const (
 	// deadline on an MCP tool. See cliToolTimeoutEnv for why a parked question
 	// has to widen it.
 	cliMCPToolTimeoutEnv = "MCP_TOOL_TIMEOUT"
+	// cliMCPToolIdleTimeoutEnv is the CLI's second limit on a tool call, counted from its last response or progress notification (300s unless set, 0 disables; read off claude 2.1.353). The bridge sends no progress, so a quiet call is an idle one (#440).
+	cliMCPToolIdleTimeoutEnv = "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"
 	// cliToolTimeoutMargin keeps the child's deadline strictly longer than the
 	// wait it is covering, so the timeout that fires is ask_user's own.
 	cliToolTimeoutMargin = time.Minute

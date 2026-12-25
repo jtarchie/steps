@@ -955,6 +955,8 @@ func unsatisfiedRequiredTools(required, satisfied map[string]bool) []string {
 // generateOnce drains llm.GenerateContent's iterator for the non-streaming
 // case, which yields exactly one (response, error) pair.
 func generateOnce(ctx context.Context, llm model.LLM, req *model.LLMRequest) (*model.LLMResponse, error) {
+	defer clockWait(ctx, "")()
+
 	for resp, err := range llm.GenerateContent(ctx, req, false) {
 		if err != nil {
 			return nil, fmt.Errorf("agent: generate content: %w", err)
