@@ -92,6 +92,9 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 		events.EndRun(ctx, status, text)
 	}()
 
+	// After EndRun's defer, so the watch has stopped before the run's last event.
+	defer watchHostSleep(ctx, opts.hostSleepTicks)()
+
 	// Registered after EndRun's defer so it runs first: the span status, the queue row, the daemon log and the terminal all read this error, and only the run's ctx knows what to mask.
 	defer func() { err = redact.SecretsFrom(ctx).Error(err) }()
 

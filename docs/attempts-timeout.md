@@ -138,6 +138,8 @@ jobs:
 
 When an attempt exhausts its own `timeout:`, the step ends there — the remaining attempts are **skipped**. (A deliberate divergence from Concourse, which retries a timed-out attempt like any other failure — see [conformance.md](conformance.md).) The same work against the same budget expires again, so retrying only doubles the wall clock and the bill. This matters most for `agent` steps, where a retried conversation would be rebuilt from scratch and paid for a second time.
 
+A `timeout:` counts by the wall clock, so it keeps counting while the machine running steps is asleep (a closed laptop lid). A run under way then carries a warning note saying how far the clock jumped, and the same note is an event on the run's span; without it, a sleep reads as a model or a command that hung.
+
 `attempts:` buys retries of a transient fault; it cannot buy more time. If a step legitimately needs longer, raise `timeout:`:
 
 ```yaml fragment

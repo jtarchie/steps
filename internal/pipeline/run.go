@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"time"
 
 	"github.com/jtarchie/steps/internal/workspace"
 )
@@ -15,6 +16,8 @@ import (
 // well as a run — workers, the shared registry, leases, --keep-workspace and
 // --no-preflight — because a poll has no Run.
 type Run struct {
+	// hostSleepTicks stands in for the host-sleep watch's ticker, so a test can move the clock; nil outside tests.
+	hostSleepTicks <-chan time.Time
 	// Provider materializes every build/step workspace the run needs.
 	Provider workspace.Provider
 	// Pinned names one version by its fields. It applies to each get whose versions carry those fields; any other get takes its own pin or the latest (resource.ResolveVersions).
