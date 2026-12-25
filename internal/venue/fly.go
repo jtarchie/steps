@@ -58,6 +58,8 @@ var (
 	flyOrgSlug   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	flyImageRef  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
 	flyMachineID = regexp.MustCompile(`^[0-9a-f]{8,32}$`)
+	// flyLaunchedApp is exactly what flyAppName produces, and the only app the org sweep may delete.
+	flyLaunchedApp = regexp.MustCompile(`^steps-[0-9a-f]{16}$`)
 )
 
 //nolint:gochecknoglobals // test seams: the two APIs' addresses, the tunnel, and a boot wait measured in minutes
@@ -206,7 +208,7 @@ func checkFly(worker Worker) error {
 			return fmt.Errorf("%w %q: a parked Machine is found through its app, as fly://stopped/%s?app=<app>", ErrWorker, worker.URL, worker.Instance)
 		}
 
-		return nil
+		return errFlyAppNamedLikeOurs(worker)
 	}
 
 	if worker.Rung != RungLaunch {
@@ -236,7 +238,16 @@ func checkFly(worker Worker) error {
 		}
 	}
 
-	return nil
+	return errFlyAppNamedLikeOurs(worker)
+}
+
+// errFlyAppNamedLikeOurs refuses an operator's app that the org sweep would take for one steps created and delete whole.
+func errFlyAppNamedLikeOurs(worker Worker) error {
+	if !flyLaunchedApp.MatchString(worker.App) {
+		return nil
+	}
+
+	return fmt.Errorf("%w %q: %q has the name steps gives an app it creates for each Machine, and a daemon's start-up sweep deletes such an app whole — give the shared app another name", ErrWorker, worker.URL, worker.App)
 }
 
 // flyGuest is the shape Fly's API takes; the preset names are flyctl's own table, which follows this rule.
@@ -1429,7 +1440,9 @@ func (c *flyClient) sweepVolumes(ctx context.Context, owner string, worker Worke
 	return errors.Join(failures...)
 }
 
-// stamped lists the stamped Machines of every steps- app in one organization and region.
+// stamped lists the one stamped Machine of each app steps named for a launch, in one organization and region.
+// Only a name flyAppName could have produced and a single Machine — what flyLaunch creates — make an app a candidate,
+// because the sweep deletes the app whole: an operator's app, or one holding more than ours, is never one.
 func (c *flyClient) stamped(ctx context.Context, org, region string) ([]ownedInstance, error) {
 	names, err := c.apps(ctx, org)
 	if err != nil {
@@ -1439,15 +1452,26 @@ func (c *flyClient) stamped(ctx context.Context, org, region string) ([]ownedIns
 	var owned []ownedInstance
 
 	for _, name := range names {
-		if !strings.HasPrefix(name, flyAppPrefix) {
+		if !flyLaunchedApp.MatchString(name) {
 			continue
 		}
 
 		var machines []flyMachineInfo
 
 		err := c.call(ctx, http.MethodGet, "/v1/apps/"+name+"/machines", nil, &machines)
+		if flyGone(err) {
+			// Another daemon deleted its own app between the two lists.
+			continue
+		}
+
 		if err != nil {
 			return nil, fmt.Errorf("listing Machines in %s: %w", name, err)
+		}
+
+		if len(machines) != 1 {
+			slog.DebugContext(ctx, "worker.sweep_skipped", "app", name, "why", "does not hold just the one Machine steps creates in an app of its own")
+
+			continue
 		}
 
 		for _, machine := range machines {
