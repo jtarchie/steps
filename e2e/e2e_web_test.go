@@ -11,10 +11,12 @@ package e2e
 // results, and the agent transcript are all whatever an actual run produced.
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -68,7 +70,25 @@ func TestWebUIRendersARealAgentRun(t *testing.T) {
 		t.Fatalf("run transcript = %d: %s", code, body)
 	}
 
-	assertAgentTranscript(t, body)
+	assertAgentTranscript(t, openedRows(t, server, body))
+}
+
+var deferredBody = regexp.MustCompile(`<div class="steplazy" hx-get="([^"]+)"[^>]*>[^<]*</div>`)
+
+// openedRows is markup as a reader who opened every row has it: each deferred step body (#433) fetched into its placeholder.
+func openedRows(t *testing.T, server *web.Server, markup string) string {
+	t.Helper()
+
+	return deferredBody.ReplaceAllStringFunc(markup, func(placeholder string) string {
+		src := html.UnescapeString(deferredBody.FindStringSubmatch(placeholder)[1])
+
+		code, body := webGet(t, server, src)
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", src, code, body)
+		}
+
+		return body
+	})
 }
 
 // assertAgentTranscript checks a run transcript carries the plan's steps and
@@ -140,7 +160,7 @@ func TestWebUILiveStreamDrawsTheSameRunThePageDoes(t *testing.T) {
 
 	// The transcript the page draws, drawn again by the stream: same steps,
 	// same conversation, same verdict.
-	assertAgentTranscript(t, stream)
+	assertAgentTranscript(t, openedRows(t, server, stream))
 
 	// And the rows themselves are the page's, not a second rendering of them.
 	for _, want := range []string{"reviewer", "prepare"} {
@@ -354,6 +374,7 @@ func TestARealAgentRunFoldsItsPromptsToOneLine(t *testing.T) {
 	}
 
 	_, page := webGet(t, server, "/p/"+pipeline.Slug+"/runs/"+runs[0].ID)
+	page = openedRows(t, server, page)
 
 	for _, role := range []string{"system", "user"} {
 		block := turnBlock(t, page, role)

@@ -134,8 +134,9 @@ func TestAnExecsOutputStreamIsASpan(t *testing.T) {
 		t.Error("the stream span is not under the caller's span")
 	}
 
-	if got := span.EndTime().Sub(span.StartTime()); got < 150*time.Millisecond {
-		t.Errorf("the stream span lasted %v, want at least the 150ms the output took", got)
+	// The daemon's 150ms starts before the client's span does, so the bound sits well under it: a span that ended at the headers lasts microseconds.
+	if got := span.EndTime().Sub(span.StartTime()); got < 100*time.Millisecond {
+		t.Errorf("the stream span lasted %v, want most of the 150ms the output took", got)
 	}
 
 	if got := spanValue(span, "steps.exec.output_bytes"); got.AsInt64() != int64(len("hello\n")) {
