@@ -265,32 +265,51 @@ func (s *Server) handleCheck(c *echo.Context) error {
 		return err
 	}
 
+	name, err := requestCheck(c)
+	if err != nil {
+		return err
+	}
+
+	//nolint:wrapcheck // echo's redirect error is returned verbatim
+	return c.Redirect(http.StatusSeeOther, returnTo(c, "/p/"+pipelineOf(c).Slug+"/resources/"+name))
+}
+
+// handleAPICheck is the check button for steps resources check. 202 because the poller was asked, not because the check ran.
+func (s *Server) handleAPICheck(c *echo.Context) error {
+	_, err := requestCheck(c)
+	if err != nil {
+		return err
+	}
+
+	return c.NoContent(http.StatusAccepted) //nolint:wrapcheck // echo's own response error
+}
+
+func requestCheck(c *echo.Context) (string, error) {
 	pipeline := pipelineOf(c)
 	ctx := c.Request().Context()
 	name := c.Param("resource")
 
-	_, err = pipeline.Config().FindResource(name)
+	_, err := pipeline.Config().FindResource(name)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("no resource %q in this pipeline", name))
+		return "", echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("no resource %q in this pipeline", name))
 	}
 
 	if pipeline.CheckNow == nil {
-		return echo.NewHTTPError(http.StatusConflict, "nothing checks resources here: steps web is what polls")
+		return "", echo.NewHTTPError(http.StatusConflict, "nothing checks resources here: steps web is what polls")
 	}
 
 	stopped, err := pipeline.Store.Paused(ctx)
 	if err != nil {
-		return fmt.Errorf("web: %w", err)
+		return "", fmt.Errorf("web: %w", err)
 	}
 
 	if stopped {
-		return pausedRefusal(ctx, pipeline)
+		return "", pausedRefusal(ctx, pipeline)
 	}
 
 	if !pipeline.CheckNow(name) {
-		return echo.NewHTTPError(http.StatusTooManyRequests, "checks are already waiting; try again once they have run")
+		return "", echo.NewHTTPError(http.StatusTooManyRequests, "checks are already waiting; try again once they have run")
 	}
 
-	//nolint:wrapcheck // echo's redirect error is returned verbatim
-	return c.Redirect(http.StatusSeeOther, returnTo(c, "/p/"+pipeline.Slug+"/resources/"+name))
+	return name, nil
 }

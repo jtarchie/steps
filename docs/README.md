@@ -88,6 +88,9 @@ steps jobs -p <name>        list jobs the circuit breaker is holding, and
                             (steps jobs release <job> -p <name> clears one;
                             steps jobs pause|unpause <job> -p <name> stops
                             and restarts one job on a daemon)
+steps resources check <resource> -p <name>
+                            ask a daemon to check one resource now, whether
+                            or not anything polls it
 steps approvals -p <name>   list approval: steps waiting for a decision
                             (steps approvals approve|reject <id> -p <name>)
 steps questions -p <name>   list ask_user questions waiting for an answer

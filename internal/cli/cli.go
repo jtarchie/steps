@@ -41,6 +41,7 @@ type CLI struct {
 	Plan           PlanCmd           `cmd:""                                  help:"show which steps a run would execute or skip"`
 	MCP            MCPCmd            `cmd:""                                  help:"inspect or authorize a pipeline's mcp_servers: entries"`
 	Jobs           JobsCmd           `cmd:""                                  help:"jobs the circuit breaker holds or a person paused, and releasing, pausing or unpausing one"`
+	Resources      ResourcesCmd      `cmd:""                                  help:"ask a steps web daemon to check a resource now"`
 	Approvals      ApprovalsCmd      `cmd:""                                  help:"approval: steps waiting for a decision, and deciding them"`
 	Questions      QuestionsCmd      `cmd:""                                  help:"ask_user questions waiting for an answer, and answering them"`
 	Memory         MemoryCmd         `cmd:""                                  help:"what agent steps remember between runs, and deleting it"`
