@@ -1392,6 +1392,14 @@ and by itself the name is read from the environment of the `steps` process.
 
 Any other OpenAI-compatible server works with `source.endpoint:` and `api_key_env:` set explicitly.
 
+**A direct `anthropic/` source has no prompt caching.** steps sends
+Anthropic the OpenAI-style request its API accepts for compatibility, and
+Anthropic caches only on its own request format. So every turn pays the full
+input price for the whole conversation again, and the run report's `CACHED`
+column reads 0%. The same model through `openrouter/anthropic/...` or the
+Claude Code CLI (`@claude/...`) is cached. `steps validate` warns on a step
+that takes the direct route.
+
 With a `secrets:` map beside it, the key comes from one of the daemon's
 [secret sources](secrets.md) instead, and the daemon's environment never
 holds it:

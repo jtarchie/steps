@@ -148,3 +148,28 @@ func ensureTrailingSlash(rawURL string) string {
 
 	return rawURL + "/"
 }
+
+// UncachedAgentSources warns rather than refuses (#415): a step reaching api.anthropic.com works, but that endpoint's OpenAI-compatible shape, the only one steps sends, has no prompt caching, so every turn re-reads the whole history at full price and the run page's CACHED column reads 0%.
+func (c *Config) UncachedAgentSources() []string {
+	var warnings []string
+
+	for _, job := range c.Jobs {
+		_ = job.VisitSteps(func(label string, step *Step) error {
+			if step.Agent == "" {
+				return nil
+			}
+
+			ri, err := c.ResolveAgentInvocation(*step)
+			if err != nil || !strings.HasPrefix(ri.BaseURL, "https://api.anthropic.com/") {
+				return nil //nolint:nilerr // resolution failures are reported by the rule that owns them
+			}
+
+			warnings = append(warnings, fmt.Sprintf("%s (agent %q): a direct anthropic/ source has no prompt caching, so each turn pays full price for the whole conversation; openrouter/anthropic/%s caches",
+				label, step.Agent, ri.ModelName))
+
+			return nil
+		})
+	}
+
+	return warnings
+}
