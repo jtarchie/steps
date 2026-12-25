@@ -65,6 +65,7 @@ func TestAStepCarriesWhatItSpentAndWhereItRan(t *testing.T) {
 	startAuditedRun(t, pipeline, "run-audited")
 
 	code, body := get(t, server, "/p/demo/runs/run-audited")
+	body = openBodies(t, server, body)
 	if code != http.StatusOK {
 		t.Fatalf("run page = %d", code)
 	}

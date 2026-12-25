@@ -31,6 +31,8 @@ func TestVendoredHtmxStillSupportsWhatTheStreamSends(t *testing.T) {
 		`"outerMorph"===`,
 		`"beforeend"===`,
 		`"delete"===`,
+		// A deferred step body loads when its placeholder scrolls into view (#433).
+		`"intersect"===`,
 	} {
 		if !strings.Contains(string(build), want) {
 			t.Errorf("the vendored htmx no longer carries %s, which the stream's fragments rely on", want)

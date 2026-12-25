@@ -999,6 +999,8 @@ html[data-keys="off"] .keystoggle .when-off { display: inline; }
 .stepbody { display: none; padding: 4px 14px 14px 88px; }
 .step.open > .stepbody { display: block; }
 .stepbody.flush { padding-left: 14px; }
+.steplazy { color: var(--faint); padding: 2px 0; }
+.steplazy .btn { margin-left: 8px; }
 
 .log {
   background: var(--code-bg);

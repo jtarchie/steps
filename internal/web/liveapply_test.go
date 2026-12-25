@@ -88,8 +88,10 @@ func TestStreamAppliedToThePageIsTheReloadedPage(t *testing.T) {
 
 			// The comparison is only worth anything if the stream sent
 			// something a plain reload would not have drawn already.
+			opened := openBodies(t, server, watched)
+
 			for _, want := range []string{"the sub-agent said this", "second attempt", "1eaf1eaf1eaf", "unchanged — replayed", `id="step-22-inner"`, "paged the on-call", `class="step routed`, "pass 1 of 2, routed to editor", `aria-label="pass 2 of 2, passed"`, `aria-label="attempt 1 of 3, failed"`, "second try worked", `class="step tolerated`} {
-				if !strings.Contains(watched, want) {
+				if !strings.Contains(opened, want) {
 					t.Errorf("the watched page never shows %q", want)
 				}
 			}

@@ -105,6 +105,9 @@ func a11yPages(t *testing.T) (base string, pages []string) {
 
 	transitionsRun(t, demo, "run-loop", sha)
 
+	// Two passed agents, drawn closed with their bodies deferred; the page is also listed opened at one, whose body loads.
+	recordRun(t, demo.Store, "run-agents", "succeeded", append(passedAgent(1, "review", "A"), passedAgent(2, "judge", "B")...))
+
 	_, err := demo.Store.RequestApproval(t.Context(), "build", "ship it?")
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +129,8 @@ func a11yPages(t *testing.T) (base string, pages []string) {
 		"/p/demo/runs/run-ok",
 		"/p/demo/runs/run-bad",
 		"/p/demo/runs/run-loop",
+		"/p/demo/runs/run-agents",
+		"/p/demo/runs/run-agents#step-1-review",
 		"/p/demo/jobs/build/detail",
 		"/p/demo/resources",
 		"/p/demo/resources/repo",
@@ -199,7 +204,12 @@ func TestEveryPagePassesAxe(t *testing.T) {
 		forced bool
 	}{{"light", "light", false}, {"dark", "dark", false}, {"forced colors", "dark", true}} {
 		for _, path := range pages {
-			check(path+" ["+mode.name+"]", media(mode.scheme, mode.forced), chromedp.Navigate(base+path))
+			actions := []chromedp.Action[chromedp.Void]{media(mode.scheme, mode.forced), chromedp.Navigate(base + path)}
+			if _, step, ok := strings.Cut(path, "#step-"); ok {
+				actions = append(actions, untilGone("#step-"+step+"_body .steplazy"))
+			}
+
+			check(path+" ["+mode.name+"]", actions...)
 		}
 	}
 

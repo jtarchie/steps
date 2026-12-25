@@ -104,6 +104,7 @@ func TestBasicAuthCoversEveryRouteAndPromptsTheBrowser(t *testing.T) {
 		{http.MethodGet, "/p/demo/jobs/build/detail"},
 		{http.MethodGet, "/p/demo/runs"},
 		{http.MethodGet, "/p/demo/runs/whatever/events"},
+		{http.MethodGet, "/p/demo/runs/whatever/steps/step-1-a"},
 		{http.MethodPost, "/p/demo/jobs/build/trigger"},
 		{http.MethodGet, "/api/pipelines"},
 		{http.MethodGet, "/api/pipelines/demo"},

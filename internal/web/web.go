@@ -190,6 +190,8 @@ type Server struct {
 	liveBatch           int
 	liveIdleTimeout     time.Duration
 	liveRecheckInterval time.Duration
+	// bodyFolds gates the step-body route's whole-run folds; a field so a test can build one with other bounds.
+	bodyFolds *bodyFolds
 }
 
 // WithVersion is the build version the footer prints; "dev" when unset, the
@@ -382,6 +384,7 @@ type Runner interface {
 func New(pipelines []*Pipeline, runner Runner, opts ...Option) (*Server, error) {
 	srv := &Server{bySlug: map[string]*Pipeline{}, broken: map[string]BrokenPipeline{}, runner: runner, writeTimeout: liveWriteTimeout,
 		runEventLimit: defaultRunEventLimit, liveBatch: defaultLiveBatch, liveIdleTimeout: defaultLiveIdleTimeout, liveRecheckInterval: defaultLiveRecheckInterval,
+		bodyFolds: newBodyFolds(defaultBodyFoldSlots),
 	}
 
 	// Before routes(), which is where the middleware table is fixed.
@@ -544,6 +547,7 @@ func (s *Server) routes() error {
 	group.GET(strings.TrimPrefix(runMarkRoute, "/p/:pipeline"), s.handleRunMark)
 	group.GET(strings.TrimPrefix(eventsRoute, "/p/:pipeline"), s.handleRunEvents)
 	group.GET(strings.TrimPrefix(turnRoute, "/p/:pipeline"), s.handleTurn)
+	group.GET(strings.TrimPrefix(stepBodyRoute, "/p/:pipeline"), s.handleStepBody)
 	group.GET(strings.TrimPrefix(keptOutputRoute, "/p/:pipeline"), s.handleKeptOutput)
 	group.GET("/nodes/:hash", s.handleNode)
 	group.GET("/config/:sha", s.handleConfig)
@@ -652,7 +656,7 @@ func startConfig(addr string) echo.StartConfig {
 }
 
 // answeredBare answers the routes whose error must not be a page.
-func answeredBare(c *echo.Context, status int, message string) bool {
+func (s *Server) answeredBare(c *echo.Context, status int, message string) bool {
 	switch {
 	// A mark's carrier declines an error swap, so the body is never read;
 	// empty keeps a page from being rendered for nobody.
@@ -662,6 +666,14 @@ func answeredBare(c *echo.Context, status int, message string) bool {
 	// a whole page there would nest the nav and its scripts in a <pre>.
 	case c.Path() == turnRoute:
 		_ = c.HTML(status, template.HTMLEscapeString(message))
+	// A step body replaces its placeholder, for the same reason. A refusal is final and swaps in as a line; a failure may pass, so it swaps in a stub that asks again on a click and never on sight, which a visible stub failing every time would do forever.
+	case c.Path() == stepBodyRoute && status < http.StatusInternalServerError:
+		_ = c.HTML(status, template.HTMLEscapeString(message))
+	case c.Path() == stepBodyRoute:
+		loc := s.renderer.localeOf(c)
+		_ = c.HTML(status, `<div class="steplazy">`+template.HTMLEscapeString(loc.text("step.loadfailed"))+
+			` <button type="button" class="btn" hx-get="`+template.HTMLEscapeString(c.Request().URL.EscapedPath())+
+			`" hx-trigger="click" hx-target="closest .steplazy" hx-swap="outerHTML">`+template.HTMLEscapeString(loc.text("step.retry"))+`</button></div>`)
 	// A link that opens plain text answers in text, so an output reaped with its run reads as a sentence rather than a page.
 	case c.Path() == keptOutputRoute:
 		_ = c.String(status, message)
@@ -705,7 +717,7 @@ func (s *Server) handleError(c *echo.Context, err error) {
 		return
 	}
 
-	if answeredBare(c, status, message) {
+	if s.answeredBare(c, status, message) {
 		return
 	}
 

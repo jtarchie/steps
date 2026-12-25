@@ -26,6 +26,9 @@ func TestEveryResponseRefusesFraming(t *testing.T) {
 	appendEvents(t, pipeline.Store, "run-framed", []store.RunEventRow{
 		{Type: events.TypeStepStarted, StepIndex: 0, StepName: "first", StepKind: "task", StepID: 1},
 		{Type: events.TypeStepFinished, StepIndex: 0, StepName: "first", StepKind: "task", StepID: 1, Status: "succeeded"},
+		{Type: events.TypeStepStarted, StepIndex: 1, StepName: "review", StepKind: "agent", StepID: 2},
+		{Type: events.TypeAgentText, StepIndex: 1, StepName: "review", StepID: 2, Text: "Done."},
+		{Type: events.TypeStepFinished, StepIndex: 1, StepName: "review", StepKind: "agent", StepID: 2, Status: "succeeded"},
 	})
 
 	err = pipeline.Store.FinishRun(ctx, "run-framed", "succeeded")
@@ -47,6 +50,7 @@ func TestEveryResponseRefusesFraming(t *testing.T) {
 		{"page", http.MethodGet, "/p/demo", "", http.StatusOK},
 		{"asset", http.MethodGet, "/static/htmx.min.js", "", http.StatusOK},
 		{"sse", http.MethodGet, "/p/demo/runs/run-framed/events?after=0", "", http.StatusOK},
+		{"step body", http.MethodGet, "/p/demo/runs/run-framed/steps/step-2-review", "", http.StatusOK},
 		{"api", http.MethodGet, "/api/pipelines", "", http.StatusOK},
 		{"refused", http.MethodPost, "/p/demo/jobs/build/trigger", "https://evil.example", http.StatusForbidden},
 		{"unrouted", http.MethodGet, "/nowhere", "", http.StatusNotFound},
