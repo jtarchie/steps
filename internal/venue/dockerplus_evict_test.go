@@ -19,11 +19,13 @@ import (
 func scopeEviction(t *testing.T, bound int64, age time.Duration) {
 	t.Helper()
 
-	scope, oldBytes, oldAge := evictScope, cacheBytes, orphanAge
+	scope, oldBytes, oldAge, oldEvery := evictScope, cacheBytes, orphanAge, evictEvery
 	evictScope = map[string]string{"steps.pid": strconv.Itoa(os.Getpid())}
 	cacheBytes, orphanAge = bound, age
+	// These tests' sessions are outside any run, and each one's eviction is what they assert on.
+	evictEvery = 0
 
-	t.Cleanup(func() { evictScope, cacheBytes, orphanAge = scope, oldBytes, oldAge })
+	t.Cleanup(func() { evictScope, cacheBytes, orphanAge, evictEvery = scope, oldBytes, oldAge, oldEvery })
 }
 
 func volumeExists(t *testing.T, name string) bool {

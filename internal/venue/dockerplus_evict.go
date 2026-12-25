@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jtarchie/steps/internal/dockerapi"
@@ -17,12 +18,38 @@ var (
 	cacheBytes int64 = 8 << 30
 	// orphanAge is how long a volume nothing names may sit before it is taken for a crashed session's: long past any session's first mount.
 	orphanAge = time.Hour
+	// evictEvery is how often a session outside any run tidies a worker. A resource poll is such a session, and every poll asking again for the volumes docker had just refused was 566k refused deletes in 14 days on one worker (#409).
+	evictEvery = 10 * time.Minute
 	// evictScope selects the volumes eviction may touch.
 	evictScope = map[string]string{"steps.owner": "steps"}
 )
 
 // sessionPrefixes are the volumes a session or the cache makes; eviction never touches another name.
 var sessionPrefixes = []string{"steps-d-", "steps-out-", "steps-work-", "steps-in-", "steps-upper-", "steps-ovl-"} //nolint:gochecknoglobals // a fact about the names this file mints
+
+// evictedAt is when this process last tidied each worker for a session outside any run; per-process memory, like reaped.
+var evictedAt sync.Map //nolint:gochecknoglobals // keyed by worker
+
+// tidy evicts for a run's session every time, since a step is what fills the cache, and for any other at most once per evictEvery per worker.
+func (s *plusSession) tidy(ctx context.Context) {
+	if s.runID == "" && !evictDue(s.worker.String(), time.Now()) {
+		return
+	}
+
+	s.evict(ctx)
+}
+
+// evictDue is true, and stamps worker, when now is evictEvery past its last stamp. Two polls racing here both evict, which costs one listing.
+func evictDue(worker string, now time.Time) bool {
+	last, _ := evictedAt.Load(worker)
+	if at, seen := last.(time.Time); seen && now.Sub(at) < evictEvery {
+		return false
+	}
+
+	evictedAt.Store(worker, now)
+
+	return true
+}
 
 // evict keeps the cache under its bound and reclaims what crashed sessions left. Best effort: a worker that cannot be tidied still runs the step, and the next session tries again.
 //

@@ -391,7 +391,7 @@ func (s *plusSession) connect(ctx context.Context) error {
 
 	s.runID = events.RunID(ctx)
 
-	s.evict(ctx)
+	s.tidy(ctx)
 	s.reapTaskCaches(ctx)
 
 	s.leaving = func() bool { return shell.LeavingForRestart(ctx) }
