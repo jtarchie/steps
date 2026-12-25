@@ -84,6 +84,9 @@ func TestRunJSReportsAScriptErrorAsData(t *testing.T) {
 		"getter":   `({get x() { throw new Error("boom") }})`,
 		"tostring": `throw {toString() { throw new Error("inner") }}`,
 		"rejected": `(async () => { throw {toString() { throw new Error("inner") }} })()`,
+		// The plain error blames a return that is accepted; the real mistake is the one after it.
+		"return-and-syntax": `return const = 1`,
+		"line":              "\n\nreturn nope({})",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -97,6 +100,14 @@ func TestRunJSReportsAScriptErrorAsData(t *testing.T) {
 
 			if name == "thrown" && got["logs"] != "before\n" {
 				t.Errorf("logs before the throw were dropped: %v", got)
+			}
+
+			if name == "return-and-syntax" && strings.Contains(message, "Illegal return statement") {
+				t.Errorf("the error blames the accepted return, not the syntax error after it: %s", message)
+			}
+
+			if name == "line" && !strings.Contains(message, "<eval>:3:") {
+				t.Errorf("the error does not name the script's own line 3: %s", message)
 			}
 		})
 	}
@@ -528,5 +539,158 @@ func TestEveryBuiltinTheLoaderAcceptsIsImplemented(t *testing.T) {
 
 	if !slices.Equal(implemented, accepted) {
 		t.Errorf("builtins implemented = %v, but the loader accepts %v", implemented, accepted)
+	}
+}
+
+func TestRunJSRunsAFunctionBodyScript(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		code   string
+		result any
+		note   bool
+	}{
+		"return":         {code: `return echo({n: 2}).got.n`, result: float64(2)},
+		"early return":   {code: "const r = echo({n: 2});\nif (r.got.n > 1) return r.got.n;\n0", result: float64(2)},
+		"await":          {code: "const r = await echo({n: 3});\nreturn r.got.n", result: float64(3)},
+		"await last":     {code: "const r = await echo({n: 4});\nr.got.n", result: float64(4)},
+		"return or last": {code: "const r = echo({n: 1});\nif (r.got.n > 1) return 0;\nr.got.n", result: float64(1)},
+		"returns none":   {code: `await echo({}); var x = 5`, note: true},
+		"plain":          {code: `1; 2`, result: float64(2)},
+		"plain function": {code: `function f(){ return 1 } f()`, result: float64(1)},
+		"plain nothing":  {code: `var x = 1;`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := runScript(t, map[string]toolImpl{"echo": echoTool}, test.code)
+
+			if _, failed := got[resultErrorKey]; failed {
+				t.Fatalf("result = %v", got)
+			}
+
+			if value, present := got["result"]; !present || value != test.result {
+				t.Errorf("result = %v, want %v", got, test.result)
+			}
+
+			if note, _ := got["note"].(string); (note != "") != test.note {
+				t.Errorf("note = %q, want one: %v", note, test.note)
+			}
+		})
+	}
+
+	got := runScript(t, nil, "console.log(\"before\");\nreturn (() => { throw new Error(\"boom\") })()")
+	if message, _ := got[resultErrorKey].(string); !strings.Contains(message, "boom") || got["logs"] != "before\n" {
+		t.Errorf("a wrapped throw: %v", got)
+	}
+}
+
+// countingRegistry is one tool, count, and how many times it ran.
+func countingRegistry() (map[string]toolImpl, *atomic.Int64) {
+	var calls atomic.Int64
+
+	return map[string]toolImpl{"count": func(context.Context, map[string]any, toolEnv) map[string]any {
+		calls.Add(1)
+
+		return map[string]any{"n": calls.Load()}
+	}}, &calls
+}
+
+// A script is wrapped only before it runs: one that fails while running is never run again, which would repeat its calls.
+func TestRunJSRunsEachCallOnce(t *testing.T) {
+	t.Parallel()
+
+	for code, want := range map[string]int64{
+		`return count({})`:                                        1,
+		`count({}); throw new Error("x")`:                         1,
+		`count({}); return await count({})`:                       2,
+		"count({});\nreturn (() => { throw new Error(\"x\") })()": 1,
+	} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+
+			registry, calls := countingRegistry()
+
+			got := runScript(t, registry, code)
+
+			if calls.Load() != want {
+				t.Errorf("count ran %d times, want %d: %v", calls.Load(), want, got)
+			}
+		})
+	}
+}
+
+// Stray braces must not let the wrapper make a broken script into a different program that runs part of it.
+func TestRunJSWrapsOnlyAWholeFunctionBody(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []string{
+		`}); count({}); (function(){`,
+		`count({}) }, count({}))((function(){`,
+		`}).call(this, count({}), (function(){`,
+		`})(), count({}), (function(){`,
+	} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+
+			registry, calls := countingRegistry()
+
+			got := runScript(t, registry, code)
+
+			if message, _ := got[resultErrorKey].(string); !strings.HasPrefix(message, "run_js: ") {
+				t.Errorf("result = %v, want a run_js error", got)
+			}
+
+			if calls.Load() != 0 {
+				t.Errorf("a script that does not compile made %d calls", calls.Load())
+			}
+		})
+	}
+}
+
+func TestRunJSTimeoutStopsAWrappedScriptAfterAnAwait(t *testing.T) {
+	t.Parallel()
+
+	tools, closers, err := buildAgentTools(t.Context(), nil, []config.ToolSpec{{Builtin: config.RunJSBuiltinName, Timeout: "50ms"}}, "")
+	if err != nil {
+		t.Fatalf("buildAgentTools: %v", err)
+	}
+
+	t.Cleanup(func() { closeAll(closers) })
+
+	done := make(chan map[string]any, 1)
+
+	go func() {
+		done <- tools.registry[config.RunJSBuiltinName](context.WithoutCancel(t.Context()), map[string]any{runJSCodeArg: `await 0; while (true) {}`}, toolEnv{dir: "."})
+	}()
+
+	select {
+	case got := <-done:
+		if message, _ := got[resultErrorKey].(string); !strings.Contains(message, "timed out after 50ms") {
+			t.Errorf("result = %v, want the tool's own timeout named", got)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a script spinning after an await outlived its timeout")
+	}
+}
+
+func TestRunJSCompilePanicIsTheScriptsError(t *testing.T) {
+	t.Parallel()
+
+	prog, err := compileGuarded(func() (*goja.Program, error) { panic("compiler bug") })
+	if prog != nil || err == nil || !strings.Contains(err.Error(), "compiler bug") {
+		t.Errorf("compileGuarded = %v, %v, want the panic as an error", prog, err)
+	}
+}
+
+func TestRunJSDoesNotCompileForAnEndedStep(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, _, err := compileScript(ctx, `return 1`)
+	if err == nil {
+		t.Error("an ended step's script was compiled")
 	}
 }
