@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -373,6 +374,13 @@ func (s *plusSession) reclaimedWhileKept(ctx context.Context) error {
 	return fmt.Errorf("%w (kept warm, reclaimed while idle: %s)", ErrEvicted, reason)
 }
 
+// keepHouse is what every connect owes the worker's disk before its step adds to it; one call so a test can hold connect to all of it.
+func (s *plusSession) keepHouse(ctx context.Context) {
+	s.tidy(ctx)
+	s.reapTaskCaches(ctx)
+	s.boundTaskCaches(ctx)
+}
+
 func (s *plusSession) connect(ctx context.Context) error {
 	err := s.reclaimedWhileKept(ctx)
 	if err != nil {
@@ -391,8 +399,7 @@ func (s *plusSession) connect(ctx context.Context) error {
 
 	s.runID = events.RunID(ctx)
 
-	s.tidy(ctx)
-	s.reapTaskCaches(ctx)
+	s.keepHouse(ctx)
 
 	s.leaving = func() bool { return shell.LeavingForRestart(ctx) }
 
@@ -628,7 +635,13 @@ func (s *plusSession) cacheMounts(ctx context.Context) ([]dockerapi.Bind, error)
 	for rel, key := range s.spec.Caches {
 		mount := s.taskCacheMount(ctx, key, path.Join(s.workdir(), rel))
 
-		if ttl := s.spec.CacheTTLs[key]; ttl > 0 {
+		ttl := s.spec.CacheTTLs[key]
+		if ttl == 0 && s.worker.TaskCacheMax > 0 {
+			// A bounded worker evicts by last use, so every mount stamps one; this cache never expires by age.
+			ttl = math.MaxInt64
+		}
+
+		if ttl > 0 {
 			s.expireCache(ctx, key, mount.Source, ttl)
 		}
 
@@ -694,7 +707,7 @@ func taskCacheStamp(namespace, key string) string {
 	return "steps-tc-used-" + hex.EncodeToString(sum[:16])
 }
 
-// taskCacheVolume names a step's cache on this worker. Not in sessionPrefixes, so neither a session's teardown nor eviction ever removes it; reapTaskCaches does, once its pipeline stops naming it. ponytail: no size bound on the worker, as Concourse has none; a per-worker ?task_cache_max= evicting by last use (run_placements) is the upgrade.
+// taskCacheVolume names a step's cache on this worker. Not in sessionPrefixes, so neither a session's teardown nor eviction ever removes it; reapTaskCaches does, once its pipeline stops naming it, and boundTaskCaches where the mapping says ?task_cache_max=. Unbounded otherwise, as Concourse's are.
 func taskCacheVolume(namespace, key string) string {
 	sum := sha256.Sum256([]byte(namespace + "\x00" + key))
 

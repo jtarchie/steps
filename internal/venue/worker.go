@@ -112,6 +112,8 @@ type Worker struct {
 	Max int
 	// Min is how many machines an exclusive mapping keeps launched under steps web, busy or idle, so a job seldom waits for a boot (#317). A policy on the pool rather than part of its identity: see registryKey.
 	Min int
+	// TaskCacheMax bounds, in bytes, the task caches a docker+ssh:// worker keeps (#422): past it the least recently mounted go first. Zero is no bound.
+	TaskCacheMax int64
 	// Region overrides the ambient AWS region for an aws:// worker, and is the region a do:// droplet is created in.
 	Region string
 	// Size is a do:// droplet's size slug, or a fly:// Machine's preset.
@@ -434,9 +436,9 @@ func applyQuery(worker Worker, parsed *url.URL) (Worker, error) {
 		return Worker{}, err
 	}
 
-	worker.Socket = query.Get("sock")
-	if worker.Scheme == SchemeDockerSSH && worker.Socket == "" {
-		worker.Socket = defaultDockerSocket
+	worker, err = daemonOptions(worker, query)
+	if err != nil {
+		return Worker{}, err
 	}
 
 	worker.Version, err = parseTemplateVersion(worker, query)
@@ -526,24 +528,25 @@ func parseFloor(worker Worker, query url.Values) (int, error) {
 //
 //nolint:gochecknoglobals // a fact about the grammar, not state
 var queryKeys = map[string][]Scheme{
-	"identity":    {SchemeSSH, SchemeDockerSSH},
-	"known_hosts": {SchemeSSH, SchemeDockerSSH},
-	"hostkey":     {SchemeSSH, SchemeGCP, SchemeDockerSSH},
-	"ssh_config":  {SchemeSSH, SchemeDockerSSH},
-	"sock":        {SchemeDockerSSH},
-	"region":      {SchemeAWS, SchemeDO, SchemeFly},
-	"size":        {SchemeDO, SchemeFly},
-	"org":         {SchemeFly},
-	"disk":        {SchemeFly},
-	"app":         {SchemeFly},
-	"capacity":    {SchemeAWS},
-	"idle":        {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
-	"exclusive":   {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
-	"max":         {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
-	"min":         {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
-	"version":     {SchemeAWS},
-	"project":     {SchemeGCP},
-	"zone":        {SchemeGCP},
+	"identity":       {SchemeSSH, SchemeDockerSSH},
+	"known_hosts":    {SchemeSSH, SchemeDockerSSH},
+	"hostkey":        {SchemeSSH, SchemeGCP, SchemeDockerSSH},
+	"ssh_config":     {SchemeSSH, SchemeDockerSSH},
+	"sock":           {SchemeDockerSSH},
+	"task_cache_max": {SchemeDockerSSH},
+	"region":         {SchemeAWS, SchemeDO, SchemeFly},
+	"size":           {SchemeDO, SchemeFly},
+	"org":            {SchemeFly},
+	"disk":           {SchemeFly},
+	"app":            {SchemeFly},
+	"capacity":       {SchemeAWS},
+	"idle":           {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"exclusive":      {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"max":            {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"min":            {SchemeAWS, SchemeGCP, SchemeDO, SchemeFly},
+	"version":        {SchemeAWS},
+	"project":        {SchemeGCP},
+	"zone":           {SchemeGCP},
 }
 
 // removedKeys were the shim's options, gone with it in steps#206; a mapping still carrying one is told what replaced it rather than that the key is unknown.
@@ -640,6 +643,39 @@ func parseIdle(worker Worker, query url.Values) (time.Duration, error) {
 	}
 
 	return idle, nil
+}
+
+// byteSize is a whole number of MB, GB or TB, each a power of 1024; a bare number is refused so nobody bounds a worker at 100 bytes.
+var byteSize = regexp.MustCompile(`^([1-9][0-9]{0,8})(MB|GB|TB)$`)
+
+// daemonOptions reads what a docker+ssh:// mapping says of the daemon it forwards to.
+func daemonOptions(worker Worker, query url.Values) (Worker, error) {
+	worker.Socket = query.Get("sock")
+	if worker.Scheme == SchemeDockerSSH && worker.Socket == "" {
+		worker.Socket = defaultDockerSocket
+	}
+
+	var err error
+
+	worker.TaskCacheMax, err = parseTaskCacheMax(worker, query)
+
+	return worker, err
+}
+
+func parseTaskCacheMax(worker Worker, query url.Values) (int64, error) {
+	if !query.Has("task_cache_max") {
+		return 0, nil
+	}
+
+	parts := byteSize.FindStringSubmatch(query.Get("task_cache_max"))
+	if parts == nil {
+		return 0, fmt.Errorf("%w %q: task_cache_max=%q is not a size, as in 100GB (a whole number of MB, GB or TB)", ErrWorker, worker.URL, query.Get("task_cache_max"))
+	}
+
+	// Cannot fail or overflow: nine digits times at most 2^40.
+	count, _ := strconv.ParseInt(parts[1], 10, 64)
+
+	return count << map[string]uint{"MB": 20, "GB": 30, "TB": 40}[parts[2]], nil
 }
 
 // fingerprintPattern is OpenSSH's own SHA256 spelling: the prefix, then the

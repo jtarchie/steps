@@ -369,3 +369,28 @@ func TestRunOnceReportsStdoutApartFromStderrAndTheExitCode(t *testing.T) {
 		t.Fatalf("RunOnce left %d containers: %v", len(listed), err)
 	}
 }
+
+// The bound on a worker's task caches reads sizes and labels off this one call, and a fake daemon would only prove this package's reading of the response.
+func TestVolumeUsageMeasuresAVolumeWithItsLabels(t *testing.T) {
+	client := requireDaemon(t)
+	made := volume(t, client, "sized", nil)
+
+	sized, err := client.VolumeUsage(t.Context())
+	if err != nil {
+		t.Fatalf("VolumeUsage: %v", err)
+	}
+
+	for _, found := range sized {
+		if found.Name != made.Name {
+			continue
+		}
+
+		if found.Bytes < 0 || found.Labels["steps.test"] != t.Name() || found.CreatedAt.IsZero() {
+			t.Errorf("the volume was measured as %+v, want a size, its labels and when it was created", found)
+		}
+
+		return
+	}
+
+	t.Errorf("%s is not among the %d volumes measured", made.Name, len(sized))
+}

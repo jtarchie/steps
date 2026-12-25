@@ -94,6 +94,34 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 	return nil
 }
 
+// SizedVolume is a volume and the bytes it holds, -1 when the daemon did not measure it.
+type SizedVolume struct {
+	Volume
+
+	Bytes int64
+}
+
+// VolumeUsage is every volume on the daemon with its size. The daemon walks each volume's tree to answer, so on a full disk this is slow: callers bound it and do not ask per step.
+func (c *Client) VolumeUsage(ctx context.Context) ([]SizedVolume, error) {
+	usage, err := c.api.DiskUsage(ctx, client.DiskUsageOptions{Volumes: true, Verbose: true})
+	if err != nil {
+		return nil, fmt.Errorf("measuring volumes on %s: %w", c.host, err)
+	}
+
+	sized := make([]SizedVolume, 0, len(usage.Volumes.Items))
+
+	for _, item := range usage.Volumes.Items {
+		bytes := int64(-1)
+		if item.UsageData != nil {
+			bytes = item.UsageData.Size
+		}
+
+		sized = append(sized, SizedVolume{Volume: volumeOf(item), Bytes: bytes})
+	}
+
+	return sized, nil
+}
+
 // CreateHolder creates a never-started container whose only job is to mount volumes for the archive endpoints; image must already be present.
 func (c *Client) CreateHolder(ctx context.Context, name, image string, labels map[string]string, mounts []Bind) (string, error) {
 	err := volumesOnly(mounts)

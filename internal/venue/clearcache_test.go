@@ -158,3 +158,40 @@ func TestAnExpiredCacheInUseIsKept(t *testing.T) {
 		}
 	}
 }
+
+// TestABoundedWorkerStampsEveryCacheItMounts: eviction is by last use, and without a ttl nothing recorded one, so a cache on a worker with ?task_cache_max= is stamped at every mount and never expired by age.
+func TestABoundedWorkerStampsEveryCacheItMounts(t *testing.T) {
+	testdocker.Require(t)
+
+	docker, err := dockerapi.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = docker.Close() })
+
+	key := "stamped-" + strconv.Itoa(os.Getpid()) + "-" + t.Name()
+
+	t.Cleanup(func() {
+		for _, name := range []string{taskCacheVolume("", key), taskCacheStamp("", key)} {
+			_ = docker.RemoveVolume(context.WithoutCancel(t.Context()), name)
+		}
+	})
+
+	// Unbounded first: the stamp the bounded mount leaves would otherwise be read as the unbounded one's.
+	for _, bound := range []int64{0, 1 << 30} {
+		stamped := bound > 0
+		s := &plusSession{worker: Worker{URL: "local:", Scheme: SchemeLocal, TaskCacheMax: bound}, docker: docker}
+		s.spec.Caches = map[string]string{".cache": key}
+
+		_, err = s.cacheMounts(t.Context())
+		if err != nil {
+			t.Fatalf("cacheMounts: %v", err)
+		}
+
+		_, err = docker.InspectVolume(t.Context(), taskCacheStamp("", key))
+		if (err == nil) != stamped {
+			t.Errorf("bound %d: stamped = %v, want %v (%v)", bound, err == nil, stamped, err)
+		}
+	}
+}

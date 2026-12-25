@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jtarchie/steps/internal/dockerapi"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/shell"
 )
 
@@ -99,6 +101,7 @@ func (s *plusSession) reapVolumes(ctx context.Context, live liveCaches) error {
 		err = s.docker.RemoveVolume(ctx, volume.Name)
 		if err == nil {
 			slog.InfoContext(ctx, "venue.docker.task_cache_reaped", "worker", s.worker.Address(), "volume", volume.Name)
+			events.MeasureStep(ctx, events.IntMeasure("steps.task_cache.reaped", 1))
 		}
 	}
 
@@ -147,4 +150,101 @@ func reapScript(ctx context.Context, root string) string {
 	}
 
 	return script.String()
+}
+
+// taskCacheBoundEvery spaces a worker's sizing passes, and taskCacheBoundTimeout holds one: the daemon walks every volume to size them, which a step should pay rarely and never wait on for long. Variables so a test can shorten them.
+var ( //nolint:gochecknoglobals // test seams, as evictEvery is
+	taskCacheBoundEvery   = 10 * time.Minute
+	taskCacheBoundTimeout = time.Minute
+	taskCachesBoundAt     sync.Map
+)
+
+// boundTaskCaches keeps this worker's task caches under ?task_cache_max= (#422), least recently mounted first: the reaps above reach only a pipeline a daemon serves, and a hand-run one's caches stayed forever. Only from a step's session, so a poll never pays the sizing and what was freed lands on a span. Best effort: a cache left behind only costs disk.
+func (s *plusSession) boundTaskCaches(ctx context.Context) {
+	if s.worker.TaskCacheMax <= 0 || s.runID == "" {
+		return
+	}
+
+	now := time.Now()
+	if last, seen := taskCachesBoundAt.Load(s.worker.String()); seen && now.Sub(last.(time.Time)) < taskCacheBoundEvery { //nolint:forcetypeassert // only this function stores, and it stores a time
+		return
+	}
+
+	taskCachesBoundAt.Store(s.worker.String(), now)
+
+	ctx, cancel := context.WithTimeout(ctx, taskCacheBoundTimeout)
+	defer cancel()
+
+	volumes, err := s.docker.VolumeUsage(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "venue.docker.task_cache_bound_failed", "worker", s.worker.Address(), "error", err)
+
+		return
+	}
+
+	caches, total := s.sizedTaskCaches(volumes)
+
+	var freed, evicted int64
+
+	for _, cache := range caches {
+		if total-freed <= s.worker.TaskCacheMax {
+			break
+		}
+
+		// Never forced: a cache a container mounts is refused, and the next oldest goes instead.
+		err = s.docker.RemoveVolume(ctx, cache.Name)
+		if err != nil {
+			continue
+		}
+
+		_ = s.docker.RemoveVolume(ctx, taskCacheStamp(s.namespace, cache.Labels[taskCacheLabel]))
+
+		freed += cache.Bytes
+		evicted++
+
+		slog.InfoContext(ctx, "venue.docker.task_cache_evicted", "worker", s.worker.Address(), "volume", cache.Name,
+			"pipeline", cache.Labels[taskCachePipelineLabel], "bytes", cache.Bytes, "last_used", cache.used)
+	}
+
+	events.MeasureStep(ctx,
+		events.IntMeasure("steps.task_cache.bytes", total-freed),
+		events.IntMeasure("steps.task_cache.evicted", evicted),
+		events.IntMeasure("steps.task_cache.evicted_bytes", freed))
+}
+
+type sizedTaskCache struct {
+	dockerapi.SizedVolume
+
+	// used is the last mount's stamp, zero for a cache nothing stamped: one from before the bound, which is therefore the oldest.
+	used time.Time
+}
+
+// sizedTaskCaches is this namespace's caches the daemon measured, least recently used first, and their total bytes. Named as taskCacheVolume names them, so a spoofed label or another namespace's cache is neither counted nor removed.
+func (s *plusSession) sizedTaskCaches(volumes []dockerapi.SizedVolume) ([]sizedTaskCache, int64) {
+	stamps := map[string]time.Time{}
+
+	for _, volume := range volumes {
+		if key := volume.Labels[taskCacheLabel]; key != "" && volume.Name == taskCacheStamp(s.namespace, key) {
+			stamps[key] = volume.CreatedAt
+		}
+	}
+
+	var (
+		caches []sizedTaskCache
+		total  int64
+	)
+
+	for _, volume := range volumes {
+		key := volume.Labels[taskCacheLabel]
+		if key == "" || volume.Name != taskCacheVolume(s.namespace, key) || volume.Bytes < 0 {
+			continue
+		}
+
+		caches = append(caches, sizedTaskCache{SizedVolume: volume, used: stamps[key]})
+		total += volume.Bytes
+	}
+
+	slices.SortStableFunc(caches, func(a, b sizedTaskCache) int { return a.used.Compare(b.used) })
+
+	return caches, total
 }
