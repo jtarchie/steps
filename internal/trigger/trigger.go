@@ -98,18 +98,24 @@ const passedBacklog = 256
 
 // Requests carries a person's "check this now" to a pipeline's running poller, which takes it between ticks. Through the loop rather than beside it because the loop is the pipeline's one checker: a requested check run alongside a scheduled one would race it over the same resource's recorded version and history.
 type Requests struct {
-	names  chan string
+	names  chan checkAsk
 	set    chan struct{}
 	passed chan string
 }
 
+// checkAsk is one requested check; from is the version to check from, nil for an ordinary check.
+type checkAsk struct {
+	name string
+	from map[string]any
+}
+
 // NewRequests is a pipeline's empty backlog.
 func NewRequests() *Requests {
-	return &Requests{names: make(chan string, requestBacklog), set: make(chan struct{}, 1), passed: make(chan string, passedBacklog)}
+	return &Requests{names: make(chan checkAsk, requestBacklog), set: make(chan struct{}, 1), passed: make(chan string, passedBacklog)}
 }
 
 // channels is what the poller selects on. A nil channel is never ready, so a loop nobody can ask is the plain ticker.
-func (r *Requests) channels() (asked <-chan string, set <-chan struct{}, passed <-chan string) {
+func (r *Requests) channels() (asked <-chan checkAsk, set <-chan struct{}, passed <-chan string) {
 	if r == nil {
 		return nil, nil, nil
 	}
@@ -134,9 +140,12 @@ func (r *Requests) Set() {
 }
 
 // Check asks for resource to be checked and reports false when the backlog is full — a request is a nudge, and those already waiting will do.
-func (r *Requests) Check(resource string) bool {
+func (r *Requests) Check(resource string) bool { return r.CheckFrom(resource, nil) }
+
+// CheckFrom is Check from a version (Concourse's check-resource --from): the versions the check reports ahead of what is filed are backfilled into history, and nothing is triggered. A nil from is an ordinary check.
+func (r *Requests) CheckFrom(resource string, from map[string]any) bool {
 	select {
-	case r.names <- resource:
+	case r.names <- checkAsk{name: resource, from: from}:
 		return true
 	default:
 		return false
@@ -230,10 +239,10 @@ func runPoller(ctx context.Context, current ConfigSource, st PollStore, interval
 			if adopted.adopt(ctx, cfg, st) {
 				admitted.poll(ctx, cfg, st)
 			}
-		case name := <-asked:
+		case ask := <-asked:
 			cfg := current()
 			if adopted.adopt(ctx, cfg, st) {
-				checkRequested(ctx, cfg, st, name)
+				checkRequested(ctx, cfg, st, ask)
 			}
 		case <-set:
 			adopted.adopt(ctx, current(), st)
@@ -268,7 +277,8 @@ func (a *adoption) adopt(ctx context.Context, cfg *config.Config, st PollStore) 
 }
 
 // checkRequested is one resource's turn in a poll, taken because a person asked. Any resource, not only a trigger: true one — Concourse's check button checks whatever it is pressed on — and without admission's preflight, whose job is to stop a loop repeating a failure every tick: a person asked once, and a failure is recorded for them to read. A paused pipeline checks nothing, asked or not.
-func checkRequested(ctx context.Context, cfg *config.Config, st PollStore, name string) {
+func checkRequested(ctx context.Context, cfg *config.Config, st PollStore, ask checkAsk) {
+	name := ask.name
 	ctx = events.WithLogAttrs(ctx, "revision", cfg.Revision.SHA)
 
 	stopped, err := st.Paused(ctx)
@@ -290,7 +300,50 @@ func checkRequested(ctx context.Context, cfg *config.Config, st PollStore, name 
 		return
 	}
 
+	if ask.from != nil {
+		added, err := backfillFrom(ctx, cfg, st, name, ask.from)
+		if err != nil {
+			slog.WarnContext(ctx, "trigger.check_from", "pipeline", cfg.Name, "resource", name, "error", err)
+
+			return
+		}
+
+		slog.InfoContext(ctx, "trigger.check_from", "pipeline", cfg.Name, "resource", name, "backfilled", added)
+
+		return
+	}
+
 	pollAndLog(ctx, cfg, st, []string{name})
+}
+
+// backfillFrom checks a resource from a version a person named and files what the check reports ahead of history (store.Versions.BackfillVersions). It moves no cursor, records no check error and enqueues nothing: the ask was to make older versions reachable, and a mistyped version is not a failing resource.
+func backfillFrom(ctx context.Context, cfg *config.Config, st PollStore, name string, from map[string]any) (added int, err error) {
+	call, err := checkCall(ctx, cfg, st, name)
+	if err != nil {
+		return 0, fmt.Errorf("trigger resource %q: %w", name, err)
+	}
+
+	ctx, endCheck := events.StartCheck(ctx, events.Check{Resource: name, Type: call.Resource.Type, Worker: pipeline.ResourceWorker(ctx, cfg, name)})
+	defer func() { endCheck(err, pipeline.ErrorType(ctx, err)) }()
+
+	ctx, err = pipeline.PlaceResource(ctx, cfg, name)
+	if err != nil {
+		return 0, fmt.Errorf("trigger resource %q: %w", name, err)
+	}
+
+	call.Version = from
+
+	versions, err := rsrc.CheckVersions(ctx, call)
+	if err != nil {
+		return 0, fmt.Errorf("trigger resource %q: %w", name, err)
+	}
+
+	added, err = st.BackfillVersions(ctx, name, versions)
+	if err != nil {
+		return 0, fmt.Errorf("trigger resource %q: %w", name, err)
+	}
+
+	return added, nil
 }
 
 // admission decides, once per configuration rather than once per cycle,

@@ -85,6 +85,7 @@ steps pipeline unpause -p app
 steps jobs pause build -p app            # stop one job; the others go on
 steps jobs unpause build -p app
 steps resources check repo -p app        # check one resource now, polled or not
+steps resources check repo -p app --from ref=abc123   # file the versions from an older one on
 steps pipeline rename -p app --to legacy # keeps the history and its mcp logins
 steps pipeline destroy -p app            # forgets it, everything under it, and its mcp logins
 ```
@@ -106,6 +107,18 @@ with accounts, the credentials ride in the target URL's userinfo
   and builds on unpause, and a manual trigger is refused with a message. Every
   page of that pipeline says so, and offers to release it. It is a bigger
   switch than the per-job breaker `steps jobs` reports, and unrelated to it.
+- **`steps resources check <resource>` checks one resource now**, as
+  Concourse's `fly check-resource` does, whether or not any job polls it. It
+  returns once the daemon has the request, so the result shows on the
+  resource's page rather than in the terminal. **`--from key=value` checks
+  from an older version** and files the versions the check reports before
+  the ones already recorded, so a get pinned to one of them (`version:` or
+  `runs trigger --pin`) can find it. A pipeline set after upstream moved
+  records only the newest version at its first check; this is how to reach
+  an older one. It never changes which version is latest and never starts a
+  run. The versions it files are the oldest, so they are the first a
+  `version_history:` cap removes, except one a pin in the configuration
+  names. A mistyped version is logged by the daemon and files nothing.
 - **`steps jobs pause <job>` takes one job out of the pipeline and leaves the
   rest running**, as Concourse's `fly pause-job` does. The job starts no new
   run until `steps jobs unpause <job>`. A run of it already going finishes. A

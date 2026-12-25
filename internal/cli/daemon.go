@@ -610,6 +610,7 @@ func (d *daemon) start(
 
 	checks := trigger.NewRequests()
 	target.CheckNow = checks.Check
+	target.CheckFrom = checks.CheckFrom
 	target.Stalled = func(resource string) (string, time.Time, bool) {
 		return pipeline.ResourceStalled(loopCtx, target.Config(), resource)
 	}

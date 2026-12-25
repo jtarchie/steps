@@ -90,7 +90,9 @@ steps jobs -p <name>        list jobs the circuit breaker is holding, and
                             and restarts one job on a daemon)
 steps resources check <resource> -p <name>
                             ask a daemon to check one resource now, whether
-                            or not anything polls it
+                            or not anything polls it (--from key=value
+                            files the versions from an older one on, so
+                            a pin can reach them)
 steps approvals -p <name>   list approval: steps waiting for a decision
                             (steps approvals approve|reject <id> -p <name>)
 steps questions -p <name>   list ask_user questions waiting for an answer

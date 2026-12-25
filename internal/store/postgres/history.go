@@ -49,6 +49,56 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 	return added, nil
 }
 
+// BackfillVersions numbers the leading unfiled versions down from the resource's lowest order, as the sqlite driver's does. The MIN is a read before a write, so it holds the pipeline lock.
+func (s *Store) BackfillVersions(ctx context.Context, resourceName string, versions []map[string]any) (int, error) {
+	if len(versions) == 0 {
+		return 0, nil
+	}
+
+	encoded, err := store.EncodeVersions(versions)
+	if err != nil {
+		return 0, fmt.Errorf("could not backfill versions for %q: %w", resourceName, err)
+	}
+
+	var added int64
+
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `
+			WITH reported AS (
+			    SELECT DISTINCT ON (version) version, position
+			    FROM unnest($3::text[]) WITH ORDINALITY AS r(version, position)
+			    ORDER BY version, position
+			), cutoff AS (
+			    SELECT COALESCE(MIN(reported.position), (SELECT MAX(position) + 1 FROM reported)) AS position FROM reported
+			    WHERE EXISTS (
+			        SELECT 1 FROM resource_versions rv
+			        WHERE rv.pipeline_id = $1 AND rv.resource_name = $2 AND rv.version_json = reported.version
+			    )
+			)
+			INSERT INTO resource_versions (pipeline_id, resource_name, version_json, check_order, from_check)
+			SELECT $1::bigint, $2::text, version,
+			       (SELECT COALESCE(MIN(check_order), 1) FROM resource_versions
+			        WHERE pipeline_id = $1 AND resource_name = $2)
+			       - ((SELECT position FROM cutoff) - position),
+			       TRUE
+			FROM reported
+			WHERE position < (SELECT position FROM cutoff)
+		`, s.pipelineID, resourceName, textArray(encoded))
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped below with the resource
+		}
+
+		added, err = result.RowsAffected()
+
+		return err //nolint:wrapcheck // wrapped below with the resource
+	})
+	if err != nil {
+		return 0, fmt.Errorf("could not backfill versions for %q: %w", resourceName, describe(err))
+	}
+
+	return int(added), nil
+}
+
 // insertNewVersions files the versions check-history does not hold, each
 // taking the next check_order in report order, and reports how many.
 //

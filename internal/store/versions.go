@@ -17,6 +17,8 @@ type Versions interface {
 	// keeps its discovery order. Zero means no limit, as Retention's fields
 	// do; a negative limit prunes at DefaultResourceVersionCap.
 	RecordVersions(ctx context.Context, resourceName string, versions []map[string]any, limit int) (int, error)
+	// BackfillVersions files the versions a check from an older version reported ahead of the first one already filed, in report order BELOW every filed version, and returns how many. Nothing filed moves, so "latest" and every job's consumed mark stand: Concourse renumbers the whole report to the top instead (docs/conformance.md). It never prunes; the next RecordVersions does, oldest first.
+	BackfillVersions(ctx context.Context, resourceName string, versions []map[string]any) (int, error)
 	ResourceVersionsJSON(ctx context.Context, resourceName string) ([]VersionKey, error)
 	VersionOrders(ctx context.Context, resourceName string) (map[VersionKey]int64, error)
 	// RecordVersionOrder files a version no check reported (a put's, or one a job resolved itself) if it is not already known, and answers its order. With a limit it then prunes the run-filed versions beyond the newest limit, as RecordVersions prunes a check's, except the one just filed and any a passed: record, a recorded run input, a pending or running trigger_queue pin or a held pin (HoldPins) still names (RecordVersions spares all but the passed: ones too). Check-filed rows are RecordVersions' to prune, since only it knows the window a check still reports. Zero means no prune; negative is DefaultResourceVersionCap.

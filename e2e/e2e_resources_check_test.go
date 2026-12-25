@@ -1,9 +1,11 @@
 package e2e
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/steps/internal/cli"
 )
@@ -51,5 +53,61 @@ jobs:
 	err := stepsRun(t, []string{"resources", "check", "nosuch", "-p", name, "--target", served.target()})
 	if err == nil || !strings.Contains(err.Error(), "nosuch") {
 		t.Errorf("checking a resource the pipeline lacks = %v, want a refusal naming it", err)
+	}
+}
+
+// TestEndToEndACheckFromAVersionMakesAPinReachable is the issue's own case (#418): the check reports only its newest version, so a get pinned to an older one finds nothing in history until steps resources check --from files it; the run then fetches exactly the pin.
+func TestEndToEndACheckFromAVersionMakesAPinReachable(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	fetched := filepath.Join(dir, "fetched.txt")
+	path := writePipeline(t, dir, `
+resource_types:
+- name: counted
+  config:
+    check: |
+      from={{ with .version }}{{ .ref | shellquote }}{{ end }}
+      if [ -z "$from" ]; then echo '[{"ref":"5"}]'; exit 0; fi
+      out=""
+      for n in $(seq "$from" 5); do out="$out,{\"ref\":\"$n\"}"; done
+      echo "[${out#,}]"
+    in: echo {{ .version.ref | shellquote }} > ref.txt
+resources:
+- name: feed
+  type: counted
+  source: {}
+jobs:
+- name: build
+  plan:
+  - get: feed
+    version: { ref: "3" }
+  - task: note
+    inputs: [feed]
+    run: cat feed/ref.txt >> `+fetched+`
+`)
+
+	served := startWebFor(t, path)
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+
+	err := stepsRun(t, []string{"resources", "check", "feed", "--from", "ref=2", "-p", name, "--target", served.target()})
+	if err != nil {
+		t.Fatalf("steps resources check feed --from ref=2: %v", err)
+	}
+
+	// The command returns once the poller has the ask, so the pinned build is retried until the backfill has landed.
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		served.trigger(t, name, "build")
+
+		if seen, _ := os.ReadFile(fetched); len(seen) > 0 { //nolint:gosec // a t.TempDir() file this test named
+			break
+		}
+	}
+
+	seen, err := os.ReadFile(fetched) //nolint:gosec // a t.TempDir() file this test named
+	if err != nil || !strings.HasPrefix(string(seen), "3\n") {
+		t.Fatalf("the pinned build fetched %q (%v), want version 3, which only the check from ref 2 could have filed", seen, err)
 	}
 }

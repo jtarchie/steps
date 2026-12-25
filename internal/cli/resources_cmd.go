@@ -1,6 +1,12 @@
 package cli
 
-import "net/http"
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/jtarchie/steps/internal/web"
+)
 
 // ResourcesCmd groups what a person does to a resource a daemon holds.
 type ResourcesCmd struct {
@@ -12,6 +18,8 @@ type ResourcesCheckCmd struct {
 	TargetFlags      `embed:""`
 	PipelineNameFlag `embed:""`
 	Resource         string `arg:""   help:"resource to check"`
+
+	From map[string]string `help:"check from this version (key=value, repeatable), filing the older versions the check reports so a pin can reach them; triggers nothing"`
 }
 
 // Run asks the daemon's poller to check the resource.
@@ -26,7 +34,21 @@ func (r *ResourcesCheckCmd) Run(streams Streams) error {
 		return err
 	}
 
-	err = client.post(pipelinePath(name, "resources", r.Resource, "check"), http.StatusAccepted)
+	var payload []byte
+
+	if len(r.From) > 0 {
+		from := make(map[string]any, len(r.From))
+		for key, value := range r.From {
+			from[key] = value
+		}
+
+		payload, err = json.Marshal(web.CheckRequest{From: from})
+		if err != nil {
+			return fmt.Errorf("could not encode --from: %w", err)
+		}
+	}
+
+	err = client.send(pipelinePath(name, "resources", r.Resource, "check"), payload, http.StatusAccepted)
 	if err != nil {
 		return err
 	}

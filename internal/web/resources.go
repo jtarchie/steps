@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -265,7 +266,7 @@ func (s *Server) handleCheck(c *echo.Context) error {
 		return err
 	}
 
-	name, err := requestCheck(c)
+	name, err := requestCheck(c, nil)
 	if err != nil {
 		return err
 	}
@@ -276,7 +277,17 @@ func (s *Server) handleCheck(c *echo.Context) error {
 
 // handleAPICheck is the check button for steps resources check. 202 because the poller was asked, not because the check ran.
 func (s *Server) handleAPICheck(c *echo.Context) error {
-	_, err := requestCheck(c)
+	var asked CheckRequest
+
+	// An empty body is the plain check: the command sends one only with --from.
+	if c.Request().ContentLength != 0 {
+		err := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, maxCheckRequestBytes)).Decode(&asked)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "the check request is not JSON: "+err.Error())
+		}
+	}
+
+	_, err := requestCheck(c, asked.From)
 	if err != nil {
 		return err
 	}
@@ -284,7 +295,15 @@ func (s *Server) handleAPICheck(c *echo.Context) error {
 	return c.NoContent(http.StatusAccepted) //nolint:wrapcheck // echo's own response error
 }
 
-func requestCheck(c *echo.Context) (string, error) {
+// CheckRequest is the body of POST /api/pipelines/<name>/resources/<resource>/check.
+type CheckRequest struct {
+	// From is the version to check from, Concourse's --from; absent for an ordinary check.
+	From map[string]any `json:"from,omitempty"`
+}
+
+const maxCheckRequestBytes = 64 << 10
+
+func requestCheck(c *echo.Context, from map[string]any) (string, error) {
 	pipeline := pipelineOf(c)
 	ctx := c.Request().Context()
 	name := c.Param("resource")
@@ -307,7 +326,16 @@ func requestCheck(c *echo.Context) (string, error) {
 		return "", pausedRefusal(ctx, pipeline)
 	}
 
-	if !pipeline.CheckNow(name) {
+	ask := func() bool { return pipeline.CheckNow(name) }
+	if len(from) > 0 {
+		if pipeline.CheckFrom == nil {
+			return "", echo.NewHTTPError(http.StatusConflict, "nothing checks resources from a version here: steps web is what polls")
+		}
+
+		ask = func() bool { return pipeline.CheckFrom(name, from) }
+	}
+
+	if !ask() {
 		return "", echo.NewHTTPError(http.StatusTooManyRequests, "checks are already waiting; try again once they have run")
 	}
 

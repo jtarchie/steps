@@ -69,6 +69,48 @@ func (s *Store) RecordVersions(ctx context.Context, resourceName string, version
 	return added, nil
 }
 
+// BackfillVersions numbers the leading unfiled versions down from the resource's lowest order, by how far each sits before the first filed one (or the report's end, when none is filed).
+func (s *Store) BackfillVersions(ctx context.Context, resourceName string, versions []map[string]any) (int, error) {
+	if len(versions) == 0 {
+		return 0, nil
+	}
+
+	encoded, err := store.EncodeVersions(versions)
+	if err != nil {
+		return 0, fmt.Errorf("could not backfill versions for %q: %w", resourceName, err)
+	}
+
+	result, err := s.db.ExecContext(ctx, `
+		WITH reported(version, position) AS (
+		    SELECT value, MIN(key) FROM json_each(?) GROUP BY value
+		), cutoff(position) AS (
+		    SELECT COALESCE(MIN(reported.position), (SELECT MAX(position) + 1 FROM reported)) FROM reported
+		    WHERE EXISTS (
+		        SELECT 1 FROM resource_versions rv
+		        WHERE rv.pipeline_id = ? AND rv.resource_name = ? AND rv.version_json = reported.version
+		    )
+		)
+		INSERT INTO resource_versions (pipeline_id, resource_name, version_json, check_order, from_check)
+		SELECT ?, ?, version,
+		       (SELECT COALESCE(MIN(check_order), 1) FROM resource_versions
+		        WHERE pipeline_id = ? AND resource_name = ?)
+		       - ((SELECT position FROM cutoff) - position),
+		       1
+		FROM reported
+		WHERE position < (SELECT position FROM cutoff)
+	`, jsonList(encoded), s.pipelineID, resourceName, s.pipelineID, resourceName, s.pipelineID, resourceName)
+	if err != nil {
+		return 0, fmt.Errorf("could not backfill versions for %q: %w", resourceName, err)
+	}
+
+	added, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("could not backfill versions for %q: %w", resourceName, err)
+	}
+
+	return int(added), nil
+}
+
 // insertNewVersions files the versions check-history does not hold, each
 // taking the next check_order in report order, and reports how many.
 //
