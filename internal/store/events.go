@@ -9,6 +9,12 @@ import (
 type Events interface {
 	AppendRunEvent(ctx context.Context, row RunEventRow) error
 	RunEvents(ctx context.Context, runID string, afterSeq int64, limit int) ([]RunEventRow, error)
+	// RunStepEvents is RunEvents without agent conversation traffic (every type named agent_*): what a run's step tree is drawn from, and on an agent-heavy run a hundredth of its rows (#423).
+	RunStepEvents(ctx context.Context, runID string, afterSeq int64, limit int) ([]RunEventRow, error)
+	// RunTurns is the rest for one step: the agent conversation traffic carrying its step id, in order from afterSeq exclusive.
+	RunTurns(ctx context.Context, runID string, stepID, afterSeq int64, limit int) ([]RunEventRow, error)
+	// RunTurnSteps is the step ids a run's agent traffic carries, ascending: which RunTurns reads would find anything, known without reading one.
+	RunTurnSteps(ctx context.Context, runID string) ([]int64, error)
 	// MaxStepID is the highest display-tree id a run's events carry, 0 for none: a resumed run mints past it, or its steps fold into the attempt before.
 	MaxStepID(ctx context.Context, runID string) (int64, error)
 	// DeleteStepEvents removes every event of one type a step recorded, which is how a step's output chunks make way for its one output record (events.TypeStepOutputChunk).

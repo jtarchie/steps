@@ -125,7 +125,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 53
+const schemaVersion = 54
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -861,6 +861,9 @@ CREATE TABLE IF NOT EXISTS run_events (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_run_events_run ON run_events(run_id, seq);
+-- The run page's two reads (#423): the step tree without agent traffic, which is nearly all of an agent run's rows and bytes, and one step's traffic when its row is opened. The filters are spelled as RunStepEvents and RunTurns spell theirs.
+CREATE INDEX IF NOT EXISTS idx_run_events_steps ON run_events(run_id, seq) WHERE substr(type, 1, 6) <> 'agent_';
+CREATE INDEX IF NOT EXISTS idx_run_events_turns ON run_events(run_id, step_id, seq) WHERE substr(type, 1, 6) = 'agent_';
 -- Retention asks "which nodes does a surviving run still name" on every build,
 -- and RunsUsingNode asks the same question from the node detail page. Both are
 -- an anti-join on hash, which without this scans the whole table — the largest

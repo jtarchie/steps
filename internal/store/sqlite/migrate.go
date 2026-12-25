@@ -152,6 +152,8 @@ UPDATE resources SET check_error = e.message, check_failed_at = e.failed_at FROM
 DROP TABLE resource_configs;
 DROP TABLE resource_checks;
 DROP TABLE resource_check_errors;`),
+	execStep(`CREATE INDEX IF NOT EXISTS idx_run_events_steps ON run_events(run_id, seq) WHERE substr(type, 1, 6) <> 'agent_';
+CREATE INDEX IF NOT EXISTS idx_run_events_turns ON run_events(run_id, step_id, seq) WHERE substr(type, 1, 6) = 'agent_';`),
 }
 
 // ensureJobPausesParent is ensureParents for job_pauses, apart because that text is frozen; migration 52 runs this one, and 53 drops the table.

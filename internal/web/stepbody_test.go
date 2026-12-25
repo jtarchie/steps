@@ -212,7 +212,7 @@ func TestStepBodyRouteDrawsWhatTheRowWould(t *testing.T) {
 	}
 }
 
-// eventsSpy records whether a request reached the run's events, the read a whole-run fold starts with.
+// eventsSpy records whether a request reached the run's events, by the read a fold starts with.
 type eventsSpy struct {
 	store.Store
 
@@ -222,14 +222,14 @@ type eventsSpy struct {
 
 var errAlwaysLocked = errors.New("database is locked")
 
-func (s *eventsSpy) RunEvents(ctx context.Context, runID string, afterSeq int64, limit int) ([]store.RunEventRow, error) {
+func (s *eventsSpy) RunStepEvents(ctx context.Context, runID string, afterSeq int64, limit int) ([]store.RunEventRow, error) {
 	s.reads.Add(1)
 
 	if s.failing.Load() {
 		return nil, errAlwaysLocked
 	}
 
-	return s.Store.RunEvents(ctx, runID, afterSeq, limit) //nolint:wrapcheck // a test passthrough
+	return s.Store.RunStepEvents(ctx, runID, afterSeq, limit) //nolint:wrapcheck // a test passthrough
 }
 
 // spiedServer is testPipeline's server over a store that counts event reads.
@@ -599,7 +599,9 @@ func TestStepBodyRouteSharesAFoldAcrossRequests(t *testing.T) {
 
 	var wg sync.WaitGroup
 
-	for _, anchor := range []string{"step-1-one", "step-2-two"} {
+	const anchor = "step-1-one"
+
+	for range 2 {
 		wg.Go(func() {
 			code, body := getHX(t, server, "/p/demo/runs/run-shared/steps/"+anchor)
 			if code != http.StatusOK {
@@ -608,13 +610,13 @@ func TestStepBodyRouteSharesAFoldAcrossRequests(t *testing.T) {
 		})
 	}
 
-	waitFor(t, func() bool { return waitersOf(server.bodyFolds, "demo\x00run-shared") == 1 })
+	waitFor(t, func() bool { return waitersOf(server.bodyFolds, "demo\x00run-shared\x00"+anchor) == 1 })
 	<-server.bodyFolds.slots
 	wg.Wait()
 
 	// One fold of a run this short reads its events in one batch.
 	if n := spy.reads.Load(); n != 1 {
-		t.Errorf("two bodies of one run read its events %d times, want one fold's read", n)
+		t.Errorf("two requests for one body read the run's events %d times, want one fold's read", n)
 	}
 }
 

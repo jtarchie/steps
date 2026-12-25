@@ -1,12 +1,14 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,7 +38,7 @@ func stepBodyURL(pipeline, run, anchor string) string {
 	return "/p/" + url.PathEscape(pipeline) + "/runs/" + url.PathEscape(run) + "/steps/" + url.PathEscape(anchor)
 }
 
-// handleStepBody renders one row's body, for a row the page drew with a placeholder (DefersBody, #433). It folds the whole run, as the page does, because a body depends on events outside the step: a sub-agent's turns attach to the agent still running, and a note after the close decides whether its error is drawn. Any step with a body is served, not only a deferred one: a page drawn before a change asks for what it drew.
+// handleStepBody renders one row's body, for a row the page drew with a placeholder (DefersBody, #433). It folds the run's step events with that one step's conversation (#423): a body depends on events outside its step, such as a note after the close deciding whether its error is drawn, but on no other step's turns. Any step with a body is served, not only a deferred one: a page drawn before a change asks for what it drew.
 func (s *Server) handleStepBody(c *echo.Context) error {
 	anchor := c.Param("anchor")
 	if len(anchor) > maxStepAnchor || !stepAnchor.MatchString(anchor) {
@@ -55,7 +57,12 @@ func (s *Server) handleStepBody(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "this run is no longer recorded")
 	}
 
-	view, err := s.bodyFolds.view(ctx, pipeline.Slug+"\x00"+run.ID, func() (runView, error) { return s.assembleRun(c, run) })
+	// The anchor's shape was checked above, so its id parses; an id no step has keeps nothing and finds no body.
+	want, _ := strconv.ParseInt(strings.SplitN(anchor, "-", 3)[1], 10, 64)
+
+	view, err := s.bodyFolds.view(ctx, pipeline.Slug+"\x00"+run.ID+"\x00"+anchor, func() (runView, error) {
+		return s.assembleRun(c, run, func(view runView, id int64) bool { return id == want || view.stepByID(id) == nil })
+	})
 	if err != nil {
 		return err
 	}
@@ -78,6 +85,17 @@ func (s *Server) handleStepBody(c *echo.Context) error {
 	}
 
 	return c.HTML(http.StatusOK, body.String()) //nolint:wrapcheck // a write error surfaces through the shared error handler
+}
+
+// stepByID is nil for 0: an id-less run's rows share it.
+func (r runView) stepByID(id int64) *stepView {
+	for _, step := range r.Steps {
+		if id != 0 && step.ID == id {
+			return step
+		}
+	}
+
+	return nil
 }
 
 // bodyAt is the id-bearing step with a body whose anchor is anchor, nil for none.
@@ -148,7 +166,7 @@ func (s *Server) handleRun(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "no such run")
 	}
 
-	view, err := s.assembleRun(c, run)
+	view, err := s.assembleRun(c, run, drawnTurns)
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
@@ -225,11 +243,11 @@ func (s *Server) resumePoint(ctx context.Context, pipeline *Pipeline, run store.
 
 // assembleRun reads a run's events and the nodes they reference, and folds
 // them into the view.
-func (s *Server) assembleRun(c *echo.Context, run store.RunRow) (runView, error) {
+func (s *Server) assembleRun(c *echo.Context, run store.RunRow, keep keepTurns) (runView, error) {
 	pipeline := pipelineOf(c)
 	ctx := c.Request().Context()
 
-	view, err := foldRun(ctx, pipeline.Store, run, s.runEventLimit, true)
+	view, err := foldRun(ctx, pipeline.Store, run, s.runEventLimit, true, keep)
 	if err != nil {
 		return runView{}, err
 	}
@@ -306,40 +324,99 @@ func (s *Server) attachDiff(c *echo.Context, view *runView) error {
 // reason: a hash comes off the event row, and only a step's rendered RESULT
 // needs the node.
 func (s *Server) priorSteps(c *echo.Context, run store.RunRow) (runView, error) {
-	return foldRun(c.Request().Context(), pipelineOf(c).Store, run, s.runEventLimit, false)
+	return foldRun(c.Request().Context(), pipelineOf(c).Store, run, s.runEventLimit, false, nil)
 }
 
-// foldRun reads a run whole, limit events at a time, as the live stream and the MCP read do. One read of limit cut a 23,000-event audit at its 5,000th: every close past it went missing, so a finished get and across read "did not report an end" with the rest of the run folded under them.
-func foldRun(ctx context.Context, st eventReader, run store.RunRow, limit int, nodes bool) (runView, error) {
-	folder := runview.NewFolder()
+// keepTurns says whether a fold reads the agent traffic carrying a step id, asked of the run folded without any; nil reads none.
+type keepTurns func(view runView, id int64) bool
 
-	for after := int64(0); ; {
-		rows, err := st.RunEvents(ctx, run.ID, after, limit)
+// drawnTurns keeps what the run page draws: every conversation but a deferred row's, including traffic no row owns, which the fold hangs on whichever agent is running.
+func drawnTurns(view runView, id int64) bool {
+	step := view.stepByID(id)
+
+	return step == nil || !view.DefersBody(step)
+}
+
+// foldRun folds a run from its step events and only the conversations keep asks for (#423): an audit's 22,000 events were 99% agent traffic by bytes, under rows the page draws closed. Each read is paged, since one read of limit cut a 23,000-event audit at its 5,000th and every close past it went missing.
+func foldRun(ctx context.Context, st eventReader, run store.RunRow, limit int, nodes bool, keep keepTurns) (runView, error) {
+	rows, err := allPages(limit, func(after int64) ([]store.RunEventRow, error) { return st.RunStepEvents(ctx, run.ID, after, limit) })
+	if err != nil {
+		return runView{}, err
+	}
+
+	var results map[string]store.NodeRow
+	if nodes {
+		results, err = st.NodesByHash(ctx, hashesOf(rows))
 		if err != nil {
 			return runView{}, fmt.Errorf("web: %w", err)
 		}
+	}
 
-		var results map[string]store.NodeRow
-		if nodes {
-			results, err = st.NodesByHash(ctx, hashesOf(rows))
-			if err != nil {
-				return runView{}, fmt.Errorf("web: %w", err)
-			}
+	view := foldRows(run, rows, results)
+	if keep == nil {
+		return view, nil
+	}
+
+	ids, err := st.RunTurnSteps(ctx, run.ID)
+	if err != nil {
+		return runView{}, fmt.Errorf("web: %w", err)
+	}
+
+	elided, steps := map[int64]bool{}, len(rows)
+
+	for _, id := range ids {
+		if !keep(view, id) {
+			elided[id] = true
+
+			continue
 		}
 
-		folder.Add(rows, results)
+		turns, err := allPages(limit, func(after int64) ([]store.RunEventRow, error) { return st.RunTurns(ctx, run.ID, id, after, limit) })
+		if err != nil {
+			return runView{}, err
+		}
+
+		rows = append(rows, turns...)
+	}
+
+	if len(rows) > steps {
+		// The fold is order-sensitive: a turn is timed against, and hung on, what came before it.
+		slices.SortFunc(rows, func(a, b store.RunEventRow) int { return cmp.Compare(a.Seq, b.Seq) })
+		view = foldRows(run, rows, results)
+	}
+
+	view.elided = elided
+
+	return view, nil
+}
+
+func allPages(limit int, read func(after int64) ([]store.RunEventRow, error)) ([]store.RunEventRow, error) {
+	var all []store.RunEventRow
+
+	for after := int64(0); ; {
+		rows, err := read(after)
+		if err != nil {
+			return nil, fmt.Errorf("web: %w", err)
+		}
+
+		all = append(all, rows...)
 
 		if len(rows) < limit {
-			break
+			return all, nil
 		}
 
 		after = rows[len(rows)-1].Seq
 	}
+}
+
+func foldRows(run store.RunRow, rows []store.RunEventRow, results map[string]store.NodeRow) runView {
+	folder := runview.NewFolder()
+	folder.Add(rows, results)
 
 	view := runView{Transcript: folder.View(run)}
 	runview.GroupLoops(&view.Transcript)
 
-	return view, nil
+	return view
 }
 
 // handleNode renders one merkle node: what its hash is made of, and which

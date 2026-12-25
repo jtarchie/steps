@@ -8,7 +8,7 @@ import (
 // defaultBodyFoldSlots is how many whole-run folds the step-body route runs at once, server-wide.
 const defaultBodyFoldSlots = 2
 
-// bodyFolds gates the step-body route's whole-run folds (#433). One body costs a fold of the whole run, and a reader can ask for many at once: e opens every row, and a reload re-opens every remembered fold, so a 215-step run would otherwise fold itself once per visible body, concurrently, each holding the transcript in memory. Concurrent requests for one run SHARE a fold, and folds of different runs are BOUNDED by slots.
+// bodyFolds gates the step-body route's folds (#433). One body costs a fold of the run's step events and that step's conversation (#423), and a reader can ask for many at once: e opens every row, and a reload re-opens every remembered fold, so a 215-step run would otherwise fold once per visible body, concurrently. Concurrent requests for one body SHARE a fold, and folds of different bodies are BOUNDED by slots.
 //
 // Hand-rolled rather than x/sync/singleflight, which is not a direct dependency, and because what is needed differs from it: the leader folds under its own request's context, so no goroutine outlives a request, and a leader whose reader went away hands the work to a waiter rather than its cancellation.
 type bodyFolds struct {

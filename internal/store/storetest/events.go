@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +68,84 @@ func (s suite) TestRunEventsReplayInOrderFromASeq(t *testing.T) {
 	if len(rest) != 1 || rest[0].StepName != "step-2" {
 		t.Fatalf("RunEvents after seq %d = %+v, want only the third event", two[1].Seq, rest)
 	}
+}
+
+// TestARunsStepEventsAndTurnsAreReadApart: the run page draws its tree from the first read and one row's conversation from the second (#423), so each must hold exactly its half, paged, and neither may cross a pipeline.
+func (s suite) TestARunsStepEventsAndTurnsAreReadApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+	other := s.open(t, "other")
+
+	seedRuns(t, st, "build", "run-1")
+
+	for _, row := range []store.RunEventRow{
+		{Type: "step_started", StepID: 1},
+		{Type: "agent_user", StepID: 1, Text: "one"},
+		{Type: "agent_call", StepID: 1, Text: "two"},
+		{Type: "step_note", StepID: 1},
+		{Type: "agent_text", StepID: 2, Text: "another step"},
+		{Type: "agent_result", StepID: 1, Text: "three"},
+		{Type: "step_finished", StepID: 1},
+		{Type: "agentic", StepID: 1},
+	} {
+		row.RunID, row.At = "run-1", time.Now()
+
+		err := st.AppendRunEvent(ctx, row)
+		if err != nil {
+			t.Fatalf("AppendRunEvent %s: %v", row.Type, err)
+		}
+	}
+
+	steps, err := st.RunStepEvents(ctx, "run-1", 0, 0)
+	wantTypes(t, "RunStepEvents", steps, err, "step_started step_note step_finished agentic")
+
+	turns, err := st.RunTurns(ctx, "run-1", 1, 0, 0)
+	wantTypes(t, "RunTurns of step 1", turns, err, "agent_user agent_call agent_result")
+
+	if len(steps) == 0 || len(turns) == 0 {
+		t.Fatal("nothing read back to page from")
+	}
+
+	page, err := st.RunStepEvents(ctx, "run-1", steps[0].Seq, 2)
+	wantTypes(t, "RunStepEvents after the first, limit 2", page, err, "step_note step_finished")
+
+	page, err = st.RunTurns(ctx, "run-1", 1, turns[0].Seq, 1)
+	wantTypes(t, "RunTurns after the first, limit 1", page, err, "agent_call")
+
+	ids, err := st.RunTurnSteps(ctx, "run-1")
+	if err != nil || !slices.Equal(ids, []int64{1, 2}) {
+		t.Errorf("RunTurnSteps = %v, %v, want the two steps that carry traffic", ids, err)
+	}
+
+	theirIDs, err := other.RunTurnSteps(ctx, "run-1")
+	if err != nil || len(theirIDs) != 0 {
+		t.Errorf("another pipeline read the turn steps %v of this run, %v", theirIDs, err)
+	}
+
+	theirs, err := other.RunStepEvents(ctx, "run-1", 0, 0)
+	wantTypes(t, "another pipeline's RunStepEvents", theirs, err, "")
+
+	theirs, err = other.RunTurns(ctx, "run-1", 1, 0, 0)
+	wantTypes(t, "another pipeline's RunTurns", theirs, err, "")
+}
+
+func wantTypes(t *testing.T, what string, rows []store.RunEventRow, err error, want string) {
+	t.Helper()
+
+	if got := typesOf(rows); err != nil || got != want {
+		t.Errorf("%s = %q, %v, want %q", what, got, err, want)
+	}
+}
+
+func typesOf(rows []store.RunEventRow) string {
+	types := make([]string, 0, len(rows))
+	for _, row := range rows {
+		types = append(types, row.Type)
+	}
+
+	return strings.Join(types, " ")
 }
 
 // TestDeleteStepEventsTakesOneTypeOfOneStep: a step's output chunks make way for its output record, and nothing else goes with them — not the step's other events, not another step's chunks, not another pipeline's events.

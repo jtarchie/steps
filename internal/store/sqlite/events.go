@@ -88,21 +88,66 @@ func (s *Store) RunEvents(ctx context.Context, runID string, afterSeq int64, lim
 		WHERE e.run_id = ? AND r.pipeline_id = ? AND e.seq > ?
 		ORDER BY e.seq
 		LIMIT ?
-	`, []any{runID, s.pipelineID, afterSeq, rowLimit(limit)}, func(rows *sql.Rows) (store.RunEventRow, error) {
-		var (
-			row       store.RunEventRow
-			createdAt string
-		)
+	`, []any{runID, s.pipelineID, afterSeq, rowLimit(limit)}, scanRunEvent)
+}
 
-		err := rows.Scan(&row.Seq, &row.RunID, &row.Type, &row.StepIndex,
-			&row.StepName, &row.StepKind, &row.StepID, &row.ParentStepID,
-			&row.Status, &row.Hash, &row.Text,
-			&row.Name, &row.Detail, &row.DurationMS, &row.Worker, &createdAt)
+// RunStepEvents spells its filter exactly as idx_run_events_steps does, which is what lets the planner use that partial index.
+func (s *Store) RunStepEvents(ctx context.Context, runID string, afterSeq int64, limit int) ([]store.RunEventRow, error) {
+	return collect(ctx, s.reads, "run step events", `
+		SELECT e.seq, e.run_id, e.type, e.step_index, e.step_name, e.step_kind,
+		       e.step_id, e.parent_step_id,
+		       e.status, e.hash, e.text, e.name, e.detail, e.duration_ms, e.worker, e.created_at
+		FROM run_events e
+		JOIN runs r ON r.id = e.run_id
+		WHERE e.run_id = ? AND r.pipeline_id = ? AND e.seq > ? AND substr(e.type, 1, 6) <> 'agent_'
+		ORDER BY e.seq
+		LIMIT ?
+	`, []any{runID, s.pipelineID, afterSeq, rowLimit(limit)}, scanRunEvent)
+}
 
-		row.At = parseTimestamp(createdAt)
+// RunTurns spells its filter as idx_run_events_turns does, for the same reason.
+func (s *Store) RunTurns(ctx context.Context, runID string, stepID, afterSeq int64, limit int) ([]store.RunEventRow, error) {
+	return collect(ctx, s.reads, "run turns", `
+		SELECT e.seq, e.run_id, e.type, e.step_index, e.step_name, e.step_kind,
+		       e.step_id, e.parent_step_id,
+		       e.status, e.hash, e.text, e.name, e.detail, e.duration_ms, e.worker, e.created_at
+		FROM run_events e
+		JOIN runs r ON r.id = e.run_id
+		WHERE e.run_id = ? AND r.pipeline_id = ? AND e.step_id = ? AND e.seq > ? AND substr(e.type, 1, 6) = 'agent_'
+		ORDER BY e.seq
+		LIMIT ?
+	`, []any{runID, s.pipelineID, stepID, afterSeq, rowLimit(limit)}, scanRunEvent)
+}
 
-		return row, err //nolint:wrapcheck // collect wraps with the thing being read
+// RunTurnSteps is answered from idx_run_events_turns alone.
+func (s *Store) RunTurnSteps(ctx context.Context, runID string) ([]int64, error) {
+	return collect(ctx, s.reads, "run turn steps", `
+		SELECT DISTINCT e.step_id
+		FROM run_events e
+		JOIN runs r ON r.id = e.run_id
+		WHERE e.run_id = ? AND r.pipeline_id = ? AND substr(e.type, 1, 6) = 'agent_'
+		ORDER BY e.step_id
+	`, []any{runID, s.pipelineID}, func(rows *sql.Rows) (int64, error) {
+		var id int64
+
+		return id, rows.Scan(&id)
 	})
+}
+
+func scanRunEvent(rows *sql.Rows) (store.RunEventRow, error) {
+	var (
+		row       store.RunEventRow
+		createdAt string
+	)
+
+	err := rows.Scan(&row.Seq, &row.RunID, &row.Type, &row.StepIndex,
+		&row.StepName, &row.StepKind, &row.StepID, &row.ParentStepID,
+		&row.Status, &row.Hash, &row.Text,
+		&row.Name, &row.Detail, &row.DurationMS, &row.Worker, &createdAt)
+
+	row.At = parseTimestamp(createdAt)
+
+	return row, err //nolint:wrapcheck // collect wraps with the thing being read
 }
 
 // AppendStepOutput stores one piece of a kept output; the EXISTS guard is AppendRunEvent's, so another pipeline's run reads as no run.

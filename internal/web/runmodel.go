@@ -13,6 +13,8 @@ import (
 // runView is a whole run, assembled.
 type runView struct {
 	runview.Transcript
+	// elided is the steps whose conversation this fold left unread (foldRun), by id: such a row has a body its Turns do not show.
+	elided map[int64]bool
 	// Changed marks, by step name, the steps whose content hash differs from
 	// the last successful run of the same job — "changed", or "new" for a step
 	// that run did not have — drawn on each step's own row. Empty when there
@@ -302,7 +304,7 @@ func (r runView) owns(step *stepView, index int, name, nodeHash string) bool {
 
 // StepHasBody is runview's answer plus what this page joins onto the row: a placed step with no output still has its machine to show.
 func (r runView) StepHasBody(step *stepView) bool {
-	return step.HasBody() || len(r.StepUsage(step)) > 0 || len(r.StepPlacements(step)) > 0
+	return step.HasBody() || r.elided[step.ID] || len(r.StepUsage(step)) > 0 || len(r.StepPlacements(step)) > 0
 }
 
 // DefersBody reports a row whose body the page leaves to the step-body route (#433): a finished agent the page draws closed. A running one is out because the stream appends turns into its body, which must therefore be drawn; an id-less one (a run recorded before step ids) because its anchor is built on the index and can repeat, so a URL keyed on it could serve another step's body.
