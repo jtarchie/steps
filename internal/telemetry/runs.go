@@ -399,6 +399,32 @@ func (t *runTracer) Scope(ctx context.Context, runID string, stepID int64) conte
 	return trace.ContextWithSpan(ctx, span)
 }
 
+// Measure reads t.open and nothing else: a measure arriving after its run ended (a placement recorded on a detached context) must not leave an entry nothing would drain.
+func (t *runTracer) Measure(_ context.Context, runID string, stepID int64, measures ...events.Measure) {
+	if stepID == 0 {
+		return
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	span, ok := t.open[stepKey{runID, stepID}]
+	if !ok {
+		return
+	}
+
+	attrs := make([]attribute.KeyValue, 0, len(measures))
+	for _, m := range measures {
+		if m.IsFloat {
+			attrs = append(attrs, attribute.Float64(m.Key, m.Float))
+		} else {
+			attrs = append(attrs, attribute.Int64(m.Key, m.Int))
+		}
+	}
+
+	span.SetAttributes(attrs...)
+}
+
 func (t *runTracer) Traceparent(ctx context.Context) string {
 	carrier := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(ctx, carrier)

@@ -353,7 +353,8 @@ func (w *planWalk) fetchTriggered(
 	ctx context.Context, build stepRunner, bw workspace.BuildWorkspace, step config.Step,
 	resource config.Resource, resourceType config.ResourceType, version map[string]any, node merkle.Node,
 ) error {
-	_, err := runPlaced(ctx, build, node, step.Get, noResult(func(placedCtx context.Context) error {
+	// Named for the get itself, as the fetch below is, so its worker bytes land on the get's span rather than whatever step ctx named.
+	_, err := runPlaced(events.WithStepID(ctx, parentStepFrom(ctx)), build, node, step.Get, noResult(func(placedCtx context.Context) error {
 		// Notes and log lines about the fetch are the get's, and the context here is its CHILDREN'S (ctx holds the get as their parent), so name the get itself: recorded against no step, the version it fetched was drawn apart from its row.
 		fetchCtx := withStepLogger(events.WithStepID(placedCtx, parentStepFrom(ctx)), w.index, step)
 

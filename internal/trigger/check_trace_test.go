@@ -36,6 +36,8 @@ func (c *checkTracer) Carry(context.Context) func(context.Context) context.Conte
 
 func (c *checkTracer) ChildUsage(context.Context, *os.ProcessState) {}
 
+func (c *checkTracer) Measure(context.Context, string, int64, ...events.Measure) {}
+
 func (c *checkTracer) CheckPolled(_ context.Context, foundNew bool) {
 	c.polled = append(c.polled, foundNew)
 }
