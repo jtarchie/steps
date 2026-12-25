@@ -147,7 +147,7 @@ func TestReadVarFileAcceptsExactlyTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body, err := readVarFile(dir, "at")
+	body, err := readConfinedFile(dir, "at", maxVarFileBytes)
 	if err != nil {
 		t.Fatalf("a file of exactly %d bytes was refused: %v", maxVarFileBytes, err)
 	}

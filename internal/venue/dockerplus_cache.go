@@ -3,10 +3,12 @@ package venue
 // A docker+ worker keeps what it has seen as content-addressed volumes: a data volume holding the tree, and an alias volume named by its digest that points at it. The alias is created only once the data is whole, so a half-filled tree is never found by its digest.
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strconv"
@@ -435,11 +437,11 @@ func holderAddress(holder string) string {
 	return worker.Address()
 }
 
-// pullPlus brings a held tree home from a docker+ worker and checks it against the digest it was asked for.
-func pullPlus(ctx context.Context, worker Worker, digest, dst string) (int64, error) {
+// mountHeld dials worker and mounts the tree it holds under digest, read-only, in a holder the caller's done removes.
+func mountHeld(ctx context.Context, worker Worker, digest string) (*plusSession, string, func(), error) {
 	s := newPlusSession(worker, shell.RunnerSpec{})
 	//nolint:contextcheck // close runs under its own bound
-	defer func() { _ = s.close() }()
+	done := func() { _ = s.close() }
 
 	_, err := s.dialDaemon(ctx)
 
@@ -449,25 +451,43 @@ func pullPlus(ctx context.Context, worker Worker, digest, dst string) (int64, er
 		err = marked.error
 	}
 
-	if err != nil {
-		return 0, err
+	// No worker-side re-hash: a pull checks the digest of what lands, and hashing first would read the whole tree on the worker one extra time.
+	var data dockerapi.Volume
+	if err == nil {
+		_, data, err = s.lookup(ctx, digest)
 	}
 
-	// No worker-side re-hash: the digest of what lands in dst below is the check, and hashing first would read the whole tree on the worker one extra time.
-	_, data, err := s.lookup(ctx, digest)
 	if dockerapi.IsNotFound(err) {
-		return 0, fmt.Errorf("%s: %w", digest, errNotHeld)
+		err = fmt.Errorf("%s: %w", digest, errNotHeld)
 	}
 
 	if err != nil {
-		return 0, err
+		done()
+
+		return nil, "", nil, err
 	}
 
 	holder, err := s.docker.CreateHolder(ctx, "steps-pull-"+randomSuffix(), treedigest.Image, shell.OwnershipLabels(), []dockerapi.Bind{volumeMount(data.Name, holderMount, true)})
 	if err != nil {
-		return 0, fmt.Errorf("%w", err)
+		done()
+
+		return nil, "", nil, fmt.Errorf("%w", err)
 	}
-	defer func() { _ = s.docker.RemoveContainer(context.WithoutCancel(ctx), holder) }()
+
+	return s, holder, func() {
+		_ = s.docker.RemoveContainer(context.WithoutCancel(ctx), holder)
+
+		done()
+	}, nil
+}
+
+// pullPlus brings a held tree home from a docker+ worker and checks it against the digest it was asked for.
+func pullPlus(ctx context.Context, worker Worker, digest, dst string) (int64, error) {
+	s, holder, done, err := mountHeld(ctx, worker, digest)
+	if err != nil {
+		return 0, err
+	}
+	defer done()
 
 	content, err := s.docker.GetArchive(ctx, holder, holderMount+"/.")
 	if err != nil {
@@ -490,4 +510,52 @@ func pullPlus(ctx context.Context, worker Worker, digest, dst string) (int64, er
 	}
 
 	return s.received.Load(), nil
+}
+
+// ErrNotAFile is a ReadHeld of something other than a regular file: a directory, or a link the holder will not follow.
+var ErrNotAFile = errors.New("is not a regular file")
+
+// ErrTooLarge is a ReadHeld of a file past the caller's limit.
+var ErrTooLarge = errors.New("is above the limit")
+
+// readPlus reads one file out of a held tree. Unchecked against the digest, which names the whole tree: the holder is trusted for one file as Concourse's StreamFile trusts its worker. A link on the way to the file resolves inside the holder, which mounts the tree and a public image and nothing of the worker's.
+func readPlus(ctx context.Context, worker Worker, digest, rel string, limit int64) ([]byte, error) {
+	s, holder, done, err := mountHeld(ctx, worker, digest)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+
+	content, err := s.docker.GetArchive(ctx, holder, holderMount+"/"+rel)
+	if dockerapi.IsNotFound(err) {
+		return nil, fmt.Errorf("open %s: %w", rel, fs.ErrNotExist)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+	defer func() { _ = content.Close() }()
+
+	archive := tar.NewReader(content)
+
+	entry, err := archive.Next()
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rel, err)
+	}
+
+	if entry.Typeflag != tar.TypeReg {
+		return nil, ErrNotAFile
+	}
+
+	if entry.Size > limit {
+		return nil, fmt.Errorf("%w of %d bytes", ErrTooLarge, limit)
+	}
+
+	// The header's size is the holder's word; the reader's bound is ours.
+	body, err := io.ReadAll(io.LimitReader(archive, limit))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", rel, err)
+	}
+
+	return body, nil
 }

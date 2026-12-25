@@ -99,6 +99,8 @@ type BuildWorkspace interface {
 	PlacedTaskSpace(ctx context.Context, label string, inputs, outputs []string, inputMapping, outputMapping map[string]string, lazy bool, here []string) (StepSpace, map[string]RemoteArtifact, error)
 	// PlacedPutSpace is PutSpace, the same way.
 	PlacedPutSpace(ctx context.Context, label string, inputs []string, all bool) (StepSpace, map[string]RemoteArtifact, error)
+	// ReadHeld reads rel out of artifact name where a worker holds it, so an evaluator of one file does not bring a tree home for it (steps#412). held is false when the artifact is here, or its holder cannot answer for that path: read it from a space instead.
+	ReadHeld(ctx context.Context, name, rel string, limit int) (body []byte, held bool, err error)
 	// HoldRemote records an output a placed step left on its worker.
 	HoldRemote(name string, remote RemoteArtifact) error
 	// RestoreHeld names the ledger this build records its holds in and reads back the holds a previous process recorded there for this tree, for a resume or a replay continuing in it; pull makes each one's Pull.

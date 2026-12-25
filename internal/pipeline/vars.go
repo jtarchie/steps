@@ -10,7 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -140,14 +143,7 @@ func renderStepVars(ctx context.Context, step config.Step) (config.Step, bool, e
 // ((.:name)), and hides each string of it in what the run prints unless the
 // step says reveal: true.
 func runLoadVarStep(ctx context.Context, r stepRunner, i int, step config.Step, parentHash string) (stepResult, error) {
-	space, err := r.bw.TaskSpace(ctx, step.LoadVar, step.InputNames(), nil, nil, nil)
-	if err != nil {
-		return stepResult{}, fmt.Errorf("step %d (load_var %q): workspace: %w", i, step.LoadVar, err)
-	}
-
-	defer workspace.CloseSpace(space, step.LoadVar)
-
-	body, err := readVarFile(space.Dir(), step.VarFile)
+	body, err := readStepFile(ctx, r.bw, step.LoadVar, step.InputNames(), step.VarFile, maxVarFileBytes)
 	if err != nil {
 		return stepResult{}, fmt.Errorf("step %d (load_var %q) file %q: %w", i, step.LoadVar, step.VarFile, err)
 	}
@@ -191,14 +187,29 @@ func runLoadVarStep(ctx context.Context, r stepRunner, i int, step config.Step, 
 	return ran(hash), nil
 }
 
+// readStepFile reads one file a step this machine evaluates names inside its inputs: from the worker holding that input when one does, else from a space made of the inputs, which brings them home.
+func readStepFile(ctx context.Context, bw workspace.BuildWorkspace, label string, inputs []string, file string, limit int) ([]byte, error) {
+	artifact, rel, inside := strings.Cut(path.Clean(file), "/")
+	if _, confined := config.ConfinedPath(".", file); confined && inside && slices.Contains(inputs, artifact) {
+		body, held, err := bw.ReadHeld(ctx, artifact, rel, limit)
+		if held {
+			return body, err //nolint:wrapcheck // the workspace names the artifact and its holder
+		}
+	}
+
+	space, err := bw.TaskSpace(ctx, label, inputs, nil, nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("workspace: %w", err)
+	}
+
+	defer workspace.CloseSpace(space, label)
+
+	return readConfinedFile(space.Dir(), file, limit)
+}
+
 // maxVarFileBytes caps what a load_var: reads, for the reason from_file:'s cap
 // exists: a var is a value substituted into later steps, not a data transfer.
 const maxVarFileBytes = maxAcrossFileBytes
-
-// readVarFile reads a load_var: file from inside dir.
-func readVarFile(dir, file string) ([]byte, error) {
-	return readConfinedFile(dir, file, maxVarFileBytes)
-}
 
 // errFileTooLarge marks a confined read that hit its cap, so a caller can word it for its own field.
 var errFileTooLarge = errors.New("is above the limit")

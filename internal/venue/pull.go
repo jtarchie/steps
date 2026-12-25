@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/jtarchie/steps/internal/wire"
 )
@@ -27,6 +28,30 @@ func Pull(ctx context.Context, holder, digest, dst string) (int64, error) {
 	}
 
 	return received, nil
+}
+
+// ReadHeld reads one regular file, at most limit bytes, out of the tree the worker at holder holds under digest, without bringing the tree home (steps#412). rel is a clean slash path inside the tree.
+func ReadHeld(ctx context.Context, holder, digest, rel string, limit int64) ([]byte, error) {
+	worker, err := ParseWorker(holder)
+	if err != nil {
+		return nil, err
+	}
+
+	if !worker.dockerPlus() {
+		return nil, fmt.Errorf("worker %s: %w", worker.Address(), errHoldsNothing)
+	}
+
+	// The archive endpoint resolves a path as the container would, so a dotted one is never handed to it.
+	if !fs.ValidPath(rel) || rel == "." {
+		return nil, fmt.Errorf("%s: %w", rel, fs.ErrInvalid)
+	}
+
+	body, err := readPlus(ctx, worker, digest, rel, limit)
+	if err != nil {
+		return nil, fmt.Errorf("worker %s: %w", worker.Address(), err)
+	}
+
+	return body, nil
 }
 
 // fetchLimits bounds every tree a worker sends home; a var so a test can make one too large without writing 64GB.

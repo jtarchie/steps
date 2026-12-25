@@ -51,23 +51,12 @@ func resolveFileAxes(ctx context.Context, label string, step config.Step, bw wor
 	return values, nil
 }
 
-// readAcrossFile materializes the artifact holding one axis's file and decodes
-// it into the values that axis takes.
-//
-// The space is its own, and discarded: this reads a file, it does not run the
-// step. The artifact is materialized for the read and released, so nothing
-// the axis reads leaks into the cells that run afterward.
+// readAcrossFile decodes one axis's file into the values that axis takes. Read where its artifact is held, or from a space of its own that is discarded, so nothing the axis reads leaks into the cells that run afterward.
 func readAcrossFile(ctx context.Context, axis config.AcrossVar, bw workspace.BuildWorkspace) ([]string, error) {
 	artifact := axis.SourceArtifact()
 	label := "across-" + axis.Var
 
-	space, err := bw.TaskSpace(ctx, label, []string{artifact}, nil, nil, nil)
-	if err != nil {
-		return nil, fmt.Errorf("workspace: %w", err)
-	}
-	defer workspace.CloseSpace(space, label)
-
-	data, err := readConfinedFile(space.Dir(), axis.FromFile, maxAcrossFileBytes)
+	data, err := readStepFile(ctx, bw, label, []string{artifact}, axis.FromFile, maxAcrossFileBytes)
 	if errors.Is(err, errFileTooLarge) {
 		return nil, fmt.Errorf("%s %w of %d bytes", axis.FromFile, errFileTooLarge, maxAcrossFileBytes)
 	}

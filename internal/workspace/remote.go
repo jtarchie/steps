@@ -98,6 +98,28 @@ func (b *isolatingBuild) HoldRemote(name string, remote RemoteArtifact) error {
 	return nil
 }
 
+func (b *isolatingBuild) ReadHeld(ctx context.Context, name, rel string, limit int) ([]byte, bool, error) {
+	b.remoteMu.Lock()
+	remote, ok := b.remote[name]
+	b.remoteMu.Unlock()
+
+	holds, _ := ctx.Value(holdsKey{}).(Holds)
+	if !ok || remote.Holder == "" || holds.Read == nil {
+		return nil, false, nil
+	}
+
+	body, there, err := holds.Read(ctx, remote.Holder, remote.Digest, rel, limit)
+	if err != nil {
+		return nil, true, fmt.Errorf("artifact %q is held by worker %s: %w", name, remote.Holder, err)
+	}
+
+	if there {
+		slog.InfoContext(ctx, "workspace.read_held", "artifact", name, "holder", remote.Holder, "file", rel, "bytes", len(body))
+	}
+
+	return body, there, nil
+}
+
 // saveHeld writes every current hold, with remoteMu held; filed is Shelve's, once the tree holds nothing else.
 func (b *isolatingBuild) saveHeld(filed bool) error {
 	if b.ledger == nil {

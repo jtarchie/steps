@@ -4,6 +4,9 @@ package pipeline
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"sync"
 	"time"
@@ -73,6 +76,22 @@ func pullHeld(holder, digest string) func(context.Context, string) error {
 		_, err := venue.Pull(ctx, holder, digest, dst)
 
 		return err //nolint:wrapcheck // the workspace names the artifact and the holder around it
+	}
+}
+
+// readHeld reads one file from the worker that holds its tree; a path that is no regular file there is left to a copy here, which follows a link inside the tree as the holder's archive will not.
+func readHeld(ctx context.Context, holder, digest, rel string, limit int) ([]byte, bool, error) {
+	body, err := venue.ReadHeld(ctx, holder, digest, rel, int64(limit))
+
+	switch {
+	case errors.Is(err, venue.ErrNotAFile):
+		return nil, false, nil
+	case errors.Is(err, venue.ErrTooLarge):
+		return nil, true, fmt.Errorf("%w of %d bytes", errFileTooLarge, limit)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, true, fmt.Errorf("open: %w", fs.ErrNotExist)
+	default:
+		return body, true, err //nolint:wrapcheck // the workspace names the artifact and the holder around it
 	}
 }
 

@@ -15,6 +15,8 @@ type Holds struct {
 	Pull func(holder, digest string) func(context.Context, string) error
 	// Claim keeps holder's tree under digest for the run under ctx and fails when holder no longer has it; what a cache hit on a held tree checks before handing it on.
 	Claim func(ctx context.Context, holder, digest string) error
+	// Read is one file of holder's tree under digest, at most limit bytes; there is false for what only a copy here can answer (a link, a directory). Nil brings the tree home.
+	Read func(ctx context.Context, holder, digest, rel string, limit int) (body []byte, there bool, err error)
 }
 
 type holdsKey struct{}
