@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"strings"
 	"time"
 
@@ -444,7 +445,77 @@ func runAssertedTask(ctx context.Context, runner shell.Runner, rt config.Resolve
 		return err
 	}
 
-	return finishTask(rt, stdout, exitCode, workspaceDir, "")
+	// Files of an output the worker kept are not on this machine to stat: the rest of the assert is judged here, then those where they are.
+	held, _, _ := venue.HeldOf(runner)
+
+	here, there := *rt.Assert, []string(nil)
+	here.Files = nil
+
+	for _, file := range rt.Assert.Files {
+		if _, kept := held[topSegment(file)]; kept {
+			there = append(there, file)
+		} else {
+			here.Files = append(here.Files, file)
+		}
+	}
+
+	local := rt
+	local.Assert = &here
+
+	err = finishTask(local, stdout, exitCode, workspaceDir, "")
+	if err != nil || len(there) == 0 {
+		return err
+	}
+
+	unmet, err := heldFilesUnmet(ctx, runner, there)
+	if err != nil {
+		return fmt.Errorf("task %q: assert.files: asking the step's container: %w", rt.Name, err)
+	}
+
+	if len(unmet) > 0 {
+		return fmt.Errorf("task %q: %w", rt.Name, outcome.Fail(fmt.Errorf("assert.files: %s", unmet[0])))
+	}
+
+	return nil
+}
+
+func topSegment(rel string) string {
+	first, _, _ := strings.Cut(path.Clean(rel), "/")
+
+	return first
+}
+
+// heldFilesUnmet is config.AssertFilesMismatches asked of the step's own container, for outputs that stay on its worker (steps#412): the same three reasons in the same words, from the image's sh rather than a stat here.
+func heldFilesUnmet(ctx context.Context, runner shell.Runner, files []string) ([]string, error) {
+	var script strings.Builder
+
+	for _, file := range files {
+		quoted := "'" + strings.ReplaceAll(file, "'", `'\''`) + "'"
+		fmt.Fprintf(&script, "if [ -d %[1]s ]; then echo d; elif [ ! -e %[1]s ]; then echo m; elif [ ! -s %[1]s ]; then echo e; else echo k; fi\n", quoted)
+	}
+
+	// Read-only, so the venue brings nothing home for it.
+	out, err := shell.RunCapture(shell.ReadOnly(ctx), runner.WithLabel(""), script.String())
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller names the task
+	}
+
+	answers := strings.Fields(string(out))
+	if len(answers) != len(files) {
+		return nil, fmt.Errorf("%d answers for %d files: %q", len(answers), len(files), out)
+	}
+
+	reasons := map[string]string{"m": " does not exist", "d": " is a directory, not a file", "e": " is empty"}
+
+	var unmet []string
+
+	for i, file := range files {
+		if reason, missed := reasons[answers[i]]; missed {
+			unmet = append(unmet, file+reason)
+		}
+	}
+
+	return unmet, nil
 }
 
 // runCaptured runs rt.Run buffering both streams for the verdict while

@@ -81,10 +81,8 @@ func TestEndToEndALocalStepPullsAPlacedOutputWhenItReadsIt(t *testing.T) {
 	}
 }
 
-// TestEndToEndAssertFilesStillSeesAPlacedTasksOutputs: an assert: files: is
-// an in-process reader of the step's own outputs, so that step's tree comes
-// home as it always did.
-func TestEndToEndAssertFilesStillSeesAPlacedTasksOutputs(t *testing.T) {
+// TestEndToEndAssertFilesChecksAPlacedTasksOutputsWhereTheyAre: an assert: files: is answered in the step's container, so the tree it names stays on the worker (steps#412); what a miss says is TestACheckInTheContainerFailsAsACheckHereDoes's.
+func TestEndToEndAssertFilesChecksAPlacedTasksOutputsWhereTheyAre(t *testing.T) {
 	t.Parallel()
 	dockerSlot(t)
 
@@ -107,8 +105,8 @@ jobs:
 
 	mustRun(t, append([]string{path}, workers...)...)
 
-	if got := placementNamed(t, runPlacements(t, path), "seed").BytesReceived; got == 0 {
-		t.Error("seed brought nothing home, yet its assert: files: passed — what did it check?")
+	if got := placementNamed(t, runPlacements(t, path), "seed").BytesReceived; got > movedNothing {
+		t.Errorf("seed brought %d bytes home, want at most %d: its assert: files: is checked on the worker", got, movedNothing)
 	}
 }
 

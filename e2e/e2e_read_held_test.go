@@ -203,3 +203,83 @@ jobs:
 		t.Errorf("the agent's command did not find the whole tree on its worker:\n%s", result)
 	}
 }
+
+// checkedProducer is untaggedProducer whose step asserts files of its own output.
+func checkedProducer(extra, file string) string {
+	return fmt.Sprintf(`  - task: make
+    image: %s
+    outputs: [src]
+    run: |
+      head -c %d /dev/urandom > src/blob.bin
+      echo marker-7 > src/word
+      %s
+    assert:
+      files: [src/%s]
+`, dockerE2EImage, untaggedPayload, extra, file)
+}
+
+// TestATasksCheckedOutputStaysInDocker: assert: files: is answered in the step's own container, so the output it names is held there like any other and the next container step reads it.
+func TestATasksCheckedOutputStaysInDocker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+	requireDockerE2E(t)
+
+	dir := t.TempDir()
+
+	path := writePipeline(t, dir, `
+jobs:
+- name: build
+  plan:
+`+checkedProducer("true", "word")+fmt.Sprintf(`  - task: consume
+    image: %s
+    inputs: [src]
+    outputs: [out]
+    run: cp src/word out/word
+  - task: publish
+    inputs: [out]
+    run: cp out/word %s/word
+`, dockerE2EImage, dir))
+
+	out, kept, err := runKept(t, path, nil)
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+
+	assertNeverLanded(t, kept)
+
+	if got := strings.TrimSpace(readFileString(t, filepath.Join(dir, "word"))); got != "marker-7" {
+		t.Errorf("the next step read %q from the checked output, want what the step wrote", got)
+	}
+}
+
+// TestACheckInTheContainerFailsAsACheckHereDoes: the three ways a file misses, each in the words a check on this machine uses.
+func TestACheckInTheContainerFailsAsACheckHereDoes(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct{ extra, file, want string }{
+		"missing":   {"true", "nope", "assert.files: src/nope does not exist"},
+		"empty":     {"touch src/hollow", "hollow", "assert.files: src/hollow is empty"},
+		"directory": {"mkdir src/sub", "sub", "assert.files: src/sub is a directory, not a file"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dockerSlot(t)
+			requireDockerE2E(t)
+
+			path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+`+checkedProducer(tc.extra, tc.file))
+
+			out, kept, err := runKept(t, path, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("run: %v, want %q\n%s", err, tc.want, out)
+			}
+
+			assertNeverLanded(t, kept)
+		})
+	}
+}
