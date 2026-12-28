@@ -283,3 +283,56 @@ jobs:
 		})
 	}
 }
+
+// shapedProducer is untaggedProducer whose step asserts the shape of a file in its own output.
+func shapedProducer(write string) string {
+	return fmt.Sprintf(`  - task: make
+    image: %s
+    outputs: [src]
+    run: |
+      head -c %d /dev/urandom > src/blob.bin
+      %s
+    assert:
+      shape:
+        src/index.json: array<string>
+`, dockerE2EImage, untaggedPayload, write)
+}
+
+// TestATasksShapedOutputStaysInDocker: assert: shape: reads its one file out of the step's container and judges it here, in the words it always used, and the megabyte beside it never lands.
+func TestATasksShapedOutputStaysInDocker(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct{ write, want string }{
+		"matches":   {`echo '["a","b"]' > src/index.json`, ""},
+		"other":     {`echo '{"a":1}' > src/index.json`, "assert.shape: src/index.json is not array<string> (got object)"},
+		"not json":  {"echo nope > src/index.json", "assert.shape: src/index.json is not valid JSON"},
+		"missing":   {"true", "assert.shape: src/index.json does not exist"},
+		"empty":     {"touch src/index.json", "assert.shape: src/index.json is empty"},
+		"directory": {"mkdir src/index.json", "assert.shape: src/index.json is a directory, not a file"},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dockerSlot(t)
+			requireDockerE2E(t)
+
+			path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+`+shapedProducer(tc.write))
+
+			out, kept, err := runKept(t, path, nil)
+
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("run: %v\n%s", err, out)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("run: %v, want %q\n%s", err, tc.want, out)
+			}
+
+			assertNeverLanded(t, kept)
+		})
+	}
+}

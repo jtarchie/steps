@@ -51,8 +51,8 @@ func TestDeferrableRefusesAStepThatReadsItsOwnOutputsHere(t *testing.T) {
 	}{
 		{name: "an ordinary task", rt: base, want: true},
 		{name: "an assert with no files", rt: withAssert(base, &config.Assert{Code: new(int)}), want: true},
-		{name: "an assert on files, answered in the step's container", rt: withAssert(base, &config.Assert{Files: []string{"out/f"}}), want: true},
-		{name: "an assert on a shape", rt: withAssert(base, &config.Assert{Shape: map[string]string{"out/f": "x"}}), want: false},
+		{name: "an assert on files, read out of the step's container", rt: withAssert(base, &config.Assert{Files: []string{"out/f"}}), want: true},
+		{name: "an assert on a shape, read the same way", rt: withAssert(base, &config.Assert{Shape: map[string]string{"out/f": "x"}}), want: true},
 		{name: "a fix agent", rt: withFix(base), want: false},
 	} {
 		if got := deferrable(config.Step{}, tc.rt); got != tc.want {

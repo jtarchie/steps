@@ -24,8 +24,8 @@ import (
 // its coordinates (findings/alpha) — a consumer of findings never resolves a
 // tree held under that path.
 func deferrable(step config.Step, rt config.ResolvedTask) bool {
-	// An assert: files: is answered in the step's container (heldFilesUnmet), so only a shape: still reads the outputs here.
-	return rt.Fix == nil && step.OutputSubdir == "" && (rt.Assert == nil || len(rt.Assert.Shape) == 0)
+	// An assert: reads the files it names out of the step's container (copyHeldFiles), not the outputs here.
+	return rt.Fix == nil && step.OutputSubdir == ""
 }
 
 // agentDeferrable is deferrable for an agent step, whose assert: is the step's own and which has no fix:.

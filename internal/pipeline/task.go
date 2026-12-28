@@ -7,7 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -445,38 +449,55 @@ func runAssertedTask(ctx context.Context, runner shell.Runner, rt config.Resolve
 		return err
 	}
 
-	// Files of an output the worker kept are not on this machine to stat: the rest of the assert is judged here, then those where they are.
+	// What the assert names in an output the worker kept is not on this machine to read: the rest is judged here, then that from a copy of just those files.
 	held, _, _ := venue.HeldOf(runner)
-
-	here, there := *rt.Assert, []string(nil)
-	here.Files = nil
-
-	for _, file := range rt.Assert.Files {
-		if _, kept := held[topSegment(file)]; kept {
-			there = append(there, file)
-		} else {
-			here.Files = append(here.Files, file)
-		}
-	}
+	here, there := splitAssert(*rt.Assert, held)
 
 	local := rt
 	local.Assert = &here
 
 	err = finishTask(local, stdout, exitCode, workspaceDir, "")
-	if err != nil || len(there) == 0 {
+	if err != nil || (len(there.Files) == 0 && len(there.Shape) == 0) {
 		return err
 	}
 
-	unmet, err := heldFilesUnmet(ctx, runner, there)
+	copied, err := copyHeldFiles(ctx, runner, slices.Concat(there.Files, slices.Collect(maps.Keys(there.Shape))))
 	if err != nil {
-		return fmt.Errorf("task %q: assert.files: asking the step's container: %w", rt.Name, err)
+		return fmt.Errorf("task %q: assert: reading the step's container: %w", rt.Name, err)
 	}
 
-	if len(unmet) > 0 {
-		return fmt.Errorf("task %q: %w", rt.Name, outcome.Fail(fmt.Errorf("assert.files: %s", unmet[0])))
+	defer func() { _ = os.RemoveAll(copied) }()
+
+	return finishTask(config.ResolvedTask{Name: rt.Name, Assert: &there}, "", 0, copied, "")
+}
+
+// splitAssert divides an assert's files: and shape: entries by where their output is: there for one the worker kept, here for the rest and for everything else the assert says.
+func splitAssert(assert config.Assert, held map[string]string) (here, there config.Assert) {
+	here = assert
+	here.Files, here.Shape = nil, nil
+
+	for _, file := range assert.Files {
+		if _, kept := held[topSegment(file)]; kept {
+			there.Files = append(there.Files, file)
+		} else {
+			here.Files = append(here.Files, file)
+		}
 	}
 
-	return nil
+	for file, expr := range assert.Shape {
+		side := &here
+		if _, kept := held[topSegment(file)]; kept {
+			side = &there
+		}
+
+		if side.Shape == nil {
+			side.Shape = map[string]string{}
+		}
+
+		side.Shape[file] = expr
+	}
+
+	return here, there
 }
 
 func topSegment(rel string) string {
@@ -485,37 +506,62 @@ func topSegment(rel string) string {
 	return first
 }
 
-// heldFilesUnmet is config.AssertFilesMismatches asked of the step's own container, for outputs that stay on its worker (steps#412): the same three reasons in the same words, from the image's sh rather than a stat here.
-func heldFilesUnmet(ctx context.Context, runner shell.Runner, files []string) ([]string, error) {
-	var script strings.Builder
+// maxHeldAssertBytes caps one file copied out of a step's container to be judged here; an assert names a manifest, not a payload.
+const maxHeldAssertBytes = 16 << 20
 
-	for _, file := range files {
-		quoted := "'" + strings.ReplaceAll(file, "'", `'\''`) + "'"
-		fmt.Fprintf(&script, "if [ -d %[1]s ]; then echo d; elif [ ! -e %[1]s ]; then echo m; elif [ ! -s %[1]s ]; then echo e; else echo k; fi\n", quoted)
+// copyHeldFiles lays the named files of outputs that stay on the step's worker (steps#412) out in a temporary directory as the step's own would have them, so the checks here judge them unchanged: a directory as a directory, an empty file empty, a missing one absent. The caller removes it.
+func copyHeldFiles(ctx context.Context, runner shell.Runner, files []string) (string, error) {
+	dir, err := os.MkdirTemp("", "steps-assert-")
+	if err != nil {
+		return "", fmt.Errorf("%w", err)
 	}
 
 	// Read-only, so the venue brings nothing home for it.
-	out, err := shell.RunCapture(shell.ReadOnly(ctx), runner.WithLabel(""), script.String())
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the caller names the task
-	}
+	ctx = shell.ReadOnly(ctx)
+	runner = runner.WithLabel("")
 
-	answers := strings.Fields(string(out))
-	if len(answers) != len(files) {
-		return nil, fmt.Errorf("%d answers for %d files: %q", len(answers), len(files), out)
-	}
+	for _, file := range files {
+		quoted := "'" + strings.ReplaceAll(file, "'", `'\''`) + "'"
+		dst := filepath.Join(dir, filepath.FromSlash(file))
 
-	reasons := map[string]string{"m": " does not exist", "d": " is a directory, not a file", "e": " is empty"}
+		kind, err := shell.RunCapture(ctx, runner, fmt.Sprintf("if [ -d %[1]s ]; then echo d; elif [ -e %[1]s ]; then echo f; else echo m; fi", quoted))
+		if err != nil {
+			return dir, err //nolint:wrapcheck // the caller names the task
+		}
 
-	var unmet []string
+		switch strings.TrimSpace(string(kind)) {
+		case "m":
+			continue
+		case "d":
+			err = os.MkdirAll(dst, 0o750)
+		default:
+			err = copyHeldFile(ctx, runner, quoted, dst)
+		}
 
-	for i, file := range files {
-		if reason, missed := reasons[answers[i]]; missed {
-			unmet = append(unmet, file+reason)
+		if err != nil {
+			return dir, fmt.Errorf("%s: %w", file, err)
 		}
 	}
 
-	return unmet, nil
+	return dir, nil
+}
+
+func copyHeldFile(ctx context.Context, runner shell.Runner, quoted, dst string) error {
+	body, err := shell.RunCapture(ctx, runner, fmt.Sprintf("head -c %d %s", maxHeldAssertBytes+1, quoted))
+	if err != nil {
+		return err //nolint:wrapcheck // the caller names the file
+	}
+
+	if len(body) > maxHeldAssertBytes {
+		return fmt.Errorf("%w of %d bytes for an assert to read from a worker", errFileTooLarge, maxHeldAssertBytes)
+	}
+
+	err = os.MkdirAll(filepath.Dir(dst), 0o750)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	return os.WriteFile(dst, body, 0o600) //nolint:wrapcheck // the caller names the file
 }
 
 // runCaptured runs rt.Run buffering both streams for the verdict while
