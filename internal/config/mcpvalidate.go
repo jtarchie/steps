@@ -221,10 +221,7 @@ func validateMCPServerStdioAuth(srv MCPServer) error {
 
 // validateMCPToolGrants enforces the MCP tool grant rules at load time,
 // mirroring validateAgentGraph's sub-agent tool rules: an MCP grant's shape
-// (validateMCPToolShape) on every agents: entry and fix: tool list — both
-// the top-level tasks: fix and any step-level fix: override, since RunFix
-// funnels fix.Tools through the same resolveEffectiveTools merge a normal
-// agent step's tools: does (see internal/agent/fix.go) — and that MCP tools
+// (validateMCPToolShape) on every agents: entry, and that MCP tools
 // are granted rather than added inline on a step.
 func (c *Config) validateMCPToolGrants() error {
 	for i := range c.Agents {
@@ -248,44 +245,7 @@ func (c *Config) validateMCPToolGrants() error {
 		}
 	}
 
-	for i := range c.Tasks {
-		err := c.checkFixMCPToolShapes(fmt.Sprintf("task %q fix", c.Tasks[i].Name), c.Tasks[i].Fix)
-		if err != nil {
-			return err
-		}
-	}
-
-	for _, job := range c.Jobs {
-		err := job.visitSteps(func(label string, step *Step) error {
-			return c.checkFixMCPToolShapes(label+" fix", step.Fix)
-		})
-		if err != nil {
-			return err
-		}
-	}
-
 	return c.rejectInlineMCPTools()
-}
-
-// checkFixMCPToolShapes validates the shape of every MCP tool grant in a
-// fix:'s own tools: override, if any.
-func (c *Config) checkFixMCPToolShapes(context string, fix *FixSpec) error {
-	if fix == nil {
-		return nil
-	}
-
-	for _, tool := range fix.Tools {
-		if tool.MCP == "" {
-			continue
-		}
-
-		err := c.validateMCPToolShape(context, tool)
-		if err != nil {
-			return err
-		}
-	}
-
-	return validateMCPPinShadowing(context, fix.Tools)
 }
 
 // validateMCPPinShadowing refuses a pinned single-tool grant that another MCP
@@ -295,7 +255,7 @@ func (c *Config) checkFixMCPToolShapes(context string, fix *FixSpec) error {
 // preparation would refuse it anyway, as a duplicate tool name; this says why
 // and says it at load.
 //
-// Scoped to one list on purpose: a sub-agent's or fix:'s own grant of the
+// Scoped to one list on purpose: a sub-agent's own grant of the
 // same server is a separate capability its author chose.
 func validateMCPPinShadowing(context string, specs []ToolSpec) error {
 	for i, pinned := range specs {
@@ -410,8 +370,7 @@ func validateMCPToolGuards(context string, tool ToolSpec) error {
 
 // rejectInlineMCPTools rejects an MCP tool grant added inline on a step (or
 // a step hook). An MCP grant is a capability grant, like a sub-agent: it
-// must be declared on the agents: entry (or a fix:'s own tools:, resolved
-// via the same agent-grant merge — see checkFixMCPToolShapes above) and
+// must be declared on the agents: entry and
 // selected by bare name, not introduced on the step.
 func (c *Config) rejectInlineMCPTools() error {
 	for _, job := range c.Jobs {

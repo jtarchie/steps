@@ -36,7 +36,7 @@ import (
 //
 // It takes the whole ResolvedInvocation rather than loose strings so the
 // mapping from invocation fields to client settings lives in exactly one
-// place — the three call sites (PreparedStep.Run, RunFix, buildSubAgentTool) can't
+// place — the call sites (PreparedStep.Run, buildSubAgentTool) can't
 // individually mix up which field feeds which parameter.
 func New(ri config.ResolvedInvocation, apiKey string) model.LLM {
 	return newLLMFuncs(newChatModel(agentHTTPClient(ri), ri.BaseURL, apiKey, ri.ModelName), ri.BaseURL)
@@ -108,7 +108,7 @@ const agentResponseHeaderTimeout = 10 * time.Minute
 // http.DefaultTransport, bound the wait for response headers) and is
 // process-wide rather than per-client: only the thin per-agent wrappers
 // (repair, and for OpenRouter the session/cache transport) differ per
-// agent, so every agent step, sub-agent, and fix agent reuses one
+// agent, so every agent step and sub-agent reuses one
 // connection pool instead of paying a fresh TLS handshake each.
 //
 // Cloning once (rather than using http.DefaultTransport directly) keeps the

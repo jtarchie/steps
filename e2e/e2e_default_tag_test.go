@@ -129,18 +129,6 @@ jobs:
   - agent: coder
     messages: [hi]
 `, "needs image: on an agent"},
-		{"a task's fix: agent reads this machine's copy", `
-jobs:
-- name: build
-  plan:
-  - task: t
-    inputs: []
-    run: "true"
-    fix: coder
-agents:
-- name: coder
-  source: {model: openrouter/qwen/qwen3.7-flash}
-`, "task with fix:"},
 		{"a pull request checkout lands on the daemon's machine", `
 resources:
 - name: prs
@@ -175,10 +163,8 @@ func TestValidateJudgesByTheDefaultTag(t *testing.T) {
 jobs:
 - name: build
   plan:
-  - task: t
-    inputs: []
-    run: "true"
-    fix: coder
+  - agent: coder
+    messages: [hi]
 agents:
 - name: coder
   source: {model: openrouter/qwen/qwen3.7-flash}

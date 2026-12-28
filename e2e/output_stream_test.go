@@ -120,7 +120,7 @@ jobs:
 	}
 }
 
-// TestACheckedTasksOutputIsRecordedAsItPrints: a task whose output is judged (assert:, fix:) streams like any other, rather than staying blank until it ends (steps#207).
+// TestACheckedTasksOutputIsRecordedAsItPrints: a task whose output is judged (assert:) streams like any other, rather than staying blank until it ends (steps#207).
 func TestACheckedTasksOutputIsRecordedAsItPrints(t *testing.T) {
 	t.Parallel()
 
@@ -137,9 +137,6 @@ jobs:
     assert:
       stdout: second
 `)
-		},
-		"fix": func(dir string) string {
-			return writeFixPipeline(t, dir, fixAgentServer(t).URL, `"`+run+`"`)
 		},
 	}
 

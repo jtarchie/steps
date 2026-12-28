@@ -305,7 +305,7 @@
  "job.crumb.detail": "detalhes",
  "job.dependson": "Depende de",
  "job.dials": "Limites do agente",
- "job.dials.note": "— os limites sob os quais cada Passo de agente executa (um fix: ou sub-agent tem os seus)",
+ "job.dials.note": "— os limites sob os quais cada Passo de agente executa (um sub-agent tem os seus)",
  "job.feeds": "Alimenta",
  "job.fromthisjob": "deste trabalho",
  "job.history": "Histórico de execuções",

@@ -321,7 +321,7 @@ func TestApplyRoutingNextOffTheEndOfASegment(t *testing.T) {
 	}
 }
 
-// The uncacheable note names the step's own reason; "fix: agent" is only the fallback for a task whose fix: is what makes it so.
+// The uncacheable note names the step's own reason, so a reader learns what to change.
 func TestTheUncacheableNoteNamesAPutAsAPut(t *testing.T) {
 	out := captureStdout(t, func() {
 		_, err := foldStepUnskippable(t.Context(), &config.Config{}, config.Step{Put: "repo"}, false)

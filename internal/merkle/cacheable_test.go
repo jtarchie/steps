@@ -10,8 +10,7 @@ import (
 func TestCellHashExcludesWhatAStepCacheHitWould(t *testing.T) {
 	t.Parallel()
 
-	fix := &config.FixSpec{Agent: "fixer", Messages: []string{"fix it"}}
-	cfg := &config.Config{Tasks: []config.Task{{Name: "lint", Run: "golangci-lint run", Fix: fix}}}
+	cfg := &config.Config{Tasks: []config.Task{{Name: "lint", Run: "golangci-lint run"}}}
 	plain := config.Step{Task: "work", Run: "make", Inputs: config.Inputs()}
 
 	for name, tc := range map[string]struct {
@@ -30,9 +29,7 @@ func TestCellHashExcludesWhatAStepCacheHitWould(t *testing.T) {
 			s.Hooks.OnSuccess = &config.Step{Task: "notify", Run: "echo"}
 			return s
 		}, false},
-		"its own fix:":   {func(s config.Step) config.Step { s.Fix = fix; return s }, false},
 		"a ((.:name))":   {func(s config.Step) config.Step { s.Run = "make ((.:tag))"; return s }, false},
-		"a tasks: fix:":  {func(config.Step) config.Step { return config.Step{Task: "lint"} }, false},
 		"an inline run:": {func(config.Step) config.Step { return config.Step{Task: "lint", Run: "golangci-lint run"} }, true},
 	} {
 		cell := tc.cell(plain)

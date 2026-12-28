@@ -101,7 +101,7 @@ Steps are cached by content: a rerun skips a get or task whose version, command 
 | Built-in resource types, writing your own, `trigger:`, `version:` | [resources.md](resources.md) |
 | An HTTP API as a resource without shell | [expr.md](expr.md) |
 | A run started by a webhook | [webhooks.md](webhooks.md) |
-| Model providers, tools, sub-agents, budgets, `fix:` | [agents.md](agents.md) |
+| Model providers, tools, sub-agents, budgets | [agents.md](agents.md) |
 | `when:`, hooks, `do:`/`in_parallel:`/`across:`, `approval:`, every `assert:` field | [control-flow.md](control-flow.md#assert-self-verification--steps-test) |
 | Retries and time limits | [attempts-timeout.md](attempts-timeout.md) |
 | Artifacts, the cache, `caches:`, `--resume` | [workspace.md](workspace.md) |

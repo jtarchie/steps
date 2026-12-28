@@ -156,34 +156,9 @@ A `timeout:` counts by the wall clock, so it keeps counting while the machine ru
 
 A job-level abort (SIGINT/SIGTERM) is distinct and still stops everything immediately. A deadline from *inside* an attempt — an MCP or HTTP client's own timeout, say — is a normal transient failure and stays retryable; only the step's own `timeout:` ends the retry loop.
 
-## Interaction with `fix:`
-
-A task step can name a **fix agent** — invoked when the task fails, running *inside the failing task's own working directory* (the exact state the task failed in), after which the task re-runs. This example is real end to end: the task fails because a file is missing, the fix agent writes it, the re-run passes:
-
-```yaml test=attempts-fix
-agents:
-  - name: fixer
-    source: {model: openrouter/qwen/qwen3.7-flash}
-    tools: [read_file, write_file, run_shell]
-
-jobs:
-  - name: build
-    plan:
-      - task: check
-        fix: fixer
-        run: test -f patched.txt  # fails until the fixer creates it
-        assert:
-          code: 0                 # judged after the repair, on the re-run
-    assert:
-      execution: [fixer, check]   # the fixer ran, then the task's re-run passed —
-      outcome: succeeded          # a green first try would record [check] alone
-```
-
-With both `attempts:` and `fix:`, the fix agent runs **once per exhausted attempt**: attempt fails → fix agent → re-run, repeated until an attempt passes or all are spent, and the job fails with the error from the last attempt. Each fix invocation retries its own failing model requests under an `attempts:` resolved as for any agent step — `fix: {attempts: ...}`, then the fix agent's `agents:` entry, then 3.
-
 ## Interaction with `assert:`
 
-Only the **final attempt's output** is evaluated by `assert:`. If attempt 1 prints the expected text but exits nonzero, the task retries — only the last attempt's stdout and code are checked. A `fix:` sits inside an attempt the same way: the assert decides whether the run needs repairing at all, and then judges the re-run that followed it, as in the fixture above. An assert is the oracle over the outcome a step reached, never a substitute for reaching one — which is why one that is already satisfied costs no repair, and why a run that exits 0 and still misses it gets one. (See [control-flow.md](control-flow.md) for `assert:` itself.)
+Only the **final attempt's output** is evaluated by `assert:`. If attempt 1 prints the expected text but exits nonzero, the task retries — only the last attempt's stdout and code are checked. An assert is the oracle over the outcome a step reached, never a substitute for reaching one. (See [control-flow.md](control-flow.md) for `assert:` itself.)
 
 ## Hook firing
 

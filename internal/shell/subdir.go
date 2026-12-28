@@ -12,7 +12,7 @@ type subdirRunner interface {
 	InSubdir(rel string) Runner
 }
 
-// InSubdir is runner with its commands run in rel below its own directory, on the same tree: a fix: agent's dir: works inside the failing task's container, since a second container would be a second copy of the tree under volumes (steps#246).
+// InSubdir is runner with its commands run in rel below its own directory, on the same tree, since a second container would be a second copy of the tree under volumes (steps#246).
 func InSubdir(runner Runner, rel string) (Runner, error) {
 	if rel == "" || rel == "." {
 		return runner, nil

@@ -1,6 +1,6 @@
 package pipeline
 
-// task: — running a command, with the assert:/fix: variants of "did it work".
+// task: — running a command, with the assert: variant of "did it work".
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jtarchie/steps/internal/agent"
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/merkle"
@@ -74,7 +73,7 @@ func runTaskStep(ctx context.Context, r stepRunner, i int, step config.Step, ski
 	}
 
 	res, err := runPlaced(ctx, r, node, name, noResult(func(ctx context.Context) error {
-		err := executeTask(ctx, r.cfg, step, rt, r.bw, r.st)
+		err := executeTask(ctx, step, rt, r.bw)
 		if err != nil {
 			return fmt.Errorf("step %d (task %q): %w", i, rt.Name, err)
 		}
@@ -98,8 +97,8 @@ func runTaskStep(ctx context.Context, r stepRunner, i int, step config.Step, ski
 // records the aggregate outcome) and hook execution (where the enclosing
 // step/job records it).
 func executeTask(
-	ctx context.Context, cfg *config.Config, step config.Step,
-	rt config.ResolvedTask, bw workspace.BuildWorkspace, st agent.StepStore,
+	ctx context.Context, step config.Step,
+	rt config.ResolvedTask, bw workspace.BuildWorkspace,
 ) error {
 	// A cell of a collecting matrix captures each output under its own
 	// coordinates (findings -> findings/alpha) instead of the plain name, so
@@ -179,7 +178,7 @@ func executeTask(
 		}, func(attemptCtx context.Context) error {
 			clearReports(attemptCtx)
 
-			err := runTaskCommand(attemptCtx, cfg, runner, rt, space.Dir(), st)
+			err := runTaskCommand(attemptCtx, runner, rt, space.Dir())
 
 			// Before the runner closes: a placed step's reports never come home with its outputs, so only its open session can still reach them.
 			readTestReports(attemptCtx, runner, step.TestReports, err)
@@ -253,7 +252,7 @@ func taskRunner(ctx context.Context, step config.Step, rt config.ResolvedTask, s
 	runner, err := newRunner(worker, withIsolation(shell.RunnerSpec{Image: rt.Image, Cwd: workspaceDir, Workdir: shell.BuildDir(step.Task), Env: rt.Env,
 		WorkerTag: placementTag(step), Fetch: rt.Outputs, ReusedWarm: reusedWarm(ctx, step, worker), Reached: reachedHook(ctx, step),
 		// Untagged too: an image: step runs on the implicit local: worker, and whatever reads an output on this machine pulls it home then (steps#259).
-		DeferFetch:   deferrable(step, rt),
+		DeferFetch:   deferrable(step),
 		RemoteInputs: remote,
 		InputDigests: inputDigests(space),
 		Caches:       taskCacheKeys(ctx, step.Task, rt.Caches),
@@ -291,16 +290,10 @@ func placedTaskRunner(ctx context.Context, step config.Step, rt config.ResolvedT
 	return ctx, dialed, runner, nil
 }
 
-// runTaskCommand runs a task's run: command. Without an assert: or fix:, it
+// runTaskCommand runs a task's run: command. Without an assert:, it
 // streams output live and any nonzero exit is a hard failure.
-func runTaskCommand(
-	ctx context.Context, cfg *config.Config, runner shell.Runner,
-	rt config.ResolvedTask, workspaceDir string, st agent.StepStore,
-) error {
-	switch {
-	case rt.Fix != nil:
-		return runFixTask(ctx, cfg, runner, rt, workspaceDir, st)
-	case rt.Assert != nil:
+func runTaskCommand(ctx context.Context, runner shell.Runner, rt config.ResolvedTask, workspaceDir string) error {
+	if rt.Assert != nil {
 		return runAssertedTask(ctx, runner, rt, workspaceDir)
 	}
 
@@ -341,71 +334,7 @@ func classifyRunError(ctx context.Context, err error) error {
 	return err
 }
 
-// runFixTask runs a task with a fix: agent: capture the output, and when the
-// run misses the step's own success criteria invoke the fix agent (seeded
-// with that verdict and output, and given the task itself as a rerun tool),
-// then re-run the command once and judge that. A run that already passes
-// never constructs the agent.
-//
-// The trigger and the verdict are the same question — taskVerdict — asked
-// before and after the repair. Asking the first one with a different rule is
-// what let a declared fix: bind nothing: gated on the exit code alone, a task
-// whose assert: was the real criterion got repaired when it had already
-// passed (and went red when the repair worked), and got no repair at all when
-// it failed while exiting 0.
-func runFixTask(
-	ctx context.Context, cfg *config.Config, runner shell.Runner,
-	rt config.ResolvedTask, workspaceDir string, st agent.StepStore,
-) error {
-	stdout, stderr, exitCode, err := runCaptured(ctx, runner, rt)
-	if err != nil {
-		return err
-	}
-
-	failure := taskVerdict(rt, stdout, exitCode, workspaceDir)
-	if failure == nil {
-		return finishTask(rt, stdout, exitCode, workspaceDir, "")
-	}
-
-	notef(ctx, "task %q failed (%s); invoking fix agent %q", rt.Name, failure, rt.Fix.Agent)
-
-	// The fix agent is a dispatch point like any other, so it records — without
-	// this a job's assert.execution reads [check] whether the fix ran or the
-	// task passed first try, which is the one difference a fix: fixture exists
-	// to pin. It lands BEFORE the task's own entry because entries are recorded
-	// as each thing completes and the fix agent finishes inside the task step,
-	// the same ordering that puts a step ahead of its hooks.
-	recordExecution(ctx, rt.Fix.Agent)
-
-	// The step that invoked it, so the fix conversation's own turns and tool
-	// calls publish under it rather than nowhere (see agent.RunFix).
-	jobName, stepIndex := currentStepRef(ctx)
-
-	// Without the task's secrets: nobody granted them to the fix agent, and every tool it runs (its rerun of the task included) reads the context's env, prints into its transcript and answers to the model.
-	fixCtx := shell.WithSecretEnv(ctx, nil)
-
-	err = agent.RunFix(fixCtx, cfg, jobName, stepIndex, rt, st, taskFailureOutput(failure, stdout, stderr, exitCode), workspaceDir, runner)
-	if err != nil {
-		return fmt.Errorf("fix agent %q: %w", rt.Fix.Agent, err)
-	}
-
-	// Verdict: re-run the command (its run:, not its fix:) and judge that.
-	stdout, _, exitCode, err = runCaptured(ctx, runner, rt)
-	if err != nil {
-		return err
-	}
-
-	return finishTask(rt, stdout, exitCode, workspaceDir,
-		fmt.Sprintf("still failing after fix agent %q", rt.Fix.Agent))
-}
-
-// taskVerdict judges a completed run by the step's own success criteria: its
-// assert: when the task declared one, its exit code otherwise. nil means the
-// run passed.
-//
-// Separate from finishTask because runFixTask has to ask the question before
-// it publishes anything — a repair decided by a different rule than the one
-// that grades the result is a repair aimed at the wrong target.
+// taskVerdict judges a completed run by the step's own success criteria: its assert: when the task declared one, its exit code otherwise; nil means the run passed.
 func taskVerdict(rt config.ResolvedTask, stdout string, exitCode int, workspaceDir string) error {
 	if rt.Assert != nil {
 		return assertMismatch(rt.Assert, stdout, exitCode, workspaceDir)
@@ -418,21 +347,11 @@ func taskVerdict(rt config.ResolvedTask, stdout string, exitCode int, workspaceD
 	return nil
 }
 
-// finishTask turns the step's verdict on a completed run into the step's
-// error; runCaptured already published the run's output.
-//
-// attribution, when set, names what already tried and failed to make this run
-// pass, so a step its fixer could not rescue does not read like a step that
-// never had one. That distinction is the first thing an operator wants from a
-// red build of a feature that costs money per invocation.
-func finishTask(rt config.ResolvedTask, stdout string, exitCode int, workspaceDir, attribution string) error {
+// finishTask turns the step's verdict on a completed run into the step's error; runCaptured already published the run's output.
+func finishTask(rt config.ResolvedTask, stdout string, exitCode int, workspaceDir string) error {
 	failure := taskVerdict(rt, stdout, exitCode, workspaceDir)
 	if failure == nil {
 		return nil
-	}
-
-	if attribution != "" {
-		failure = fmt.Errorf("%s: %w", attribution, failure)
 	}
 
 	return fmt.Errorf("task %q: %w", rt.Name, outcome.Fail(failure))
@@ -455,7 +374,7 @@ func runAssertedTask(ctx context.Context, runner shell.Runner, rt config.Resolve
 	local := rt
 	local.Assert = &here
 
-	err = finishTask(local, stdout, exitCode, workspaceDir, "")
+	err = finishTask(local, stdout, exitCode, workspaceDir)
 	if err != nil || (len(there.Files) == 0 && len(there.Shape) == 0) {
 		return err
 	}
@@ -468,7 +387,7 @@ func runAssertedTask(ctx context.Context, runner shell.Runner, rt config.Resolve
 		return fmt.Errorf("task %q: assert: reading the step's container: %w", rt.Name, err)
 	}
 
-	return finishTask(config.ResolvedTask{Name: rt.Name, Assert: &there}, "", 0, copied, "")
+	return finishTask(config.ResolvedTask{Name: rt.Name, Assert: &there}, "", 0, copied)
 }
 
 // splitAssert divides an assert's files: and shape: entries by where their output is: there for one the worker kept, here for the rest and for everything else the assert says.
@@ -528,7 +447,7 @@ func runCaptured(ctx context.Context, runner shell.Runner, rt config.ResolvedTas
 		return "", "", 0, fmt.Errorf("task %q: %w", rt.Name, cancelErr)
 	}
 
-	// Before an assert records it or a fix: agent is shown it: a model must never see a secret the step printed.
+	// Before an assert records it: a secret the step printed must not reach the run record.
 	secrets := redact.SecretsFrom(ctx)
 
 	return secrets.String(stdout), secrets.String(stderr), exitCode, nil
@@ -554,32 +473,4 @@ func assertMismatch(assert *config.Assert, stdout string, exitCode int, workspac
 
 	//nolint:wrapcheck // same: AssertShapeMismatch already phrases the reason as an assert.shape mismatch
 	return config.AssertShapeMismatch(assert.Shape, workspaceDir)
-}
-
-// taskFailureOutput formats a failed run's verdict, exit code and streams
-// into the text seeded into the fix agent's prompt.
-//
-// The verdict is named separately from the exit code because with an assert:
-// they are different facts: a command can exit 0 and still have failed the
-// step, and a fixer told only the exit code would be repairing something the
-// step never asked about.
-func taskFailureOutput(reason error, stdout, stderr string, exitCode int) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "failure: %s\n", reason)
-	fmt.Fprintf(&b, "exit code: %d\n", exitCode)
-
-	if stdout != "" {
-		b.WriteString("stdout:\n")
-		b.WriteString(stdout)
-		b.WriteString("\n")
-	}
-
-	if stderr != "" {
-		b.WriteString("stderr:\n")
-		b.WriteString(stderr)
-		b.WriteString("\n")
-	}
-
-	return b.String()
 }

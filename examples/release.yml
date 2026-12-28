@@ -295,7 +295,7 @@ jobs:
     assert:
       outcome: succeeded
 
-  # No fixer: an agent's shell cannot reach the dind gate, and a fix here lands with a sabotage-proven test. A breaking upstream release holds this job red until a person adapts the code or adds a go.mod exclude.
+  # No repair agent: an agent's shell cannot reach the dind gate, and a fix here lands with a sabotage-proven test. A breaking upstream release holds this job red until a person adapts the code or adds a go.mod exclude.
   - name: bump
     serial: true
     timeout: 90m

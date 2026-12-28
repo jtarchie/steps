@@ -157,36 +157,6 @@ jobs:
 	}
 }
 
-func TestLoadConfigPromptFileInFix(t *testing.T) {
-	t.Parallel()
-
-	path := writeConfig(t, `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-tasks:
-- name: unit
-  run: exit 1
-  fix:
-    agent: fixer
-    message_files: [prompts/fix.md]
-jobs:
-- name: build
-  plan:
-  - task: unit
-`)
-	writeSibling(t, path, "prompts/fix.md", "Fix it.\n")
-
-	cfg, err := LoadConfig(path)
-	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
-
-	if got, want := cfg.Tasks[0].Fix.Messages, []string{"Fix it.\n"}; !slices.Equal(got, want) {
-		t.Errorf("Tasks[0].Fix.Messages = %q, want %q", got, want)
-	}
-}
-
 func TestLoadConfigTaskFileWholeDocument(t *testing.T) {
 	t.Parallel()
 
@@ -230,9 +200,6 @@ func TestLoadConfigTaskFileDocumentReachesTheStep(t *testing.T) {
 	t.Parallel()
 
 	path := writeConfig(t, `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
 tasks:
 - name: unit
   file: ci/unit.yml
@@ -244,7 +211,6 @@ jobs:
 	writeSibling(t, path, "ci/unit.yml", `
 run: echo from-document
 image: alpine
-fix: fixer
 inputs: [src]
 outputs: [bin]
 env: [GOPATH]
@@ -262,7 +228,6 @@ network: none
 	}
 
 	for field, ok := range map[string]bool{
-		"fix":     resolved.Fix != nil && resolved.Fix.Agent == "fixer",
 		"inputs":  slices.Equal(resolved.Inputs, []string{"src"}),
 		"outputs": slices.Equal(resolved.Outputs, []string{"bin"}),
 		"env":     slices.Equal(resolved.Env, []string{"GOPATH"}),
@@ -373,10 +338,10 @@ func TestMergeDocumentInlineWins(t *testing.T) {
 
 	one, two := 1, 2
 
-	task := Task{Image: "entry", Fix: &FixSpec{Agent: "entry"}, Outputs: []string{"entry"}}
-	mergeTaskDocument(&task, Task{Image: "doc", Fix: &FixSpec{Agent: "doc"}, Outputs: []string{"doc"}, Privileged: true})
+	task := Task{Image: "entry", Outputs: []string{"entry"}}
+	mergeTaskDocument(&task, Task{Image: "doc", Outputs: []string{"doc"}, Privileged: true})
 
-	if task.Image != "entry" || task.Fix.Agent != "entry" || !slices.Equal(task.Outputs, []string{"entry"}) {
+	if task.Image != "entry" || !slices.Equal(task.Outputs, []string{"entry"}) {
 		t.Errorf("the document overrode the task entry's own fields: %+v", task)
 	}
 

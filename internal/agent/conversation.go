@@ -467,7 +467,7 @@ func runConversationLoop(ctx context.Context, llm model.LLM, conv agentConversat
 	// this function, and finish() is not safe to call twice on one pointer
 	// (it adds this attempt's spend into the job total unconditionally, and
 	// double-charges a delegating parent). Whichever caller owns a
-	// conversation's whole lifetime — RunFix for its one-shot conversation,
+	// conversation's whole lifetime —
 	// runPreparedWithFailover for a step's whole (possibly multi-source)
 	// sequence, subagent.go's preparedSubAgent.run for a delegation — calls
 	// finish() exactly once, after that lifetime ends.

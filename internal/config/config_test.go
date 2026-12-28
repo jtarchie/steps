@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -1056,85 +1055,6 @@ tools:
 	}
 }
 
-func TestFixSpecUnmarshalScalar(t *testing.T) {
-	t.Parallel()
-
-	var v struct {
-		Fix *FixSpec `yaml:"fix"`
-	}
-
-	err := yaml.Unmarshal([]byte("fix: fixer\n"), &v) //nolint:musttag // FixSpec decodes itself (UnmarshalYAML); musttag knows only yaml.v3's Unmarshaler
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if v.Fix == nil || v.Fix.Agent != "fixer" {
-		t.Fatalf("Fix = %+v, want agent=fixer", v.Fix)
-	}
-}
-
-func TestFixSpecUnmarshalMapping(t *testing.T) {
-	t.Parallel()
-
-	const doc = `
-fix:
-  agent: fixer
-  messages:
-    - only touch parser.go
-  dir: repo
-  attempts: 2
-  tools: [read_file, run_shell]
-`
-
-	var v struct {
-		Fix *FixSpec `yaml:"fix"`
-	}
-
-	err := yaml.Unmarshal([]byte(doc), &v) //nolint:musttag // FixSpec decodes itself (UnmarshalYAML); musttag knows only yaml.v3's Unmarshaler
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	got := v.Fix
-	if got == nil {
-		t.Fatal("Fix is nil")
-	}
-
-	if got.Agent != "fixer" || got.Dir != "repo" {
-		t.Errorf("Fix = %+v, want the mapping's values", got)
-	}
-
-	if want := []string{"only touch parser.go"}; !slices.Equal(got.Messages, want) {
-		t.Errorf("Fix.Messages = %q, want %q", got.Messages, want)
-	}
-
-	if got.Attempts == nil || *got.Attempts != 2 {
-		t.Errorf("Fix.Attempts = %v, want 2", got.Attempts)
-	}
-
-	granted := make([]string, 0, len(got.Tools))
-	for _, tool := range got.Tools {
-		granted = append(granted, tool.Builtin)
-	}
-
-	if strings.Join(granted, ",") != "read_file,run_shell" {
-		t.Errorf("Fix.Tools = %+v, want [read_file run_shell]", got.Tools)
-	}
-}
-
-func TestFixSpecUnmarshalSequenceErrors(t *testing.T) {
-	t.Parallel()
-
-	var v struct {
-		Fix *FixSpec `yaml:"fix"`
-	}
-
-	err := yaml.Unmarshal([]byte("fix: [a, b]\n"), &v) //nolint:musttag // FixSpec decodes itself (UnmarshalYAML); musttag knows only yaml.v3's Unmarshaler
-	if err == nil {
-		t.Error("expected an error for a sequence-node fix entry")
-	}
-}
-
 func TestStableStrings(t *testing.T) {
 	t.Parallel()
 
@@ -1643,76 +1563,6 @@ func TestValidateAgentEndpointsRejectsUserinfo(t *testing.T) {
 		cfg := &Config{Agents: []Agent{{Name: "a", Source: AgentSource{Model: "openai/gpt-4"}}}}
 
 		err := cfg.validateAgentEndpoints()
-		if err != nil {
-			t.Errorf("unexpected error: %v", err)
-		}
-	})
-}
-
-func TestValidateFixAgentImages(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a fix agent with its own image is rejected, from a top-level task", func(t *testing.T) {
-		t.Parallel()
-
-		cfg := &Config{
-			Agents: []Agent{{Name: "fixer", Image: "python:3.12"}},
-			Tasks:  []Task{{Name: "build", Run: "echo hi", Fix: &FixSpec{Agent: "fixer"}}},
-		}
-
-		err := cfg.validateFixAgentImages()
-		if err == nil {
-			t.Error("expected an error for a fix agent with its own image:")
-		}
-	})
-
-	t.Run("a fix agent with its own image is rejected, from a step-level fix override", func(t *testing.T) {
-		t.Parallel()
-
-		cfg := &Config{
-			Agents: []Agent{{Name: "fixer", Image: "python:3.12"}},
-			Jobs: []Job{{Name: "main", Plan: []Step{
-				{Task: "t", Run: "echo hi", Fix: &FixSpec{Agent: "fixer"}},
-			}}},
-		}
-
-		err := cfg.validateFixAgentImages()
-		if err == nil {
-			t.Error("expected an error for a fix agent with its own image:")
-		}
-	})
-
-	t.Run("a fix agent with no image of its own is fine", func(t *testing.T) {
-		t.Parallel()
-
-		cfg := &Config{
-			Agents: []Agent{{Name: "fixer"}},
-			Tasks:  []Task{{Name: "build", Run: "echo hi", Fix: &FixSpec{Agent: "fixer"}}},
-		}
-
-		err := cfg.validateFixAgentImages()
-		if err != nil {
-			t.Errorf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("no fix: anywhere is fine", func(t *testing.T) {
-		t.Parallel()
-
-		cfg := &Config{Tasks: []Task{{Name: "build", Run: "echo hi"}}}
-
-		err := cfg.validateFixAgentImages()
-		if err != nil {
-			t.Errorf("unexpected error: %v", err)
-		}
-	})
-
-	t.Run("a fix: agent name that doesn't resolve is left for run-time FindAgent, not rejected here", func(t *testing.T) {
-		t.Parallel()
-
-		cfg := &Config{Tasks: []Task{{Name: "build", Run: "echo hi", Fix: &FixSpec{Agent: "nonexistent"}}}}
-
-		err := cfg.validateFixAgentImages()
 		if err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}

@@ -1,13 +1,11 @@
 package e2e
 
-// A hook's agent and a task's fix: agent spend real tokens inside a job, and
-// neither has a merkle node. agent_usage used to require one, so their rows
+// A hook's agent spends real tokens inside a job and has no merkle node. agent_usage used to require one, so its rows
 // were never written: `steps runs cost` under-reported the run, and a resumed
 // run seeded its job budget from a ledger missing that spend.
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -76,38 +74,6 @@ func TestRunPageDrawsAHookAgentsSpendOnItsRow(t *testing.T) {
 	if task := headOf(t, body, "task"); strings.Contains(task, "7,000 tokens") {
 		t.Errorf("the hook's spend is drawn on the step it guards:\n%s", task)
 	}
-}
-
-// TestRunPageDrawsAFixAgentsSpendOnItsRow: a fix: agent's spend is drawn on the row of the task it repaired.
-func TestRunPageDrawsAFixAgentsSpendOnItsRow(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	fake := newRepeatingFakeLLM(t, says("done").spending(9000))
-	path := writeFixPipeline(t, dir, fake.URL, failThenPass(filepath.Join(dir, "counter.txt")))
-
-	mustRun(t, "run", path, "--job", "build")
-
-	body := latestRunPage(t, path)
-
-	if task := headOf(t, body, "task"); !strings.Contains(task, "9,000 tokens") {
-		t.Errorf("the repaired task's row does not show its fix agent's 9,000 tokens:\n%s", task)
-	}
-}
-
-// TestRunsCostIncludesAFixAgentsSpend: a fix: agent's tokens are the job's
-// spend too, and are reported as the fix rather than as a plan step.
-func TestRunsCostIncludesAFixAgentsSpend(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	fake := newRepeatingFakeLLM(t, says("done").spending(9000))
-
-	path := writeFixPipeline(t, dir, fake.URL, failThenPass(filepath.Join(dir, "counter.txt")))
-
-	mustRun(t, "run", path, "--job", "build")
-
-	assertRunCostShows(t, path, "fixer (fix)", "9,000", 9000)
 }
 
 // assertRunCostShows runs `steps runs cost` for the pipeline's only run, then

@@ -18,7 +18,7 @@ func reclaimedSession() *plusSession {
 	return s
 }
 
-// An assert:ed or fix:ed task, a guard and an agent's run_shell all run under ExitAsData; reading their reclaimed command as the step's 137 fired on_failure and spent attempts on a machine the cloud took.
+// An assert:ed task, a guard and an agent's run_shell all run under ExitAsData; reading their reclaimed command as the step's 137 fired on_failure and spent attempts on a machine the cloud took.
 func TestASignalledExitAsDataOnAReclaimedWorkerIsAnEviction(t *testing.T) {
 	t.Parallel()
 

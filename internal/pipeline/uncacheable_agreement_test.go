@@ -28,10 +28,6 @@ agents:
 - name: fixer
   source: { model: openrouter/qwen/qwen3.7-flash }
   system: You fix things.
-tasks:
-- name: inherited
-  run: "true"
-  fix: fixer
 jobs:
 - name: j
   plan:
@@ -65,27 +61,24 @@ jobs:
 	}
 
 	cases := map[string]agreeCase{
-		"task":                 {step: task()},
-		"task when":            {step: with(task(), when), want: "when: guard"},
-		"task to":              {step: with(task(), to), want: "to: routing"},
-		"task context from":    {step: with(task(), from), want: "context: from"},
-		"task across":          {step: with(task(), across), want: "across block"},
-		"task fix":             {step: with(task(), func(s *config.Step) { s.Fix = &config.FixSpec{Agent: "fixer"} }), want: "fix: agent"},
-		"task inherited fix":   {step: config.Step{Task: "inherited"}, want: "fix: agent"},
-		"put":                  {step: put, want: "put step"},
-		"put when":             {step: with(put, when), want: "put step"},
-		"agent":                {step: agent, want: "agent step"},
-		"agent context from":   {step: with(agent, from), want: "agent step"},
-		"try":                  {step: tryTask, want: "try step"},
-		"try when":             {step: with(tryTask, when), want: "try step"},
-		"load_var":             {step: config.Step{LoadVar: "v", VarFile: "out/v"}, want: "load_var step"},
-		"load_var when":        {step: with(config.Step{LoadVar: "v", VarFile: "out/v"}, when), want: "when: guard"},
-		"approval":             {step: config.Step{Approval: &config.Approval{Message: "ok?"}}, want: "approval step"},
-		"ensemble":             {step: config.Step{Ensemble: &config.Ensemble{Agents: []config.Step{agent, agent}}}, want: "ensemble block: agent step"},
-		"nested do in race":    {step: blocks["race"](blocks["do"](task(), task())), want: ""},
-		"nested agent":         {step: blocks["do"](blocks["do"](agent)), want: "do block: do block: agent step"},
-		"do of tasks across":   {step: with(blocks["do"](task()), across), want: "across block"},
-		"in_parallel with fix": {step: blocks["in_parallel"](task(), config.Step{Task: "inherited"}), want: "in_parallel block: fix: agent"},
+		"task":               {step: task()},
+		"task when":          {step: with(task(), when), want: "when: guard"},
+		"task to":            {step: with(task(), to), want: "to: routing"},
+		"task context from":  {step: with(task(), from), want: "context: from"},
+		"task across":        {step: with(task(), across), want: "across block"},
+		"put":                {step: put, want: "put step"},
+		"put when":           {step: with(put, when), want: "put step"},
+		"agent":              {step: agent, want: "agent step"},
+		"agent context from": {step: with(agent, from), want: "agent step"},
+		"try":                {step: tryTask, want: "try step"},
+		"try when":           {step: with(tryTask, when), want: "try step"},
+		"load_var":           {step: config.Step{LoadVar: "v", VarFile: "out/v"}, want: "load_var step"},
+		"load_var when":      {step: with(config.Step{LoadVar: "v", VarFile: "out/v"}, when), want: "when: guard"},
+		"approval":           {step: config.Step{Approval: &config.Approval{Message: "ok?"}}, want: "approval step"},
+		"ensemble":           {step: config.Step{Ensemble: &config.Ensemble{Agents: []config.Step{agent, agent}}}, want: "ensemble block: agent step"},
+		"nested do in race":  {step: blocks["race"](blocks["do"](task(), task())), want: ""},
+		"nested agent":       {step: blocks["do"](blocks["do"](agent)), want: "do block: do block: agent step"},
+		"do of tasks across": {step: with(blocks["do"](task()), across), want: "across block"},
 	}
 
 	for kind, block := range blocks {

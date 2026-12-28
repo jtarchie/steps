@@ -304,11 +304,8 @@ jobs:
 	}
 }
 
-// TestE2EFixAndSubAgentsSeeImagesByTheirOwnModel covers the two other places a
-// conversation's tools are built: a task's fix: agent and a delegated child.
-// Each decides what read_file returns by ITS OWN model — a sighted child of a
-// blind parent is shown the image the parent could not be.
-func TestE2EFixAndSubAgentsSeeImagesByTheirOwnModel(t *testing.T) {
+// TestE2ESubAgentsSeeImagesByTheirOwnModel: a delegated child decides what read_file returns by ITS OWN model, so a sighted child of a blind parent is shown the image the parent could not be.
+func TestE2ESubAgentsSeeImagesByTheirOwnModel(t *testing.T) {
 	t.Parallel()
 
 	source, want := writeTestPNG(t)
@@ -320,35 +317,6 @@ func TestE2EFixAndSubAgentsSeeImagesByTheirOwnModel(t *testing.T) {
 
 		return callsTool("read_file", map[string]any{"path": "shots/login.png"})
 	}
-
-	t.Run("fix", func(t *testing.T) {
-		fixer := newRoutedFakeLLM(t, looksAtTheScreenshot)
-
-		path := writePipeline(t, t.TempDir(), fmt.Sprintf(`
-defaults:
-  preflight:
-    disabled: true
-
-agents:
-- name: fixer
-  source: {endpoint: %[1]s/v1/, model: anthropic/claude-sonnet-4.5, api_key_env: STEPS_TEST_AGENT_API_KEY}
-  tools: [read_file]
-
-jobs:
-- name: build
-  plan:
-  - task: check
-    inputs: []
-    run: mkdir -p shots && cp %[2]q shots/login.png && exit 1
-    fix: fixer
-`, fixer.URL, source))
-
-		_ = stepsRun(t, []string{"run", path, "--job", "build"}) // the task stays broken; what the fixer saw is the point
-
-		if !slices.ContainsFunc(fixer.allRequests(), func(req capturedRequest) bool { return slices.Contains(req.images(), dataURL) }) {
-			t.Error("a sighted fix agent was never shown the image it read")
-		}
-	})
 
 	t.Run("sub-agent", func(t *testing.T) {
 		lead := newRoutedFakeLLM(t, func(req capturedRequest) turn {

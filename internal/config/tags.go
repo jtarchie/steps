@@ -131,21 +131,6 @@ func (c *Config) validateTagsOnAgent() error {
 			}
 		}
 
-		// Same split, reached a different way: a task's fix: builds an
-		// agent from THIS step, with its file tools on the local directory
-		// and its run_shell on the runner the task uses. The agent rule
-		// above does not see it, because the step is a task.
-		//
-		// The RESOLVED fix:, for the same reason the agent rule above reads
-		// a resolved step: a step that names a tasks: entry inherits
-		// that entry's fix: (see ResolveTask), so checking only the step's
-		// own let exactly this split through — the command ran on the
-		// worker while the repair agent read the local workspace.
-		if c.resolvedStepFix(*step) != nil {
-			return placed.hint(fmt.Errorf("%s: tags: is not valid on a task with fix: — the repair agent reads this machine's copy of the step while its commands would run on the worker",
-				where))
-		}
-
 		return nil
 	})
 }
@@ -360,23 +345,6 @@ func (c *Config) checkPlacedAgentTool(label, agentName string, spec ToolSpec) er
 	}
 
 	return nil
-}
-
-// resolvedStepFix reports the fix: a task step would actually run with,
-// merging the step's own over the tasks: entry it references. It answers nil
-// for anything it cannot resolve, leaving that error to whichever validator
-// owns it.
-func (c *Config) resolvedStepFix(step Step) *FixSpec {
-	if step.Fix != nil {
-		return step.Fix
-	}
-
-	task := c.taskEntry(step)
-	if task == nil {
-		return nil
-	}
-
-	return task.Fix
 }
 
 // placement is the tags: a step runs under and, when it did not say so

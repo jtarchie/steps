@@ -28,22 +28,13 @@ type Step struct {
 	// Supersede, on a version: every get, names the version field that groups the job's builds (a pull request's number, a push's branch): an older build of the same value, queued or running, is stopped once a newer version of it arrives. A deliberate divergence from Concourse, which has no such setting. Never hashed: it decides which versions are built at all, and a built version's key already holds the version.
 	Supersede string `yaml:"supersede,omitempty"`
 	// Task labels a task step. If Run is also set, the step is inline and
-	// Run/Fix below are used as-is. If Run is empty, Task instead names a
-	// tasks: entry (see Task) to resolve run/fix from; this step's own Fix,
-	// if set, overrides the referenced task's Fix for this step only.
+	// Run below is used as-is. If Run is empty, Task instead names a tasks: entry (see Task) to resolve run from.
 	Task string `kind:"task"          yaml:"task,omitempty"`
 	Run  string `yaml:"run,omitempty"`
 	// RunFile loads Run's text from a file at a path relative to the pipeline
 	// file's directory, instead of writing it inline (see LoadConfig's
 	// resolveFileIncludes). Mutually exclusive with Run. Task steps only.
 	RunFile string `yaml:"run_file,omitempty"`
-	// Fix, on a task step, names an agent to invoke when a run misses the
-	// step's own success criteria — its Assert when it declares one, a
-	// nonzero exit otherwise. The agent is seeded with that verdict and the
-	// captured output and given the task itself as a rerun tool; the command
-	// is then re-run and judged by the same rule. A run that already passes
-	// never constructs the agent. See FixSpec.
-	Fix *FixSpec `yaml:"fix,omitempty"`
 	// Put names a resource to run its out command against.
 	Put string `kind:"put" yaml:"put,omitempty"`
 	// Params are passed through to the resource command this step runs, as
@@ -314,7 +305,7 @@ type Step struct {
 	// the step resolved to (see visitPlacements).
 	//
 	// Invalid on try:, race: and ensemble: steps, on an agent without image:
-	// or a CLI agent, on a task with fix: (each would leave half a step on
+	// or a CLI agent (each would leave half a step on
 	// each machine), and on a get or put whose type is not shell-backed —
 	// inherited or not.
 	Tags []string `yaml:"tags,omitempty"`
@@ -627,7 +618,7 @@ type FileRef struct {
 
 // UnmarshalYAML decodes a FileRef from either a scalar (a pipeline-relative
 // path) or a mapping ({artifact, path}) YAML node — the same scalar-or-mapping
-// idiom as WhenSpec/FixSpec.
+// idiom as WhenSpec.
 func (f *FileRef) UnmarshalYAML(value *yaml.Node) error {
 	switch value.Kind { //nolint:exhaustive // yaml.Node.Kind covers document/alias kinds that can't appear here
 	case yaml.ScalarNode:

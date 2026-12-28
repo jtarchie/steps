@@ -77,19 +77,9 @@ func unquotedToolValues(cfg *config.Config) []string {
 		tools(fmt.Sprintf("agent %q", a.Name), a.Tools)
 	}
 
-	for _, task := range cfg.Tasks {
-		if task.Fix != nil {
-			tools(fmt.Sprintf("task %q fix", task.Name), task.Fix.Tools)
-		}
-	}
-
 	for _, job := range cfg.Jobs {
 		_ = job.VisitSteps(func(label string, step *config.Step) error {
 			tools(label, step.Tools)
-
-			if step.Fix != nil {
-				tools(label+" fix", step.Fix.Tools)
-			}
 
 			return nil
 		})

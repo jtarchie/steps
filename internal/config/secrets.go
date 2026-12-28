@@ -210,12 +210,6 @@ func (c *Config) validateAgentSecrets() error {
 		return err
 	}
 
-	for _, fix := range c.fixSpecs() {
-		if fix != nil && withSecrets(fix.Agent) {
-			return fmt.Errorf("fix: names agent %q, which has secrets:; a fix agent never receives secrets", fix.Agent)
-		}
-	}
-
 	return c.validateSourceSecrets()
 }
 
@@ -374,24 +368,6 @@ func (c *Config) withSubAgents(names []string) []string {
 	return out
 }
 
-// fixSpecs is every fix: in the pipeline, on tasks: entries and on steps.
-func (c *Config) fixSpecs() []*FixSpec {
-	fixes := []*FixSpec{}
-	for _, task := range c.Tasks {
-		fixes = append(fixes, task.Fix)
-	}
-
-	for _, job := range c.Jobs {
-		_ = job.visitSteps(func(_ string, step *Step) error {
-			fixes = append(fixes, step.Fix)
-
-			return nil
-		})
-	}
-
-	return fixes
-}
-
 func checkSecretsMap(context string, secrets map[string]string, env []string) error {
 	for _, name := range slices.Sorted(maps.Keys(secrets)) {
 		err := checkEnvName(context+" secrets", name)
@@ -539,7 +515,7 @@ func (c *Config) modelKeyUses(job Job, add func(map[string]string, SecretUse)) {
 	}
 }
 
-// mcpTokenUses adds the token of every secret-backed server a job reaches: through an agent's grant, a fix: block's, or a resource whose type is backed by the server. The resource's name is left out, as the lookup has only the job to scope on.
+// mcpTokenUses adds the token of every secret-backed server a job reaches: through an agent's grant or a resource whose type is backed by the server. The resource's name is left out, as the lookup has only the job to scope on.
 func (c *Config) mcpTokenUses(job Job, add func(map[string]string, SecretUse)) {
 	for _, server := range c.MCPServers {
 		// The token only: an oauth server's client secret is fetched by a login, never by a run.
@@ -567,10 +543,8 @@ func (c *Config) jobReachesMCPServer(job Job, server string) (reached, polled bo
 	}
 
 	_ = job.visitSteps(func(_ string, step *Step) error {
-		fix := c.effectiveFix(step)
-
 		switch {
-		case grantsMCPServer(step.Tools, server), fix != nil && grantsMCPServer(fix.Tools, server):
+		case grantsMCPServer(step.Tools, server):
 			reached = true
 		case c.resourceBackedBy(cmp.Or(step.GetResourceName(), step.PutResourceName()), server):
 			reached = true
@@ -593,20 +567,6 @@ func (c *Config) resourceBackedBy(resource, server string) bool {
 	resourceType, err := c.FindResourceType(r.Type)
 
 	return err == nil && resourceType != nil && resourceType.Config.MCP != nil && resourceType.Config.MCP.Server == server
-}
-
-// effectiveFix is the step's own fix:, or its task's.
-func (c *Config) effectiveFix(step *Step) *FixSpec {
-	if step.Fix != nil {
-		return step.Fix
-	}
-
-	task := c.taskEntry(*step)
-	if task == nil {
-		return nil
-	}
-
-	return task.Fix
 }
 
 // resourceUses adds where a get or put of r resolves its secrets: under the job, and outside any run when the poller checks it too.

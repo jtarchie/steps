@@ -1,8 +1,8 @@
 package config
 
 // The mcp_servers: entry — transport, credentials, cwd resolution — plus the
-// places a config can point at one: an agent's tool grant, a fix:'s own tool
-// grant, and a resource type's check/in/out backend.
+// places a config can point at one: an agent's tool grant
+// and a resource type's check/in/out backend.
 
 import (
 	"path/filepath"
@@ -199,13 +199,11 @@ func (c *Config) FindMCPServer(name string) (*MCPServer, error) {
 }
 
 // MCPServerUsers names everything that references the mcp_servers: entry
-// called name: the agents whose tools: grant it, the fix: blocks (on a tasks:
-// entry or on a step) whose own tools: grant it, and the resource types whose
+// called name: the agents whose tools: grant it and the resource types whose
 // mcp: backend calls it. Those are every place an MCP grant may appear — a
 // step's own tools: cannot introduce one, see rejectInlineMCPTools.
 //
-// Each user is named once however many of the server's tools it grants, and a
-// job is named once however many of its steps fix with it: the question this
+// Each user is named once however many of the server's tools it grants: the question this
 // answers is "who reaches this server", not "how often".
 //
 // A server with no users is configured and unreachable by any step, which is
@@ -217,7 +215,7 @@ func (c *Config) MCPServerUsers(name string) []string {
 	seen := map[string]bool{}
 
 	for _, user := range slices.Concat(
-		c.agentMCPUsers(name), c.fixMCPUsers(name), c.resourceTypeMCPUsers(name), c.exportMCPUsers(name),
+		c.agentMCPUsers(name), c.resourceTypeMCPUsers(name), c.exportMCPUsers(name),
 	) {
 		if !seen[user] {
 			seen[user] = true
@@ -248,30 +246,6 @@ func (c *Config) agentMCPUsers(name string) []string {
 		if grantsMCPServer(agent.Tools, name) {
 			users = append(users, "agent "+agent.Name)
 		}
-	}
-
-	return users
-}
-
-// fixMCPUsers covers both places a fix: can be written: on a tasks: entry and
-// on the step itself (which may override the task's).
-func (c *Config) fixMCPUsers(name string) []string {
-	var users []string
-
-	for i := range c.Tasks {
-		if fix := c.Tasks[i].Fix; fix != nil && grantsMCPServer(fix.Tools, name) {
-			users = append(users, "task "+c.Tasks[i].Name+" fix")
-		}
-	}
-
-	for _, job := range c.Jobs {
-		_ = job.visitSteps(func(_ string, step *Step) error {
-			if step.Fix != nil && grantsMCPServer(step.Fix.Tools, name) {
-				users = append(users, "job "+job.Name+" fix")
-			}
-
-			return nil
-		})
 	}
 
 	return users

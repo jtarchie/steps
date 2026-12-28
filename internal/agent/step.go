@@ -411,9 +411,8 @@ func truncateArgs(args map[string]any, secrets *redact.Secrets) map[string]any {
 // It runs the conversation ONCE. attempts: retries the failing request, down
 // in llmclient/requests.go, which is why nothing here loops: a restart discarded every
 // accumulated turn and re-billed the whole conversation to re-ask a question
-// the transport had already retried and given up on. Shared by
-// runPreparedWithFailover (failover.go, one call per source it tries) and
-// RunFix so all spend attempts: on the same thing.
+// the transport had already retried and given up on. Called by
+// runPreparedWithFailover (failover.go, one call per source it tries).
 func runOneConversation(
 	ctx context.Context,
 	ri config.ResolvedInvocation,
@@ -438,15 +437,14 @@ func runOneConversation(
 
 	// The failover cascade passes noAgentDeadline (its cascadeCtx owns the
 	// step's budget and marks at its own return), so this fires only for the
-	// callers that hand a real timeout in: RunFix, and the fix path's hooks.
+	// callers that hand a real timeout in.
 	return result, outcome.FailOnDeadline(ctx, convCtx, err) //nolint:wrapcheck // classification wrapper; the step caller adds its own context
 }
 
 // RunHook runs an agent step as a hook: it resolves, materializes, runs the
 // conversation, evaluates its assert, and captures declared outputs exactly
 // like a plan step, but records no merkle node or job_run — the enclosing
-// step/job records the aggregate outcome (the same no-record contract as
-// RunFix). A returned error is already outcome-marked where appropriate (see
+// step/job records the aggregate outcome. A returned error is already outcome-marked where appropriate (see
 // runAgentConversation), so the caller's hook classification works unchanged.
 //
 // The assert runs here for the same reason a task hook's does (see
@@ -516,8 +514,7 @@ func RunHook(ctx context.Context, cfg *config.Config, jobName string, step confi
 // which job, then gives the conversation its live identity, so every turn it
 // takes is publishable as belonging to this run, job, and step. Not done in
 // prepareAgentStep because only PreparedStep.Run and RunHook hold the store handle,
-// the job's name and the step's position; a fix conversation has none of
-// them, and publishes nothing.
+// the job's name and the step's position.
 func bindRun(ctx context.Context, p *preparedAgentStep, st StepStore, jobName string, stepIndex int, stepName string) {
 	p.conv.env.ask.st = st
 	p.conv.env.ask.jobName = jobName

@@ -163,8 +163,8 @@ jobs:
 	}
 }
 
-// A sub-agent and a fix agent are hosted agents too: each needs a key, and the key never reaches a tool, so neither is refused the way an agent's own secrets: is.
-func TestSubAgentsAndFixAgentsUseASecretBackedKey(t *testing.T) {
+// A sub-agent is a hosted agent too: it needs a key, and the key never reaches a tool, so it is not refused the way an agent's own secrets: is.
+func TestSubAgentsUseASecretBackedKey(t *testing.T) {
 	t.Parallel()
 
 	_, path, config, vault := cliSecretsFixture(t, nil)
@@ -182,14 +182,12 @@ defaults:
 agents:
 - name: helper
   description: looks things up
-  source: &keyed
+  source:
     endpoint: `+keyed.URL+`/v1/
     model: test-model
     api_key_env: `+keyOnlyInVault+`
     secrets:
       `+keyOnlyInVault+`: ((ci:model_key))
-- name: fixer
-  source: *keyed
 - name: lead
   source: {endpoint: `+lead.URL+`/v1/, model: test-model, api_key_env: STEPS_TEST_AGENT_API_KEY}
   tools: [{agent: helper}]
@@ -199,16 +197,12 @@ jobs:
   plan:
   - agent: lead
     messages: [delegate it]
-  - task: broken
-    run: exit 1
-    fix: fixer
 `)
 
 	_, _ = runAndCapture(t, "run", "--config", config, path)
 
-	// The delegation and the repair: two conversations, each opened with the vault's key.
-	if got := keyed.requestCount(); got < 2 {
-		t.Fatalf("the secret-backed model served %d request(s), want the sub-agent's and the fix agent's", got)
+	if got := keyed.requestCount(); got < 1 {
+		t.Fatalf("the secret-backed model served %d request(s), want the sub-agent's", got)
 	}
 
 	assertEveryBearer(t, keyed, e2eModelKey)

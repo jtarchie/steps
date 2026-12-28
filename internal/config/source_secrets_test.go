@@ -16,7 +16,6 @@ func TestSourceSecretsLoadWhereTheModelClientReadsThem(t *testing.T) {
 		"named":            sourceSecretsPipeline("{ endpoint: 'http://x/v1/', model: m, api_key_env: K, secrets: { K: ((ci:key)) } }", ""),
 		"provider default": sourceSecretsPipeline("{ model: openrouter/x, secrets: { OPENROUTER_API_KEY: ((ci:key)) } }", ""),
 		"fallback":         sourceSecretsPipeline("{ model: openrouter/x }", "  fallback:\n  - source: { model: openai/y, api_key_env: K2, secrets: { K2: ((ci:backup)) } }\n"),
-		"fix agent":        sourceSecretsPipeline("{ model: openrouter/x, secrets: { OPENROUTER_API_KEY: ((ci:key)) } }", "tasks:\n- name: t\n  run: 'true'\n  fix: reviewer\n"),
 		"sub-agent":        sourceSecretsPipeline("{ model: openrouter/x, secrets: { OPENROUTER_API_KEY: ((ci:key)) } }", "- name: lead\n  source: { model: openrouter/y }\n  tools: [{agent: reviewer, description: d}]\n"),
 	} {
 		cfg, err := Parse([]byte(pipeline), "test", nil)

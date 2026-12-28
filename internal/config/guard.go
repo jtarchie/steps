@@ -24,7 +24,7 @@ import (
 // inputs — so it can read what the step reads.
 //
 // It implements yaml.Unmarshaler for the same scalar-or-mapping reason
-// FixSpec does: `when: test -f x` is the common case, `when: {run: ...}` the
+// ToolSpec does: `when: test -f x` is the common case, `when: {run: ...}` the
 // explicit one.
 type WhenSpec struct {
 	Run string

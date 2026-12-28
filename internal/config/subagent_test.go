@@ -215,28 +215,6 @@ jobs:
 `,
 			want: "agent cycle detected",
 		},
-		{
-			name: "fix agent grants sub-agent",
-			pipeline: `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools:
-  - run_shell
-  - agent: extra
-    description: d
-- name: extra
-  source: { model: lmstudio/qwen }
-tasks:
-- name: unit
-  run: "true"
-  fix: fixer
-jobs:
-- name: j
-  plan: [{ task: unit, inputs: [] }]
-`,
-			want: "which a fix agent may not use",
-		},
 	}
 
 	for _, tc := range cases {
@@ -383,9 +361,6 @@ agents:
   source: { model: lmstudio/qwen }
 ` + image + `
   tools: [{ mcp: lsp }]
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools: [{ mcp: lsp }]
 jobs:
 - name: j
   plan:
@@ -403,43 +378,4 @@ jobs:
 			t.Errorf("LoadConfig: %v", err)
 		}
 	}
-
-	fix := `
-mcp_servers:
-- name: lsp
-  command: gopls
-  cwd: repo
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools: [{ mcp: lsp }]
-jobs:
-- name: j
-  plan:
-  - task: t
-    image: busybox
-    run: "true"
-    fix: fixer
-`
-	wantLoadError(t, writeConfig(t, fix), "cwd: repo")
-
-	// fix.tools selects the agent's grant by bare name, which only resolving the grant reveals as the mcp: one.
-	selected := `
-mcp_servers:
-- name: lsp
-  command: gopls
-  cwd: repo
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools: [{ mcp: lsp }, read_file]
-jobs:
-- name: j
-  plan:
-  - task: t
-    image: busybox
-    run: "true"
-    fix: { agent: fixer, tools: [lsp] }
-`
-	wantLoadError(t, writeConfig(t, selected), "cwd: repo")
 }

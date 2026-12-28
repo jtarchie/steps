@@ -104,7 +104,7 @@ func prefixedStream(label string, dst io.Writer) (w io.Writer, flush func()) {
 // PrefixLines prepends "[label] " to every line of s (splitting on \n and
 // rejoining, so a trailing partial line — s not ending in \n — is prefixed
 // too without gaining a synthetic newline it didn't have). Used for output
-// that's captured in full before being printed (runAssertedTask/runFixTask's
+// that's captured in full before being printed (runAssertedTask's
 // post-hoc printTaskOutput), as opposed to prefixedWriter's live-streaming
 // case. Returns s unchanged when label is "" or s is empty.
 func PrefixLines(label, s string) string {

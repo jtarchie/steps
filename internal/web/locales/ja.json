@@ -296,7 +296,7 @@
  "job.crumb.detail": "詳細",
  "job.dependson": "依存先",
  "job.dials": "エージェントの上限",
- "job.dials.note": "— 各エージェントステップが従う制限（fix: やサブエージェントには独自の制限があります）",
+ "job.dials.note": "— 各エージェントステップが従う制限（サブエージェントには独自の制限があります）",
  "job.feeds": "出力先",
  "job.fromthisjob": "このジョブから",
  "job.history": "実行履歴",

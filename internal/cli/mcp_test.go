@@ -95,7 +95,7 @@ func TestMCPToolsUnknownServer(t *testing.T) {
 }
 
 // mcpListPipeline writes a pipeline whose mcp_servers: cover both transports
-// and every consumer kind — an agent tool grant, a fix:'s own grant, and a
+// and every consumer kind — agent tool grants and a
 // resource type's mcp: backend — which is what the USED BY column is made of.
 //
 // The stdio entries deliberately name a binary no machine has: the ✗ row is
@@ -132,8 +132,9 @@ agents:
   tools:
   - mcp: test
     tool: ping
-- name: fixer
+- name: editor
   source: { model: openrouter/qwen/qwen3.7-flash, api_key_env: OPENROUTER_API_KEY }
+  tools: [{ mcp: perstep }]
 
 jobs:
 - name: build
@@ -141,9 +142,6 @@ jobs:
   - task: noop
     run: "true"
     inputs: []
-    fix:
-      agent: fixer
-      tools: [{ mcp: perstep }]
 `
 
 	err := os.WriteFile(path, []byte(yaml), 0o600)
@@ -175,9 +173,7 @@ func TestMCPListProbesEveryServer(t *testing.T) {
 		"NAME", "TRANSPORT", "TARGET", "AUTH", "USED BY", "STATUS",
 		"test", "http", ts.URL, "none", "agent caller", "✓ 1 tool",
 		"local", "stdio", "steps-no-such-mcp-server mcp", "cwd: /tmp", "resource_type pings", "✗",
-		// A fix:'s own tools: is a grant like any other — the server it names
-		// is reachable by a step, so it is not "(unused)".
-		"perstep", "job build fix",
+		"perstep", "agent editor",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("mcp list output is missing %q:\n%s", want, out)

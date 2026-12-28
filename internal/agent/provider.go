@@ -1,8 +1,7 @@
 // Package agent runs an agent step's LLM tool-calling conversation: it
 // resolves the agent's model/connection, compiles the step's granted tools,
 // drives the request/tool-execute/append loop (see runAgentConversation),
-// and enforces required: true tools via the provider's tool_choice. It also
-// runs a task's fix: agent (RunFix) on the same conversation machinery.
+// and enforces required: true tools via the provider's tool_choice.
 package agent
 
 import (

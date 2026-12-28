@@ -9,14 +9,13 @@ import (
 	"strings"
 )
 
-// ResolvedTask is a task step's run/fix, resolved against either the step's
+// ResolvedTask is a task step's run, resolved against either the step's
 // own inline fields or a tasks: entry it references by name. Both the merkle
 // planner and the executor call ResolveTask so plan-time hashing and
 // run-time execution stay in lockstep.
 type ResolvedTask struct {
 	Name    string
 	Run     string
-	Fix     *FixSpec
 	Inputs  []string
 	Outputs []string
 	// InputMapping/OutputMapping rename declared inputs/outputs onto plan-
@@ -67,14 +66,14 @@ type ResolvedTask struct {
 
 // ResolveTask resolves step into a ResolvedTask: a step carrying its own
 // run: is inline and used as-is; otherwise step.Task names a tasks: entry,
-// whose run/fix/inputs/outputs/image/timeout are used, except the step's own
-// fix:, inputs:, outputs:, image:, and timeout:, if set (non-nil/non-empty),
+// whose run/inputs/outputs/image/timeout are used, except the step's own
+// inputs:, outputs:, image:, and timeout:, if set (non-nil/non-empty),
 // which override the referenced task's for this step only — the same override
-// idiom for all five.
+// idiom for all four.
 func (c *Config) ResolveTask(step Step) (ResolvedTask, error) {
 	if step.Run != "" {
 		return ResolvedTask{
-			Name: step.Task, Run: step.Run, Fix: step.Fix,
+			Name: step.Task, Run: step.Run,
 			Inputs: step.InputNames(), Outputs: step.Outputs, Image: step.Image, Env: step.Env, Secrets: step.Secrets, User: step.User, Network: step.Network,
 			Privileged: step.Privileged, Limits: step.Limits, Sandbox: step.Sandboxed(), Timeout: step.Timeout,
 			InputMapping: step.InputMapping, OutputMapping: step.OutputMapping,
@@ -85,11 +84,6 @@ func (c *Config) ResolveTask(step Step) (ResolvedTask, error) {
 	task, err := c.FindTask(step.Task)
 	if err != nil {
 		return ResolvedTask{}, fmt.Errorf("task %q: %w", step.Task, err)
-	}
-
-	fix := task.Fix
-	if step.Fix != nil {
-		fix = step.Fix
 	}
 
 	inputs := task.Inputs.names()
@@ -112,7 +106,7 @@ func (c *Config) ResolveTask(step Step) (ResolvedTask, error) {
 	secrets := resolveSecrets(task.Secrets, step)
 
 	return ResolvedTask{
-		Name: step.Task, Run: task.Run, Fix: fix, Inputs: inputs, Outputs: outputs,
+		Name: step.Task, Run: task.Run, Inputs: inputs, Outputs: outputs,
 		Image: runtime.Image, Env: runtime.Env, Secrets: secrets, User: runtime.User, Network: runtime.Network, ExtraHosts: runtime.ExtraHosts,
 		Privileged: runtime.Privileged, Limits: runtime.Limits, Sandbox: runtime.Sandbox, Timeout: timeout,
 		InputMapping: step.InputMapping, OutputMapping: step.OutputMapping, Assert: step.Assert,

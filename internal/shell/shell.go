@@ -166,7 +166,7 @@ type RunnerSpec struct {
 	// the worker files them under their digests and reports the digests, and
 	// the bytes come home only when something on this machine reads them.
 	// Wrong for a step whose outputs are read here as part of the step
-	// itself — an assert: files:, a fix: agent's file tools — so the caller
+	// itself, a collecting cell, so the caller
 	// sets it only when nothing does. Read only by the venue.
 	DeferFetch bool
 	// RemoteInputs are inputs whose bytes are NOT under Cwd: a worker holds
@@ -572,7 +572,7 @@ func (w *spillWriter) resultFromFile() string {
 // was saved to, and a preview of its head. Shared by spillWriter (streaming
 // command output, via resultFromFile) and internal/agent's one-shot
 // spillOrTruncate (MCP tool text/structured content, a sub-agent's final
-// answer, a fix loop's failure output — all of which already hold their full
+// answer — both of which already hold their full
 // content as a string rather than streaming it), so every spilled-output path produces byte-identical
 // wording rather than each inventing its own.
 func SpillPointerMessage(totalBytes int, path string, preview []byte) string {

@@ -426,24 +426,6 @@ func doubleAttr(span *tracepb.Span, key string) float64 {
 	return 0
 }
 
-// TestOTelTracesAFixAgentAsAnInvocation: a fix agent is an agent too, so its model calls sit under an invoke_agent naming it rather than reading as an unknown agent.
-func TestOTelTracesAFixAgentAsAnInvocation(t *testing.T) {
-	collector := newOTLPCollector(t)
-
-	fake := fixAgentServer(t)
-	_ = stepsRun(t, []string{writeFixPipeline(t, t.TempDir(), fake.URL, "false")})
-
-	spans, _ := collector.snapshot()
-	invoked := findSpan(t, spans, tracepb.Span_SPAN_KIND_INTERNAL, "invoke_agent fixer")
-
-	chats := chatsUnder(spans, invoked)
-	if len(chats) == 0 {
-		t.Fatal("the fix agent's model calls are not under its invoke_agent")
-	}
-
-	assertGenAIIdentity(t, chats[0], "fixer", spanAttr(findSpan(t, spans, tracepb.Span_SPAN_KIND_SERVER, "RUN build"), "cicd.pipeline.run.id"))
-}
-
 // TestOTelCarriesTheTraceIntoAnMCPCall: the trace context rides the request's params._meta, as the MCP conventions ask, so a server on stdio — which has no HTTP headers to carry it — can still parent its work under the tool call that made it.
 func TestOTelCarriesTheTraceIntoAnMCPCall(t *testing.T) {
 	collector := newOTLPCollector(t)

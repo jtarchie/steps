@@ -507,7 +507,7 @@ jobs:
 	}
 }
 
-// A script reached through any other agent role (a fix: agent, an ensemble's judge, an ask_user responder, the judge of a rule) is accepted too.
+// A script reached through any other agent role (an ensemble's judge, an ask_user responder, the judge of a rule) is accepted too.
 func TestUnfencedAcceptsAScriptReachedThroughEveryAgentRole(t *testing.T) {
 	t.Parallel()
 
@@ -556,8 +556,6 @@ jobs:
   - task: compile
     image: alpine:3
     run: make
-    fix:
-      agent: scripter
   - agent: asker
   - agent: ruled
   - ensemble:
@@ -612,8 +610,6 @@ SANDBOX
 
 	const leadStep = "\njobs:\n- name: build\n  plan: [{agent: lead}]\n"
 
-	const fixStep = "\njobs:\n- name: build\n  plan:\n  - {task: compile, image: alpine:3, run: make, fix: {agent: lead}}\n"
-
 	export := func(exportRules, toolRules string) string {
 		return "\nmcp_exports:\n- name: helpers\n  access: \"true\"\n  image: alpine:3\n" + exportRules +
 			"  tools:\n  - {name: status, description: Status., " + toolRules + "run: echo fine}\n" +
@@ -625,8 +621,6 @@ SANDBOX
 		{"a rule's judge under a sandboxed agent", lead("sandbox: true", judged) + leadStep, `agent "lead" in job "build" step 0`},
 		{"an ask_user responder under a container agent", lead("image: alpine:3", asks) + leadStep, `agent "lead" in job "build" step 0`},
 		{"an ask_user responder under a sandboxed agent", lead("sandbox: true", asks) + leadStep, `agent "lead" in job "build" step 0`},
-		{"a fix agent's judge", lead("", judged) + fixStep, `task "compile" in job "build" step 0`},
-		{"a fix agent's responder", lead("", asks) + fixStep, `task "compile" in job "build" step 0`},
 		{"an export's judge", export("  rules: [sane]\n", ""), `mcp_exports "helpers"`},
 		{"an exported tool's judge", export("", "rules: [sane], "), `mcp_exports "helpers"`},
 		{"an ensemble's judge", `

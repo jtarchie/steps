@@ -105,7 +105,7 @@ func TestComposeSessionID(t *testing.T) {
 		t.Parallel()
 
 		// A to:/verdicts: revise loop, a repeatedly-called sub-agent, and a
-		// retrying fix: agent all reuse one prefix; per-invocation scoping
+		// retried agent step all reuse one prefix; per-invocation scoping
 		// would fragment exactly the case caching pays off in.
 		first := composeSessionID("build-TOKEN", "writer")
 		second := composeSessionID("build-TOKEN", "writer")

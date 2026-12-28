@@ -120,7 +120,7 @@ func TestDockerPlusRefusesAStepWithNoImage(t *testing.T) {
 	}
 }
 
-// The local tree must reflect the worker after a FAILED command too: an assert: or a fix: agent reads what the step left.
+// The local tree must reflect the worker after a FAILED command too: an assert: reads what the step left.
 func TestDockerPlusFetchesOutputsAfterANonzeroExit(t *testing.T) {
 	socket := hostDockerSocket(t)
 	before := pidVolumes(t)

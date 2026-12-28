@@ -242,10 +242,6 @@ func (c *Config) validateAgentModels() error {
 	for _, job := range c.Jobs {
 		err := job.visitSteps(func(label string, step *Step) error {
 			name := step.Agent
-			if name == "" && step.Fix != nil {
-				name = step.Fix.Agent
-			}
-
 			if name == "" {
 				return nil
 			}

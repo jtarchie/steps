@@ -57,8 +57,6 @@ func CellHash(cfg *config.Config, cell config.Step, parentHash string) (string, 
 //     decision that has since changed.
 //   - Hooks are side effects the author asked for by name, and no kind of skip
 //     fires them (see internal/pipeline's runNonGetStep).
-//   - A fix: agent runs only when the command failed, so a cache entry records
-//     precisely the case that never needed it.
 //   - An across: cell captures into per-coordinate subdirectories that mean
 //     something only inside the matrix that composed them.
 //   - A step declaring NO outputs: has nothing for a hit to restore, so
@@ -86,7 +84,7 @@ func StepCacheable(cfg *config.Config, step config.Step) bool {
 		// a step that cannot be resolved must not be reported cacheable.
 		rt, err := cfg.ResolveTask(step)
 
-		return err == nil && rt.Fix == nil && len(rt.Outputs) > 0
+		return err == nil && len(rt.Outputs) > 0
 	default:
 		return false
 	}
@@ -112,11 +110,11 @@ func stepRecordsOnlyOutputs(step config.Step) bool {
 		step.OutputSubdir == ""
 }
 
-// taskCellReplayable reports whether a task cell, as it resolves (its tasks: entry's outputs and fix: included), captures nothing and carries no fix:; false when it cannot be resolved.
+// taskCellReplayable reports whether a task cell, as it resolves (its tasks: entry's outputs included), captures nothing; false when it cannot be resolved.
 func taskCellReplayable(cfg *config.Config, cell config.Step) bool {
 	rt, err := cfg.ResolveTask(cell)
 
-	return err == nil && rt.Fix == nil && len(rt.Outputs) == 0
+	return err == nil && len(rt.Outputs) == 0
 }
 
 // UncacheableReason names why a step keeps its chain from being skipped, or ""
@@ -129,8 +127,6 @@ func taskCellReplayable(cfg *config.Config, cell config.Step) bool {
 //   - when:, to: and context: from: are outcomes only the run knows.
 //   - load_var:, approval: and across: produce what they mean at run time, and
 //     a step reading ((.:name)) runs what they produced.
-//   - A task's fix: — including one inherited from its tasks: entry — makes
-//     its success depend on what a model did.
 //   - A block is as cacheable as its branches: its hash folds in every
 //     branch's content, so a cached success of the block is a success of
 //     exactly those branches. A get inside one is not, because the version it
@@ -142,13 +138,9 @@ func UncacheableReason(cfg *config.Config, step config.Step) (string, error) {
 	}
 
 	if step.Task != "" {
-		rt, err := cfg.ResolveTask(step)
+		_, err := cfg.ResolveTask(step)
 		if err != nil {
 			return "", fmt.Errorf("resolve task: %w", err)
-		}
-
-		if rt.Fix != nil {
-			return "fix: agent", nil
 		}
 
 		return "", nil

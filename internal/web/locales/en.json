@@ -305,7 +305,7 @@
  "job.crumb.detail": "detail",
  "job.dependson": "Depends on",
  "job.dials": "Agent dials",
- "job.dials.note": "— the limits each agent STEP runs under (a fix: or sub-agent has its own)",
+ "job.dials.note": "— the limits each agent STEP runs under (a sub-agent has its own)",
  "job.feeds": "Feeds",
  "job.fromthisjob": "from this job",
  "job.history": "Run history",

@@ -147,44 +147,22 @@ func (c *Config) hostStep(label string, step *Step) []HostCommand {
 	return nil
 }
 
-// hostTask is a task whose run: is on the host, or whose fix: agent hands work to an agent that is: the fix agent's own tools run where the task does, and a judge or responder of its does not.
+// hostTask is a task whose run: is on the host.
 func (c *Config) hostTask(label string, step *Step) []HostCommand {
 	task, err := c.ResolveTask(*step)
 	if err != nil {
 		return nil
 	}
 
-	var (
-		delegates []string
-		loose     bool
-	)
-
-	if task.Fix != nil {
-		// As agent.RunFix resolves it: the fix: agent's grant under the fix's own selection.
-		invocation, err := c.ResolveAgentInvocation(Step{Agent: task.Fix.Agent, Tools: task.Fix.Tools})
-		if err == nil {
-			delegates, loose = c.hostDelegates(invocation.ToolSpecs, map[string]bool{task.Fix.Agent: true})
-		}
-	}
-
 	host := HostCommand{Name: step.Task, Where: fmt.Sprintf("task %q in %s", step.Task, label)}
 
 	if task.Image != "" {
-		if len(delegates) == 0 {
-			return nil
-		}
-
-		host.Why, host.Sandboxed = delegateWhy("its fix: agent", delegates, !loose), !loose
-
-		return []HostCommand{host}
+		return nil
 	}
 
 	host.Why = "run: runs on the host; set image:"
-	if task.Fix != nil {
-		host.Why = "run: and its fix: agent's commands run on the host; set image:"
-	}
 
-	host.Sandboxed = task.Sandbox && !loose
+	host.Sandboxed = task.Sandbox
 	host.Why += sandboxed(host.Sandboxed)
 
 	return []HostCommand{host}

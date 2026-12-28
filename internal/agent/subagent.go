@@ -31,8 +31,7 @@ const subAgentRequestParam = config.SubAgentRequestParam
 //
 // The child runs in the CALLER's working directory (env.dir at call time) but
 // under the CHILD's own resolved image, model, persona, dials, max_turns, and
-// tool grant — a sub-agent is a different worker, unlike a fix agent which
-// must reproduce the failing task's exact environment. The child conversation
+// tool grant — a sub-agent is a different worker. The child conversation
 // is not recorded (no merkle node, no job_run): the enclosing agent step
 // records the aggregate outcome, and the parent's own call of this tool is
 // what shows in its trajectory. Its response is still echoed to the
@@ -236,7 +235,7 @@ func (c preparedSubAgent) run(ctx context.Context, args map[string]any, env tool
 		},
 	}
 	// A sub-agent conversation owns its own stepUsage's whole lifetime, the
-	// same as RunFix and runPreparedWithFailover — runConversationLoop no
+	// same as runPreparedWithFailover — runConversationLoop no
 	// longer calls finish() on a caller's behalf (see its own doc comment).
 	// Without this, chargeDelegated never fires: the parent's budget is never
 	// debited for what this delegation spent, and the child's own spend never

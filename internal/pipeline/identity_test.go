@@ -208,11 +208,10 @@ jobs:
 	t.Fatalf("no hook finished:\n%s", out)
 }
 
-// TestJobHookKeepsItsJobAndDropsTheStepIndex pins what a hook body hands to
-// another package (see currentStepRef and agent.RunFix).
+// TestJobHookKeepsItsJobAndDropsTheStepIndex pins the identity a hook body publishes under.
 //
 // Both halves were wrong, in opposite directions. A step-level hook inherited
-// its enclosing step's plan position, so a fix agent's conversation published
+// its enclosing step's plan position, so a hook agent's conversation published
 // under a step the hook is not. A job-level hook inherited nothing at all, so
 // the same conversation published under an empty job name — a real
 // conversation filed under no job.
@@ -220,7 +219,13 @@ func TestJobHookKeepsItsJobAndDropsTheStepIndex(t *testing.T) {
 	t.Parallel()
 
 	// A job-level hook: nothing has tagged the context at all.
-	jobName, index := currentStepRef(withHookIdentity(context.Background(), "deploy", "on_failure"))
+	ref := func(ctx context.Context) (string, int) {
+		identity, _ := ctx.Value(stepIdentityKey{}).(stepIdentity)
+
+		return identity.job, identity.index
+	}
+
+	jobName, index := ref(withHookIdentity(context.Background(), "deploy", "on_failure"))
 	if jobName != "deploy" {
 		t.Errorf("job = %q, want deploy — a job-level hook knows its job even with no plan position", jobName)
 	}
@@ -233,7 +238,7 @@ func TestJobHookKeepsItsJobAndDropsTheStepIndex(t *testing.T) {
 	// must not keep that index.
 	stepCtx := withStepIdentity(context.Background(), "deploy", 3, config.Step{Task: "build"})
 
-	jobName, index = currentStepRef(withHookIdentity(stepCtx, "deploy", "on_failure"))
+	jobName, index = ref(withHookIdentity(stepCtx, "deploy", "on_failure"))
 	if jobName != "deploy" || index != -1 {
 		t.Errorf("step-level hook reported (%q, %d), want (deploy, -1) — it inherited the step's plan position", jobName, index)
 	}

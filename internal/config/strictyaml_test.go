@@ -83,21 +83,6 @@ jobs:
 			want: `message_files at line 9: unknown key "paths" (did you mean "path"?)`,
 		},
 		{
-			name: "fix mapping",
-			pipeline: `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-jobs:
-- name: j
-  plan:
-  - task: t
-    run: "false"
-    fix: { agent: fixer, messsages: retry }
-`,
-			want: `task fix at line 10: unknown key "messsages" (did you mean "messages"?)`,
-		},
-		{
 			name: "tools entry mapping",
 			pipeline: `
 agents:
@@ -206,5 +191,42 @@ func writeFile(t *testing.T, path, content string) {
 	err = os.WriteFile(path, []byte(content), 0o600)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A pipeline written before fix: was removed must be told what replaced it, not only that the key is unknown.
+func TestRemovedFixIsRefusedWithItsReplacement(t *testing.T) {
+	t.Parallel()
+
+	for name, pipeline := range map[string]string{
+		"on a step": `
+agents:
+- name: fixer
+  source: { model: lmstudio/qwen }
+jobs:
+- name: j
+  plan:
+  - task: t
+    run: "false"
+    fix: fixer
+`,
+		"on a tasks: entry": `
+agents:
+- name: fixer
+  source: { model: lmstudio/qwen }
+tasks:
+- name: t
+  run: "false"
+  fix: fixer
+jobs:
+- name: j
+  plan: [{ task: t }]
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			wantLoadError(t, writeConfig(t, pipeline), "fix: was removed")
+		})
 	}
 }

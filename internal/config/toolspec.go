@@ -37,7 +37,7 @@ type ToolSpec struct {
 	//     subset, each keeping its own server-advertised description.
 	//   - neither set ({mcp} alone): grants every tool the server exposes.
 	// Like a sub-agent tool, an MCP grant must live on the agents: entry
-	// (or a fix:'s own tools:), never introduced inline on a step
+	// and is never introduced inline on a step
 	// (enforced by validateMCPToolGrants/resolveEffectiveTools).
 	MCP      string
 	MCPTool  string
@@ -324,9 +324,7 @@ func resolveEffectiveTools(agentTools, stepTools []ToolSpec) ([]ToolSpec, error)
 		}
 
 		// An MCP grant is a capability grant too, for the same reason —
-		// validateMCPToolGrants rejects this at load; guard here too so the
-		// invariant holds for the fix: path as well (RunFix funnels fix.Tools
-		// through this same function, which has no separate load-time walk).
+		// validateMCPToolGrants rejects this at load; guarded here too.
 		if spec.MCP != "" {
 			return nil, fmt.Errorf("mcp tool %q must be granted on the agent, not added inline on a step", spec.MCP)
 		}

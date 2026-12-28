@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A step with its own run: is inline and ResolveTask never reads the same-named tasks: entry, so no rule may read that entry's image, fix or sandbox for it either.
+// A step with its own run: is inline and ResolveTask never reads the same-named tasks: entry, so no rule may read that entry's image or sandbox for it either.
 func TestAnInlineRunIgnoresItsSameNamedTaskEntry(t *testing.T) {
 	t.Parallel()
 
@@ -14,18 +14,6 @@ func TestAnInlineRunIgnoresItsSameNamedTaskEntry(t *testing.T) {
 
 	if got := cfg.PlacedImage(inline); got != "" {
 		t.Errorf("PlacedImage = %q, want \"\": the inline command runs bare", got)
-	}
-
-	if got := cfg.resolvedStepFix(inline); got != nil {
-		t.Errorf("resolvedStepFix = %+v, want nil: the inline command has no fix:", got)
-	}
-
-	if got := cfg.effectiveFix(&inline); got != nil {
-		t.Errorf("effectiveFix = %+v, want nil: the inline command has no fix:", got)
-	}
-
-	if reached, _ := cfg.jobReachesMCPServer(Job{Name: "j", Plan: []Step{inline}}, "docs"); reached {
-		t.Error("an inline step reached the MCP server its namesake entry's fix: grants")
 	}
 
 	if cfg.resolvedStepSandbox(inline) {
@@ -45,15 +33,15 @@ func TestAReferencingStepKeepsItsTaskEntry(t *testing.T) {
 	referenced := Step{Task: "build", Tags: []string{"gpu"}}
 	env, _ := cfg.effectiveEnvAndSecrets(&referenced)
 
-	if cfg.PlacedImage(referenced) != "golang:1.26" || cfg.resolvedStepFix(referenced) == nil || cfg.effectiveFix(&referenced) == nil ||
+	if cfg.PlacedImage(referenced) != "golang:1.26" ||
 		!cfg.resolvedStepSandbox(referenced) || len(env) != 1 {
-		t.Error("a step referencing the entry lost the entry's image, fix, sandbox or env")
+		t.Error("a step referencing the entry lost the entry's image, sandbox or env")
 	}
 }
 
 func namesakeConfig() *Config {
 	return &Config{
-		Tasks: []Task{{Name: "build", Image: "golang:1.26", Run: "go build", Sandbox: true, Env: []string{"BUILD_TOKEN"}, Fix: &FixSpec{Agent: "mender", Tools: []ToolSpec{{MCP: "docs"}}}}},
+		Tasks: []Task{{Name: "build", Image: "golang:1.26", Run: "go build", Sandbox: true, Env: []string{"BUILD_TOKEN"}}},
 	}
 }
 

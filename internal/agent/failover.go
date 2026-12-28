@@ -167,7 +167,7 @@ func runCascade(ctx, cascadeCtx context.Context, prepared preparedAgentStep) (co
 		// model can produce meaningfully different output, and a quality dip
 		// caused by an outage must not look identical to a normal run.
 		//
-		// live is read from the recorder PreparedStep.Run/RunHook/RunFix already set
+		// live is read from the recorder PreparedStep.Run/RunHook already set
 		// up (see step.go's own doc comment on prepared.conv.recorder) rather
 		// than threaded as parameters here — the same reason
 		// runBudgetedTool reads it: this line otherwise names the two

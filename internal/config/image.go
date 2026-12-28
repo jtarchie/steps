@@ -12,11 +12,10 @@ import (
 	"unicode"
 )
 
-// validateImageRules groups the three image:-related load-time checks
+// validateImageRules groups the image:-related load-time checks
 // (grouped into one call so config.validate's own branch count doesn't grow
 // with every image: rule added — see cyclop): image: is invalid on get/put
-// steps, an image: value must not start with '-', and a fix: agent
-// may not set its own image:.
+// steps, and an image: value must not start with '-'.
 func (c *Config) validateImageRules() error {
 	err := c.validateImages()
 	if err != nil {
@@ -28,12 +27,7 @@ func (c *Config) validateImageRules() error {
 		return err
 	}
 
-	err = c.validateArtifactImageEntries()
-	if err != nil {
-		return err
-	}
-
-	return c.validateFixAgentImages()
+	return c.validateArtifactImageEntries()
 }
 
 // validateImages rejects image: on get/put steps: a put's execution image
@@ -149,55 +143,6 @@ func (c *Config) validateExportImageValues() error {
 func checkImageValue(context, image string) error {
 	if strings.HasPrefix(image, "-") {
 		return fmt.Errorf("%s: image %q must not start with '-' (no image reference does)", context, image)
-	}
-
-	return nil
-}
-
-// validateFixAgentImages rejects a fix: agent that sets its own image: —
-// agent.RunFix always executes under the failing task's image (rt.Image),
-// never the fix agent's own, so a fix agent's image: can never take effect.
-// An unresolvable fix: agent name is left for FindAgent to catch at run
-// time, same as everywhere else agent/task names aren't cross-checked at
-// load time.
-func (c *Config) validateFixAgentImages() error {
-	check := func(context string, fix *FixSpec) error {
-		if fix == nil {
-			return nil
-		}
-
-		agent, err := c.FindAgent(fix.Agent)
-		if err != nil {
-			return nil //nolint:nilerr // unresolvable agent name is caught at run time, not here
-		}
-
-		if agent.Image != "" {
-			return fmt.Errorf("%s: fix agent %q sets image: %q, but a fix loop always runs under the failing task's image, not the fix agent's own", context, fix.Agent, agent.Image)
-		}
-
-		if agent.Sandbox {
-			return fmt.Errorf("%s: fix agent %q sets sandbox: true, but a fix loop always runs under the failing task's sandbox, not the fix agent's own — set it on the task", context, fix.Agent)
-		}
-
-		return nil
-	}
-
-	for i := range c.Tasks {
-		task := c.Tasks[i]
-
-		err := check(fmt.Sprintf("task %q", task.Name), task.Fix)
-		if err != nil {
-			return err
-		}
-	}
-
-	for _, job := range c.Jobs {
-		err := job.visitSteps(func(label string, step *Step) error {
-			return check(label, step.Fix)
-		})
-		if err != nil {
-			return err
-		}
 	}
 
 	return nil

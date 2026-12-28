@@ -24,7 +24,7 @@ import (
 // cliProviders is gen_ai.provider.name for a CLI source, whose endpoint the CLI picks.
 var cliProviders = map[string]string{"claude": "anthropic"} //nolint:gochecknoglobals // static, read-only lookup table
 
-// invocation is one invoke_agent span: a step's agent, a fix agent, or a delegation, emitted by whatever called it.
+// invocation is one invoke_agent span: a step's agent or a delegation, emitted by whatever called it.
 type invocation struct {
 	span    trace.Span
 	counts  *llmclient.Invocation

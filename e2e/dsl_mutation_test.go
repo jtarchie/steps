@@ -119,8 +119,6 @@ var stepOperators = []stepOperator{
 	{tag: "passed", apply: replaceFirstOfList("passed", mutantMarker)},
 	{tag: "tools", apply: narrowToolsToReadFile},
 
-	// Remove the repair and the task simply stays broken.
-	{tag: "fix", apply: deleteKey("fix")},
 	// Remove a cache and the step that expected it warm runs cold.
 	{tag: "caches", apply: deleteKey("caches")},
 	// Remove the decision the reader was handed and its consumer has

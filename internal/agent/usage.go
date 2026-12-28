@@ -507,7 +507,7 @@ type saveUsageArgs struct {
 // step that did its work into a failed one. A dropped row costs a line in a
 // cost report; a failed step costs the run.
 //
-// Agent steps, hooks and fix: agents reach here; a hook or fix has no node,
+// Agent steps and hooks reach here; a hook has no node,
 // and its row hangs off the run. Sub-agents never do: their spend is already
 // in the delegating step's row (persistedSnapshot), and a row of their own
 // would count it twice.

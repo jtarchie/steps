@@ -134,7 +134,7 @@ func RunCaptureFullLimited(ctx context.Context, r Runner, script string, maxByte
 // RunCaptureFullLimitedStreamed is RunCaptureFullLimited, also streaming both
 // streams live: run_shell and custom tools, whose model-directed commands
 // were otherwise invisible until the agent's final answer, and a task judged
-// by assert:/fix:, which needs its output both live and in hand.
+// by assert:, which needs its output both live and in hand.
 func RunCaptureFullLimitedStreamed(ctx context.Context, r Runner, script string, maxBytes int, spillDir string) (stdout, stderr string, exitCode int, err error) {
 	return captureFull(ctx, r, Command{Script: script, Stream: StreamBoth, Capture: true, Limit: maxBytes, SpillDir: spillDir, ExitAsData: true})
 }

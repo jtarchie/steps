@@ -177,7 +177,7 @@ func (c *Config) JobNames() []string {
 }
 
 // AgentNames lists every agent this job's plan invokes — plan steps, hook
-// steps, any task's fix: agent, and any sub-agent granted inline on a step —
+// steps, and any sub-agent granted inline on a step —
 // in plan order, deduplicated.
 //
 // It exists for preflight, whose whole point is to check only what THIS job
@@ -200,10 +200,6 @@ func (j Job) AgentNames() []string {
 
 	_ = j.visitSteps(func(_ string, step *Step) error {
 		add(step.Agent)
-
-		if step.Fix != nil {
-			add(step.Fix.Agent)
-		}
 
 		for _, spec := range step.Tools {
 			add(spec.Agent) // a sub-agent grant is another model this job reaches

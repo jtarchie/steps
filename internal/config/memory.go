@@ -70,7 +70,7 @@ func (m StepMemory) ScopeInput() (string, string) {
 // handed.
 //
 // A hook is refused because it has no inputs: of its own to read a scope
-// from. A sub-agent, a fix: agent and an ask_user responder are refused a
+// from. A sub-agent and an ask_user responder are refused a
 // memory grant because none of them is a step that declares memory:, so
 // their remember would have no scope to file under.
 func (c *Config) validateMemory() error {
@@ -154,7 +154,7 @@ func (c *Config) stepGrantsMemory(step Step) bool {
 }
 
 // rejectDelegatedMemoryGrants refuses a memory grant on an agent invoked as a
-// sub-agent, a fix: agent or an ask_user responder.
+// sub-agent or an ask_user responder.
 func (c *Config) rejectDelegatedMemoryGrants() error {
 	for _, role := range c.delegatedAgents() {
 		agent, err := c.FindAgent(role.agent)
@@ -195,19 +195,9 @@ func (c *Config) delegatedAgents() []delegatedAgent {
 		fromSpecs(agent.Tools)
 	}
 
-	for _, task := range c.Tasks {
-		if task.Fix != nil {
-			roles = append(roles, delegatedAgent{task.Fix.Agent, "a fix: agent"})
-		}
-	}
-
 	for _, job := range c.Jobs {
 		_ = job.visitSteps(func(_ string, step *Step) error {
 			fromSpecs(step.Tools)
-
-			if step.Fix != nil {
-				roles = append(roles, delegatedAgent{step.Fix.Agent, "a fix: agent"})
-			}
 
 			return nil
 		})

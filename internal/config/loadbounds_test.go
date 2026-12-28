@@ -45,22 +45,6 @@ jobs:
 	}
 }
 
-// A fix: agent is named by no step, so the model check must reach it through the fix or the gap surfaces mid-run.
-func TestFixAgentWithNoModelIsRejected(t *testing.T) {
-	t.Setenv(stepsModelEnv, "")
-
-	wantLoadError(t, writeConfig(t, `
-agents:
-- name: fixer
-jobs:
-- name: j
-  plan:
-  - task: build
-    run: "true"
-    fix: fixer
-`), `agent "fixer" has no model`)
-}
-
 // The width cap is inclusive: exactly MaxAcrossItems shards is a legal matrix.
 func TestParallelismAtTheWidthCapLoads(t *testing.T) {
 	t.Parallel()
@@ -204,37 +188,6 @@ jobs:
 `,
 			want: `task "t": timeout must be a positive duration`,
 		},
-		{
-			name: "tasks: entry's fix:",
-			pipeline: `
-agents:
-- name: fixer
-  source: { model: openai/test-model }
-tasks:
-- name: t
-  run: "true"
-  fix: { agent: fixer, timeout: soon }
-jobs:
-- name: j
-  plan: [{ task: t }]
-`,
-			want: `task "t" fix: invalid timeout "soon"`,
-		},
-		{
-			name: "step's fix:",
-			pipeline: `
-agents:
-- name: fixer
-  source: { model: openai/test-model }
-jobs:
-- name: j
-  plan:
-  - task: t
-    run: "true"
-    fix: { agent: fixer, timeout: soon }
-`,
-			want: `fix: invalid timeout "soon"`,
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -265,23 +218,6 @@ jobs:
       tokens: 500
       reserve_per_cell: 100
 `), "budget.reserve_per_cell needs max_in_flight: above 1")
-}
-
-// A fix: agent's provider prefix is checked at load like a step agent's.
-func TestFixAgentWithUnknownProviderIsRejected(t *testing.T) {
-	t.Parallel()
-
-	wantLoadError(t, writeConfig(t, `
-agents:
-- name: fixer
-  source: { model: opencoder/typo }
-jobs:
-- name: j
-  plan:
-  - task: build
-    run: "true"
-    fix: fixer
-`), `agent "fixer"`)
 }
 
 // More messages than varFields' base capacity still load.

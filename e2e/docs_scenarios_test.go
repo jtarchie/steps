@@ -542,14 +542,6 @@ write_file({path: "report/todo.txt", content: todos.length + " TODOs\n"});
 		},
 	},
 
-	// Same shape as attempts-fix: the fixer writes the file the task demands.
-	"agents-fix": {
-		fake: scripted(
-			callsTool("write_file", map[string]any{"path": "config.json", "content": "{}\n"}),
-			says("Created config.json."),
-		),
-	},
-
 	// run_file:/system_file:/message_files: all resolve from these files at
 	// load — and the router answers only when the persona text is in the
 	// system message AND the prompt text is in the user message, so the
@@ -618,13 +610,6 @@ write_file({path: "report/todo.txt", content: todos.length + " TODOs\n"});
 				return says("The persona or prompt never arrived.")
 			})
 		},
-	},
-
-	// An empty script IS the assertion: both jobs' tasks pass, so the fix
-	// agent is never constructed and the provider is never called. Any
-	// request at all fails this fixture.
-	"agents-tasks-reuse": {
-		fake: scripted(),
 	},
 
 	"agents-task-file": {
@@ -823,15 +808,6 @@ write_file({path: "report/todo.txt", content: todos.length + " TODOs\n"});
 	"attempts-provider-error": {
 		fake: scripted(
 			failsWith(500),
-		),
-	},
-
-	// The task fails because patched.txt is missing; the fix agent writes it
-	// into the task's own working directory, and the re-run passes.
-	"attempts-fix": {
-		fake: scripted(
-			callsTool("write_file", map[string]any{"path": "patched.txt", "content": "ok\n"}),
-			says("Created the missing file."),
 		),
 	},
 

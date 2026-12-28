@@ -296,7 +296,7 @@
  "job.crumb.detail": "详情",
  "job.dependson": "依赖于",
  "job.dials": "智能体限额",
- "job.dials.note": "——每个智能体步骤运行时受到的限制（fix: 或子智能体有自己的限制）",
+ "job.dials.note": "——每个智能体步骤运行时受到的限制（子智能体有自己的限制）",
  "job.feeds": "供给",
  "job.fromthisjob": "来自此作业",
  "job.history": "运行历史",

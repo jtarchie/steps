@@ -114,8 +114,8 @@ func sanitizeLabel(name string) string {
 //
 // Keying on the agent name (not the step index) is what keeps the cases that
 // *do* share a prefix together: a to:/verdicts: revise loop re-entering the
-// same step, a sub-agent the parent calls repeatedly, and a fix: agent
-// retrying all reuse one session, which per-step-invocation scoping would
+// same step and a sub-agent the parent calls repeatedly
+// both reuse one session, which per-step-invocation scoping would
 // fragment.
 //
 // The session is stable for the life of a (run, agent) — there is no retry
@@ -196,7 +196,7 @@ func isAnthropicModel(name string) bool {
 // fixed for the life of the client (one client per resolved invocation) and
 // combines with the per-request run ID to form the session. Holding it here
 // rather than in the context is what makes the session per-agent: a sub-agent
-// or fix: agent gets its own client, and so its own session, without having to
+// gets its own client, and so its own session, without having to
 // thread a second context value through the conversation loop.
 type openRouterTransport struct {
 	base  http.RoundTripper

@@ -7,10 +7,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jtarchie/steps/internal/agent/tree"
-
-	"google.golang.org/genai"
-
 	"github.com/jtarchie/steps/internal/config"
 )
 
@@ -39,37 +35,6 @@ func TestSpillDirGoesBeforeCaptureOnlyWhenCaptureWouldTakeIt(t *testing.T) {
 				t.Errorf("spill dir %s removed = %v, want it removed only when an output holds it", spillDir, removed)
 			}
 		})
-	}
-}
-
-// TestPrepareStepTreeHandsBackTheTreeAndItsContext is the fix agent's preparation: a host tree over its directory, and the context_paths files read with read_file granted — and refused without it, since nothing could read them back.
-func TestPrepareStepTreeHandsBackTheTreeAndItsContext(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-
-	err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("the build is flaky on Tuesdays\n"), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ri := config.ResolvedInvocation{ContextPaths: []string{"notes.md"}}
-	granted := &genai.Tool{FunctionDeclarations: []*genai.FunctionDeclaration{{Name: "run_shell"}, {Name: "read_file"}}}
-
-	files, modelDir, blocks, err := prepareStepTree(t.Context(), nil, ri, dir, granted, &tree.Lost{})
-	if err != nil {
-		t.Fatalf("prepareStepTree: %v", err)
-	}
-
-	if files == nil || modelDir != dir || len(blocks) != 1 {
-		t.Errorf("prepareStepTree = %v, %q, %d block(s); want a tree over %q and the one context file", files, modelDir, len(blocks), dir)
-	}
-
-	withoutReadFile := &genai.Tool{FunctionDeclarations: []*genai.FunctionDeclaration{{Name: "run_shell"}}}
-
-	_, _, _, err = prepareStepTree(t.Context(), nil, ri, dir, withoutReadFile, &tree.Lost{})
-	if err == nil {
-		t.Error("context_paths without read_file was accepted; the model could never read those files back")
 	}
 }
 

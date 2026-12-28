@@ -26,7 +26,7 @@ import (
 // working directory on this machine (where a container's outputs come home),
 // the runner shell-backed
 // tools execute commands through, and spillDir — a per-step temp directory
-// (created and cleaned up by prepareAgentStep/RunFix) that run_shell/custom
+// (created and cleaned up by prepareAgentStep) that run_shell/custom
 // tool output too large to return inline is streamed to instead of being
 // dropped. A zero-value spillDir (test toolEnvs, MCP/read_file/subagent
 // tools, which don't use it) falls back to the shell layer's older
@@ -227,9 +227,7 @@ type resolvedSpec struct {
 // image is the step's resolved image (empty for host execution), used only to
 // adjust run_shell's description. cfg is needed to resolve any sub-agent or
 // MCP tools; it may be nil only where the caller guarantees neither is
-// present (e.g. RunFix, since a fix agent's grant may not include sub-agents
-// — validateFixAgentSubAgents — though it may include MCP tools, so cfg must
-// be non-nil whenever an MCP grant is possible).
+// present.
 func buildAgentTools(ctx context.Context, cfg *config.Config, specs []config.ToolSpec, image string) (agentTools, []io.Closer, error) {
 	return buildToolSet(ctx, cfg, specs, image, hooksOf(ctx, cfg))
 }
@@ -472,7 +470,7 @@ func (r resolvedSpec) bound(spec config.ToolSpec) error {
 
 	// Refused rather than treated as "unbounded", matching
 	// validateToolTimeoutShape: this path is reachable without LoadConfig
-	// (RunFix, tests), and a deadline that silently did not bind is the
+	// (tests), and a deadline that silently did not bind is the
 	// failure this check exists to prevent.
 	if timeout <= 0 {
 		return fmt.Errorf("agent tool %q: timeout must be a positive duration (omit it entirely for no per-call deadline)", config.ToolSpecName(spec))

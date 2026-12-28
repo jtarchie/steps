@@ -395,7 +395,7 @@ answered: question 1
 
 That is a local `steps run`, which keeps its state beside the YAML; under `steps web` the line reads `-p <name>` alone, because the read commands default to the daemon's `.steps/steps.db`.
 
-The row is written **before** any of those are tried, so nothing about the audit trail depends on which channel answered — or on the run still being alive when one does. Every conversation inside a run can ask: a plan step, a sub-agent (on behalf of the same run), a task's `fix:` agent mid-repair, and a hook. Each question is filed under the name of the agent that asked it, not the step that invoked it. The web UI's **questions** page reads the same rows and writes the same answer; `--read-only` withholds that control the way it withholds approve/reject (see [web.md](web.md)).
+The row is written **before** any of those are tried, so nothing about the audit trail depends on which channel answered — or on the run still being alive when one does. Every conversation inside a run can ask: a plan step, a sub-agent (on behalf of the same run), and a hook. Each question is filed under the name of the agent that asked it, not the step that invoked it. The web UI's **questions** page reads the same rows and writes the same answer; `--read-only` withholds that control the way it withholds approve/reject (see [web.md](web.md)).
 
 A question that reaches a person — no seed, no responder, nobody at the terminal — fires the nearest [`on_pending`](control-flow.md#telling-someone-on_pending) hook once, so the pipeline can tell somebody who is not looking. The hook reads the question as `$STEPS_PENDING_MESSAGE` (never substituted into a command: a model wrote it) and the command that answers it as `((.:pending.command))`.
 
@@ -776,71 +776,20 @@ jobs:
 - Each call runs the child's own fresh conversation (its own model, persona, dials, `max_turns`, tool grant) and returns its final text as the tool result, capped at 32,000 bytes like any other tool output.
 - The child works in the **caller's** container, on the same copy of the tree. A child granted a file tool, `run_shell` or a custom `run:` tool must therefore resolve to the same container as its parent (`image:`, `env:`, `user:`, `network:`, `extra_hosts:`, `privileged:`, `container_limits:`, `sandbox:`); one that would differ is a load error. A child granted none of them (`web_fetch`, a verdict) may differ freely, and so may a host child of a host parent: both work on this machine's tree, each under its own `sandbox:`.
 - The child's LLM client and tool tree are built eagerly during the parent step's preparation, so a bad credential fails before the first call, not during it.
-- No cache node, `job_run`, or execution-log entry is recorded for the child conversation — same no-record contract as `fix:` agents and hook steps.
+- No cache node, `job_run`, or execution-log entry is recorded for the child conversation — same no-record contract as hook steps.
 - A child failure comes back to the parent as `{"error": ...}`, never a Go error that aborts the parent conversation.
 - A sub-agent is a capability grant like `run_shell`: a step selects a granted one by bare name and cannot introduce one inline.
 - **A CLI-backed agent can grant one** — the child is reached over the same bridge as every other tool, and its conversation runs here. A CLI agent cannot *be* one; see [What a CLI agent cannot do](#what-a-cli-agent-cannot-do).
-- **Load-time graph checks**: a sub-agent tool must set no `builtin`/`name`/`run`, can never be `required:`, and must reference an existing agent. The agent graph is walked for cycles and capped at a nesting depth of 8. A fix agent may not grant sub-agents.
+- **Load-time graph checks**: a sub-agent tool must set no `builtin`/`name`/`run`, can never be `required:`, and must reference an existing agent. The agent graph is walked for cycles and capped at a nesting depth of 8.
 - **Caching**: a sub-agent tool folds in the child's resolved invocation content (model/endpoint/persona/dials/max_turns/image + its own tools, recursively), so editing a child — or grandchild — busts the parent step's hash.
-
-## Self-healing tasks (`fix:`)
-
-`fix:` attaches an agent to a **task** step: if the run misses the step's own success criteria, the agent is invoked to repair whatever broke, and then the command runs again. Those criteria are the step's `assert:` when it declares one and a non-zero exit otherwise — so a task asserting `code: 3` is *not* repaired on exit 3, and one exiting 0 with the wrong output *is*. A passing run never constructs the agent at all. This example is real: the task fails, the fixer creates the missing file, the re-run passes:
-
-```yaml test=agents-fix
-agents:
-  - name: fixer
-    source: {model: openrouter/qwen/qwen3.7-flash}
-    tools: [read_file, search_files, edit_file, write_file, run_shell]
-    system: You fix failing checks. Make the smallest change that works.
-
-jobs:
-  - name: build
-    plan:
-      - task: check
-        fix: fixer             # scalar: just the agent name
-        run: test -f config.json
-    assert:
-      execution: [fixer, check]  # the fixer ran and the re-run passed; a green first
-      outcome: succeeded       # try would record [check] alone
-```
-
-The mapping form takes per-task overrides:
-
-```yaml fragment
-    fix:
-      agent: fixer
-      messages:
-        - Only fix compile errors; never touch a test assertion.
-      dir: repo
-      tools: [read_file, edit_file]   # narrow the agent's grant for this task
-      attempts: 2
-      timeout: 10m
-```
-
-Its `messages:` is a list of user turns, exactly as an agent step's is: the fixer runs the first to completion before the second is sent. The captured failure output is appended to the first, since it is what the repair starts from.
-
-**How the loop terminates.** The agent is seeded with the verdict that failed plus the command's captured output, and given the parent task itself as a zero-arg **rerun tool** (its `run:`, never its `fix:`, so a rerun cannot recurse). It can edit, rerun, and see the new output. When the conversation ends, `steps` runs the command one final time and judges *that* run — by the same rule that triggered the repair. There is no repeat-until-green loop: one agent conversation, then one verdict. A still-red command fails the step normally, firing `on_failure`, and its error names the fixer that could not rescue it.
-
-**What a fix agent needs.** It must be able to edit, and the default tool grant deliberately excludes the write tools — grant them explicitly.
-
-**Restrictions.** A fix agent may not grant sub-agents, may not be a CLI agent, and may not set `image:` (it runs in the parent task's image). MCP tool grants are allowed. Its conversation records no cache node or `job_run` of its own.
-
-**Caching.** A task with a `fix:` makes its chain uncacheable, since whether it succeeds may depend on what a model did. The run prints `note: <step> makes this chain uncacheable (fix: agent)` at the point that happens.
 
 ## Top-level `tasks:` reuse
 
-A top-level `tasks:` list (mirroring `resources:`/`agents:`) lets a `run:`/`fix:` pair be defined once and reused across jobs. A job's `task:` step is disambiguated by whether it carries its own `run:`:
+A top-level `tasks:` list (mirroring `resources:`/`agents:`) lets a command be defined once and reused across jobs. A job's `task:` step is disambiguated by whether it carries its own `run:`:
 
-```yaml test=agents-tasks-reuse
-agents:
-  - name: fixer
-    source: {model: openrouter/qwen/qwen3.7-flash}
-    tools: [read_file, write_file, run_shell]
-
+```yaml
 tasks:
-  - name: unit
-    fix: fixer               # the run:/fix: PAIR, defined once, reused by both jobs
+  - name: unit               # defined once, reused by both jobs
     run: echo running unit tests
 
 jobs:
@@ -870,13 +819,11 @@ assert:
   execution: [quick, full]   # pipeline level: the jobs `steps test` must have run
 ```
 
-Neither execution assert names `fixer`, and that is the assertion: a command that satisfies its assert never constructs its fix agent. Had either step `assert:` gone unmet, the `fix:` these steps inherit would have run and then that same assert would have judged the re-run — a reused definition brings its repair behavior with it. The repair path itself is exercised in [attempts-timeout.md](attempts-timeout.md); what is reused here is the definition.
-
 This resolution runs identically at plan time and run time, so a task's cache hash is always computed from its *resolved* `run:` string. An undefined reference is an ordinary error at plan time. An agent step's connection/dials/tool-grant resolve the same way.
 
 ## External files: `run_file:`, `system_file:`, `message_files:`, and `file:`
 
-A task's `run:`, an agent's `system:` persona, an agent step's `messages:`, and a `fix:`'s `messages:` can all be loaded from a file instead of written inline — useful since a persona is often long freeform prose, and a `run:` a full shell program:
+A task's `run:`, an agent's `system:` persona and an agent step's `messages:` can all be loaded from a file instead of written inline — useful since a persona is often long freeform prose, and a `run:` a full shell program:
 
 ```yaml test=agents-files
 tasks:
@@ -1049,7 +996,7 @@ jobs:
 
 Load can only check the spelling. A symlink inside a fetched input that leads out is caught when the step is prepared, since the link does not exist until the build fetches it. Paths are read at **run time** (per attempt), which is what distinguishes them from `system_file:`: the persona is the pipeline author's own text, resolved once at load; `context_paths:` is content that arrives with a fetched artifact and can change between runs. A missing or escaping file fails the step at preparation, before a token is spent. A file that is merely too big (over `max_context_bytes:`, default 100KB — `0` lifts the ceiling entirely) is **truncated** instead, with a note pointing at `read_file`'s paging — the author writes a path, not a size, and `pr/pr.diff` is a correct path that would otherwise start failing the day the pull request grew.
 
-`context_paths:` is a step-level field, not agent-level — the agent definition has no notion of which inputs are available. It requires `read_file` in the tool grant (which it is by default). Sub-agents and fix agents do not inherit the parent step's `context_paths:`. `max_context_bytes:` is spelled on **either**, and the step's wins (as above) — two steps sharing one agent routinely hand it different evidence. `context_window:` deliberately has no step spelling for the mirror-image reason: it describes the *model*, and the model belongs to the agent.
+`context_paths:` is a step-level field, not agent-level — the agent definition has no notion of which inputs are available. It requires `read_file` in the tool grant (which it is by default). Sub-agents do not inherit the parent step's `context_paths:`. `max_context_bytes:` is spelled on **either**, and the step's wins (as above) — two steps sharing one agent routinely hand it different evidence. `context_window:` deliberately has no step spelling for the mirror-image reason: it describes the *model*, and the model belongs to the agent.
 
 **In an `across:` matrix**, each entry renders `{{ .vars.<name> }}` per cell, so a cell arrives already holding the code it was assigned instead of spending its first turns navigating to it:
 
@@ -1187,7 +1134,7 @@ jobs:
 - **The scope comes from a file, never from the model.** `scope_from: <input>/<file>` names a file in one of the step's `inputs:`; its trimmed content is the scope. A message saying "tell me what you know about Dana" has nothing to reach, because nothing the model says picks whose memory it reads. An empty or missing file **fails the step** rather than falling back to a scope everyone shares.
 - **What the scope holds arrives as the conversation starts**, as a synthetic `recall` result after the task (the way `context_paths:` files arrive as `read_file`), newest first, as `[id] text`, capped at 8KB. It comes before any `context: { from: }` decision, because it is older than anything in this run. A scope with nothing in it adds nothing. On a CLI agent it leads the prompt instead, fenced the same way.
 - **Saving is explicit.** `remember` (one short fact, at most 1KB) and `forget` (by the id an entry was shown with) are granted like `write_file`, never by default. Either give them to the agent doing the talking, or, as above, to a separate step whose only job is deciding what is worth keeping. A step may declare `memory:` without them and only read. Remembering text the scope already holds files nothing new.
-- **Refused at load:** `remember` or `forget` on a step with no `memory:`, a `scope_from:` naming an input the step does not declare, `memory:` on a hook, and a memory grant on an agent used as a sub-agent, a `fix:` agent or an `ask_user` responder. None of those has a scope of its own to write to.
+- **Refused at load:** `remember` or `forget` on a step with no `memory:`, a `scope_from:` naming an input the step does not declare, `memory:` on a hook, and a memory grant on an agent used as a sub-agent or an `ask_user` responder. None of those has a scope of its own to write to.
 - **Kept apart, and bounded.** Entries belong to one pipeline and one scope. Destroying the pipeline drops them. They outlive `run_history:` on purpose, so `defaults.memory_entries:` is their own bound (default 100 per scope).
 - **Entries are untrusted data.** A model wrote each one from what somebody said to it, so the preload is fenced as data with a tag none of them can close. `steps memory -p <pipeline>` lists the scopes kept, `--scope <s>` one scope's entries, and `steps memory rm --scope <s> <id>...` (or `--all`) deletes them — what a bot knows about somebody is never only the model's to change.
 - **Caching:** which file names the scope is part of the step's hash, and so is a digest of everything the scope holds when the step starts. The same message with different memory is a different step. A `recall` result is never a tool the model calls mid-conversation, so there is nothing else to key.
@@ -1344,7 +1291,7 @@ reviewer [dim=api]               1,204,551      22%      14m30s  length  <-- tru
 - **CACHED** is the only place prompt caching reports whether it worked — without it the feature is faith-based.
 - **FINISH** distinguishes a model that had little to say from one **cut off** by its output limit; a truncated verdict wastes every step downstream and otherwise reads as an ordinary short answer.
 - **COST** is what the provider itself said the run cost: a CLI agent reports one, and so does OpenRouter. Anything else says `unpriced` rather than `$0.00` — a zero would say the run was free instead of that nobody priced it.
-- **A hook's agent and a task's `fix:` agent are spend too**: they count toward the job's `budget:` (and what a resume continues from), and the breakdown lists them as `notifier (hook)` / `fixer (fix)`, one row per execution.
+- **A hook's agent is spend too**: it counts toward the job's `budget:` (and what a resume continues from), and the breakdown lists it as `notifier (hook)`, one row per execution.
 
 Things worth knowing:
 
@@ -1423,7 +1370,7 @@ jobs:
 
 - **The model client is the only reader.** The value is sent as the request's bearer token. It is not in the environment of `run_shell` or a custom tool, which is why this is not the agent's own `secrets:` map: that one is exported to the agent's tools, and a model must not be able to use its own key.
 - **One key, the one `api_key_env:` names.** `api_key_env:` may be omitted when the map's key is the provider's default name. Any other key is a load error.
-- **Hosted sources only**, including an agent used as a `fix:` agent or a sub-agent, and each `fallback:` source with a map of its own. A CLI source (`@claude/…`) refuses it: its key is handed to the CLI subprocess's environment, where the hooks of a `settings: project` repo run. An agent an `mcp_exports:` entry reaches refuses it too, since an export has no run to resolve a secret in.
+- **Hosted sources only**, including an agent used as a sub-agent, and each `fallback:` source with a map of its own. A CLI source (`@claude/…`) refuses it: its key is handed to the CLI subprocess's environment, where the hooks of a `settings: project` repo run. An agent an `mcp_exports:` entry reaches refuses it too, since an export has no run to resolve a secret in.
 - **Masked once resolved**, in recorded output and in every tool result the model is sent. A key read from the environment is not.
 - **Fetched before the job's first step**, by the pre-run probe, even for an agent on a branch that never runs. See [secrets.md](secrets.md#when-a-secret-is-fetched).
 - **A key that cannot be fetched fails over for that run only.** With a `fallback:`, the run uses the first fallback that answers, but no [pin](#failover-fallback) is recorded: a lapsed secret-source login or a declined prompt says nothing about the model, so the next run tries the primary again. The `agent.failover` log line names this reason.
@@ -1598,7 +1545,6 @@ These are load errors, not silent no-ops, because a setting that reads as config
 | `compact_after_tokens:`, `context_window:` | the CLI compacts its own conversation |
 | `budget.tokens:` | nothing counts tokens until the subprocess exits (use `budget.usd:`) |
 | a CLI agent as another agent's sub-agent | the child of a delegation is driven by steps' own turn loop, which a CLI source replaces wholesale |
-| a CLI agent as a task's `fix:` agent | same reason |
 | `tags:` on a step running a CLI agent **without `image:`** | its tools run in this machine's copy of the step, so there is no container to place (the same rule a hosted agent has) |
 
 **Granting a sub-agent is accepted**, and it is the same tool grant a hosted agent gets: a sub-agent tool is an ordinary tool implementation, and every tool a CLI agent calls reaches it over the bridge. The child's conversation runs in *this* process, under steps' own model, persona, tools and `image:`, and its answer comes back as the tool result. So a CLI parent can delegate to a cheap hosted model on another provider, which the CLI's own subagents cannot do. Two things follow from the child being ours rather than the CLI's: its spend folds into the step's total (so a job `budget:` still bounds the subtree, even though the CLI parent itself meters in dollars), and preflight probes it before the parent process starts, so an unreachable child costs seconds rather than a whole conversation. Only the reverse remains refused, above: the *child* of a delegation cannot itself be a CLI agent.

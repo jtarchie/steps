@@ -340,8 +340,8 @@ jobs:
 	}
 }
 
-// The two other places an agent gets a shell: a task's fix: agent runs under the TASK's fence, and a delegated child under its own agents: entry's.
-func TestSandboxReachesFixAndSubAgents(t *testing.T) {
+// The other place an agent gets a shell: a delegated child runs under its own agents: entry's fence.
+func TestSandboxReachesSubAgents(t *testing.T) {
 	t.Parallel()
 
 	requireSandbox(t)
@@ -355,42 +355,6 @@ func TestSandboxReachesFixAndSubAgents(t *testing.T) {
 			return callsTool("run_shell", map[string]any{"command": "touch " + target})
 		}
 	}
-
-	t.Run("fix", func(t *testing.T) {
-		target := filepath.Join(outsideDir(t), "fix-escaped")
-		fixer := newRoutedFakeLLM(t, escapes(target))
-
-		path := writePipeline(t, t.TempDir(), fmt.Sprintf(`
-defaults:
-  preflight:
-    disabled: true
-
-agents:
-- name: fixer
-  source: {endpoint: %s/v1/, model: test-model, api_key_env: STEPS_TEST_AGENT_API_KEY}
-  tools: [run_shell]
-
-tasks:
-- name: check
-  sandbox: true
-  run: exit 1
-  fix: fixer
-
-jobs:
-- name: build
-  plan:
-  - task: check
-    inputs: []
-`, fixer.URL))
-
-		_ = stepsRun(t, []string{"run", path, "--job", "build"}) // the task stays broken; where the fixer could write is the point
-
-		if fixer.requestCount() == 0 {
-			t.Fatal("the fix agent never ran")
-		}
-
-		assertNoFile(t, target)
-	})
 
 	t.Run("sub-agent", func(t *testing.T) {
 		target := filepath.Join(outsideDir(t), "child-escaped")

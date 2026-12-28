@@ -261,9 +261,9 @@ func checkCLIAgentSettings(agent Agent) error {
 	return nil
 }
 
-// checkCLIAgentReferences rejects the two places a CLI agent can be named by
+// checkCLIAgentReferences rejects a CLI agent named by
 // something that would have to drive its conversation directly: as another
-// agent's sub-agent tool, and as a task's fix: agent. Both build their
+// agent's sub-agent tool, which builds its
 // conversation on internal/agent's turn loop, which a CLI source replaces
 // wholesale.
 //
@@ -281,12 +281,7 @@ func (c *Config) checkCLIAgentReferences() error {
 		return err == nil && agentUsesCLI(*agent)
 	}
 
-	err := c.checkNoCLISubAgents(isCLI)
-	if err != nil {
-		return err
-	}
-
-	return c.checkNoCLIFixAgents(isCLI)
+	return c.checkNoCLISubAgents(isCLI)
 }
 
 // checkNoCLISubAgents rejects a CLI agent named by any sub-agent grant: the
@@ -301,40 +296,6 @@ func (c *Config) checkNoCLISubAgents(isCLI func(string) bool) error {
 					c.Agents[i].Name, ToolSpecName(spec), spec.Agent, CLISourcePrefix)
 			}
 		}
-	}
-
-	return nil
-}
-
-// checkNoCLIFixAgents rejects a CLI agent as a fix: agent, declared on a task
-// or inline on a step. RunFix builds its conversation on the same turn loop a
-// sub-agent does.
-func (c *Config) checkNoCLIFixAgents(isCLI func(string) bool) error {
-	for _, task := range c.Tasks {
-		if task.Fix != nil && task.Fix.Agent != "" && isCLI(task.Fix.Agent) {
-			return fmt.Errorf("task %q fix: names agent %q, which has a cli source (%s...); a cli agent cannot run as a fix agent",
-				task.Name, task.Fix.Agent, CLISourcePrefix)
-		}
-	}
-
-	for _, job := range c.Jobs {
-		err := job.visitSteps(func(label string, step *Step) error {
-			return checkCLIStepReferences(label, step, isCLI)
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// checkCLIStepReferences rejects a step's own inline fix: agent being a CLI
-// one.
-func checkCLIStepReferences(label string, step *Step, isCLI func(string) bool) error {
-	if step.Fix != nil && step.Fix.Agent != "" && isCLI(step.Fix.Agent) {
-		return fmt.Errorf("%s: fix: names agent %q, which has a cli source (%s...); a cli agent cannot run as a fix agent",
-			label, step.Fix.Agent, CLISourcePrefix)
 	}
 
 	return nil

@@ -185,9 +185,8 @@ jobs:
 	}
 }
 
-// TestToolCallGuardsOnStepAndFix proves the guard validator walks step-level
-// tools and fix: tool overrides too, not just agent grants.
-func TestToolCallGuardsOnStepAndFix(t *testing.T) {
+// TestToolCallGuardsOnStepTools: a guard on a step-level selection is checked like one on an agent grant.
+func TestToolCallGuardsOnStepTools(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -234,27 +233,6 @@ jobs:
       timeout: 30s
 `,
 			want: "timeout: binds only where the tool is granted",
-		},
-		{
-			name: "fix agent tool override with builtin max_calls",
-			pipeline: `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools: [run_shell]
-tasks:
-- name: unit
-  run: "true"
-  fix:
-    agent: fixer
-    tools:
-    - builtin: run_shell
-      max_calls: 1
-jobs:
-- name: j
-  plan: [{ task: unit, inputs: [] }]
-`,
-			want: "max_calls/args are only valid on custom tools",
 		},
 	}
 

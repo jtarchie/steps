@@ -234,3 +234,17 @@ func TestCappedKeepsWholeRunes(t *testing.T) {
 		t.Errorf("capped kept %d bytes, want the %d before the straddling rune", len(got), len(head))
 	}
 }
+
+// hostRunner is a step's runner on this machine.
+func hostRunner(t *testing.T, dir string) shell.Runner {
+	t.Helper()
+
+	runner, err := shell.NewRunner(shell.RunnerSpec{Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = runner.Close() })
+
+	return runner
+}

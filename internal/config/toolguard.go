@@ -21,11 +21,6 @@ func (c *Config) validateToolCallGuards() error {
 		return err
 	}
 
-	err = c.validateTaskFixToolCallGuards()
-	if err != nil {
-		return err
-	}
-
 	return c.validateStepToolCallGuards()
 }
 
@@ -59,22 +54,6 @@ func (c *Config) validateAgentToolCallGuards() error {
 	return nil
 }
 
-func (c *Config) validateTaskFixToolCallGuards() error {
-	for i := range c.Tasks {
-		fix := c.Tasks[i].Fix
-		if fix == nil {
-			continue
-		}
-
-		err := c.checkToolCallGuardSpecs(fmt.Sprintf("task %q fix", c.Tasks[i].Name), selectionPosition, fix.Tools)
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 func (c *Config) validateStepToolCallGuards() error {
 	for _, job := range c.Jobs {
 		err := job.visitSteps(func(label string, step *Step) error {
@@ -83,11 +62,7 @@ func (c *Config) validateStepToolCallGuards() error {
 				return err
 			}
 
-			if step.Fix == nil {
-				return nil
-			}
-
-			return c.checkToolCallGuardSpecs(label+" fix", selectionPosition, step.Fix.Tools)
+			return nil
 		})
 		if err != nil {
 			return err

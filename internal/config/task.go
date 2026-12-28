@@ -1,17 +1,10 @@
 package config
 
-// The tasks: entry and its fix: agent.
-
-import (
-	"fmt"
-
-	"go.yaml.in/yaml/v4"
-)
+// The tasks: entry.
 
 // Task is a named, reusable command a `task` step can invoke by name instead
 // of carrying its own `run:` inline. A step with `task: <name>` and no `run:`
-// resolves against this list; a step's own `fix:`, if set, overrides the
-// referenced task's Fix for that step. A step that does supply `run:` is
+// resolves against this list. A step that does supply `run:` is
 // always inline and never consults this list, even if a same-named entry
 // exists here.
 type Task struct {
@@ -28,18 +21,17 @@ type Task struct {
 	// RunFile loads Run's text from a file at a path relative to the pipeline
 	// file's directory, instead of writing it inline. Mutually exclusive with
 	// Run.
-	RunFile string   `yaml:"run_file,omitempty"`
-	Fix     *FixSpec `yaml:"fix,omitempty"`
+	RunFile string `yaml:"run_file,omitempty"`
 	// Image, when set, runs this task's run: (and its verdict re-run) in a
 	// fresh `docker run --rm` container from this image instead of on the
 	// host. A referencing step's own Image, if non-empty, overrides this for
-	// that step only — mirroring how Fix works. Empty (the default) keeps
+	// that step only. Empty (the default) keeps
 	// host execution, byte-identical to before this field existed.
 	Image string `yaml:"image,omitempty"`
 	// Env names host environment variables this task's run: is allowed to
 	// see, on top of the always-allowed baseline (see shell.HostEnv). Names
 	// only — see validateEnvValues. A referencing step's own Env, if
-	// non-nil, overrides this for that step only, mirroring how Fix works.
+	// non-nil, overrides this for that step only.
 	Env []string `yaml:"env,omitempty"`
 	// Secrets maps an environment variable to a ((source:name)) reference the daemon resolves when the step runs; a step's own Secrets, if non-nil, replaces it (declared-wins, like Env). Hashed as the reference, never the value, so rotating a credential re-runs nothing.
 	Secrets map[string]string `secret:"ref" yaml:"secrets,omitempty"`
@@ -67,7 +59,7 @@ type Task struct {
 	// (default) means no timeout. Inherited by task steps unless overridden.
 	Timeout string `yaml:"timeout,omitempty"`
 	// Inputs/Outputs are what a step using this task sees; a referencing step's own Inputs/Outputs, if
-	// non-nil, override these for that step only — mirroring how Fix works.
+	// non-nil, override these for that step only.
 	//
 	// Inputs is the same *InputSpec a step carries, so `inputs:` means one
 	// thing in the schema rather than two types that happened to share a
@@ -83,77 +75,6 @@ type Task struct {
 	Params map[string]any `yaml:"params,omitempty"`
 	// noInit is a built-in's, never a pipeline's (unexported, so no YAML reaches it); see builtinTasksWithoutInit.
 	noInit bool
-}
-
-// FixSpec is a task step's fix: — the agent to invoke when a run misses the
-// step's own success criteria. A bare scalar names the agent (all other
-// fields derived); a mapping allows per-task overrides. It implements
-// yaml.Unmarshaler for the same scalar-or-mapping reason ToolSpec does.
-//
-// Those criteria are the step's Assert when it declares one and a nonzero
-// exit otherwise — the SAME rule that grades the result, so a repair is never
-// triggered by a different question than the one it is graded on. On a
-// failure the named agent is invoked seeded with that verdict and the
-// captured output, with the parent task auto-injected as a zero-arg rerun
-// tool (its run:, never its fix:, so a rerun can't recurse); after it stops,
-// the task's command is re-run and judged the same way. Fields left unset
-// fall back to the agent's own defaults (Attempts to 1).
-type FixSpec struct {
-	Agent string // agents: entry to invoke on failure
-	// Messages is what the repair agent is asked, one user turn per entry.
-	// Empty uses a default fix prompt. Named for the step field it mirrors:
-	// this is the same concept, and calling it something else here would make
-	// the DSL say two words for one idea.
-	Messages []string
-	// MessageFiles loads Messages from files, one message per file, at paths
-	// relative to the pipeline file's directory. Mutually exclusive with
-	// Messages. Mapping form only (a bare scalar fix: has no room for it).
-	MessageFiles []string
-	Dir          string     // optional working dir, relative to the workspace
-	Tools        []ToolSpec // optional subset/addition to the agent's tool grant
-	// Attempts is how many times the fix agent's failing REQUEST is
-	// re-issued. Unset takes the agent default; 0 is a load error, like
-	// attempts: anywhere else — see dials.go.
-	Attempts *int
-	Timeout  string // optional wall-clock deadline per fix-agent attempt
-}
-
-// UnmarshalYAML decodes a FixSpec from either a scalar (agent name) or a
-// mapping ({agent, messages, message_files, dir, tools, attempts, timeout}) YAML
-// node.
-func (f *FixSpec) UnmarshalYAML(value *yaml.Node) error {
-	switch value.Kind { //nolint:exhaustive // yaml.Node.Kind covers document/alias kinds that can't appear here
-	case yaml.ScalarNode:
-		return value.Decode(&f.Agent) //nolint:wrapcheck // yaml.v4 error is already descriptive
-	case yaml.MappingNode:
-		err := rejectUnknownKeys(value, "task fix",
-			"agent", "messages", "message_files", "dir", "tools", "attempts", "timeout")
-		if err != nil {
-			return err
-		}
-
-		var m struct {
-			Agent        string     `yaml:"agent"`
-			Messages     []string   `yaml:"messages"`
-			MessageFiles []string   `yaml:"message_files"`
-			Dir          string     `yaml:"dir"`
-			Tools        []ToolSpec `yaml:"tools"`
-			Attempts     *int       `yaml:"attempts"`
-			Timeout      string     `yaml:"timeout"`
-		}
-
-		err = value.Decode(&m)
-		if err != nil {
-			return fmt.Errorf("task fix: %w", err)
-		}
-
-		f.Agent, f.Messages, f.MessageFiles, f.Dir = m.Agent, m.Messages, m.MessageFiles, m.Dir
-		f.Tools, f.Attempts, f.Timeout = m.Tools, m.Attempts, m.Timeout
-
-		return nil
-	default:
-		return fmt.Errorf("task fix at line %d must be an agent name or a {agent, messages, ...} mapping", value.Line)
-	}
 }
 
 // FindTask returns the task with the given name, or an error if not found.

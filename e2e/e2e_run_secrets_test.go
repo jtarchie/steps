@@ -307,8 +307,8 @@ jobs:
 	}
 }
 
-// An agent's tools get the variable, and the model is sent the masked result; a fix agent gets neither the variable nor the assertion's raw output.
-func TestRunConfigAgentToolResultsAndFixInputAreScrubbed(t *testing.T) {
+// An agent's tools get the variable, and the model is sent the masked result.
+func TestRunConfigAgentToolResultsAreScrubbed(t *testing.T) {
 	t.Parallel()
 
 	dir, path, config, _ := cliSecretsFixture(t, nil)
@@ -319,14 +319,6 @@ func TestRunConfigAgentToolResultsAndFixInputAreScrubbed(t *testing.T) {
 		callsTool("run_shell", map[string]any{"command": `printf 'match:%s' "$TOKEN"`}),
 		says("done"),
 	)
-
-	fixer := newRoutedFakeLLM(t, func(request capturedRequest) turn {
-		if len(request.toolResults()) > 0 {
-			return says("done")
-		}
-
-		return callsTool("run_shell", map[string]any{"command": `printf 'seen=[%s]' "$TOKEN"`})
-	})
 
 	writePipelineFile(t, path, `
 defaults:
@@ -342,24 +334,12 @@ agents:
   tools: [run_shell]
   secrets:
     TOKEN: ((ci:gh_token))
-- name: fixer
-  source:
-    endpoint: `+fixer.URL+`/v1/
-    model: test-model
-    api_key_env: STEPS_TEST_AGENT_API_KEY
-  tools: [run_shell]
 
 jobs:
 - name: review
   plan:
   - agent: reviewer
     messages: [check the token]
-  - task: leak
-    secrets: {TOKEN: ((ci:gh_token))}
-    run: echo "leaked=$TOKEN"
-    assert:
-      stdout: never-printed
-    fix: fixer
 `)
 
 	_, _ = runAndCapture(t, "run", "--config", config, path)
@@ -373,12 +353,6 @@ jobs:
 	if !strings.Contains(joined, "match:***") || strings.Contains(joined, e2eSecretValue) {
 		t.Errorf("the agent's tool result = %q, want it to have matched and be masked", joined)
 	}
-
-	if fixer.requestCount() == 0 {
-		t.Fatal("the fix agent was never reached, so its input proves nothing")
-	}
-
-	assertFixAgentSawNoSecret(t, fixer)
 }
 
 // An agent tool streams live past recordOutput, so its terminal copy needs masking of its own (#255), whole or split across two writes.
@@ -430,27 +404,6 @@ jobs:
 				t.Errorf("the terminal lost the tool's output instead of masking it:\n%s", printed)
 			}
 		})
-	}
-}
-
-func assertFixAgentSawNoSecret(t *testing.T, fixer *fakeLLM) {
-	t.Helper()
-
-	var results []string
-
-	for _, request := range fixer.allRequests() {
-		for _, msg := range request.Messages {
-			if strings.Contains(msg.Content, e2eSecretValue) {
-				t.Errorf("the fix agent was shown the secret: %q", msg.Content)
-			}
-		}
-
-		results = append(results, request.toolResults()...)
-	}
-
-	seen := strings.Join(results, "\n")
-	if !strings.Contains(seen, "seen=[]") {
-		t.Errorf("the fix agent's run_shell result = %q, want it to have seen no TOKEN", seen)
 	}
 }
 

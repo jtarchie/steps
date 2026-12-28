@@ -68,33 +68,15 @@ func TestStepCacheable(t *testing.T) {
 	}
 }
 
-// TestStepCacheableRejectsAFixTask: a fix: agent runs only when the command
-// failed, so a cache entry records exactly the case that never needed it.
-func TestStepCacheableRejectsAFixTask(t *testing.T) {
+// The outputs that make a task cacheable may come from its tasks: entry rather than the step, so the check must resolve first.
+func TestStepCacheableResolvesThroughTasks(t *testing.T) {
 	t.Parallel()
 
-	out := []string{"report"}
-
-	cfg := &config.Config{
-		Tasks: []config.Task{{
-			Name: "lint", Run: "golangci-lint run", Outputs: out,
-			Fix: &config.FixSpec{Agent: "fixer", Messages: []string{"fix it"}},
-		}},
-	}
-
-	if StepCacheable(cfg, config.Step{Task: "lint"}) {
-		t.Error("a task with a fix: agent is cacheable, want NOT cacheable")
-	}
-
-	// The same task without the fix: is, so the rejection is the fix: and not
-	// something incidental about resolving through tasks:.
-	plain := &config.Config{Tasks: []config.Task{{Name: "lint", Run: "golangci-lint run", Outputs: out}}}
+	plain := &config.Config{Tasks: []config.Task{{Name: "lint", Run: "golangci-lint run", Outputs: []string{"report"}}}}
 	if !StepCacheable(plain, config.Step{Task: "lint"}) {
 		t.Error("a plain tasks:-resolved task is not cacheable, want cacheable")
 	}
 
-	// The outputs that make it cacheable may come from the tasks: entry rather
-	// than the step, which is the whole reason this check resolves first.
 	noOutputs := &config.Config{Tasks: []config.Task{{Name: "lint", Run: "golangci-lint run"}}}
 	if StepCacheable(noOutputs, config.Step{Task: "lint"}) {
 		t.Error("a tasks:-resolved task with no outputs is cacheable, want NOT cacheable")

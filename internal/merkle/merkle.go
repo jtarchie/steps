@@ -68,9 +68,6 @@ type InputSet map[string]map[string]any
 type Chain struct {
 	Nodes    []Node
 	RootHash string
-	// Unskippable is true if any node is a put step, an agent step, or a task
-	// with a fix: — all have side effects or are non-deterministic (agent
-	// runs, and a fix: task's success may depend on one) and must always run
-	// rather than reuse a prior hash match.
+	// Unskippable is true if any node is a put step or an agent step: both have side effects or are non-deterministic and must always run rather than reuse a prior hash match.
 	Unskippable bool
 }

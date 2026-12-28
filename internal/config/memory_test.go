@@ -82,16 +82,6 @@ jobs:
     inputs: [who]
     memory: {scope_from: who/./user}
 `, "without . or .. segments"},
-		"a tasks: entry whose fix saves": {agents + `
-tasks:
-- name: t
-  run: "false"
-  fix: saver
-jobs:
-- name: j
-  plan:
-  - task: t
-`, "used as a fix: agent"},
 		"a sub-agent that saves": {agents + `
 - name: lead
   source: {model: m, endpoint: "http://127.0.0.1:1/v1/"}
@@ -102,14 +92,6 @@ jobs:
   - agent: lead
     messages: [hi]
 `, `agent "saver": remember and forget are not valid on an agent used as a sub-agent`},
-		"a fix agent that saves": {agents + `
-jobs:
-- name: j
-  plan:
-  - task: t
-    run: "false"
-    fix: saver
-`, "used as a fix: agent"},
 		"negative entries": {`
 defaults:
   memory_entries: -1

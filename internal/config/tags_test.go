@@ -361,17 +361,6 @@ jobs:
   - agent: bare
     messages: [hi]
 `, []string{`job "build" step 0 (line 29) (tags: [gpu] inherited from job "build") (agent "bare"): tags: needs image:`, hint}},
-		{"task with a tasks: entry's fix:", `
-tasks:
-- name: compile
-  run: exit 1
-  fix: { agent: bare }
-jobs:
-- name: build
-  tags: [gpu]
-  plan:
-  - task: compile
-`, []string{`inherited from job "build"`, "tags: is not valid on a task with fix:", hint}},
 		{"agent hook of a tagged step", `
 jobs:
 - name: build

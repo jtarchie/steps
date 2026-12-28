@@ -29,7 +29,7 @@ const maxVisitsLimit = 1000
 // validateAgentGraph enforces the sub-agent tool rules at load time: a
 // sub-agent tool's shape (no builtin/name/run, never required:, references an
 // existing agent), that sub-agents are granted on agents rather than added
-// inline on a step, that fix agents grant no sub-agents, and that the agent
+// inline on a step, and that the agent
 // graph has no cycles and does not nest past maxSubAgentDepth.
 func (c *Config) validateAgentGraph() error {
 	for i := range c.Agents {
@@ -48,11 +48,6 @@ func (c *Config) validateAgentGraph() error {
 	}
 
 	err := c.rejectInlineSubAgentTools()
-	if err != nil {
-		return err
-	}
-
-	err = c.validateFixAgentSubAgents()
 	if err != nil {
 		return err
 	}
@@ -113,57 +108,6 @@ func (c *Config) rejectInlineSubAgentTools() error {
 	return nil
 }
 
-// validateFixAgentSubAgents rejects a fix agent whose grant (or fix: tool
-// override) includes a sub-agent tool. A fix loop reproduces and resolves the
-// exact failure a task hit; nested delegation inside that loop is out of scope
-// for v1, so it's rejected at load rather than silently allowed.
-func (c *Config) validateFixAgentSubAgents() error {
-	for i := range c.Tasks {
-		err := c.checkFixNoSubAgents(fmt.Sprintf("task %q", c.Tasks[i].Name), c.Tasks[i].Fix)
-		if err != nil {
-			return err
-		}
-	}
-
-	for _, job := range c.Jobs {
-		err := job.visitSteps(func(label string, step *Step) error {
-			return c.checkFixNoSubAgents(label, step.Fix)
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// checkFixNoSubAgents rejects a fix spec whose own tool override, or whose
-// referenced agent's grant, includes a sub-agent tool.
-func (c *Config) checkFixNoSubAgents(context string, fix *FixSpec) error {
-	if fix == nil {
-		return nil
-	}
-
-	for _, tool := range fix.Tools {
-		if tool.Agent != "" {
-			return fmt.Errorf("%s: a fix agent may not use sub-agent tools (tool %q)", context, tool.Agent)
-		}
-	}
-
-	agent, err := c.FindAgent(fix.Agent)
-	if err != nil {
-		return nil //nolint:nilerr // unresolvable fix agent is caught at run time, same as validateFixAgentImages
-	}
-
-	for _, tool := range agent.Tools {
-		if tool.Agent != "" {
-			return fmt.Errorf("%s: fix agent %q grants sub-agent tool %q, which a fix agent may not use", context, fix.Agent, tool.Agent)
-		}
-	}
-
-	return nil
-}
-
 // walkAgentGraph does a depth-first walk of the sub-agent graph rooted at
 // name, with path holding the ancestor chain (not including name). It reports
 // a cycle if name is already an ancestor, and a depth-limit breach once the
@@ -206,13 +150,6 @@ func (c *Config) walkAgentGraph(name string, path []string) error {
 func (c *Config) validateSharedTrees() error {
 	for _, job := range c.Jobs {
 		err := job.visitSteps(func(label string, step *Step) error {
-			if step.Fix != nil {
-				err := c.checkFixMCPCwd(label, *step)
-				if err != nil {
-					return err
-				}
-			}
-
 			if step.Agent == "" {
 				return nil
 			}
@@ -253,27 +190,6 @@ func (c *Config) validateExportTrees() error {
 	}
 
 	return nil
-}
-
-// checkFixMCPCwd: a fix agent works in its task's container, so the relative-cwd refusal follows the task's image.
-func (c *Config) checkFixMCPCwd(label string, step Step) error {
-	rt, err := c.ResolveTask(step)
-	if err != nil || rt.Image == "" || rt.Fix == nil {
-		return nil //nolint:nilerr // an unresolvable task is reported by its own check
-	}
-
-	agent, err := c.FindAgent(rt.Fix.Agent)
-	if err != nil {
-		return nil //nolint:nilerr // an unknown fix agent is reported by its own check
-	}
-
-	// Resolved, not read off fix.tools: a bare name there selects the agent's mcp: grant.
-	specs, err := resolveEffectiveTools(agent.Tools, rt.Fix.Tools)
-	if err != nil {
-		return nil //nolint:nilerr // a bad selection is reported by its own check
-	}
-
-	return c.checkMCPCwd(fmt.Sprintf("%s: fix agent %q", label, rt.Fix.Agent), specs)
 }
 
 // checkTreeSharers walks ri's sub-agents, refusing one that reaches the tree from a different container than runs, the invocation whose runner ri's commands actually go through; two host agents share this machine's tree whatever their fences. depth stops at a cycle, which validateAgentGraph reports.

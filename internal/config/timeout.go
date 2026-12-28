@@ -149,13 +149,6 @@ func (c *Config) validateTaskTimeouts() error {
 				return fmt.Errorf("task %q: timeout must be a positive duration (omit it entirely for no deadline)", task.Name)
 			}
 		}
-
-		if task.Fix != nil && task.Fix.Timeout != "" {
-			_, err := ParseTimeout(task.Fix.Timeout)
-			if err != nil {
-				return fmt.Errorf("task %q fix: %w", task.Name, err)
-			}
-		}
 	}
 
 	return nil
@@ -181,13 +174,6 @@ func (c *Config) validateStepTimeouts() error {
 
 				if d == 0 && step.Agent == "" {
 					return fmt.Errorf("%s: timeout must be a positive duration (omit it entirely for no deadline)", label)
-				}
-			}
-
-			if step.Fix != nil && step.Fix.Timeout != "" {
-				_, err := ParseTimeout(step.Fix.Timeout)
-				if err != nil {
-					return fmt.Errorf("%s fix: %w", label, err)
 				}
 			}
 

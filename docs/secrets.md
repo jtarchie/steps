@@ -138,10 +138,10 @@ hashed, stored and put on a command line. That includes a resource's
 
 `secrets:` is refused on a CLI agent (`source: cli:…`), because the CLI runs its
 own tools and shows their output to its own model, which steps cannot scrub. It
-is refused on an agent used as a `fix:` agent or a sub-agent too: only an agent
+is refused on an agent used as a sub-agent too: only an agent
 step resolves secrets, and a silently missing variable is worse than a load
-error. Neither applies to `source.secrets:`: a `fix:` agent and a sub-agent
-each need a model key, and it never reaches a tool. It is refused on a CLI
+error. Neither applies to `source.secrets:`: a sub-agent
+needs a model key, and it never reaches a tool. It is refused on a CLI
 source for a different reason: a CLI's key is handed to the subprocess's
 environment, where the hooks of a `settings: project` repo run. And it is
 refused on an agent an `mcp_exports:` entry reaches, directly or through a
@@ -300,10 +300,9 @@ steps test --config steps.yml pipeline.yml
 - **`STEPS_CONFIG` is not read** by `run` or `test`, as `validate` does not:
   resolving a reference runs the commands the file names, which only an
   explicit flag should start.
-- The restrictions are unchanged: `secrets:` is still refused on a CLI agent,
-  a `fix:` agent and a sub-agent, and a `fix:` agent still does not receive the
-  task's secrets. `source.secrets:` resolves here as on the daemon, for a
-  `fix:` agent and a sub-agent too.
+- The restrictions are unchanged: `secrets:` is still refused on a CLI agent
+  and a sub-agent. `source.secrets:` resolves here as on the daemon, for a
+  sub-agent too.
 
 Everything under [Where the value goes](#where-the-value-goes) holds for a
 CLI run, and the terminal is covered too: a task's or an `in:`/`out:`
@@ -341,7 +340,7 @@ into no environment at all:
 
 **Scrubbed from what a step prints.** A value the run has resolved is replaced
 with `***` in the step's recorded output, in the live stream the browser shows,
-in the output an `assert:` checks or a `fix:` agent is shown, in every tool
+in the output an `assert:` checks, in every tool
 result an agent's model is sent, in an agent step's recorded response (a failed
 one included), and in a failed check's recorded error. A value printed in two pieces is still caught, and each line of a
 multi-line value (a PEM key) is masked on its own. So is the value as JSON
@@ -355,9 +354,6 @@ A model's key is masked the same way once resolved, which a key read from the
 daemon's environment is not.
 
 A sub-agent does not receive its parent step's secrets either.
-A `fix:` agent does not receive the task's secrets. Its tools, including its
-own rerun of the task, run without them; the verdict re-run after the agent
-finishes has them again.
 
 What scrubbing cannot catch: an encoded form of the value other than those
 above (base64, a value encoded three times over), and files a step writes. Outputs, artifacts and

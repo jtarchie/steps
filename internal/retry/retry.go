@@ -44,9 +44,9 @@ func Stop(err error) error {
 
 // StopOnDeadline marks err unretryable when attemptCtx's own deadline is what
 // expired: attemptCtx is done while the enclosing ctx is still live. It is the
-// one place the "a timeout is not transient" rule lives, shared by all three
-// retry scaffolds (retryWithTimeout in internal/pipeline, runPrepared and
-// RunFix in internal/agent), each of which owns the attempt context it passes.
+// one place the "a timeout is not transient" rule lives, shared by the
+// retry scaffolds (retryWithTimeout in internal/pipeline, runPrepared
+// in internal/agent), each of which owns the attempt context it passes.
 //
 // Testing the context rather than errors.Is(err, context.DeadlineExceeded) is
 // deliberate: a deadline from *inside* an attempt — an MCP or HTTP client's own

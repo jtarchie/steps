@@ -51,8 +51,7 @@ agents:
   - list_dir
 
 # Reusable task: inputs:/outputs: declared here apply to every step
-# referencing it (task: build, no run:) unless a step sets its own —
-# mirroring how fix: overrides work.
+# referencing it (task: build, no run:) unless a step sets its own.
 tasks:
 - name: build
   run: cd repo && go build -o ../built/steps . && echo built > ../built/NOTES.md

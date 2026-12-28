@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// TestWebFetchAllowOnlyBindsOnTheGrant: a step's (or fix's) tools: SELECTS a
+// TestWebFetchAllowOnlyBindsOnTheGrant: a step's tools: SELECTS a
 // granted tool, and resolveEffectiveTools substitutes the agent's own spec —
 // so anything the selection carried is dropped on the way through. An allow:
 // written there would read as a fence and bind nothing, which is the one
@@ -26,46 +26,6 @@ jobs:
     tools:
     - builtin: web_fetch
       allow: [docs.example]
-`,
-		"step fix override": `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools: [web_fetch]
-tasks:
-- name: unit
-  run: "true"
-jobs:
-- name: j
-  plan:
-  - task: unit
-    inputs: []
-    fix:
-      agent: fixer
-      messages:
-        - fix it
-      tools:
-      - builtin: web_fetch
-        allow: [docs.example]
-`,
-		"task fix override": `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools: [web_fetch]
-tasks:
-- name: unit
-  run: "true"
-  fix:
-    agent: fixer
-    messages:
-      - fix it
-    tools:
-    - builtin: web_fetch
-      allow: [docs.example]
-jobs:
-- name: j
-  plan: [{ task: unit, inputs: [] }]
 `,
 	}
 

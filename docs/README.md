@@ -15,7 +15,7 @@ Read the page for what you're doing. Nothing here needs to be read in order. Wri
 | [webhooks.md](webhooks.md) | `type: webhook`: deliveries as versions, the provider table, `filter:`/`id:`/`version:`, custom schemes, tunnels, `--deliver` | medium |
 | [expr.md](expr.md) | Expression resource types: `expr:`, the batched `http()`, `env()`/`file()`, when to use it instead of shell | medium |
 | [control-flow.md](control-flow.md) | `when:` guards, hooks, `to:`/`verdicts:` routing, `do:`/`in_parallel:`/`race:`/`across:`, `assert:`, approvals | long |
-| [agents.md](agents.md) | Agent steps: tools, prompts, verdicts, sub-agents, `fix:`, budgets, failover, CLI agents, ensembles | long |
+| [agents.md](agents.md) | Agent steps: tools, prompts, verdicts, sub-agents, budgets, failover, CLI agents, ensembles | long |
 | [attempts-timeout.md](attempts-timeout.md) | `attempts:` and `timeout:`, and how they interact | short |
 | [workspace.md](workspace.md) | `inputs:`/`outputs:`, per-step isolation (always on), read-modify-write artifacts, the resource and step caches (`volatile:`), task caches (`caches:`), `--resume` | short |
 | [infra.md](infra.md) | Containers (`image:`, `network:`, `user:`, `env:`, limits), remote workers (`tags:`), the artifact store, build metadata, and job scheduling: `trigger:`, `passed:`, `serial:`, `max_in_flight:`, `interruptible:`, the circuit breaker, `run_history:` | long |

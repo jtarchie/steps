@@ -260,72 +260,6 @@ func inDatabase(t *testing.T, state, text string) bool {
 	return false
 }
 
-// A fix: agent was never granted the task's secrets: its tools run without them, so nothing it runs can print one into its transcript or hand one to the model.
-func TestFixAgentDoesNotInheritTheTasksSecrets(t *testing.T) {
-	t.Parallel()
-
-	fake := newFakeLLM(t,
-		callsTool("run_shell", map[string]any{"command": `printf 'seen=[%s]' "$TOKEN"`}),
-		says("done"),
-	)
-
-	dir := t.TempDir()
-	path := pipelinePath(t, dir)
-	name := cli.PipelineName(path)
-
-	writePipelineFile(t, path, `
-defaults:
-  preflight:
-    disabled: true
-
-agents:
-- name: fixer
-  source:
-    endpoint: `+fake.URL+`/v1/
-    model: test-model
-    api_key_env: STEPS_TEST_AGENT_API_KEY
-  tools: [run_shell]
-
-jobs:
-- name: repair
-  plan:
-  - task: check
-    secrets:
-      TOKEN: ((ci:gh_token))
-    run: exit 1
-    fix: fixer
-`)
-
-	served := secretDaemon(t, dir, map[string]string{name + "/gh_token": e2eSecretValue})
-	defer served.stopIfRunning(t)
-
-	err := stepsRun(t, []string{"pipeline", "set", "-p", name, "-c", path, "-n", "--target", authTarget(served.addr, "ops", "pw")})
-	if err != nil {
-		t.Fatalf("pipeline set: %v", err)
-	}
-
-	enqueueDirectly(t, served.state, name, "repair")
-	waitForRunStatus(t, served.state, name, newestRun(t, served.state, name, "repair").ID, "failed")
-
-	served.stop(t)
-
-	var results []string
-	for _, request := range fake.allRequests() {
-		results = append(results, request.toolResults()...)
-	}
-
-	joined := strings.Join(results, "\n")
-	if !strings.Contains(joined, "seen=[]") {
-		t.Errorf("the fix agent's run_shell result = %q, want it to have seen no TOKEN", joined)
-	}
-
-	if strings.Contains(joined, e2eSecretValue) {
-		t.Error("the model was shown the task's secret")
-	}
-
-	assertNotInDatabase(t, served.state, e2eSecretValue)
-}
-
 // An agent's tools get its secrets, and the model never does: the tool result is scrubbed before it becomes the next message, which is also what the transcript records.
 func TestAgentSecretsReachItsToolsButNotTheModel(t *testing.T) {
 	t.Parallel()
@@ -465,7 +399,6 @@ func TestSecretsAreRefusedWhereNothingWouldResolveThem(t *testing.T) {
 
 	for _, tc := range []struct{ name, pipeline, want string }{
 		{"cli agent", "agents:\n- name: a\n  source: {model: \"@claude/sonnet\"}\n  secrets: {T: ((ci:t))}\njobs:\n- name: j\n  plan:\n  - agent: a\n    messages: [hi]\n", "cli agent"},
-		{"fix agent", "agents:\n- name: a\n  " + hosted + "  secrets: {T: ((ci:t))}\njobs:\n- name: j\n  plan:\n  - task: t\n    run: exit 1\n    fix: a\n", "fix agent never receives"},
 		{"sub-agent", "agents:\n- name: a\n  description: d\n  " + hosted + "  secrets: {T: ((ci:t))}\n- name: b\n  " + hosted + "  tools: [{agent: a}]\njobs:\n- name: j\n  plan:\n  - agent: b\n    messages: [hi]\n", "only an agent step"},
 		{"type env collision", "resource_types:\n- name: t\n  env: [TOKEN]\n  config: {check: 'echo []'}\nresources:\n- name: r\n  type: t\n  source: {}\n  secrets: {TOKEN: ((ci:t))}\njobs:\n- name: j\n  plan:\n  - get: r\n", "named in both env and secrets"},
 		{"task env, step secrets", "tasks:\n- name: t\n  env: [TOK]\n  run: echo hi\njobs:\n- name: j\n  plan:\n  - task: t\n    secrets: {TOK: ((ci:t))}\n", "named in both env and secrets"},
@@ -678,7 +611,7 @@ jobs:
 	}
 }
 
-// A sub-agent was granted nothing the parent step resolved: its tools run without the parent's secrets, the way a fix agent's do.
+// A sub-agent was granted nothing the parent step resolved: its tools run without the parent's secrets.
 func TestSubAgentDoesNotInheritTheParentsSecrets(t *testing.T) {
 	t.Parallel()
 

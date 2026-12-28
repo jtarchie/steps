@@ -67,20 +67,6 @@ func TestValidateSandbox(t *testing.T) {
 	}
 }
 
-func TestAFixAgentCannotAskForItsOwnSandbox(t *testing.T) {
-	t.Parallel()
-
-	cfg := &Config{
-		Agents: []Agent{{Name: "fixer", Source: AgentSource{Model: "openai/gpt-4o"}, Sandbox: true}},
-		Tasks:  []Task{{Name: "build", Run: "false", Fix: &FixSpec{Agent: "fixer"}}},
-	}
-
-	err := cfg.validateFixAgentImages()
-	if err == nil || !strings.Contains(err.Error(), "sandbox") {
-		t.Errorf("err = %v: a fix agent runs under the task's fence, so its own sandbox: true would be a promise nothing keeps", err)
-	}
-}
-
 // network: none is the one network a sandbox can give a host command, and it must be legal whether the entry or the step referencing it spells it.
 func TestNetworkNoneIsLegalOnASandboxedHostCommand(t *testing.T) {
 	t.Parallel()

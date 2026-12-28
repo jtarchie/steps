@@ -297,7 +297,7 @@ func (c *Config) checkMCPServers() []Problem {
 	return problems
 }
 
-// agentNamesInPlans lists every agent name a job step (or a task's fix:)
+// agentNamesInPlans lists every agent name a job step
 // invokes, in plan order.
 func (c *Config) agentNamesInPlans() []string {
 	var names []string
@@ -306,10 +306,6 @@ func (c *Config) agentNamesInPlans() []string {
 		_ = job.visitSteps(func(_ string, step *Step) error {
 			if step.Agent != "" {
 				names = append(names, step.Agent)
-			}
-
-			if step.Fix != nil && step.Fix.Agent != "" {
-				names = append(names, step.Fix.Agent)
 			}
 
 			return nil

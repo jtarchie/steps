@@ -19,79 +19,33 @@ import (
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
-// TestDeferrableRefusesACollectingCell: a cell captures under its coordinates
-// (findings/alpha), and the collected artifact is composed HERE — a tree left
-// on the worker under that path is one no consumer of findings would find.
-func TestDeferrableRefusesACollectingCell(t *testing.T) {
+// TestDeferrableRefusesOnlyACollectingCell: a cell captures under its coordinates (findings/alpha) and the collection is composed HERE, while an assert reads out of the step's container and needs nothing local.
+func TestDeferrableRefusesOnlyACollectingCell(t *testing.T) {
 	t.Parallel()
 
-	rt := config.ResolvedTask{Name: "cell", Outputs: []string{"findings"}}
+	for kind, base := range map[string]config.Step{"task": {Task: "unit"}, "agent": {Agent: "a"}} {
+		with := func(modify func(*config.Step)) config.Step {
+			step := base
+			modify(&step)
 
-	if !deferrable(config.Step{}, rt) {
-		t.Fatal("an ordinary task's outputs should be deferrable")
-	}
+			return step
+		}
 
-	if deferrable(config.Step{OutputSubdir: "alpha"}, rt) {
-		t.Error("a collecting cell's outputs were deferred; the collection is a local reader")
-	}
-}
-
-// TestDeferrableRefusesAStepThatReadsItsOwnOutputsHere: every other way a
-// step reads what it produced on this machine. Each is one reason, and a
-// deferred output would make each of them see an empty directory.
-func TestDeferrableRefusesAStepThatReadsItsOwnOutputsHere(t *testing.T) {
-	t.Parallel()
-
-	base := config.ResolvedTask{Name: "unit", Outputs: []string{"out"}}
-
-	for _, tc := range []struct {
-		name string
-		rt   config.ResolvedTask
-		want bool
-	}{
-		{name: "an ordinary task", rt: base, want: true},
-		{name: "an assert with no files", rt: withAssert(base, &config.Assert{Code: new(int)}), want: true},
-		{name: "an assert on files, read out of the step's container", rt: withAssert(base, &config.Assert{Files: []string{"out/f"}}), want: true},
-		{name: "an assert on a shape, read the same way", rt: withAssert(base, &config.Assert{Shape: map[string]string{"out/f": "x"}}), want: true},
-		{name: "a fix agent", rt: withFix(base), want: false},
-	} {
-		if got := deferrable(config.Step{}, tc.rt); got != tc.want {
-			t.Errorf("%s: deferrable = %v, want %v", tc.name, got, tc.want)
+		for _, tc := range []struct {
+			name string
+			step config.Step
+			want bool
+		}{
+			{name: "an ordinary step", step: base, want: true},
+			{name: "an assert on files", step: with(func(s *config.Step) { s.Assert = &config.Assert{Files: []string{"out/f"}} }), want: true},
+			{name: "an assert on a shape", step: with(func(s *config.Step) { s.Assert = &config.Assert{Shape: map[string]string{"out/f.json": "object"}} }), want: true},
+			{name: "a collecting cell", step: with(func(s *config.Step) { s.OutputSubdir = "alpha" }), want: false},
+		} {
+			if got := deferrable(tc.step); got != tc.want {
+				t.Errorf("%s, %s: deferrable = %v, want %v", kind, tc.name, got, tc.want)
+			}
 		}
 	}
-}
-
-// TestAgentDeferrableRefusesAStepThatReadsItsOwnOutputsHere: an agent's assert: is the step's own, and a nudge only ever accompanies files:.
-func TestAgentDeferrableRefusesAStepThatReadsItsOwnOutputsHere(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name string
-		step config.Step
-		want bool
-	}{
-		{name: "an ordinary agent", step: config.Step{Agent: "a"}, want: true},
-		{name: "an assert with no files", step: config.Step{Agent: "a", Assert: &config.Assert{Code: new(int)}}, want: true},
-		{name: "an assert on files, read out of the step's container", step: config.Step{Agent: "a", Assert: &config.Assert{Files: []string{"out/f"}}}, want: true},
-		{name: "an assert on a shape, read the same way", step: config.Step{Agent: "a", Assert: &config.Assert{Shape: map[string]string{"out/f.json": "object"}}}, want: true},
-		{name: "a collecting cell", step: config.Step{Agent: "a", OutputSubdir: "alpha"}, want: false},
-	} {
-		if got := agentDeferrable(tc.step); got != tc.want {
-			t.Errorf("%s: agentDeferrable = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-func withAssert(rt config.ResolvedTask, assert *config.Assert) config.ResolvedTask {
-	rt.Assert = assert
-
-	return rt
-}
-
-func withFix(rt config.ResolvedTask) config.ResolvedTask {
-	rt.Fix = &config.FixSpec{}
-
-	return rt
 }
 
 type recordingHolder struct {

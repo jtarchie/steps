@@ -1838,9 +1838,6 @@
           "type": "string",
           "description": "Load this task from a YAML document; inline fields win."
         },
-        "fix": {
-          "$ref": "#/$defs/fixSpec"
-        },
         "image": {
           "type": "string"
         },
@@ -1901,60 +1898,6 @@
           }
         }
       }
-    },
-    "fixSpec": {
-      "description": "An agent to invoke when a run misses the task's success criteria: its assert: when it declares one, a non-zero exit otherwise. The re-run after the repair is judged by that same rule.",
-      "oneOf": [
-        {
-          "type": "string",
-          "description": "The agent's name."
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "agent"
-          ],
-          "properties": {
-            "agent": {
-              "type": "string"
-            },
-            "messages": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string"
-              },
-              "description": "What this step says to the agent: one user turn per entry. Each is run to completion before the next is sent. Mutually exclusive with message_files."
-            },
-            "message_files": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string"
-              },
-              "description": "Loads messages from files, one message per file, relative to the pipeline file. Mutually exclusive with messages."
-            },
-            "dir": {
-              "type": "string"
-            },
-            "tools": {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/toolSpec"
-              }
-            },
-            "attempts": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "How many times the fix agent's failed request is re-issued. Omit for the agent's default; 0 is rejected, as it is on a step."
-            },
-            "timeout": {
-              "type": "string"
-            }
-          }
-        }
-      ]
     },
     "inputSpec": {
       "description": "Artifact names this step reads, or the scalar `all` (put steps only).",
@@ -2114,9 +2057,6 @@
         },
         "run_file": {
           "type": "string"
-        },
-        "fix": {
-          "$ref": "#/$defs/fixSpec"
         },
         "input_mapping": {
           "type": "object",

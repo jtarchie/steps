@@ -35,6 +35,10 @@ func strictUnmarshal(data []byte, out any) error {
 			return fmt.Errorf("%w\n%s", err, unfencedRemoved)
 		}
 
+		if strings.Contains(err.Error(), "field fix not found") {
+			return fmt.Errorf("%w\n%s", err, fixRemoved)
+		}
+
 		return err //nolint:wrapcheck // every caller adds its own file/context prefix
 	}
 
@@ -43,6 +47,9 @@ func strictUnmarshal(data []byte, out any) error {
 
 // unfencedRemoved answers a pipeline still carrying the opt-out fence: enforce once had, wherever the key sits, rather than leaving "field not found" to explain itself.
 const unfencedRemoved = "unfenced: was removed: fence: enforce has no exceptions. Fence the command (image:, or sandbox: true where the OS sandbox exists), or set the pipeline on a daemon whose fence: is warn or off"
+
+// fixRemoved answers a pipeline still carrying a task's repair agent, which no longer exists, with what does the same job.
+const fixRemoved = "fix: was removed. Run the repair as an agent step of its own: route the task's failure to it with to: {failure: <agent step>} and back with max_visits:, or put the agent in the task's on_failure:"
 
 // decodeSource types a resource's source: map strictly, so a misspelled key is a load error rather than a setting nobody reads. The built-in Go-backed types (webhook, cron) each have a typed source; this is the one door they decode through.
 func decodeSource(raw map[string]any, out any) error {
@@ -105,7 +112,7 @@ func yamlKeys(out any) []string {
 // It exists because KnownFields does not reach through a custom
 // yaml.Unmarshaler: a type with its own UnmarshalYAML decodes its mapping via
 // yaml.Node.Decode, which starts a fresh, non-strict decoder. Without this,
-// the scalar-or-mapping fields (when:, message_files:, fix:, and every tools:
+// the scalar-or-mapping fields (when:, message_files:, and every tools:
 // entry) would be the one place in a pipeline where a misspelled key is
 // silently ignored — precisely the fields whose mapping form a user reaches
 // for when they want to be explicit.

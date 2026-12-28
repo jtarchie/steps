@@ -39,7 +39,6 @@ OpenRouter tracks sticky routing "at the account level, per model, and per conve
 | Turns of one step's conversation loop | yes | the whole prior history is re-sent each turn — the big win |
 | A `to:`/`verdicts:` revise loop re-entering a step | yes | same agent, same prefix, across separate visits |
 | A sub-agent called repeatedly by its parent | yes | same persona every call |
-| A `fix:` agent | yes | same persona every call |
 | Two different agents in one job | **no** | different model and persona — nothing to reuse |
 | The same agent in two runs (incl. concurrent) | **no** | no cross-run provider pin |
 | An `attempts:` request retry | yes | it continues the same conversation — see below |
@@ -90,20 +89,6 @@ Agent steps can set `timeout:` and `attempts:` to bound their execution:
 **Timeout** bounds the **entire conversation** (all turns, all tool calls, and any request retries within them) to a wall-clock deadline. The built-in `agentStepTimeout` is 30 minutes; `timeout:` (if set) overrides it. A timeout mid-conversation classifies as **failed**, per Concourse — the step spent its budget without concluding (see [attempts-timeout.md](attempts-timeout.md#timeout-classification)).
 
 **Attempts** retries the failing **request**, in `llmclient/requests.go`'s transport. The conversation runs exactly once and carries on from where it was, so nothing accumulated is lost. Tool failures never trigger it at all — they come back to the model as data.
-
-A task step's `fix:` agent can also set `attempts:` and `timeout:` independently:
-
-```yaml fragment
-- task: test
-  run: ./test.sh
-  attempts: 3
-  fix:
-    agent: fixer
-    timeout: 5m
-    attempts: 2
-```
-
-The fix agent's timeout/attempts are separate budgets — they don't consume or conflict with the task's retry count or timeout.
 
 ### Why `attempts:` lives in a transport
 

@@ -213,7 +213,7 @@ func resolveTaskIncludes(resolver *includeResolver, t *Task) error {
 		return err
 	}
 
-	return applyFixInclude(resolver, context, t.Fix)
+	return nil
 }
 
 // loadTaskDocument reads and parses path as a standalone Task document. The
@@ -245,10 +245,6 @@ func mergeTaskDocument(t *Task, doc Task) {
 
 	if t.Run == "" {
 		t.Run = doc.Run
-	}
-
-	if t.Fix == nil {
-		t.Fix = doc.Fix
 	}
 
 	if t.Image == "" {
@@ -480,7 +476,7 @@ func mergeAgentLimits(a *Agent, doc Agent) {
 // resolveStepIncludes applies one step's own includes: run_file: (task steps
 // only), message_files: when it's the load-time scalar form (agent steps only —
 // the {artifact, path} mapping form is deferred to run time; see FileRef and
-// internal/agent), and its fix:'s message_files:.
+// internal/agent).
 func resolveStepIncludes(resolver *includeResolver, label string, step *Step) error {
 	if step.RunFile != "" && step.Task == "" {
 		return fmt.Errorf("%s: run_file: is only valid on task steps", label)
@@ -496,7 +492,7 @@ func resolveStepIncludes(resolver *includeResolver, label string, step *Step) er
 		return err
 	}
 
-	return applyFixInclude(resolver, label, step.Fix)
+	return nil
 }
 
 // resolveStepMessages turns a step's message_files: into messages:, for the
@@ -591,36 +587,6 @@ func checkMessageFileForms(label string, refs []*FileRef) error {
 	if deferred > 0 && inline > 0 {
 		return fmt.Errorf("%s: message_files: mixes file paths with {artifact, path} entries — a path resolves against this pipeline's directory and an artifact entry against the step's workspace, so one list cannot hold both", label)
 	}
-
-	return nil
-}
-
-// applyFixInclude resolves a fix:'s message_files:, shared by a task step's own
-// fix: and a tasks: entry's.
-func applyFixInclude(resolver *includeResolver, context string, fix *FixSpec) error {
-	if fix == nil || len(fix.MessageFiles) == 0 {
-		return nil
-	}
-
-	if len(fix.Messages) > 0 {
-		return fmt.Errorf("%s fix: messages: and message_files: are mutually exclusive — two ordered lists cannot say which message comes first", context)
-	}
-
-	messages := make([]string, 0, len(fix.MessageFiles))
-
-	for _, path := range fix.MessageFiles {
-		var message string
-
-		err := applyInclude(resolver, include{context: context + " fix", key: "messages", path: path, target: &message})
-		if err != nil {
-			return err
-		}
-
-		messages = append(messages, message)
-	}
-
-	fix.Messages = messages
-	fix.MessageFiles = nil
 
 	return nil
 }

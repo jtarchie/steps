@@ -1254,8 +1254,7 @@ func closeStep(
 // attachTurn hangs one conversation event on the step it belongs to, and
 // reports which step that was — which is not always the one the row names. A
 // turn whose step is not in the transcript is dropped rather than inventing a
-// step for it — that only happens for a fix conversation, which by design
-// has no row of its own.
+// step for it — a run recorded before fix: was removed has such turns, a fix conversation having had no row of its own.
 func attachTurn(view *Transcript, index map[string]int, row store.RunEventRow) (int, bool) {
 	position, seen := index[stepKey(row)]
 	if !seen {

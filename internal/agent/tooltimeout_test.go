@@ -187,7 +187,7 @@ func TestBuildAgentToolsBindsTheTimeoutToTheImpl(t *testing.T) {
 }
 
 // TestBuildAgentToolsRejectsAnUnbindableToolTimeout: LoadConfig validates the
-// duration, but buildAgentTools is reachable without it (RunFix, tests), and
+// duration, but buildAgentTools is reachable without it (tests), and
 // a deadline that silently did not bind is worse than a refused one. "0" is
 // refused for the same reason it is at load — as an ambiguity, not as a way
 // to spell "unbounded", which is what omitting the field already means.

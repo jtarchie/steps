@@ -336,11 +336,10 @@ func keyProbes() []keyProbe {
 	}
 
 	taskName := "observed: a rename keys nothing, yet the step's name picks its working directory (/tmp/build/<sha256 of the name>, docs/infra.md), which a command can read"
-	fixUncached := "source: UncacheableReason — a task with fix: is never skipped, so no cached result answers for it"
 	deadline := "source: config.Step.Tags — a deadline or a retry count is not part of what a step produces, the reasoning placement shares"
 
 	stepTaskSilent := map[string]string{
-		"Task": taskName, "RunFile": loadedInto, "Fix": fixUncached, "Caches": agentSilent["Caches"],
+		"Task": taskName, "RunFile": loadedInto, "Caches": agentSilent["Caches"],
 		"Timeout": deadline, "Attempts": deadline,
 		"Tags":         "source: config.Step.Tags — NOT hashed: placement decides where a step runs, not what it produces",
 		"Volatile":     "source: config.Step.Volatile — a volatile step is never reused (stepRecordsOnlyOutputs), so no key answers for it",
@@ -414,7 +413,7 @@ func keyProbes() []keyProbe {
 			return out
 		}(), func(a config.Agent) (any, error) { return agentContent(a) }).choosing(agentEnums).leaving("Source.Endpoint", "Tools"),
 		probeOf("Task/run", config.Task{Name: "build", Run: "make"}, map[string]string{
-			"Name": taskName, "File": loadedInto, "RunFile": loadedInto, "Fix": fixUncached, "Timeout": deadline, "Caches": agentSilent["Caches"],
+			"Name": taskName, "File": loadedInto, "RunFile": loadedInto, "Timeout": deadline, "Caches": agentSilent["Caches"],
 		}, func(task config.Task) (any, error) {
 			cfg := &config.Config{Tasks: []config.Task{task}}
 			step := config.Step{Task: task.Name}

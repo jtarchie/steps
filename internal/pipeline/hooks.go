@@ -105,7 +105,7 @@ func runMatchedHook(ctx context.Context, scope hookScope, name string, step *con
 	// step printing it, and a job hook's opened a nameless row nothing ever
 	// closed. The identity is re-tagged for the same reason the logger is:
 	// without it a hook inherits the enclosing step's plan position (or, on a
-	// job-level hook, no job at all) and publishes a fix agent's conversation
+	// job-level hook, no job at all) and publishes its agent's conversation
 	// there. The row lives only in the event log — no node, no job_run.
 	rowName := hookRowName(name, *step)
 
@@ -154,7 +154,7 @@ func runResolvedHookStep(ctx context.Context, scope hookScope, step config.Step)
 }
 
 // runHookStep executes one hook step body with NO merkle hashing and NO store
-// recording (the same no-record contract as a task's fix: agent): the
+// recording: the
 // enclosing step or job records the aggregate outcome. A leaf runs here; a
 // block, or a matrix, runs through runHookBlock.
 func runHookStep(ctx context.Context, scope hookScope, step config.Step) error {
@@ -224,7 +224,7 @@ func runHookTask(ctx context.Context, scope hookScope, step config.Step) error {
 	// before, so it is deliberately outside the merkle chain.
 	ctx, placed := withPlacementSink(ctx)
 
-	err = executeTask(ctx, scope.cfg, step, rt, scope.bw, scope.st)
+	err = executeTask(ctx, step, rt, scope.bw)
 
 	recordPlacement(ctx, scope.stepRunner, placed, 0, placedStep{name: executedStepName(step), slot: scope.label, node: ""})
 
@@ -250,7 +250,7 @@ func runHookPut(ctx context.Context, scope hookScope, step config.Step) error {
 func runHookAgent(ctx context.Context, scope hookScope, step config.Step) error {
 	ctx, placed := withPlacementSink(ctx)
 
-	err := agent.RunHook(ctx, scope.cfg, scope.jobName, step, scope.bw, scope.st, placedAgentRunner(step, agentDeferrable(step)))
+	err := agent.RunHook(ctx, scope.cfg, scope.jobName, step, scope.bw, scope.st, placedAgentRunner(step, deferrable(step)))
 	if err == nil {
 		err = holdWatchedOutputs(ctx, scope.bw, step.Outputs)
 	}

@@ -18,18 +18,8 @@ import (
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
-// deferrable reports whether a task's outputs can stay on its worker: nothing
-// in the step itself reads them here. An assert: files: reads them, a fix:
-// agent's file tools do, and a collecting cell's are composed here under
-// its coordinates (findings/alpha) — a consumer of findings never resolves a
-// tree held under that path.
-func deferrable(step config.Step, rt config.ResolvedTask) bool {
-	// An assert: reads the files it names out of the step's container (shell.CopyOut), not the outputs here.
-	return rt.Fix == nil && step.OutputSubdir == ""
-}
-
-// agentDeferrable is deferrable for an agent step, which has no fix: and whose assert: reads its files out of the container as a task's does.
-func agentDeferrable(step config.Step) bool {
+// deferrable reports whether a task's or an agent's outputs can stay on its worker, which is unless it is a collecting cell: those are composed here under their coordinates (findings/alpha), and a consumer of findings never resolves a tree held under that path. An assert: reads its files out of the step's container (shell.CopyOut).
+func deferrable(step config.Step) bool {
 	return step.OutputSubdir == ""
 }
 
@@ -181,8 +171,8 @@ func placedTaskSpace(ctx context.Context, bw workspace.BuildWorkspace, step conf
 		return space, nil, err //nolint:wrapcheck // the caller names the task
 	}
 
-	// Only an image: task reads its inputs through volumes alone: a fix: agent, an assert: files: check or a tagged host command read this machine's copy.
-	lazy := rt.Image != "" && deferrable(step, rt)
+	// Only an image: task reads its inputs through volumes alone: a tagged host command reads this machine's copy.
+	lazy := rt.Image != "" && deferrable(step)
 
 	space, remote, err := bw.PlacedTaskSpace(ctx, rt.Name, rt.Inputs, rt.Outputs, rt.InputMapping, outputMapping, lazy, nil)
 

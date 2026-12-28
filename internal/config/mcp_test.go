@@ -304,29 +304,6 @@ func TestMCPServerUsers(t *testing.T) {
 	}
 }
 
-// A fix:'s own tools: is the third place an MCP grant can appear (see
-// checkFixMCPToolShapes) — a server granted only there is reachable by a step,
-// and reporting it as unused would be a lie the listing tells.
-func TestMCPServerUsersSeesFixGrants(t *testing.T) {
-	t.Parallel()
-
-	fix := &FixSpec{Agent: "fixer", Tools: []ToolSpec{{MCP: "github"}}}
-	cfg := &Config{
-		MCPServers: []MCPServer{{Name: "github", Endpoint: "https://example.com/mcp"}},
-		Tasks:      []Task{{Name: "unit", Fix: fix}},
-		Jobs: []Job{{
-			Name: "build",
-			// Two fixing steps in one job name that job once.
-			Plan: []Step{{Task: "unit", Fix: fix}, {Task: "unit", Fix: fix}},
-		}},
-	}
-
-	users := cfg.MCPServerUsers("github")
-	if want := []string{"task unit fix", "job build fix"}; !slices.Equal(users, want) {
-		t.Errorf("MCPServerUsers(github) = %v, want %v", users, want)
-	}
-}
-
 func TestLoadStdioMCPServer(t *testing.T) {
 	t.Parallel()
 
@@ -618,31 +595,6 @@ func TestMCPToolGrantPinnedArgs(t *testing.T) {
 	}
 }
 
-func TestMCPToolGrantPinnedArgsOnFix(t *testing.T) {
-	t.Parallel()
-
-	pipeline := mcpServerBlock + `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-tasks:
-- name: unit
-  run: "true"
-  fix:
-    agent: fixer
-    tools:
-    - mcp: github
-      tool: x
-      args: { a: b }
-    - mcp: github
-jobs:
-- name: j
-  plan: [{ task: unit, inputs: [] }]
-`
-	path := writeConfig(t, pipeline)
-	wantLoadError(t, path, `task "unit" fix: mcp tool "github__x" pins args`)
-}
-
 // TestMCPToolGrantPinnedArgsStepSelection proves a step selecting a pinned
 // grant by its bare name runs the AGENT's spec — pins intact — rather than an
 // unpinned copy.
@@ -703,34 +655,6 @@ jobs:
 `
 	path := writeConfig(t, pipeline)
 	wantLoadError(t, path, "must be granted on an agent, not added inline on a step")
-}
-
-func TestMCPToolInFixIsAllowed(t *testing.T) {
-	t.Parallel()
-
-	// Unlike sub-agents, an MCP grant IS allowed in a fix agent's tools.
-	pipeline := mcpServerBlock + `
-agents:
-- name: fixer
-  source: { model: lmstudio/qwen }
-  tools:
-  - run_shell
-  - mcp: github
-    tool: search_issues
-tasks:
-- name: unit
-  run: "true"
-  fix: fixer
-jobs:
-- name: j
-  plan: [{ task: unit, inputs: [] }]
-`
-	path := writeConfig(t, pipeline)
-
-	_, err := LoadConfig(path)
-	if err != nil {
-		t.Fatalf("LoadConfig: %v", err)
-	}
 }
 
 func TestResourceTypeMCPValidation(t *testing.T) {

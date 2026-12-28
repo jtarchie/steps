@@ -17,8 +17,7 @@ type Class string
 const (
 	// Succeeded is a nil error.
 	Succeeded Class = "succeeded"
-	// Failed is a task-level failure: a nonzero command exit, a fix verdict
-	// still red, a required tool that never succeeded, or the step's own
+	// Failed is a task-level failure: a nonzero command exit, a required tool that never succeeded, or the step's own
 	// timeout: expiring (see FailOnDeadline). Marked with Fail.
 	Failed Class = "failed"
 	// Errored is an infrastructure error: workspace setup, docker, an LLM

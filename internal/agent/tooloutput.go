@@ -16,8 +16,8 @@ import (
 )
 
 // maxToolOutputBytes caps how much of a tool's textual output (command
-// stdout/stderr, an MCP tool's response, a sub-agent's final answer, a fix
-// loop's failure output) is returned to the model inline. A runaway command
+// stdout/stderr, an MCP tool's response, a sub-agent's final answer)
+// is returned to the model inline. A runaway command
 // or a chatty MCP server would otherwise flood the model's context window.
 // Anything beyond this is spilled to a file under the step's spill directory
 // instead of being dropped — see spillOrTruncate.
@@ -77,7 +77,7 @@ func truncateToolOutputLimit(s string, limit int) string {
 
 // spillOrTruncate is the one-shot counterpart to shellToolResult's streaming
 // spill: a caller that already holds its full result as a string — an MCP
-// tool's content, a sub-agent's final answer, a fix loop's failure output —
+// tool's content, a sub-agent's final answer —
 // uses this so oversized output is saved to a file the model can read back,
 // not dropped.
 func spillOrTruncate(ctx context.Context, content string, spillDir string) string {

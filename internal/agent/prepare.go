@@ -687,23 +687,6 @@ func newToolOutputSpillDir(ctx context.Context, dir, stepLabel string) string {
 	return spillDir
 }
 
-// prepareStepTree is openTree and the context blocks in one, for the fix path, which has no cache lookup to get in front of: a repair agent only runs because a task just failed, so there is no reuse for an early probe to waste.
-//
-// The context blocks are read from THIS machine either way: context_paths: is operator-authored configuration resolved at preparation time, against the tree the workspace has just materialized and before any of it has been sent anywhere.
-func prepareStepTree(ctx context.Context, runner shell.Runner, ri config.ResolvedInvocation, dir string, decls *genai.Tool, lost *tree.Lost) (tree.Tree, string, []contextBlock, error) {
-	files, modelDir, err := tree.ForStep(ctx, runner, ri.Image, dir, ri.ToolSpecs, lost)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("%w", err)
-	}
-
-	blocks, err := prepareContextBlocks(ctx, "", dir, ri, decls)
-	if err != nil {
-		return nil, "", nil, err
-	}
-
-	return files, modelDir, blocks, nil
-}
-
 // prepareContextBlocks loads context_paths files and validates that read_file
 // is declared when context paths are present. Extracted from prepareAgentStep
 // to keep its cyclomatic complexity under the linter budget.

@@ -40,13 +40,6 @@ jobs: [{ name: j, plan: [] }]
 `, "fallback[0].source.endpoint must not embed credentials"},
 		"lowest unprivileged callback_port": {oauth(1024), ""},
 		"highest callback_port":             {oauth(65535), ""},
-		"a fix tool naming an unknown mcp server": {bot + `
-tasks:
-- name: t
-  run: "true"
-  fix: { agent: bot, tools: [{ mcp: nowhere }] }
-jobs: [{ name: j, plan: [] }]
-`, `task "t" fix: mcp tool:`},
 		"a misspelled key on a post resource's source": {`
 resources:
 - name: comment
@@ -123,32 +116,6 @@ jobs:
   plan:
   - try: { approval: { timeout: 1h } }
 `, "(try): approval.message is required"},
-		"a sub-agent tool on a step's fix:": {bot + `
-jobs:
-- name: j
-  plan:
-  - task: t
-    run: "true"
-    fix: { agent: bot, tools: [{ agent: bot, description: d }] }
-`, "a fix agent may not use sub-agent tools"},
-		"a builtin tool on a task's fix:": {bot + `
-tasks:
-- name: t
-  run: "true"
-  fix: { agent: bot, tools: [read_file] }
-jobs: [{ name: j, plan: [] }]
-`, ""},
-		"a cli agent as a step's inline fix:": {`
-agents:
-- name: fixer
-  source: { model: "@claude/sonnet" }
-jobs:
-- name: j
-  plan:
-  - task: t
-    run: "true"
-    fix: { agent: fixer }
-`, "cannot run as a fix agent"},
 		"max_questions 0 on an agent": {`
 agents:
 - name: bot

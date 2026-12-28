@@ -280,7 +280,7 @@ A job page lists the **resolved** limits of each agent step in its plan: turns, 
 
 The budget column carries one unit or the other, never both, because the two spellings are exclusive by source kind: a hosted agent is metered in `budget.tokens` and a CLI agent in `budget.usd` (see [attempts-timeout.md](attempts-timeout.md)). Read `uncapped` there together with the turn column: for a CLI agent `budget.usd` is the only ceiling anything enforces mid-conversation, so an uncapped budget beside uncapped turns means the step is held by its deadline and nothing else. The one exception is spelled out in the same cell: an `across:` block's own `budget:` caps what its cells spend *together* (see [control-flow.md](control-flow.md)), so such a step reads `uncapped per cell · 50,000 tokens for the matrix` rather than `uncapped`.
 
-It covers the agents a *step* names. A task's `fix:` agent and a step's sub-agent `tools:` grants run under limits of their own and are not listed.
+It covers the agents a *step* names. A step's sub-agent `tools:` grants run under limits of their own and are not listed.
 
 ## The transcript
 
@@ -559,7 +559,7 @@ Recording is the runner's job, not the UI's: **every** run persists its events
 (`run_events`), whether or not anything is watching. A job started from a
 terminal leaves the same record as one started from the browser.
 
-A task's output arrives the same way — a task with `assert:` or `fix:` too —
+A task's output arrives the same way — a task with `assert:` too —
 and so does what a get's `in:` or a put's `out:` prints to stderr; their
 stdout is not recorded, because `out:`'s is the version the resource protocol
 reads, not something to show. A `check` records nothing. While the command
@@ -1280,8 +1280,7 @@ web:
   types) stay here, as they do under an inherited job tag. A hook on such a
   `get` still takes the default.
 - **A step that cannot be placed whole is refused at `steps pipeline set`**,
-  exactly as under an inherited job tag (an agent without `image:`, a task with
-  `fix:`, a step with `sandbox: true`), and the error says the tag was
+  exactly as under an inherited job tag (an agent without `image:`, a step with `sandbox: true`), and the error says the tag was
   `inherited from the daemon's default-tag`. Give the step what it needs; there
   is no opt-out, since `tags: []` stays refused.
 - **A pull request's tree laid down here is refused**: a `github-prs` or
@@ -1353,7 +1352,7 @@ host (the built-in `git` type does, until a `resource_types:` entry of its
 name gives it an `image:`), a `github-prs`/`github-comments` resource with
 `checkout: git` and no such image, every stdio `mcp_servers:` entry without `image:` (one that runs `docker` itself included), an
 `mcp_exports:` entry whose custom `run:` tools or exported agents have no
-`image:`, an agent, `fix:` agent or export that hands work to an agent running
+`image:`, an agent or export that hands work to an agent running
 host tools under no `image:` or `sandbox:` of its own (a sub-agent, a rule's
 `judged_by:` judge or an `ask_user` `answered_by:` responder: the caller's
 `image:` or `sandbox: true` does not reach it), an `ensemble:` whose

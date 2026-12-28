@@ -107,7 +107,7 @@ func mcpGrants(specs []config.ToolSpec) []mcpGrantView {
 
 // jobMCPServers is every mcp server a job's agent steps reach, each once, in plan order.
 //
-// ponytail: agent steps only, as agentDials walks. An mcp-backed resource type, a task's fix: agent and a sub-agent tool reach servers too and are not listed; the mcp tab's "used by" names them. Widen agentDials when one of those is the server a reader went looking for.
+// ponytail: agent steps only, as agentDials walks. An mcp-backed resource type and a sub-agent tool reach servers too and are not listed; the mcp tab's "used by" names them. Widen agentDials when one of those is the server a reader went looking for.
 func jobMCPServers(dials []agentDialView) []string {
 	var servers []string
 
@@ -173,10 +173,9 @@ func (a agentDialView) UncappedTimeout() bool {
 
 // agentDials resolves the effective limits of every agent step in a job.
 // It covers the agents a step names DIRECTLY, and an ensemble's `decide:`
-// judge, which is an agent step the plan does not spell out as one. A task's
-// `fix:` agent and a step's sub-agent `tools:` grants run real conversations
-// under limits of their own and are not listed — Job.AgentNames walks all
-// three, this walks one — so the heading says "steps", not "agents".
+// judge, which is an agent step the plan does not spell out as one. A step's sub-agent `tools:` grants run real conversations
+// under limits of their own and are not listed — Job.AgentNames walks
+// both, this walks one — so the heading says "steps", not "agents".
 func agentDials(cfg *config.Config, job config.Job) []agentDialView {
 	var dials []agentDialView
 

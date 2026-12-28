@@ -14,7 +14,7 @@ import (
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
-// TestExplainNamesWhyAStepWouldRun: `steps plan` says a fix: task can never be cached, and that a plain task upstream of it is uncacheable only because of its chain.
+// TestExplainNamesWhyAStepWouldRun: `steps plan` says a guarded task can never be cached, and that a plain task upstream of it is uncacheable only because of its chain.
 func TestExplainNamesWhyAStepWouldRun(t *testing.T) {
 	t.Parallel()
 
@@ -22,12 +22,6 @@ func TestExplainNamesWhyAStepWouldRun(t *testing.T) {
 	path := filepath.Join(dir, "pipe.yml")
 
 	err := os.WriteFile(path, []byte(`
-agents:
-- name: fixer
-  source: { model: openrouter/qwen/qwen3.7-flash }
-  system: You fix failing checks.
-  tools: [read_file]
-
 jobs:
 - name: build
   plan:
@@ -35,7 +29,7 @@ jobs:
     run: "true"
   - task: check
     run: "true"
-    fix: fixer
+    when: { run: "true" }
 `), 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -63,14 +57,14 @@ jobs:
 		reasons[row.Name] = row.Reason
 	}
 
-	for name, want := range map[string]string{"plain": "chain uncacheable", "check": "fix: agent"} {
+	for name, want := range map[string]string{"plain": "chain uncacheable", "check": "when: guard"} {
 		if reasons[name] != want {
 			t.Errorf("%s: reason %q, want %q (all rows: %+v)", name, reasons[name], want, rows)
 		}
 	}
 }
 
-// The planner restarts a node's StepIndex at zero after every get, so a reason looked up by it judged a step after a get as whichever step sat at that index from the top: the fix: task below read "not yet run", the reason of the task before the get.
+// The planner restarts a node's StepIndex at zero after every get, so a reason looked up by it judged a step after a get as whichever step sat at that index from the top: the guarded task below read "not yet run", the reason of the task before the get.
 func TestExplainJudgesAStepAfterAGetAsItself(t *testing.T) {
 	t.Parallel()
 
@@ -78,12 +72,6 @@ func TestExplainJudgesAStepAfterAGetAsItself(t *testing.T) {
 	path := filepath.Join(dir, "pipe.yml")
 
 	err := os.WriteFile(path, []byte(`
-agents:
-- name: fixer
-  source: { model: openrouter/qwen/qwen3.7-flash }
-  system: You fix failing checks.
-  tools: [read_file]
-
 resource_types:
 - name: probe
   config:
@@ -103,7 +91,7 @@ jobs:
   - get: items
   - task: check
     run: "true"
-    fix: fixer
+    when: { run: "true" }
 `), 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -128,8 +116,8 @@ jobs:
 
 	for _, row := range rows {
 		if row.Name == "check" {
-			if row.Reason != "fix: agent" || row.StepIndex != 2 {
-				t.Fatalf("check after a get: reason %q at index %d, want %q at 2 (all rows: %+v)", row.Reason, row.StepIndex, "fix: agent", rows)
+			if row.Reason != "when: guard" || row.StepIndex != 2 {
+				t.Fatalf("check after a get: reason %q at index %d, want %q at 2 (all rows: %+v)", row.Reason, row.StepIndex, "when: guard", rows)
 			}
 
 			return

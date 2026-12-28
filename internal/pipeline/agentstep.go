@@ -51,7 +51,7 @@ func executeAgentStep(ctx context.Context, r stepRunner, i int, step config.Step
 func runAgentStepUnrecorded(ctx context.Context, r stepRunner, i int, step config.Step, parentHash string) (agentOutcome, error) {
 	fail := func(err error) error { return fmt.Errorf("step %d (agent %q): %w", i, step.Agent, err) }
 
-	prepared, err := agent.PrepareStep(ctx, r.cfg, step, r.bw, r.st, placedAgentRunner(step, agentDeferrable(step)))
+	prepared, err := agent.PrepareStep(ctx, r.cfg, step, r.bw, r.st, placedAgentRunner(step, deferrable(step)))
 	if err != nil {
 		return agentOutcome{}, fail(err)
 	}
