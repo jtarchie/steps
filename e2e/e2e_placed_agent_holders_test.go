@@ -86,17 +86,69 @@ jobs:
 	}
 }
 
-// TestAPlacedAgentsCheckedOutputComesHome: assert: files: reads this machine's copy as part of the step, so an output it names is brought home rather than held.
-func TestAPlacedAgentsCheckedOutputComesHome(t *testing.T) {
+// TestAPlacedAgentsCheckedOutputStaysOnItsWorker: an agent's assert: reads the files it names out of the step's container, so the output holding them is held like any other (steps#412); a file that is not there fails the step in the words a check here uses, and dir: does not move what the paths are relative to.
+func TestAPlacedAgentsCheckedOutputStaysOnItsWorker(t *testing.T) {
+	t.Parallel()
+
+	inDir := callsTool("run_shell", map[string]any{"command": fmt.Sprintf("head -c %d /dev/urandom > ../src/blob.bin && echo sum > ../src/sum", untaggedPayload)})
+
+	cases := map[string]struct {
+		write              turn
+		before, step, want string
+	}{
+		"met":     {writesPayload(), "", "assert: {files: [src/sum]}", ""},
+		"unmet":   {writesPayload(), "", "assert: {files: [src/nope]}", "assert.files: src/nope does not exist"},
+		"in dir:": {inDir, "  - task: seed\n    outputs: [work]\n    run: echo x > work/x\n", "inputs: [work]\n    dir: work\n    assert: {files: [src/sum]}", ""},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dockerSlot(t)
+			requireDockerE2E(t)
+
+			fake := newFakeLLM(t, tc.write, says("written"))
+
+			path := writePipeline(t, t.TempDir(), placedAgent(fake.URL)+`
+jobs:
+- name: build
+  plan:
+`+tc.before+`  - agent: hand
+    tags: [box]
+    outputs: [src]
+    `+tc.step+`
+    messages:
+      - Write the payload.
+`)
+
+			out, kept, err := runKept(t, path, []string{"--worker", "box=local:"})
+
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("run: %v\n%s", err, out)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("run: %v, want %q\n%s", err, tc.want, out)
+			}
+
+			assertNeverLanded(t, kept)
+		})
+	}
+}
+
+// TestAPlacedAgentIsNudgedAboutAFileOnItsWorker: the nudge reads the container too, so a model that stops early is told what it owes and its second try is judged, shape included, with the output never brought here.
+func TestAPlacedAgentIsNudgedAboutAFileOnItsWorker(t *testing.T) {
 	t.Parallel()
 	dockerSlot(t)
-
 	requireDockerE2E(t)
 
-	dir := t.TempDir()
-	fake := newFakeLLM(t, writesPayload(), says("written"))
+	fake := newFakeLLM(t,
+		writesPayload(),
+		says("written"),
+		callsTool("run_shell", map[string]any{"command": `echo '["a"]' > src/index.json`}),
+		says("and the index"),
+	)
 
-	path := writePipeline(t, dir, placedAgent(fake.URL)+`
+	path := writePipeline(t, t.TempDir(), placedAgent(fake.URL)+`
 jobs:
 - name: build
   plan:
@@ -104,12 +156,24 @@ jobs:
     tags: [box]
     outputs: [src]
     assert:
-      files: [src/sum]
+      files: [src/index.json]
+      shape:
+        src/index.json: array<string>
+      nudge: true
     messages:
       - Write the payload.
 `)
 
-	mustRun(t, path, "--worker", "box=local:")
+	out, kept, err := runKept(t, path, []string{"--worker", "box=local:"})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+
+	assertNeverLanded(t, kept)
+
+	if nudge := fake.request(3).Raw; !strings.Contains(nudge, "src/index.json") {
+		t.Errorf("the model's third request does not name the file it owes:\n%s", nudge)
+	}
 }
 
 // TestAResumeReadsWhatAPlacedAgentHeld: the failed run shelves nothing of the agent's on this machine, its output staying pinned on the worker, and the resumed run pulls it for the host step that reads it.

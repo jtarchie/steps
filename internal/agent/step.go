@@ -254,7 +254,14 @@ func (s *PreparedStep) Run(ctx context.Context, run StepRun) (StepResult, error)
 		return out, err
 	}
 
-	err = assertAgentResponse(prepared.step.Assert, res, prepared.space.Dir())
+	checked, done, err := assertDir(ctx, prepared.runner, prepared.step, prepared.space.Dir())
+	defer done()
+
+	if err != nil {
+		return out, fmt.Errorf("agent %q: assert: reading the step's container: %w", prepared.step.Agent, err)
+	}
+
+	err = assertAgentResponse(prepared.step.Assert, res, checked)
 	if err != nil {
 		return out, err
 	}
@@ -483,7 +490,14 @@ func RunHook(ctx context.Context, cfg *config.Config, jobName string, step confi
 
 	// Before Capture, matching a plan step's order: assert.files reads the step's
 	// own working directory, which is what the conversation just wrote into.
-	err = assertAgentResponse(step.Assert, res, prepared.space.Dir())
+	checked, done, err := assertDir(ctx, prepared.runner, step, prepared.space.Dir())
+	defer done()
+
+	if err != nil {
+		return fmt.Errorf("agent %q: assert: reading the step's container: %w", step.Agent, err)
+	}
+
+	err = assertAgentResponse(step.Assert, res, checked)
 	if err != nil {
 		return fmt.Errorf("agent %q: %w", step.Agent, err)
 	}

@@ -72,8 +72,8 @@ func TestAgentDeferrableRefusesAStepThatReadsItsOwnOutputsHere(t *testing.T) {
 	}{
 		{name: "an ordinary agent", step: config.Step{Agent: "a"}, want: true},
 		{name: "an assert with no files", step: config.Step{Agent: "a", Assert: &config.Assert{Code: new(int)}}, want: true},
-		{name: "an assert on files", step: config.Step{Agent: "a", Assert: &config.Assert{Files: []string{"out/f"}}}, want: false},
-		{name: "an assert on a shape", step: config.Step{Agent: "a", Assert: &config.Assert{Shape: map[string]string{"out/f.json": "object"}}}, want: false},
+		{name: "an assert on files, read out of the step's container", step: config.Step{Agent: "a", Assert: &config.Assert{Files: []string{"out/f"}}}, want: true},
+		{name: "an assert on a shape, read the same way", step: config.Step{Agent: "a", Assert: &config.Assert{Shape: map[string]string{"out/f.json": "object"}}}, want: true},
 		{name: "a collecting cell", step: config.Step{Agent: "a", OutputSubdir: "alpha"}, want: false},
 	} {
 		if got := agentDeferrable(tc.step); got != tc.want {

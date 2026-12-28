@@ -65,6 +65,13 @@ func runPreparedWithFailover(ctx context.Context, prepared preparedAgentStep) (_
 	runner := prepared.conv.env.runner
 	prepared.conv.expect.bringHomeWith(func() error { return shell.Sync(ctx, runner) })
 
+	if shell.HoldsOutputs(runner) {
+		forget := prepared.conv.expect.copyOutWith(func() (string, error) {
+			return shell.CopyOut(ctx, runner, upFrom(prepared.step.Dir), assertedFiles(prepared.step.Assert))
+		})
+		defer forget()
+	}
+
 	defer func() {
 		// Only an answered conversation waits for its worker here: one that failed, the worker's loss among the likely reasons, would only have its verdict delayed.
 		syncCtx := ctx

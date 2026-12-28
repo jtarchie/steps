@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -461,12 +460,13 @@ func runAssertedTask(ctx context.Context, runner shell.Runner, rt config.Resolve
 		return err
 	}
 
-	copied, err := copyHeldFiles(ctx, runner, slices.Concat(there.Files, slices.Collect(maps.Keys(there.Shape))))
+	copied, err := shell.CopyOut(ctx, runner, "", slices.Concat(there.Files, slices.Collect(maps.Keys(there.Shape))))
+
+	defer func() { _ = os.RemoveAll(copied) }()
+
 	if err != nil {
 		return fmt.Errorf("task %q: assert: reading the step's container: %w", rt.Name, err)
 	}
-
-	defer func() { _ = os.RemoveAll(copied) }()
 
 	return finishTask(config.ResolvedTask{Name: rt.Name, Assert: &there}, "", 0, copied, "")
 }
@@ -504,64 +504,6 @@ func topSegment(rel string) string {
 	first, _, _ := strings.Cut(path.Clean(rel), "/")
 
 	return first
-}
-
-// maxHeldAssertBytes caps one file copied out of a step's container to be judged here; an assert names a manifest, not a payload.
-const maxHeldAssertBytes = 16 << 20
-
-// copyHeldFiles lays the named files of outputs that stay on the step's worker (steps#412) out in a temporary directory as the step's own would have them, so the checks here judge them unchanged: a directory as a directory, an empty file empty, a missing one absent. The caller removes it.
-func copyHeldFiles(ctx context.Context, runner shell.Runner, files []string) (string, error) {
-	dir, err := os.MkdirTemp("", "steps-assert-")
-	if err != nil {
-		return "", fmt.Errorf("%w", err)
-	}
-
-	// Read-only, so the venue brings nothing home for it.
-	ctx = shell.ReadOnly(ctx)
-	runner = runner.WithLabel("")
-
-	for _, file := range files {
-		quoted := "'" + strings.ReplaceAll(file, "'", `'\''`) + "'"
-		dst := filepath.Join(dir, filepath.FromSlash(file))
-
-		kind, err := shell.RunCapture(ctx, runner, fmt.Sprintf("if [ -d %[1]s ]; then echo d; elif [ -e %[1]s ]; then echo f; else echo m; fi", quoted))
-		if err != nil {
-			return dir, err //nolint:wrapcheck // the caller names the task
-		}
-
-		switch strings.TrimSpace(string(kind)) {
-		case "m":
-			continue
-		case "d":
-			err = os.MkdirAll(dst, 0o750)
-		default:
-			err = copyHeldFile(ctx, runner, quoted, dst)
-		}
-
-		if err != nil {
-			return dir, fmt.Errorf("%s: %w", file, err)
-		}
-	}
-
-	return dir, nil
-}
-
-func copyHeldFile(ctx context.Context, runner shell.Runner, quoted, dst string) error {
-	body, err := shell.RunCapture(ctx, runner, fmt.Sprintf("head -c %d %s", maxHeldAssertBytes+1, quoted))
-	if err != nil {
-		return err //nolint:wrapcheck // the caller names the file
-	}
-
-	if len(body) > maxHeldAssertBytes {
-		return fmt.Errorf("%w of %d bytes for an assert to read from a worker", errFileTooLarge, maxHeldAssertBytes)
-	}
-
-	err = os.MkdirAll(filepath.Dir(dst), 0o750)
-	if err != nil {
-		return fmt.Errorf("%w", err)
-	}
-
-	return os.WriteFile(dst, body, 0o600) //nolint:wrapcheck // the caller names the file
 }
 
 // runCaptured runs rt.Run buffering both streams for the verdict while

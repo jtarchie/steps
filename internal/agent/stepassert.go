@@ -4,13 +4,19 @@ package agent
 // tools it actually called.
 
 import (
+	"context"
 	"fmt"
+	"maps"
+	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/shell"
 )
 
 // assertAgentResponse checks an agent step's assert (stdout, verdict,
@@ -266,6 +272,48 @@ func (e stepExpectation) bringHomeWith(bring func() error) {
 	}
 }
 
+// copyOutWith has the checks read a copy of just the files they name, made by copy each time they look, for a step whose outputs stay on its worker; the returned func removes the last copy.
+func (e stepExpectation) copyOutWith(copyOut func() (string, error)) func() {
+	if e.files.home == nil {
+		return func() {}
+	}
+
+	e.files.home.copy = copyOut
+
+	return e.files.home.forget
+}
+
+// assertedFiles are the paths an assert reads from the step's outputs, files: then shape: in sorted order.
+func assertedFiles(assert *config.Assert) []string {
+	if assert == nil {
+		return nil
+	}
+
+	return slices.Concat(assert.Files, slices.Sorted(maps.Keys(assert.Shape)))
+}
+
+// upFrom is the way back to the step's directory from dir:, where a container agent's commands start.
+func upFrom(dir string) string {
+	clean := path.Clean(filepath.ToSlash(dir))
+	if dir == "" || clean == "." {
+		return ""
+	}
+
+	return strings.Repeat("../", strings.Count(clean, "/")+1)
+}
+
+// assertDir is where an assert reads the files it names: the step's directory, or a copy of just those files when the step's outputs stay on its worker (steps#412). done removes the copy.
+func assertDir(ctx context.Context, runner shell.Runner, step config.Step, spaceDir string) (dir string, done func(), err error) {
+	files := assertedFiles(step.Assert)
+	if len(files) == 0 || !shell.HoldsOutputs(runner) {
+		return spaceDir, func() {}, nil
+	}
+
+	dir, err = shell.CopyOut(ctx, runner, upFrom(step.Dir), files)
+
+	return dir, func() { _ = os.RemoveAll(dir) }, err //nolint:wrapcheck // CopyOut names the file
+}
+
 // mismatch is what the post-hoc check would report now, files first since a missing deliverable outranks a skipped step, in the post-hoc wording so an operator reads one sentence whichever path reached the failure.
 func (e stepExpectation) mismatch(trajectory []recordedToolCall) error {
 	if !e.nudge {
@@ -333,10 +381,27 @@ type assertFilesExpectation struct {
 // homeward is how the files check asks for the tree; bring is nil until a container defers its writes.
 type homeward struct {
 	bring func() error
+	// copy, when set, replaces bring: the outputs stay on the step's worker, and the files the assert names are copied here into at, which the checks then read instead of the step's directory.
+	copy func() (string, error)
+	at   string
 }
 
 func (h *homeward) fetch() error {
-	if h == nil || h.bring == nil {
+	if h == nil {
+		return nil
+	}
+
+	if h.copy != nil {
+		h.forget()
+
+		var err error
+
+		h.at, err = h.copy()
+
+		return err
+	}
+
+	if h.bring == nil {
 		return nil
 	}
 
@@ -346,6 +411,23 @@ func (h *homeward) fetch() error {
 // newAssertFilesExpectation reads the contract off a step. The zero value is
 // the right answer for a step that declares none — unmet() is empty, so every
 // caller's check is a no-op without any of them testing for it.
+// forget removes the last copy made for a check.
+func (h *homeward) forget() {
+	if h != nil && h.at != "" {
+		_ = os.RemoveAll(h.at)
+		h.at = ""
+	}
+}
+
+// checked is the directory the checks read: the last copy out of the container when the outputs stay there, else the step's own.
+func (e assertFilesExpectation) checked() string {
+	if e.home != nil && e.home.at != "" {
+		return e.home.at
+	}
+
+	return e.dir
+}
+
 func newAssertFilesExpectation(assert *config.Assert, dir, agentDir string) assertFilesExpectation {
 	if assert == nil || (len(assert.Files) == 0 && len(assert.Shape) == 0) {
 		return assertFilesExpectation{}
@@ -367,7 +449,7 @@ func (e assertFilesExpectation) unmet() []string {
 	// A failed fetch is reported by the step's own at the end; here it only risks one needless nudge.
 	_ = e.home.fetch()
 
-	return config.AssertFilesMismatches(e.files, e.dir)
+	return config.AssertFilesMismatches(e.files, e.checked())
 }
 
 // mismatch is the unmet contract as the error the post-hoc check reports, or
@@ -381,7 +463,7 @@ func (e assertFilesExpectation) mismatch() error {
 	}
 
 	//nolint:wrapcheck // the config package owns this message; rewording it here is the bug
-	return config.AssertFilesMismatch(e.files, e.dir)
+	return config.AssertFilesMismatch(e.files, e.checked())
 }
 
 // nudge is what THIS step's model is told about its unmet entries: the shared
@@ -445,7 +527,7 @@ func (e assertFilesExpectation) shapeUnmet() []string {
 
 	_ = e.home.fetch() // a failed fetch is the step's own to report; here it risks one needless nudge.
 
-	return config.AssertShapeMismatches(e.shape, e.dir)
+	return config.AssertShapeMismatches(e.shape, e.checked())
 }
 
 // shapeMismatch is the unmet shape contract as the post-hoc error, or nil when
@@ -461,7 +543,7 @@ func (e assertFilesExpectation) shapeMismatch() error {
 	}
 
 	//nolint:wrapcheck // the config package owns this message; rewording it here is the bug
-	return config.AssertShapeMismatch(e.shape, e.dir)
+	return config.AssertShapeMismatch(e.shape, e.checked())
 }
 
 // shapeNudge is what the model is told about a file that is present but the

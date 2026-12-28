@@ -1086,6 +1086,9 @@ func (s *plusSession) fetchOne(ctx context.Context, name string) error {
 	return s.fetchInto(ctx, path.Join(s.workdir(), name), s.spec.Cwd, name)
 }
 
+// HoldsOutputs is shell.OutputHolder: a step told to defer keeps its outputs in this worker's volumes.
+func (r plusRunner) HoldsOutputs() bool { return r.s.spec.DeferFetch }
+
 func (r plusRunner) heldOutputs() (map[string]string, string, bool) {
 	r.s.heldMu.Lock()
 	defer r.s.heldMu.Unlock()
