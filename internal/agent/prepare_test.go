@@ -73,8 +73,8 @@ func TestPrepareStepTreeHandsBackTheTreeAndItsContext(t *testing.T) {
 	}
 }
 
-// TestInputsReadHereNamesWhatThisProcessReads: each reader names the input its path starts in, under dir: where the path is the agent's.
-func TestInputsReadHereNamesWhatThisProcessReads(t *testing.T) {
+// TestFilesReadHereStartInTheInputsThisProcessReads: each reader names the input its path starts in, under dir: where the path is the agent's; a path out of the step's directory names none, and a load-time message file is not read here.
+func TestFilesReadHereStartInTheInputsThisProcessReads(t *testing.T) {
 	t.Parallel()
 
 	step := config.Step{
@@ -84,10 +84,13 @@ func TestInputsReadHereNamesWhatThisProcessReads(t *testing.T) {
 	}
 	ri := config.ResolvedInvocation{ContextPaths: []string{"notes.md", "../../plans/plan.md", "../../../outside"}}
 
-	got := inputsReadHere(step, ri)
+	got := make([]string, 0, 4)
+	for _, file := range filesReadHere(step, ri) {
+		got = append(got, topInput(file))
+	}
 
-	want := []string{"repo", "repo", "plans", "brief"}
+	want := []string{"repo", "plans", "", "brief"}
 	if !slices.Equal(got, want) {
-		t.Errorf("inputsReadHere = %q, want %q", got, want)
+		t.Errorf("the files read here start in %q, want %q", got, want)
 	}
 }

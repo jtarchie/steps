@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/jtarchie/steps/internal/agent/tree"
 
@@ -33,6 +34,11 @@ type contextBlock struct {
 // a surprise mid-conversation. A file that is merely too BIG is not that —
 // see loadContextBlock.
 func loadContextBlocks(ctx context.Context, dir string, paths []string, limit int, sight imageSight) ([]contextBlock, error) {
+	return loadContextBlocksPreferring(ctx, "", dir, paths, limit, sight)
+}
+
+// loadContextBlocksPreferring is loadContextBlocks reading a path from held, the agent's directory among the files read from a worker (steps#412), when it is one of them.
+func loadContextBlocksPreferring(ctx context.Context, held, dir string, paths []string, limit int, sight imageSight) ([]contextBlock, error) {
 	if len(paths) == 0 {
 		return nil, nil
 	}
@@ -48,7 +54,18 @@ func loadContextBlocks(ctx context.Context, dir string, paths []string, limit in
 	blocks := make([]contextBlock, 0, len(paths))
 
 	for _, p := range paths {
-		block, err := loadContextBlock(ctx, dir, p, limit, sight)
+		from := dir
+
+		if held != "" {
+			_, err := os.Lstat(filepath.Join(held, p))
+			if err == nil {
+				// The directory itself may hold nothing: a path climbing out of dir: names a file elsewhere among them.
+				_ = os.MkdirAll(held, 0o750)
+				from = held
+			}
+		}
+
+		block, err := loadContextBlock(ctx, from, p, limit, sight)
 		if err != nil {
 			return nil, err
 		}

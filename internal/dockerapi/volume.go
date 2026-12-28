@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -142,6 +143,20 @@ func (c *Client) CreateHolder(ctx context.Context, name, image string, labels ma
 	}
 
 	return created.ID, nil
+}
+
+// PathIsLink reports whether path inside the container is a symbolic link, unfollowed; a path that is not there is not one.
+func (c *Client) PathIsLink(ctx context.Context, id, path string) (bool, error) {
+	found, err := c.api.ContainerStatPath(ctx, id, client.ContainerStatPathOptions{Path: path})
+	if IsNotFound(err) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("examining %s:%s on %s: %w", id, path, c.host, err)
+	}
+
+	return found.Stat.Mode&os.ModeSymlink != 0, nil
 }
 
 // PutArchive unpacks a tar stream at dst inside the container, which lands in whatever volume is mounted there.

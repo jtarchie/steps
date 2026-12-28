@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -518,13 +519,34 @@ var ErrNotAFile = errors.New("is not a regular file")
 // ErrTooLarge is a ReadHeld of a file past the caller's limit.
 var ErrTooLarge = errors.New("is above the limit")
 
-// readPlus reads one file out of a held tree. Unchecked against the digest, which names the whole tree: the holder is trusted for one file as Concourse's StreamFile trusts its worker. A link on the way to the file resolves inside the holder, which mounts the tree and a public image and nothing of the worker's.
+// passesNoLink fails with ErrNotAFile when a directory on the way to rel inside holder's mount is a link.
+func (s *plusSession) passesNoLink(ctx context.Context, holder, rel string) error {
+	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+		link, err := s.docker.PathIsLink(ctx, holder, holderMount+"/"+dir)
+		if err != nil {
+			return fmt.Errorf("%w", err)
+		}
+
+		if link {
+			return ErrNotAFile
+		}
+	}
+
+	return nil
+}
+
+// readPlus reads one file out of a held tree. Unchecked against the digest, which names the whole tree: the holder is trusted for one file as Concourse's StreamFile trusts its worker. A link on the way to the file would resolve inside the holder's own container, out of the tree, so each directory of the path is examined first and a link is the caller's to answer.
 func readPlus(ctx context.Context, worker Worker, digest, rel string, limit int64) ([]byte, error) {
 	s, holder, done, err := mountHeld(ctx, worker, digest)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
+
+	err = s.passesNoLink(ctx, holder, rel)
+	if err != nil {
+		return nil, err
+	}
 
 	content, err := s.docker.GetArchive(ctx, holder, holderMount+"/"+rel)
 	if dockerapi.IsNotFound(err) {
