@@ -111,3 +111,51 @@ jobs:
 		t.Fatalf("the pinned build fetched %q (%v), want version 3, which only the check from ref 2 could have filed", seen, err)
 	}
 }
+
+// TestEndToEndAPinNobodyRecordedIsCheckedFrom: the check reports only its newest version, so a get pinned to an older one, in the pipeline or by --pin, finds it by checking from the pin as Concourse does (#418), and the job beside it still builds the newest. A version that does not exist still fails by name.
+func TestEndToEndAPinNobodyRecordedIsCheckedFrom(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	fetched := filepath.Join(dir, "fetched.txt")
+	path := writePipeline(t, dir, `
+resource_types:
+- name: counted
+  config:
+    check: |
+      from={{ with .version }}{{ .ref | shellquote }}{{ end }}
+      if [ -z "$from" ]; then echo '[{"ref":"5"}]'; exit 0; fi
+      out=""
+      for n in $(seq "$from" 1 5); do out="$out,{\"ref\":\"$n\"}"; done
+      echo "[${out#,}]"
+    in: echo {{ .version.ref | shellquote }} > ref.txt
+resources:
+- name: feed
+  type: counted
+  source: {}
+jobs:
+- name: newest
+  plan:
+  - get: feed
+  - {task: note, inputs: [feed], run: "cat feed/ref.txt >> `+fetched+`"}
+- name: pinned
+  plan:
+  - get: feed
+    version: { ref: "3" }
+  - {task: note, inputs: [feed], run: "cat feed/ref.txt >> `+fetched+`"}
+`)
+
+	mustRun(t, path, "--job", "newest")
+	mustRun(t, path, "--job", "pinned")
+	mustRun(t, path, "--job", "newest", "--pin", "ref=2")
+	mustRun(t, path, "--job", "newest", "--force")
+
+	if got := readFileString(t, fetched); got != "5\n3\n2\n5\n" {
+		t.Errorf("the runs fetched %q, want 5, the pipeline's pin 3, --pin's 2, and 5 again: an older version filed late is not the latest", got)
+	}
+
+	err := stepsRun(t, []string{"run", path, "--job", "newest", "--pin", "ref=9"})
+	if err == nil || !strings.Contains(err.Error(), "no version matches pin") {
+		t.Errorf("a pin to a version that does not exist = %v, want it refused by name", err)
+	}
+}

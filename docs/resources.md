@@ -3026,6 +3026,8 @@ assert:
 
 **A pin that matches several versions takes the newest of them.** A `version:` mapping, or `steps run --pin` / `steps runs trigger --pin`, need only name some of a version's fields: `--pin branch=main` against versions that also carry a `sha` matches every commit on `main`, and the get fetches the newest, as an unpinned get would and as Concourse's `fly pin-resource -v` does ([conformance](conformance.md)).
 
+**A pin nobody has recorded is looked for before the run starts.** The resource is checked from the pinned version, and what that reports is filed as older than everything already known, so "latest" does not move. `type: git` finds any commit its remote still has, by full sha, and reports only that commit and the branch's head, not the ones between. If the version is not there either, the run fails with `no version matches pin`.
+
 Under `every`, **each version is a run of its own**, as each is a build of its own in Concourse — so `max_in_flight:`, `serial:`, the job's history and **Retry** all count versions. `steps web` builds the oldest version the job has not taken and queues the job again while more wait, so a backlog drains one run per version and, under `max_in_flight: 2`, two at a time. `steps run` builds one version per invocation, as `fly trigger-job` does, and says how many still wait; `steps test` builds every version, each as its own run, and judges the job's `assert:` over all of them, which is why the example above asserts two passes. A failing version does not stop the ones behind it.
 
 ### `every` takes each version once

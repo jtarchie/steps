@@ -487,26 +487,30 @@ func (j Job) ResourceNames() []string {
 func (j Job) GetResourceNames() []string {
 	var names []string
 
-	seen := map[string]bool{}
+	for _, step := range j.CheckedGets() {
+		if name := step.GetResourceName(); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+
+// CheckedGets are the job's get steps whose version a check decides, in plan order: every one but a get that follows a put of its resource.
+func (j Job) CheckedGets() []Step {
+	var gets []Step
+
 	bound, _ := j.putBindings()
 
 	_ = j.visitSteps(func(_ string, step *Step) error {
-		if _, follows := bound[step]; step.Get == "" || follows {
-			return nil
+		if _, follows := bound[step]; step.Get != "" && !follows {
+			gets = append(gets, *step)
 		}
-
-		name := step.GetResourceName()
-		if seen[name] {
-			return nil
-		}
-
-		seen[name] = true
-		names = append(names, name)
 
 		return nil
 	})
 
-	return names
+	return gets
 }
 
 // GetsResource reports whether this job's plan or hooks fetch the named

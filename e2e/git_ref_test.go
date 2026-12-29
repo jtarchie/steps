@@ -255,3 +255,51 @@ func TestEndToEndBuiltinGitPutRefWithLeaseAdvances(t *testing.T) {
 		t.Errorf("pushed is %s, want %s", got, first)
 	}
 }
+
+// TestEndToEndBuiltinGitPinsACommitOlderThanItsFirstCheck is #418's own case: the first check saw only the branch's head, and a get pinned to the commit before it still builds, without making that commit the latest. A sha the remote never had is refused by name.
+func TestEndToEndBuiltinGitPinsACommitOlderThanItsFirstCheck(t *testing.T) {
+	t.Parallel()
+
+	origin := fixtureRepo(t, "served\n")
+	older := gitOut(t, origin, "rev-parse", "HEAD")
+	head := commitTouching(t, origin, "later.txt")
+
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen")
+	pipeline := func(pin string) string {
+		return `
+resources:
+- name: repo
+  type: git
+  source: {uri: ` + origin + `, branch: main}
+jobs:
+- name: newest
+  plan:
+  - get: repo
+  - {task: note, inputs: [repo], run: "git -C repo rev-parse HEAD >> ` + seen + `"}
+- name: pinned
+  plan:
+  - {get: repo, version: {ref: ` + pin + `}}
+  - {task: note, inputs: [repo], run: "git -C repo rev-parse HEAD >> ` + seen + `"}
+`
+	}
+	path := writePipeline(t, dir, pipeline(older))
+
+	mustRun(t, path, "--job", "newest")
+	mustRun(t, path, "--job", "pinned")
+	mustRun(t, path, "--job", "newest", "--force")
+
+	if got := readFileString(t, seen); got != head+"\n"+older+"\n"+head+"\n" {
+		t.Errorf("the runs built %q, want the head %s, the pin %s, then the head again", got, head, older)
+	}
+
+	err := os.WriteFile(path, []byte(pipeline(strings.Repeat("0", 39)+"1")), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = stepsRun(t, []string{"run", path, "--job", "pinned"})
+	if err == nil || !strings.Contains(err.Error(), "no version matches pin") {
+		t.Errorf("a pin to a commit the remote never had = %v, want it refused by name", err)
+	}
+}

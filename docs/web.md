@@ -115,8 +115,9 @@ with accounts, the credentials ride in the target URL's userinfo
   from an older version** and files the versions the check reports before
   the ones already recorded, so a get pinned to one of them (`version:` or
   `runs trigger --pin`) can find it. A pipeline set after upstream moved
-  records only the newest version at its first check; this is how to reach
-  an older one. It never changes which version is latest and never starts a
+  records only the newest version at its first check; this is how to list
+  the older ones. A run pinned to one nobody recorded checks from it by
+  itself, so it needs no command first. It never changes which version is latest and never starts a
   run. The versions it files are the oldest, so they are the first a
   `version_history:` cap removes, except one a pin in the configuration
   names. A mistyped version is logged by the daemon and files nothing.
@@ -792,7 +793,7 @@ steps runs trigger -p app build --source repo.branch=cool-branch --pin ref=4b2c9
 - **Name the jobs to run**, one or several. A job you do not name never runs — it is not even in the copy — so a branch run cannot wander into a deploy you did not ask for. Each named job runs exactly as written, puts included: if you do not want a deploy, do not name the deploy job.
 - A named job starts once **the named jobs its `passed:` reaches** have passed in the copy, on the copy's versions. A job whose upstream fails, or is aborted, never runs, and the terminal says `not run: test, as build did not pass`.
 - A named job whose `passed:` names a job you did **not** name takes, for that get, the version that job passed **in the real pipeline** — as `fly execute --inputs-from` takes a job's inputs. When nothing has passed there yet, the trigger is refused. When the gated resource is the one `--source` replaces, it is refused too, naming the job and the resource: nothing of the new source can have passed a job that never runs, so name that job as well.
-- **`--pin`** applies to every job of the chain (a version of the replaced source, say); **`--input GET=PATH`** uploads a folder in place of a get, as with `steps run --target`, folders only. `--force` with `--pin` is still refused. A pin is matched against what a check of the new source reports, so a `type: git` resource, whose check reports only the branch's head, can be pinned to that head and nothing older.
+- **`--pin`** applies to every job of the chain (a version of the replaced source, say); **`--input GET=PATH`** uploads a folder in place of a get, as with `steps run --target`, folders only. `--force` with `--pin` is still refused. A pin the new source's history lacks is checked from, so a `type: git` resource can be pinned to any commit its remote still has.
 - **The real pipeline is untouched.** The copy's versions never count as having passed a job in the real pipeline, never become its newest version, and its runs are the copy's: the `passed:` graph of the branch the pipeline watches stays clean.
 - **`-w`** follows each named job in turn and exits as the first that did not pass. Whether a job will still run is the daemon's answer (`GET /api/pipelines/<copy>/chain`), not the terminal's guess, so a job the daemon gave up on — say its upstream was retried from the page and failed — ends the follow with `not run`. Without `-w`, the trigger names the copy and returns.
 - One job without `--source` is the ordinary trigger above. Several jobs, or `--input`, without `--source` are refused: a chain needs a copy whose versions cannot leak into the real pipeline.

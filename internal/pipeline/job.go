@@ -361,6 +361,7 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 	// refreshResourceHistory. Best-effort by design: the resolution below
 	// builds from recorded history either way.
 	refreshResourceHistory(ctx, r.cfg, r.st, job)
+	filePinnedVersions(ctx, r.cfg, r.st, job, pinned)
 
 	// From reading what the job has taken to taking this build's set — see
 	// cursorLocks.

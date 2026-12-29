@@ -174,6 +174,20 @@ config:
       printf 'git: no ref %s on %s\n' {{ index .source "branch" | default "HEAD" | shellquote }} {{ .source.uri | shellquote }} >&2
       exit 1
     fi
+    {{- with .version }}{{ with index . "ref" }}
+    # A commit asked about by name (a pin, check --from, the last poll's head) is reported before the head when the remote still has it, or no pin could reach a commit older than the first check. Those between are left out: listing them takes the branch's history.
+    asked={{ . | shellquote }}
+    if [ "$asked" != "$ref" ] && printf '%s\n' "$asked" | grep -qxE '[0-9a-f]{40}([0-9a-f]{24})?'; then
+      seen=$(mktemp -d)
+      git init -q --bare "$seen"
+      if GIT_DIR="$seen" git fetch -q --depth 1 --filter=tree:0 --no-tags --no-auto-gc -- {{ $.source.uri | shellquote }} "$asked" 2>/dev/null; then
+        rm -rf "$seen"
+        printf '[{"ref":"%s"},{"ref":"%s"}]\n' "$asked" "$ref"
+        exit 0
+      fi
+      rm -rf "$seen"
+    fi
+    {{- end }}{{ end }}
     printf '[{"ref":"%s"}]\n' "$ref"
 
   # Fetch exactly the commit check pinned, shallowly. Servers that refuse a

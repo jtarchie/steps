@@ -330,12 +330,12 @@ func MatchesPin(version map[string]any, pinned map[string]string) bool {
 	return matchesPin(version, pinned)
 }
 
-// pinFor is the CLI pin as it applies to one resource: the pin itself when
+// PinFor is the CLI pin as it applies to one resource: the pin itself when
 // some version carries every field it names (or none is known yet, so a check
 // has to say), and nil when the versions are of another shape, which makes the
 // pin another resource's. A field that is carried and never equal is still
 // this resource's pin, and fails as "no version matches pin".
-func pinFor(versions []map[string]any, pin map[string]string) map[string]string {
+func PinFor(versions []map[string]any, pin map[string]string) map[string]string {
 	if len(pin) == 0 || len(versions) == 0 {
 		return pin
 	}
@@ -544,14 +544,14 @@ func versionsUnderPin(
 		known = supplied(res.Name)
 	}
 
-	pin := pinFor(known, cliPinned)
+	pin := PinFor(known, cliPinned)
 
 	versions, err := versionsFor(ctx, cfg, step, res, resourceType, pin, supplied)
 	if err != nil {
 		return nil, nil, false, err
 	}
 
-	pin = pinFor(versions, pin)
+	pin = PinFor(versions, pin)
 
 	return versions, pin, len(cliPinned) > 0 && len(pin) == 0, nil
 }

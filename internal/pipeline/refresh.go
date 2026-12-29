@@ -59,18 +59,38 @@ func refreshResourceHistory(ctx context.Context, cfg *config.Config, st store.St
 	}
 }
 
+// filePinnedVersions checks from each pin the job's gets name and history lacks, as Concourse does, and files what that reports below what is there: a check with no cursor often reports only the newest version, and one resolution recorded itself would become the resource's latest (#418).
+func filePinnedVersions(ctx context.Context, cfg *config.Config, st store.Store, job *config.Job, cliPinned map[string]string) {
+	for _, step := range job.CheckedGets() {
+		name := step.GetResourceName()
+
+		recorded, err := checkedVersions(ctx, st, name)
+		if err != nil {
+			warnRefreshFailed(ctx, name, err)
+
+			continue
+		}
+
+		pin := rsrc.PinFor(recorded, cliPinned)
+		if len(pin) == 0 {
+			_, pin = rsrc.VersionMode(step)
+		}
+
+		if len(pin) == 0 || uploadedResource(ctx, name) || slices.ContainsFunc(recorded, func(v map[string]any) bool { return rsrc.MatchesPin(v, pin) }) {
+			continue
+		}
+
+		from := make(map[string]any, len(pin))
+		for field, value := range pin {
+			from[field] = value
+		}
+
+		checkInto(ctx, cfg, st, job, name, from, time.Time{}, st.BackfillVersions)
+	}
+}
+
 func refreshOneResource(ctx context.Context, cfg *config.Config, st store.Store, job *config.Job, name string) {
 	if uploadedResource(ctx, name) {
-		return
-	}
-
-	resource, err := cfg.FindResource(name)
-	if err != nil {
-		return // an unresolvable resource is a load error long before here
-	}
-
-	resourceType, err := cfg.FindResourceType(resource.Type)
-	if err != nil {
 		return
 	}
 
@@ -84,6 +104,26 @@ func refreshOneResource(ctx context.Context, cfg *config.Config, st store.Store,
 	if err != nil {
 		warnRefreshFailed(ctx, name, err)
 
+		return
+	}
+
+	checkInto(ctx, cfg, st, job, name, cursor, since, func(ctx context.Context, name string, versions []map[string]any) (int, error) {
+		return st.RecordVersions(ctx, name, versions, cfg.VersionHistoryLimit())
+	})
+}
+
+// checkInto runs name's check from cursor for the run about to be planned and hands file what it reports. A failure warns and the plan goes on with recorded history.
+func checkInto(
+	ctx context.Context, cfg *config.Config, st store.Store, job *config.Job, name string,
+	cursor map[string]any, since time.Time, file func(context.Context, string, []map[string]any) (int, error),
+) {
+	resource, err := cfg.FindResource(name)
+	if err != nil {
+		return // an unresolvable resource is a load error long before here
+	}
+
+	resourceType, err := cfg.FindResourceType(resource.Type)
+	if err != nil {
 		return
 	}
 
@@ -113,7 +153,7 @@ func refreshOneResource(ctx context.Context, cfg *config.Config, st store.Store,
 		return
 	}
 
-	_, err = st.RecordVersions(ctx, name, versions, cfg.VersionHistoryLimit())
+	_, err = file(ctx, name, versions)
 	if err != nil {
 		warnRefreshFailed(ctx, name, err)
 	}
