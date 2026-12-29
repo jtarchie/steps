@@ -455,6 +455,8 @@ func (c *capped) String() string { return c.buf.String() }
 type Run struct {
 	resolver *Resolver
 	ttl      time.Duration
+	// Span opens a trace span over a source's command, which can take a second (`op read`) or wait on a person; nil for none. A field because this package may not import the tracer.
+	Span func(ctx context.Context, name string) (context.Context, func(err error))
 
 	mu      sync.Mutex
 	entries map[Ref]*runEntry
@@ -525,7 +527,14 @@ func (run *Run) Lookup(ctx context.Context, ref Ref) (string, error) {
 }
 
 func (run *Run) lead(ctx context.Context, ref Ref, entry *runEntry) (string, error) {
-	entry.value, entry.err = run.resolver.Lookup(ctx, ref)
+	lookupCtx, end := ctx, func(error) {}
+	if run.Span != nil {
+		lookupCtx, end = run.Span(ctx, "secret lookup")
+	}
+
+	entry.value, entry.err = run.resolver.Lookup(lookupCtx, ref)
+	end(entry.err)
+
 	entry.at = time.Now()
 	entry.ownerCancelled = ctx.Err() != nil
 

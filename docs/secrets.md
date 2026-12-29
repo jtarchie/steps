@@ -255,7 +255,10 @@ flag of the same name), so a `trigger: true` resource does not prompt every
 poll and a rotated credential reaches the poller within that long. Until it
 does, a check holding the old value fails and says so on the resource's page;
 a failed check does not ask the source again early. Raise it for a source that
-is slow or prompts, lower it for a credential that expires quickly. It is its
+is slow or prompts, lower it for a credential that expires quickly. A source that takes
+a second costs every check that second when resources are checked less often
+than the cache lasts; a `secret lookup` span in the check's [trace](observability.md)
+shows it. It is its
 own duration rather than `--interval` because an answer one interval old
 expires at every other poll. A check
 whose resource has secrets never shares its answer with another pipeline's

@@ -79,6 +79,8 @@ func WithProbeSecrets(ctx context.Context, pipelineName string) context.Context 
 
 // withSecretMemo installs memo for steps and resources alike; pipelineName is for a context with no build metadata to read it from (a poll).
 func withSecretMemo(ctx context.Context, memo *secret.Run, pipelineName string) context.Context {
+	memo.Span = events.StartSpan
+
 	secrets := &redact.Secrets{}
 	ctx = redact.WithSecrets(ctx, secrets)
 	ctx = events.WithScrub(ctx, secrets.String)
