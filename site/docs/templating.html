@@ -1,86 +1,177 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Template Rendering · steps docs</title><meta name="description" content="Go templates in steps: .source, .version and .args in resource commands and custom tools, and why every value goes through shellquote."><script>
 (function(){var k='steps-theme',r=document.documentElement;window.stepsTheme=function(t){if(t)r.dataset.theme=t;else delete r.dataset.theme;try{t?localStorage.setItem(k,t):localStorage.removeItem(k)}catch(e){}};var s=null;try{s=localStorage.getItem(k)}catch(e){}if(s==='light'||s==='dark')r.dataset.theme=s;else delete r.dataset.theme;document.addEventListener('DOMContentLoaded',function(){var l=document.querySelector('.statusline');if(!l)return;var b=document.createElement('button');b.type='button';b.className='themebtn';b.title='theme: auto follows the system, or pin light or dark';b.innerHTML='<span class="tv">theme </span><span class="themeicon" aria-hidden="true"></span><span class="themelabel"></span>';b.addEventListener('click',function(){window.stepsTheme({'':'light',light:'dark',dark:''}[r.dataset.theme||''])});l.appendChild(b)})})();
-</script><link rel="stylesheet" href="steps.css"><style>.hl{color:#d8d5c9;background-color:#171a16}.c{color:#83887b;font-style:italic}.k{color:#4e93ff}.p{color:#83887b}.s{color:#a4cb82}.n{color:#d6a43d}.w{color:#b98fc8}.f{color:#75beb5}.d{color:#e0645a}.b{font-weight:bold}.i{font-style:italic}</style><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
+</script><link rel="stylesheet" href="steps.css"><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
 <a class="tab" aria-current="page" href="index.html">docs</a>
 <a class="tab" href="https://github.com/jtarchie/steps">github</a>
 <a class="tab" href="https://github.com/jtarchie/steps/releases">releases</a></nav></div><main><div class="docsnav"><a href="index.html">start here</a>
 <span class="docsgroup"><span class="docsgrouptitle">Writing pipelines</span>
-<a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a aria-current="page" href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a>
-</span><span class="docsgroup"><span class="docsgrouptitle">Reference</span>
-<a href="web.html">web</a><a href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="agents-internals.html">agents-internals</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="conformance.html">conformance</a></span></div><article class="docs"><h1 id="template-rendering">Template Rendering</h1><p>Resource <code>check</code>/<code>in</code>/<code>out</code> commands and agent custom tools are <a href="https://pkg.go.dev/text/template">Go templates</a> rendered before they run: <code>{{ .source.* }}</code>, <code>{{ .version.* }}</code> and a step's <code>{{ .params.* }}</code> for resources, plus <code>{{ .args.* }}</code> in a custom tool's <code>run:</code> (where the tool's parameter schema is inferred from exactly those references — see <a href="agents.html">agents.md</a>).</p><p>Templates have the <a href="https://github.com/go-task/slim-sprig">slim-sprig</a> function library (string/list/default/date helpers) plus our own <code>shellquote</code>. Its three host-reaching functions are removed — <code>env</code>, <code>expandenv</code> and <code>getHostByName</code> — because a template renders on the machine running the pipeline, which may be a daemon that anyone with API access can upload a pipeline to:</p><pre class="hl"><code><span class="k">resource_types</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> shouts
-  <span class="k">config</span><span class="p">:</span>
-    <span class="k">check</span><span class="p">:</span> <span class="p">|</span><span class="s">
-</span><span class="s">      printf &#39;[{&#34;word&#34;: &#34;%s&#34;}]&#39; {{ .source.word | upper | shellquote }}</span>
-    <span class="k">in</span><span class="p">:</span> <span class="p">|</span><span class="s">
-</span><span class="s">      echo {{ .version.word | shellquote }} &gt; word.txt</span>
+<a href="authoring.html">authoring</a><a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a aria-current="page" href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a><a href="fmt.html">fmt</a></span>
+<span class="docsgroup"><span class="docsgrouptitle">Reference</span>
+<a href="web.html">web</a><a href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="secrets.html">secrets</a><a href="agents-internals.html">agents-internals</a><a href="deployment.html">deployment</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="fly-workers.html">fly-workers</a><a href="conformance.html">conformance</a></span></div><article class="docs"><h1 id="template-rendering">Template Rendering</h1>
+<p>Resource <code>check</code>/<code>in</code>/<code>out</code> commands and agent custom tools are <a href="https://pkg.go.dev/text/template" target="_blank" rel="noopener">Go templates</a> rendered before they run: <code>{{ .source.* }}</code>, <code>{{ .version.* }}</code> and a step's <code>{{ .params.* }}</code> for resources, plus <code>{{ .args.* }}</code> in a custom tool's <code>run:</code> (where the tool's parameter schema is inferred from exactly those references — see <a href="agents.html">agents.md</a>).</p>
+<p>Templates have the <a href="https://github.com/go-task/slim-sprig" target="_blank" rel="noopener">slim-sprig</a> function library (string/list/default/date helpers) plus our own <code>shellquote</code>. Its three host-reaching functions are removed — <code>env</code>, <code>expandenv</code> and <code>getHostByName</code> — because a template renders on the machine running the pipeline, which may be a daemon that anyone with API access can upload a pipeline to:</p>
+<pre class="hl"><code><span class="hl-nt">resource_types</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> shouts
+    <span class="hl-nt">config</span><span class="hl-p">:</span>
+      <span class="hl-nt">check</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+        printf &#39;[{&#34;word&#34;: &#34;%s&#34;}]&#39; {{ .source.word | upper | shellquote }}</span>
+      <span class="hl-nt">in</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+        echo {{ .version.word | shellquote }} &gt; word.txt</span>
 
-<span class="k">resources</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> shout
-  <span class="k">type</span><span class="p">:</span> shouts
-  <span class="k">source</span><span class="p">:</span> { <span class="k">word</span><span class="p">:</span> hello }
+<span class="hl-nt">resources</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> shout
+    <span class="hl-nt">type</span><span class="hl-p">:</span> shouts
+    <span class="hl-nt">source</span><span class="hl-p">:</span> {<span class="hl-nt">word</span><span class="hl-p">:</span> hello}
 
-<span class="k">jobs</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> demo
-  <span class="k">plan</span><span class="p">:</span>
-  - <span class="k">get</span><span class="p">:</span> shout
-  - <span class="k">task</span><span class="p">:</span> show
-    <span class="k">inputs</span><span class="p">:</span> <span class="p">[</span>shout]
-    <span class="k">run</span><span class="p">:</span> cat shout/word.txt
-    <span class="k">assert</span><span class="p">:</span>
-      <span class="k">stdout</span><span class="p">:</span> HELLO                <span class="c"># `upper` ran in the check template, not here</span>
-  <span class="k">assert</span><span class="p">:</span>
-    <span class="k">execution</span><span class="p">:</span> <span class="p">[</span>shout, show]
-    <span class="k">outcome</span><span class="p">:</span> succeeded
-</code></pre><h2 id="shell-quoting-untrusted-values">Shell-quoting untrusted values</h2><p>A rendered template runs via <code>sh -c</code>, so any interpolated value that could contain shell metacharacters — backticks, <code>$(...)</code>, quotes, <code>; | &</code> — must be piped through <code>shellquote</code>, which renders it as one safely-quoted POSIX word and supplies its own quotes:</p><pre class="hl"><code><span class="k">run</span><span class="p">:</span> gh pr comment --body {{ .args.body | shellquote }}
-</code></pre><p>Don't add surrounding <code>"..."</code> — <code>shellquote</code> already quotes only when needed. This matters most for LLM- or PR-authored values (e.g. a review body): without it, a body containing <code>`replace`</code> gets command-substituted by the shell and posted with those words silently missing.</p><p><code>steps validate</code> warns — and still exits 0 — on every <code>{{ }}</code> that reaches the shell without ending in <code>shellquote</code>: in a resource <code>check</code>/<code>in</code>/<code>out</code>, one reading <code>.source</code>, <code>.version</code> or <code>.params</code>; in a custom tool's <code>run:</code>, one reading <code>.args</code>.</p><h2 id="pipeline-vars-var-and-load_var">Pipeline vars: <code>((var))</code> and <code>load_var:</code></h2><p>Separate a pipeline's <strong>shape</strong> from its <strong>parameters</strong>, so one file serves staging and production instead of being copy-pasted per environment and drifting:</p><pre class="hl"><code><span class="k">resource_types</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> echoes
-  <span class="k">config</span><span class="p">:</span>
-    <span class="k">check</span><span class="p">:</span> <span class="p">|</span><span class="s">
-</span><span class="s">      printf &#39;[{&#34;ref&#34;: &#34;v1&#34;}]&#39;</span>
-    <span class="k">in</span><span class="p">:</span> <span class="p">|</span><span class="s">
-</span><span class="s">      echo {{ .source.uri | shellquote }} &gt; uri.txt</span>
+<span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> demo
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">get</span><span class="hl-p">:</span> shout
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> show
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>shout]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> cat shout/word.txt
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-nt">stdout</span><span class="hl-p">:</span> HELLO            <span class="hl-c"># `upper` ran in the check template, not here</span>
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>shout, show]
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+</code></pre><h2 id="shell-quoting-untrusted-values">Shell-quoting untrusted values</h2>
+<p>A rendered template runs via <code>sh -c</code>, so any interpolated value that could contain shell metacharacters — backticks, <code>$(...)</code>, quotes, <code>; | &amp;</code> — must be piped through <code>shellquote</code>, which renders it as one safely-quoted POSIX word and supplies its own quotes:</p>
+<pre class="hl"><code><span class="hl-nt">run</span><span class="hl-p">:</span> gh pr comment --body {{ .args.body | shellquote }}
+</code></pre><p>Don't add surrounding <code>&quot;...&quot;</code> — <code>shellquote</code> already quotes only when needed. This matters most for LLM- or PR-authored values (e.g. a review body): without it, a body containing <code>`replace`</code> gets command-substituted by the shell and posted with those words silently missing.</p>
+<p><code>steps validate</code> warns — and still exits 0 — on every <code>{{ }}</code> that reaches the shell without ending in <code>shellquote</code>: in a resource <code>check</code>/<code>in</code>/<code>out</code>, one reading <code>.source</code>, <code>.version</code> or <code>.params</code>; in a custom tool's <code>run:</code>, one reading <code>.args</code>. It warns, too, on a get's fact (<code>((.:pr.title))</code>) in a step's <code>run:</code> — see <a href="resources.html#facts-what-a-get-or-put-says-about-its-version">resources.md</a>.</p>
+<h2 id="pipeline-vars-var-load_var-and-name">Pipeline vars: <code>((var))</code>, <code>load_var:</code> and <code>((.:name))</code></h2>
+<p>Separate a pipeline's <strong>shape</strong> from its <strong>parameters</strong>, so one file serves staging and production instead of being copy-pasted per environment and drifting:</p>
+<pre class="hl"><code><span class="hl-nt">resource_types</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> echoes
+    <span class="hl-nt">config</span><span class="hl-p">:</span>
+      <span class="hl-nt">check</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+        printf &#39;[{&#34;ref&#34;: &#34;v1&#34;}]&#39;</span>
+      <span class="hl-nt">in</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+        echo {{ .source.uri | shellquote }} &gt; uri.txt</span>
 
-<span class="k">resources</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> repo
-  <span class="k">type</span><span class="p">:</span> echoes
-  <span class="k">source</span><span class="p">:</span>
-    <span class="k">uri</span><span class="p">:</span> ((repo_uri))        <span class="c"># supplied at run time, not written in the file</span>
+<span class="hl-nt">resources</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> repo
+    <span class="hl-nt">type</span><span class="hl-p">:</span> echoes
+    <span class="hl-nt">source</span><span class="hl-p">:</span>
+      <span class="hl-nt">uri</span><span class="hl-p">:</span> ((repo_uri))      <span class="hl-c"># supplied at run time, not written in the file</span>
 
-<span class="k">jobs</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> build
-  <span class="k">plan</span><span class="p">:</span>
-  - <span class="k">get</span><span class="p">:</span> repo
-  - <span class="k">task</span><span class="p">:</span> show
-    <span class="k">inputs</span><span class="p">:</span> <span class="p">[</span>repo]
-    <span class="k">run</span><span class="p">:</span> cat repo/uri.txt
-    <span class="k">assert</span><span class="p">:</span>
-      <span class="c"># the exact value --var supplied (the command below) reached the template</span>
-      <span class="k">stdout</span><span class="p">:</span> github.com/acme/app-staging
-  <span class="k">assert</span><span class="p">:</span>
-    <span class="k">execution</span><span class="p">:</span> <span class="p">[</span>repo, show]
-    <span class="k">outcome</span><span class="p">:</span> succeeded
-</code></pre><pre class="hl"><code>steps run pipeline.yml --job build --var repo_uri<span class="p">=</span>https://github.com/acme/app-staging
+<span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> build
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">get</span><span class="hl-p">:</span> repo
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> show
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>repo]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> cat repo/uri.txt
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-c"># the exact value --var supplied (the command below) reached the template</span>
+          <span class="hl-nt">stdout</span><span class="hl-p">:</span> github.com/acme/app-staging
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>repo, show]
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+</code></pre><pre class="hl"><code>steps run pipeline.yml --job build --var repo_uri<span class="hl-o">=</span>https://github.com/acme/app-staging
 steps run pipeline.yml --job build --vars-file prod.yml
-</code></pre><p>Both compose: the file is the shared, checked-in set and a <code>--var</code> flag overrides it, which is the only ordering that makes a one-off override possible.</p><p>Capturing a value the run itself produces:</p><pre class="hl"><code><span class="k">jobs</span><span class="p">:</span>
-- <span class="k">name</span><span class="p">:</span> release
-  <span class="k">plan</span><span class="p">:</span>
-  - <span class="k">task</span><span class="p">:</span> pick-tag
-    <span class="k">outputs</span><span class="p">:</span> <span class="p">[</span>meta]
-    <span class="k">run</span><span class="p">:</span> printf &#39;v1.2.3\n&#39; &gt; meta/version.txt
-  - <span class="k">load_var</span><span class="p">:</span> tag
-    <span class="k">inputs</span><span class="p">:</span> <span class="p">[</span>meta]           <span class="c"># the load_var step reads from its own declared input</span>
-    <span class="k">file</span><span class="p">:</span> meta/version.txt
-  - <span class="k">task</span><span class="p">:</span> announce
-    <span class="k">run</span><span class="p">:</span> echo &#34;releasing ((tag)) ok&#34;
-    <span class="k">assert</span><span class="p">:</span>
-      <span class="c"># the captured value, trimmed, substituted — untrimmed, version.txt&#39;s</span>
-      <span class="c"># trailing newline would land before &#34;ok&#34; and break this line</span>
-      <span class="k">stdout</span><span class="p">:</span> releasing v1.2.3 ok
-  <span class="k">assert</span><span class="p">:</span>
-    <span class="k">execution</span><span class="p">:</span> <span class="p">[</span>pick-tag, tag, announce]
-    <span class="k">outcome</span><span class="p">:</span> succeeded
-</code></pre><p>The <code>inputs:</code> on the <code>load_var</code> step is not optional bookkeeping: a step's directory holds only the artifacts it declares, so a bare <code>file: version.txt</code> names nothing that exists. Both halves are checked at plan time — the file must sit inside a declared input, and that input must be something an earlier step produced.</p><p>The file is read on the machine running the pipeline, so it may not leave the step's directory: an absolute <code>file:</code>, or one whose <code>..</code> climbs out, is a load error. A <code>file:</code> built from a <code>((var))</code> is checked again once rendered, a symlink pointing outside the directory is refused, and a file above 1 MiB fails the step — a var is a value, not a data transfer.</p><p><code>load_var:</code> names share the one <code>((var))</code> namespace, so a name both passed with <code>--var</code> and captured by a <code>load_var:</code> goes to <code>--var</code>: supplied vars substitute textually before the file is parsed, leaving no <code>((name))</code> for the captured value to fill — the <code>load_var:</code> step still runs, but substitutes nothing. (Concourse keeps run-captured vars in a separate <code>((.:name))</code> namespace instead; see <a href="conformance.html">conformance.md</a>.)</p><h3 id="-vars-are-config-not-secrets">⚠️ Vars are config, not secrets</h3><p>A substituted value is parsed, <strong>hashed, and stored in <code>state.db</code></strong> like anything else written in the file. Vars separate shape from parameters; they are not a secret store. Keep credentials in the env-var references that exist for them (<code>api_key_env:</code>), which are read at run time and never enter the merkle content. Neither is masked: a step that prints a secret has it stored and shown as printed (see <a href="conformance.html">conformance.md</a>).</p><h3 id="the-rest">The rest</h3><ul><li><strong>Substitution is textual and happens before the parse</strong>, so a var can appear anywhere a value does — inside a URI, mid-command, as a whole mapping value — without steps maintaining a list of fields that might contain one.</li><li><strong>An unresolved <code>((name))</code> is a load error</strong>, naming the var. Left alone it would reach a shell as that literal text and fail somewhere far from the mistake. A name a later <code>load_var:</code> produces is fine; one nothing supplies is not. Every step is checked, hooks and blocks included, and a captured name counts only where the run guarantees the capture happened: after it in plan order (<code>do:</code> children included), but not in a sibling branch of the same <code>in_parallel:</code> or <code>race:</code> — whether one branch sees another's value would be a race. After an <code>in_parallel:</code> every branch's captures are available; after a <code>race:</code> only the ones every branch makes. A <code>try:</code> body's captures stay inside it, and a hook sees what preceded its step, plus the step's own captures in <code>on_success:</code> only.</li><li><strong>A <code>load_var:</code> value is substituted before the step is hashed</strong>, so two runs that captured different values never share a cache entry. Hashing the unsubstituted text would let a step that ran against <code>v1.2.3</code> satisfy a run that meant <code>v2.0.0</code>.</li><li><strong>The captured value is trimmed.</strong> The common way to produce one is <code>git describe > version.txt</code>, whose trailing newline would otherwise land in the middle of a command.</li><li><strong><code>load_var:</code> values are scoped to one job run.</strong> A var captured in one run says nothing about the next.</li></ul></article></main><script>
+</code></pre><p>Both compose: the file is the shared, checked-in set and a <code>--var</code> flag overrides it, which is the only ordering that makes a one-off override possible.</p>
+<p>A var is substituted into the file's text before it is parsed. A value spanning several lines — a <code>|</code> in the vars file, or a <code>&gt;</code> with a blank line in it — can only be used inside a <code>|</code> block in the pipeline (a <code>run:</code>, a <code>system:</code>, a message), where each of its lines lands at the block's indentation, so the step sees the value's lines as written. Used anywhere else (an inline value, a quoted string, a <code>&gt;</code> block, a key), it is refused at load, naming the var and the line it was used on. One trailing newline is dropped from every value, since a <code>&gt;</code> or <code>|</code> in the vars file adds one by default: a folded paragraph lands as a single line wherever it is used.</p>
+<h3 id="values-the-run-captures-load_var-and-name">Values the run captures: <code>load_var:</code> and <code>((.:name))</code></h3>
+<p>Some values do not exist until the run produces them: a tag a step just picked, a version a build wrote. <code>load_var:</code> reads one from a file into a value later steps read as <code>((.:name))</code> — Concourse's spelling, the <code>.:</code> marking a value of this run rather than a <code>--var</code>:</p>
+<pre class="hl"><code><span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> release
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> pick-tag
+        <span class="hl-nt">outputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+          printf &#39;v1.2.3\n&#39; &gt; meta/version.txt
+          printf &#39;{&#34;channel&#34;: &#34;beta&#34;, &#34;build&#34;: 7}\n&#39; &gt; meta/info.json
+          printf &#39;  {&#34;kept&#34;: &#34;as text&#34;}\n&#39; &gt; meta/note.json</span>
+      - <span class="hl-nt">load_var</span><span class="hl-p">:</span> tag
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]       <span class="hl-c"># the load_var step reads from its own declared input</span>
+        <span class="hl-nt">file</span><span class="hl-p">:</span> meta/version.txt
+        <span class="hl-nt">reveal</span><span class="hl-p">:</span> <span class="hl-k">true</span>         <span class="hl-c"># a version is no secret: show it in step output</span>
+      - <span class="hl-nt">load_var</span><span class="hl-p">:</span> info       <span class="hl-c"># .json: read as data, so its fields can be named</span>
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]
+        <span class="hl-nt">file</span><span class="hl-p">:</span> meta/info.json
+      - <span class="hl-nt">load_var</span><span class="hl-p">:</span> note
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]
+        <span class="hl-nt">file</span><span class="hl-p">:</span> meta/note.json
+        <span class="hl-nt">format</span><span class="hl-p">:</span> trim         <span class="hl-c"># the file&#39;s text, whatever its extension says</span>
+        <span class="hl-nt">reveal</span><span class="hl-p">:</span> <span class="hl-k">true</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> announce
+        <span class="hl-nt">run</span><span class="hl-p">:</span> echo &#34;releasing ((.:tag)) ok&#34;
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-c"># the captured value, trimmed, substituted — untrimmed, version.txt&#39;s</span>
+          <span class="hl-c"># trailing newline would land before &#34;ok&#34; and break this line</span>
+          <span class="hl-nt">stdout</span><span class="hl-p">:</span> releasing v1.2.3 ok
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> channel
+        <span class="hl-nt">run</span><span class="hl-p">:</span> echo &#34;channel ((.:info.channel)), build ((.:info.build))&#34;
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-c"># hidden by default: each string of a capture is masked in step output;</span>
+          <span class="hl-c"># a number is not</span>
+          <span class="hl-nt">stdout</span><span class="hl-p">:</span> channel ***, build 7
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> show-note
+        <span class="hl-nt">run</span><span class="hl-p">:</span> echo &#39;[((.:note))]&#39;
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-c"># trimmed of the surrounding spaces and newline, and kept as text</span>
+          <span class="hl-nt">stdout</span><span class="hl-p">:</span> <span class="hl-s">&#39;[{&#34;kept&#34;: &#34;as text&#34;}]&#39;</span>
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>pick-tag, tag, info, note, announce, channel, show-note]
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+</code></pre><ul>
+<li><strong><code>format:</code> says how the file is read</strong>, with Concourse's names: <code>json</code>, <code>yaml</code> (or <code>yml</code>), <code>trim</code> and <code>raw</code>. Unset, a <code>.json</code>, <code>.yml</code> or <code>.yaml</code> file is read as structured data and anything else is <code>trim</code> — the text with its surrounding whitespace dropped, since the common way to produce a value is <code>git describe &gt; version.txt</code>, whose trailing newline would otherwise land in the middle of a command. <code>raw</code> keeps the text exactly as written. A structured value's fields are named with dots, <code>((.:info.channel))</code>; a field that is not there fails the step, naming it, and a whole mapping or a non-string value is substituted as JSON.</li>
+<li><strong>A captured value is hidden in step output</strong>, the way a <a href="secrets.html">secret</a> is: each string in it is masked as <code>***</code> wherever the run prints it, from the moment it is captured. <code>reveal: true</code> shows it. Hiding a short value hides every occurrence of it — capture an issue number <code>7</code> hidden, and every <code>7</code> the run prints is masked, which the run warns about — so a value that is not secret is better revealed.</li>
+<li><strong>The old spelling is refused.</strong> A <code>((tag))</code> after a <code>load_var: tag</code> is a load error naming <code>((.:tag))</code>; <code>((name))</code> is only ever a <code>--var</code>.</li>
+</ul>
+<p>The <code>inputs:</code> on the <code>load_var</code> step is not optional bookkeeping: a step's directory holds only the artifacts it declares, so a bare <code>file: version.txt</code> names nothing that exists. Both halves are checked at plan time — the file must sit inside a declared input, and that input must be something an earlier step produced.</p>
+<p>The file is read on the machine running the pipeline, so it may not leave the step's directory: an absolute <code>file:</code>, or one whose <code>..</code> climbs out, is a load error. A <code>file:</code> built from a <code>((.:name))</code> is checked again once rendered, a symlink pointing outside the directory is refused, and a file above 1 MiB fails the step — a captured value is a value, not a data transfer.</p>
+<p>A <a href="resources.html#facts-what-a-get-or-put-says-about-its-version">get's facts</a> are read the same way, <code>((.:pr.url))</code>, and follow every rule below.</p>
+<h3 id="a-guarded-capture">A guarded capture</h3>
+<p>A <code>when:</code>-guarded <code>load_var:</code> may be skipped green, so nothing after it can count on its value — a later <code>((.:tag))</code> is a load error. Put the capture and everything that uses it in one guarded <code>do:</code>: the guard skips all of them or none. The <code>do:</code>'s <code>inputs:</code> stage the file its guard reads; they reach the guard only, so the <code>load_var:</code> still declares its own.</p>
+<pre class="hl"><code><span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> release
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> pick-tag
+        <span class="hl-nt">outputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> printf &#39;v1.2.3\n&#39; &gt; meta/version.txt
+      - <span class="hl-nt">do</span><span class="hl-p">:</span>
+          - <span class="hl-nt">load_var</span><span class="hl-p">:</span> tag
+            <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]
+            <span class="hl-nt">file</span><span class="hl-p">:</span> meta/version.txt
+            <span class="hl-nt">reveal</span><span class="hl-p">:</span> <span class="hl-k">true</span>
+          - <span class="hl-nt">task</span><span class="hl-p">:</span> announce
+            <span class="hl-nt">run</span><span class="hl-p">:</span> echo &#34;releasing ((.:tag))&#34;
+            <span class="hl-nt">assert</span><span class="hl-p">:</span>
+              <span class="hl-nt">stdout</span><span class="hl-p">:</span> releasing v1.2.3
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>meta]             <span class="hl-c"># for the guard; the steps inside see only their own</span>
+        <span class="hl-nt">when</span><span class="hl-p">:</span> test -s meta/version.txt
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> <span class="hl-k">no</span>-tag
+        <span class="hl-nt">outputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>empty]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> touch empty/version.txt
+      - <span class="hl-nt">do</span><span class="hl-p">:</span>
+          - <span class="hl-nt">load_var</span><span class="hl-p">:</span> other
+            <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>empty]
+            <span class="hl-nt">file</span><span class="hl-p">:</span> empty/version.txt
+          - <span class="hl-nt">task</span><span class="hl-p">:</span> never
+            <span class="hl-nt">run</span><span class="hl-p">:</span> echo &#34;releasing ((.:other))&#34;
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>empty]
+        <span class="hl-nt">when</span><span class="hl-p">:</span> test -s empty/version.txt <span class="hl-c"># empty file: the whole block is skipped</span>
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>pick-tag, tag, announce, no-tag]
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+</code></pre><h3 id="-vars-are-config-not-secrets">⚠️ Vars are config, not secrets</h3>
+<p>A <code>--var</code> value is parsed, <strong>hashed, and stored in <code>state.db</code></strong> like anything else written in the file, and so is a captured value once it is substituted into a step. A hidden one is masked in what the state database keeps of each step too, but the step's hash is computed from the value itself, and a short or guessable value can be recovered from a hash. Vars separate shape from parameters; they are not a secret store. Keep credentials in a <code>secrets:</code> map (<a href="secrets.html">secrets.md</a>), resolved by the daemon at run time and hashed only as the reference, or in the env-var references that exist for them (<code>api_key_env:</code>). A <code>secrets:</code> value is masked in what a step prints; an <code>api_key_env:</code> value is not, so a step that prints one has it stored and shown as printed (see <a href="conformance.html">conformance.md</a>).</p>
+<h3 id="the-rest">The rest</h3>
+<ul>
+<li><strong><code>--var</code> substitution is textual and happens before the parse</strong>, so a var can appear anywhere a value does — inside a URI, mid-command, as a whole mapping value — without steps maintaining a list of fields that might contain one. A <code>((.:name))</code> is substituted when its step runs, into <code>run:</code>, <code>image:</code>, <code>dir:</code>, <code>file:</code>, <code>messages:</code>, an approval's <code>message:</code> and every string in a step's <code>params:</code> — not a <code>get</code>'s, whose params decide which fetch it is before the plan runs, so a <code>((.:name))</code> there is a load error (Concourse fills it in). An <code>across:</code> step's are filled in per cell, after the matrix's <code>{{ .vars }}</code> pass, so a captured value is never read as a template.</li>
+<li><strong>A <code>--var</code> value YAML would read as more than text is a load error</strong>, naming the var and the line. Textual substitution means a value lands as if typed there, so in a plain (unquoted) value <code>x # y</code> would lose <code># y</code> as a comment, <code>k: v</code> would become a mapping, <code>a, b</code> would split a <code>[...]</code> list, and a value starting with <code>&amp;</code>, <code>*</code>, <code>!</code>, <code>[</code>, <code>{</code>, <code>'</code>, <code>&quot;</code> or <code>@</code> would be read as YAML syntax. Concourse substitutes into the parsed document instead, where any value stays one string; steps refuses the cases where the two would differ rather than silently parse something else. Put the <code>((name))</code> in a <code>|</code> block, which carries any single line as text, or in quotes, which carry any text but their own quote character (and, in double quotes, a backslash); or change the value. A list or map meant as one goes in a <code>--vars-file</code> <strong>unquoted</strong> — <code>names: [GH_TOKEN]</code>, not <code>names: &quot;[GH_TOKEN]&quot;</code> — and lands as that structure where its <code>((name))</code> is a whole plain value (<code>env: ((names))</code>), so one pipeline can take a different <code>env:</code> or <code>secrets:</code> map from each machine's vars file. Anywhere else (inside text, quotes, a key or a block) it is refused by name; a <code>--var</code> is always text, even over a vars file's list. Quotes are checked the same way: a value holding the closing quote would end the string early (<code>ok&quot; # rest</code> in <code>&quot;echo ((name))&quot;</code> runs <code>echo ok</code>), and a backslash in double quotes would start an escape, so either is refused. The value lands as its own text, never as YAML escapes: <code>it''s</code> in single quotes is refused rather than read as <code>it's</code>, so a value that needs a quote goes in a <code>|</code> block. A value YAML reads as a scalar is fine: <code>-v flag=true</code> still lands as a boolean. A multi-line value is accepted only inside a <code>|</code> block, indented to its content.</li>
+<li><strong>An unresolved <code>((name))</code> is a load error</strong>, naming the var. Left alone it would reach a shell as that literal text and fail somewhere far from the mistake.</li>
+<li><strong>A <code>((.:name))</code> must be produced earlier in the plan</strong>, by a <code>load_var:</code> or a <code>get</code>, or the pipeline is refused. A <code>put</code>'s facts are not available to later steps (as in Concourse, which reaches them only through the fetch that follows a put). Every step is checked, hooks and blocks included, and a captured name counts only where the run guarantees the capture happened: after it in plan order (<code>do:</code> children included), but not in a sibling branch of the same <code>in_parallel:</code> or <code>race:</code> — whether one branch sees another's value would be a race. After an <code>in_parallel:</code> every branch's captures are available; after a <code>race:</code> none are, since any branch may be the one that won. A <code>try:</code> body's captures stay inside it, and so do a <code>when:</code>-guarded step's — a false guard skips the step green, so wrap the <code>load_var:</code> and its consumers in one guarded <code>do:</code> instead (<a href="#a-guarded-capture">above</a>). A hook sees what preceded its step, plus the step's own captures in <code>on_success:</code> only — a guarded step's included, since a skipped step fires no hooks.</li>
+<li><strong>Each <code>across:</code> cell's captures are its own.</strong> A cell reads what the plan captured before the matrix, and what it captures ends with it: nothing after the matrix can read it.</li>
+<li><strong>Two captures of one name in one place are refused</strong> — two <code>load_var:</code> steps, or a <code>load_var:</code> named like a <code>get</code> — since a <code>((.:name))</code> must name one value. Branches of an <code>in_parallel:</code> or a <code>race:</code> count as one place: a race's losing branch may still write its value after the winner's. An <code>across:</code> step's body is a place of its own.</li>
+<li><strong>A missing value at run time fails the step</strong>: a field the file did not have, or a fact the get did not report. (Concourse falls back to looking the name up as a secret.)</li>
+<li><strong>A captured value is substituted before the step is hashed</strong>, so two runs that captured different values never share a cache entry. Hashing the unsubstituted text would let a step that ran against <code>v1.2.3</code> satisfy a run that meant <code>v2.0.0</code>. A step reading a get's facts is never reused at all — see <a href="resources.html#facts-what-a-get-or-put-says-about-its-version">resources.md</a>.</li>
+<li><strong>Captured values are scoped to one job run.</strong> A value captured in one run says nothing about the next.</li>
+</ul>
+</article></main><script>
 (function(){
   window.addEventListener('message', function(e){
     if(!e.data || e.data.type !== 'topbanana:settheme') return;

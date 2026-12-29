@@ -1,0 +1,162 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Writing a pipeline: start here · steps docs</title><meta name="description" content="Start here to write a steps pipeline: one with a get, a task, an agent and assert:, the validate and test loop, and how to read its errors."><script>
+(function(){var k='steps-theme',r=document.documentElement;window.stepsTheme=function(t){if(t)r.dataset.theme=t;else delete r.dataset.theme;try{t?localStorage.setItem(k,t):localStorage.removeItem(k)}catch(e){}};var s=null;try{s=localStorage.getItem(k)}catch(e){}if(s==='light'||s==='dark')r.dataset.theme=s;else delete r.dataset.theme;document.addEventListener('DOMContentLoaded',function(){var l=document.querySelector('.statusline');if(!l)return;var b=document.createElement('button');b.type='button';b.className='themebtn';b.title='theme: auto follows the system, or pin light or dark';b.innerHTML='<span class="tv">theme </span><span class="themeicon" aria-hidden="true"></span><span class="themelabel"></span>';b.addEventListener('click',function(){window.stepsTheme({'':'light',light:'dark',dark:''}[r.dataset.theme||''])});l.appendChild(b)})})();
+</script><link rel="stylesheet" href="steps.css"><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
+<a class="tab" aria-current="page" href="index.html">docs</a>
+<a class="tab" href="https://github.com/jtarchie/steps">github</a>
+<a class="tab" href="https://github.com/jtarchie/steps/releases">releases</a></nav></div><main><div class="docsnav"><a href="index.html">start here</a>
+<span class="docsgroup"><span class="docsgrouptitle">Writing pipelines</span>
+<a aria-current="page" href="authoring.html">authoring</a><a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a><a href="fmt.html">fmt</a></span>
+<span class="docsgroup"><span class="docsgrouptitle">Reference</span>
+<a href="web.html">web</a><a href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="secrets.html">secrets</a><a href="agents-internals.html">agents-internals</a><a href="deployment.html">deployment</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="fly-workers.html">fly-workers</a><a href="conformance.html">conformance</a></span></div><nav class="docstoc" aria-label="On this page"><details open><summary class="docsgrouptitle">on this page</summary><div class="docstoclinks"><a href="#the-loop">The loop</a><a href="#one-pipeline-with-every-piece">One pipeline with every piece</a><a href="#where-to-read-next">Where to read next</a></div></details><script>matchMedia("(max-width: 767px)").matches&&document.currentScript.previousElementSibling.removeAttribute("open")</script></nav><article class="docs"><h1 id="writing-a-pipeline-start-here">Writing a pipeline: start here</h1>
+<p>The page to read first when writing a steps pipeline, whether you are a person or a coding agent. It covers the least you need to write one that works, the loop that proves it works, and which page to read next for anything else. <code>steps docs &lt;page&gt;</code> prints any page named below, <code>steps docs</code> the full index.</p>
+<h2 id="the-loop">The loop</h2>
+<pre class="hl"><code>steps validate pipeline.yml   <span class="hl-c"># does the file load, and can this machine run it?</span>
+steps test pipeline.yml       <span class="hl-c"># run every job and check its assert: blocks</span>
+</code></pre><p>Repeat both until both pass. <code>validate</code> is fast and costs nothing; <code>test</code> runs everything, agent steps included.</p>
+<p><strong>Reading a <code>validate</code> error.</strong> A load error says where the problem is, and stops at the first one, so fix it and run again:</p>
+<pre><code>steps: error: could not load pipeline: could not parse pipeline YAML &quot;pipeline.yml&quot;: yaml: construct errors: line 5: field rn not found in type config.Step
+steps: error: job &quot;hello&quot; step 0 (task &quot;greet&quot;): input &quot;missing&quot; is not a resource fetched or an output produced earlier in the plan
+</code></pre>
+<p>The first is a misspelled key (<code>rn:</code> for <code>run:</code>). The second is a step reading an artifact nothing before it produced. Once the file loads, <code>validate</code> checks the machine and reports every problem at once: an unset <code>api_key_env:</code>, an unknown model, an MCP command missing from <code>PATH</code>. <code>steps validate --syntax-only</code> checks the file alone, without the keys.</p>
+<p><strong>Reading a <code>test</code> failure.</strong> Each job prints <code>PASS &lt;job&gt;</code> or <code>FAIL &lt;job&gt;</code>, and the summary names the assert that failed and the step it failed on:</p>
+<pre><code>steps: error: test: 1 job(s) failed:
+  hello: job &quot;hello&quot;: assert.outcome: succeeded, but the plan failed: step 0 (task &quot;greet&quot;): task &quot;greet&quot;: task &quot;greet&quot;: assert.stdout: output does not contain &quot;bye&quot;
+</code></pre>
+<p>Read it from the right: the innermost clause (<code>assert.stdout</code>) is the cause, everything before it is where. A test with no <code>assert:</code> passes whenever the job does, so it proves little; give every job one.</p>
+<h2 id="one-pipeline-with-every-piece">One pipeline with every piece</h2>
+<pre class="hl"><code><span class="hl-nt">resource_types</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> notes                    <span class="hl-c"># a stand-in; for a repository, type: git is built in</span>
+    <span class="hl-nt">config</span><span class="hl-p">:</span>
+      <span class="hl-nt">check</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+        printf &#39;[{&#34;ref&#34;: &#34;v1&#34;}]&#39;</span>
+      <span class="hl-nt">in</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+        echo &#39;Widgets load from widgets.json on boot.&#39; &gt; NOTES.txt</span>
+
+<span class="hl-nt">resources</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> repo
+    <span class="hl-nt">type</span><span class="hl-p">:</span> notes
+    <span class="hl-nt">source</span><span class="hl-p">:</span> {}
+
+<span class="hl-nt">agents</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> reviewer
+    <span class="hl-nt">source</span><span class="hl-p">:</span> {<span class="hl-nt">model</span><span class="hl-p">:</span> <span class="hl-nt">openrouter/qwen/qwen3.7-flash, api_key_env</span><span class="hl-p">:</span> OPENROUTER_API_KEY}
+    <span class="hl-nt">tools</span><span class="hl-p">:</span> <span class="hl-p">[</span>read_file, write_file]   <span class="hl-c"># the grant is the boundary: no edit_file, no shell</span>
+    <span class="hl-nt">system</span><span class="hl-p">:</span> You review notes. Be terse.
+
+<span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> review
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">get</span><span class="hl-p">:</span> repo                  <span class="hl-c"># fetches the newest version into repo/</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> count
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>repo]             <span class="hl-c"># a step sees only the artifacts it names</span>
+        <span class="hl-nt">outputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>stats]           <span class="hl-c"># and keeps only the ones it declares</span>
+        <span class="hl-nt">run</span><span class="hl-p">:</span> wc -l &lt; repo/NOTES.txt &gt; stats/lines.txt
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-nt">files</span><span class="hl-p">:</span> <span class="hl-p">[</span>stats/lines.txt]
+      - <span class="hl-nt">agent</span><span class="hl-p">:</span> reviewer
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>repo, stats]
+        <span class="hl-nt">outputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>report]
+        <span class="hl-nt">verdicts</span><span class="hl-p">:</span>
+          - <span class="hl-nt">approve</span><span class="hl-p">:</span> publish       <span class="hl-c"># the model&#39;s choice picks the next step</span>
+          - <span class="hl-nt">reject</span><span class="hl-p">:</span> escalate
+        <span class="hl-nt">messages</span><span class="hl-p">:</span>
+          - Read repo/NOTES.txt and write a one-line summary to report/summary.md.
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-nt">verdict</span><span class="hl-p">:</span> approve
+          <span class="hl-nt">files</span><span class="hl-p">:</span> <span class="hl-p">[</span>report/summary.md]   <span class="hl-c"># it must have written it, not just said so</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> escalate
+        <span class="hl-nt">run</span><span class="hl-p">:</span> echo paging a human
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> publish
+        <span class="hl-nt">inputs</span><span class="hl-p">:</span> <span class="hl-p">[</span>report]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> cat report/summary.md
+        <span class="hl-nt">assert</span><span class="hl-p">:</span>
+          <span class="hl-nt">stdout</span><span class="hl-p">:</span> widgets.json
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>repo, count, reviewer, publish]   <span class="hl-c"># escalate did not run</span>
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+</code></pre><p>What the pieces do:</p>
+<ul>
+<li><strong><code>get:</code></strong> fetches a resource's version into a directory named after it. A resource's type is a <code>check</code>/<code>in</code>/<code>out</code> command set; <code>git</code>, <code>cron</code>, <code>webhook</code> and the GitHub and Slack types are built in, so a real repository is <code>type: git</code> with <code>source: {uri: ..., branch: main}</code> and no <code>resource_types:</code> entry.</li>
+<li><strong><code>task:</code></strong> runs <code>run:</code> in a shell, on the host or, with <code>image:</code>, in a container.</li>
+<li><strong><code>inputs:</code>/<code>outputs:</code></strong> are the only way data moves between steps. An undeclared directory is invisible to the next step, and an undeclared output is thrown away.</li>
+<li><strong><code>agent:</code></strong> is a model with the tools its <code>agents:</code> entry grants. <code>messages:</code> is the task, <code>verdicts:</code> routes the plan on its decision.</li>
+<li><strong><code>assert:</code></strong> on a step checks what it printed (<code>stdout</code>), its exit <code>code</code>, the files it wrote (<code>files</code>), and an agent's <code>verdict</code> or <code>tool_calls</code>. On a job, <code>execution</code> lists the steps that must have run, in order, and <code>outcome</code> says whether the job should succeed or fail. Use both on every job: <code>execution</code> alone clears a failure whose steps ran in the expected order.</li>
+</ul>
+<p>Steps are cached by content: a rerun skips a get or task whose version, command and inputs are unchanged. Which agent steps the cache can answer is in <a href="workspace.html#step-output-cache-volatile">workspace.md</a>. <code>steps plan pipeline.yml</code> shows what a run would execute and what it would skip.</p>
+<h2 id="where-to-read-next">Where to read next</h2>
+<table>
+<thead>
+<tr>
+<th>You need</th>
+<th>Read</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Built-in resource types, writing your own, <code>trigger:</code>, <code>version:</code></td>
+<td><a href="resources.html">resources.md</a></td>
+</tr>
+<tr>
+<td>An HTTP API as a resource without shell</td>
+<td><a href="expr.html">expr.md</a></td>
+</tr>
+<tr>
+<td>A run started by a webhook</td>
+<td><a href="webhooks.html">webhooks.md</a></td>
+</tr>
+<tr>
+<td>Model providers, tools, sub-agents, budgets</td>
+<td><a href="agents.html">agents.md</a></td>
+</tr>
+<tr>
+<td><code>when:</code>, hooks, <code>do:</code>/<code>in_parallel:</code>/<code>across:</code>, <code>approval:</code>, every <code>assert:</code> field</td>
+<td><a href="control-flow.html#assert-self-verification--steps-test">control-flow.md</a></td>
+</tr>
+<tr>
+<td>Retries and time limits</td>
+<td><a href="attempts-timeout.html">attempts-timeout.md</a></td>
+</tr>
+<tr>
+<td>Artifacts, the cache, <code>caches:</code>, <code>--resume</code></td>
+<td><a href="workspace.html">workspace.md</a></td>
+</tr>
+<tr>
+<td>Containers, remote workers, job scheduling (<code>passed:</code>, <code>serial:</code>)</td>
+<td><a href="infra.html">infra.md</a></td>
+</tr>
+<tr>
+<td><code>((vars))</code> and <code>{{ }}</code> templating</td>
+<td><a href="templating.html">templating.md</a></td>
+</tr>
+<tr>
+<td>Credentials</td>
+<td><a href="secrets.html">secrets.md</a></td>
+</tr>
+<tr>
+<td>MCP servers as tools</td>
+<td><a href="mcp.html">mcp.md</a></td>
+</tr>
+<tr>
+<td>A larger worked pipeline</td>
+<td><a href="complete.html">complete.md</a></td>
+</tr>
+<tr>
+<td>Formatting the file</td>
+<td><a href="fmt.html">fmt.md</a></td>
+</tr>
+<tr>
+<td>Running it on a schedule or a trigger: the daemon</td>
+<td><a href="web.html">web.md</a></td>
+</tr>
+</tbody>
+</table>
+</article></main><script>
+(function(){
+  window.addEventListener('message', function(e){
+    if(!e.data || e.data.type !== 'topbanana:settheme') return;
+    var t = e.data.theme;
+    if(typeof t !== 'string' || !/^[a-z]{2,20}$/.test(t)) return;
+    document.documentElement.setAttribute('data-theme', t);
+  });
+})();
+</script></body></html>

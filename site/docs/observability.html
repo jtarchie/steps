@@ -1,21 +1,203 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Observability · steps docs</title><meta name="description" content="OpenTelemetry in steps: traces and metrics configured from the standard OTEL_* environment, off unless an exporter or endpoint is named."><script>
 (function(){var k='steps-theme',r=document.documentElement;window.stepsTheme=function(t){if(t)r.dataset.theme=t;else delete r.dataset.theme;try{t?localStorage.setItem(k,t):localStorage.removeItem(k)}catch(e){}};var s=null;try{s=localStorage.getItem(k)}catch(e){}if(s==='light'||s==='dark')r.dataset.theme=s;else delete r.dataset.theme;document.addEventListener('DOMContentLoaded',function(){var l=document.querySelector('.statusline');if(!l)return;var b=document.createElement('button');b.type='button';b.className='themebtn';b.title='theme: auto follows the system, or pin light or dark';b.innerHTML='<span class="tv">theme </span><span class="themeicon" aria-hidden="true"></span><span class="themelabel"></span>';b.addEventListener('click',function(){window.stepsTheme({'':'light',light:'dark',dark:''}[r.dataset.theme||''])});l.appendChild(b)})})();
-</script><link rel="stylesheet" href="steps.css"><style>.hl{color:#d8d5c9;background-color:#171a16}.c{color:#83887b;font-style:italic}.k{color:#4e93ff}.p{color:#83887b}.s{color:#a4cb82}.n{color:#d6a43d}.w{color:#b98fc8}.f{color:#75beb5}.d{color:#e0645a}.b{font-weight:bold}.i{font-style:italic}</style><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
+</script><link rel="stylesheet" href="steps.css"><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
 <a class="tab" aria-current="page" href="index.html">docs</a>
 <a class="tab" href="https://github.com/jtarchie/steps">github</a>
 <a class="tab" href="https://github.com/jtarchie/steps/releases">releases</a></nav></div><main><div class="docsnav"><a href="index.html">start here</a>
 <span class="docsgroup"><span class="docsgrouptitle">Writing pipelines</span>
-<a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a>
-</span><span class="docsgroup"><span class="docsgrouptitle">Reference</span>
-<a href="web.html">web</a><a aria-current="page" href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="agents-internals.html">agents-internals</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="conformance.html">conformance</a></span></div><article class="docs"><h1 id="observability">Observability</h1><p>steps exports traces and metrics with <a href="https://opentelemetry.io">OpenTelemetry</a>, configured the standard way: the <code>OTEL_*</code> environment variables every collector and hosted backend documents. Nothing in a pipeline file and no flag turns it on, because where telemetry goes is the operator's decision, not the pipeline author's.</p><p>It is <strong>off unless the environment names an exporter or an endpoint</strong>, per signal. With neither set, nothing is installed and nothing is dialled.</p><p>It exports OTLP over HTTP (<code>http/protobuf</code>), which Honeycomb and every OpenTelemetry collector accept:</p><pre class="hl"><code><span class="c"># Honeycomb (api.eu1.honeycomb.io for the EU region); traces land in the dataset named by the service, steps</span>
-OTEL_EXPORTER_OTLP_ENDPOINT<span class="p">=</span>https://api.honeycomb.io <span class="s">\
-</span>OTEL_EXPORTER_OTLP_HEADERS<span class="p">=</span>x-honeycomb-team<span class="p">=</span>&lt;your API key&gt; <span class="s">\
-</span>OTEL_EXPORTER_OTLP_METRICS_HEADERS<span class="p">=</span>x-honeycomb-team<span class="p">=</span>&lt;your API key&gt;,x-honeycomb-dataset<span class="p">=</span>steps-metrics <span class="s">\
+<a href="authoring.html">authoring</a><a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a><a href="fmt.html">fmt</a></span>
+<span class="docsgroup"><span class="docsgrouptitle">Reference</span>
+<a href="web.html">web</a><a aria-current="page" href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="secrets.html">secrets</a><a href="agents-internals.html">agents-internals</a><a href="deployment.html">deployment</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="fly-workers.html">fly-workers</a><a href="conformance.html">conformance</a></span></div><nav class="docstoc" aria-label="On this page"><details open><summary class="docsgrouptitle">on this page</summary><div class="docstoclinks"><a href="#what-is-traced">What is traced</a><a href="#what-is-logged">What is logged</a><a href="#what-is-measured">What is measured</a></div></details><script>matchMedia("(max-width: 767px)").matches&&document.currentScript.previousElementSibling.removeAttribute("open")</script></nav><article class="docs"><h1 id="observability">Observability</h1>
+<p>steps exports traces, metrics and logs with <a href="https://opentelemetry.io" target="_blank" rel="noopener">OpenTelemetry</a>, configured the standard way: the <code>OTEL_*</code> environment variables every collector and hosted backend documents. Nothing in a pipeline file and no flag turns it on, because where telemetry goes is the operator's decision, not the pipeline author's.</p>
+<p>It is <strong>off unless the environment names an exporter or an endpoint</strong>, per signal. With neither set, nothing is installed and nothing is dialled.</p>
+<p>It exports OTLP over HTTP (<code>http/protobuf</code>), which Honeycomb and every OpenTelemetry collector accept:</p>
+<pre class="hl"><code><span class="hl-c"># Honeycomb (api.eu1.honeycomb.io for the EU region); traces land in the dataset named by the service, steps</span>
+OTEL_EXPORTER_OTLP_ENDPOINT<span class="hl-o">=</span>https://api.honeycomb.io <span class="hl-s">\
+</span>OTEL_EXPORTER_OTLP_HEADERS<span class="hl-o">=</span>x-honeycomb-team<span class="hl-o">=</span>&lt;your API key&gt; <span class="hl-s">\
+</span>OTEL_EXPORTER_OTLP_METRICS_HEADERS<span class="hl-o">=</span>x-honeycomb-team<span class="hl-o">=</span>&lt;your API key&gt;,x-honeycomb-dataset<span class="hl-o">=</span>steps-metrics <span class="hl-s">\
 </span>steps web
 
-<span class="c"># a local collector</span>
-OTEL_EXPORTER_OTLP_ENDPOINT<span class="p">=</span>http://localhost:4318 steps run pipeline.yml
-</code></pre><table><thead><tr><th>Variable</th><th>Effect</th></tr></thead><tbody><tr><td><code>OTEL_EXPORTER_OTLP_ENDPOINT</code></td><td>Turns traces and metrics on, exporting OTLP there</td></tr><tr><td><code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code> / <code>…_METRICS_ENDPOINT</code></td><td>Turns on just that signal</td></tr><tr><td><code>OTEL_EXPORTER_OTLP_HEADERS</code> / <code>…_METRICS_HEADERS</code></td><td>Headers sent with every export, such as Honeycomb's <code>x-honeycomb-team</code>; Honeycomb also needs <code>x-honeycomb-dataset</code> on metrics</td></tr><tr><td><code>OTEL_TRACES_EXPORTER</code> / <code>OTEL_METRICS_EXPORTER</code></td><td><code>otlp</code> turns the signal on (to <code>localhost:4318</code> with no endpoint); <code>none</code> keeps it off whatever else is set; anything else is refused</td></tr><tr><td><code>OTEL_EXPORTER_OTLP_PROTOCOL</code></td><td><code>http/protobuf</code>, the default and the only one; <code>grpc</code> is refused rather than silently ignored</td></tr><tr><td><code>OTEL_METRIC_EXPORT_INTERVAL</code></td><td>Milliseconds between metric exports (default 60000)</td></tr><tr><td><code>OTEL_SDK_DISABLED=true</code></td><td>Off, whatever else is set</td></tr><tr><td><code>OTEL_SERVICE_NAME</code></td><td>Overrides the default service name, <code>steps</code></td></tr></tbody></table><p>Everything else the OpenTelemetry SDK reads (headers, sampling, resource attributes, batching) applies as documented there.</p><h2 id="what-is-traced">What is traced</h2><ul><li><strong>Every run is a trace.</strong> The job is the root span, <code>RUN &lt;job></code>, carrying the pipeline, revision and run id. Each step is a span under the container it ran in — the same tree the <a href="web.html">web transcript</a> draws — named by kind and name (<code>task test</code>, <code>do</code>, <code>try notify</code>). A step's span says how it ended (<code>cicd.pipeline.task.run.result</code>: <code>success</code>, <code>failure</code>, <code>error</code>, <code>cancellation</code> or <code>skip</code>); a failed step's span is marked as an error even when a <code>try:</code> tolerated it, and a skipped step's says why (<code>steps.skip.reason</code>, such as a cache hit or a false <code>when:</code>).</li><li><strong>Commands continue the trace.</strong> While tracing, every command a step runs — a task's <code>run:</code>, a resource's check/get/put, a CLI agent — gets <code>TRACEPARENT</code> naming its step's span, locally, in a container and on a worker, so anything in it that speaks OpenTelemetry joins the same trace.</li><li><strong>Every request <code>steps web</code> answers</strong>, named by route, such as <code>PUT /api/pipelines/:pipeline</code> — including one the host check or <a href="authentication.html">authentication</a> refuses.</li><li><strong>The CLI's requests to a daemon</strong> (<code>steps pipeline set</code> and the other verbs). The trace context travels with the request, so a set and the daemon's handling of it are one trace.</li><li><strong>Agent steps, by the OpenTelemetry GenAI conventions.</strong> Each model call is a <code>chat &lt;model></code> span under its step, with the model, the provider's host, the finish reason and the tokens the provider reported (<code>gen_ai.usage.input_tokens</code>/<code>output_tokens</code>); each HTTP attempt it made, retries included, is a span under that. Each tool call is an <code>execute_tool &lt;tool></code> span, marked as an error when the tool returned one, and a remote MCP server's request sits under the tool call that made it. Prompts and responses are never exported — they belong to the <a href="web.html">web transcript</a>, and can carry secrets.</li><li><strong>Docker engine calls and GCE calls</strong>, from the clients steps already uses, which trace themselves once a provider is installed. A call a step makes sits under that step's span, named by the client's raw path (container ids included).</li></ul><p>Log lines written under a traced request carry <code>trace_id</code> and <code>span_id</code>, so a line can be found from its trace and back.</p><h2 id="what-is-measured">What is measured</h2><table><thead><tr><th>Metric</th><th>Kind</th><th>Attributes</th><th>What it answers</th></tr></thead><tbody><tr><td><code>cicd.pipeline.run.duration</code></td><td>histogram, seconds</td><td><code>steps.pipeline</code>, <code>cicd.pipeline.name</code> (the job), <code>cicd.pipeline.result</code></td><td>How long runs take, and — its count — how many finished, by result</td></tr><tr><td><code>cicd.pipeline.run.active</code></td><td>up-down counter</td><td><code>steps.pipeline</code>, <code>cicd.pipeline.name</code></td><td>How many runs are executing now</td></tr><tr><td><code>steps.step.duration</code></td><td>histogram, seconds</td><td><code>steps.pipeline</code>, <code>steps.step.kind</code>, <code>cicd.pipeline.task.run.result</code>, <code>steps.skip.reason</code> on a skip</td><td>Which kinds of step are slow, and how often the cache saves work: the share of steps whose result is <code>skip</code> with a cache reason</td></tr><tr><td><code>steps.queue.pending</code></td><td>gauge</td><td><code>steps.pipeline</code></td><td>Builds <code>steps web</code> has queued and not yet started</td></tr><tr><td><code>gen_ai.client.token.usage</code></td><td>histogram, tokens</td><td><code>gen_ai.request.model</code>, <code>gen_ai.token.type</code> (<code>input</code>/<code>output</code>)</td><td>What agents spend, per model; recorded only when the provider reported usage</td></tr><tr><td><code>gen_ai.client.operation.duration</code></td><td>histogram, seconds</td><td><code>gen_ai.request.model</code>, <code>error.type</code> on failure</td><td>How long model calls take</td></tr></tbody></table><p>No metric carries a run id or a step name, whose every value is new; a trace has both. The daemon's HTTP requests and the docker client's calls are measured too, under OpenTelemetry's standard <code>http.server.*</code> and <code>http.client.*</code> names.</p><p>A run's span opens before validation, worker leases, image pulls and preflight, so a run any of them refuses is still a trace — an errored <code>RUN</code> span, with whatever the refusal called (a preflight's model probe, an image pull) underneath — and is counted in the run metrics. What a step says while it runs (a retry's <code>attempt 2/3</code>, a worker starting, an image being pulled) is an event on its span.</p><p><code>GET /healthz</code> answers <code>ok</code> to a platform's health check, without credentials, and is not traced.</p></article></main><script>
+<span class="hl-c"># a local collector</span>
+OTEL_EXPORTER_OTLP_ENDPOINT<span class="hl-o">=</span>http://localhost:4318 steps run pipeline.yml
+</code></pre><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OTEL_EXPORTER_OTLP_ENDPOINT</code></td>
+<td>Turns traces, metrics and logs on, exporting OTLP there</td>
+</tr>
+<tr>
+<td><code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code> / <code>…_METRICS_ENDPOINT</code> / <code>…_LOGS_ENDPOINT</code></td>
+<td>Turns on just that signal</td>
+</tr>
+<tr>
+<td><code>OTEL_EXPORTER_OTLP_HEADERS</code> / <code>…_METRICS_HEADERS</code></td>
+<td>Headers sent with every export, such as Honeycomb's <code>x-honeycomb-team</code>; Honeycomb also needs <code>x-honeycomb-dataset</code> on metrics</td>
+</tr>
+<tr>
+<td><code>OTEL_TRACES_EXPORTER</code> / <code>OTEL_METRICS_EXPORTER</code> / <code>OTEL_LOGS_EXPORTER</code></td>
+<td><code>otlp</code> turns the signal on (to <code>localhost:4318</code> with no endpoint); <code>none</code> keeps it off whatever else is set; anything else is refused</td>
+</tr>
+<tr>
+<td><code>OTEL_EXPORTER_OTLP_PROTOCOL</code></td>
+<td><code>http/protobuf</code>, the default and the only one; <code>grpc</code> is refused rather than silently ignored</td>
+</tr>
+<tr>
+<td><code>OTEL_METRIC_EXPORT_INTERVAL</code></td>
+<td>Milliseconds between metric exports (default 60000)</td>
+</tr>
+<tr>
+<td><code>OTEL_SDK_DISABLED=true</code></td>
+<td>Off, whatever else is set</td>
+</tr>
+<tr>
+<td><code>OTEL_SERVICE_NAME</code></td>
+<td>Overrides the default service name, <code>steps</code></td>
+</tr>
+<tr>
+<td><code>OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true</code></td>
+<td>Puts prompts, responses and tool arguments and results on agent spans; off by default, see below</td>
+</tr>
+<tr>
+<td><code>OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT</code></td>
+<td>Truncates every span attribute to that many characters, captured content included — which can cut its JSON mid-message</td>
+</tr>
+</tbody>
+</table>
+<p>Everything else the OpenTelemetry SDK reads (headers, sampling, resource attributes, batching) applies as documented there.</p>
+<p>A collector that cannot be reached never fails a run. It is logged as a <code>telemetry.error</code> warning naming the error, once per signal (<code>signal=traces</code>, <code>signal=metrics</code> or <code>signal=logs</code>, which can point at different collectors). While that signal keeps failing it is not logged again for 10 minutes, and the next warning counts the failures it held back (<code>suppressed</code>). A command shorter than that, which is most of them, warns once per signal; <code>steps web</code> is told again for as long as the collector stays down. An OpenTelemetry SDK error that is not a failed export is the same warning with <code>signal=otel</code>, so it is not mistaken for an unreachable collector.</p>
+<h2 id="what-is-traced">What is traced</h2>
+<ul>
+<li><strong>Every run is a trace.</strong> The job is the root span, <code>RUN &lt;job&gt;</code>, carrying the pipeline, revision and run id. Each step is a span under the container it ran in — the same tree the <a href="web.html">web transcript</a> draws, except that the transcript folds a build under the <code>get</code> that started it, while the trace hangs the steps after that <code>get</code> beside it, with only the get's own hooks under it — named by kind and name (<code>task test</code>, <code>do</code>, <code>try notify</code>). That <code>get</code>'s span, and its <code>steps.step.duration</code>, end with its fetch and hooks, as Concourse times a get, so a later step's failure is not the get's. A step's span says how it ended (<code>cicd.pipeline.task.run.result</code>: <code>success</code>, <code>failure</code>, <code>error</code>, <code>cancellation</code> or <code>skip</code>); a failed step's span is marked as an error even when a <code>try:</code> tolerated it, and a skipped step's says why (<code>steps.skip.reason</code>, such as a cache hit or a false <code>when:</code>). A step that ended in an error carries <code>error.type</code> (below), and a step placed on a worker names it in <code>steps.worker</code>, as <code>tag (address)</code> — never the mapping's <code>?identity=</code> or <code>?hostkey=</code>.</li>
+<li><strong>Commands continue the trace.</strong> While tracing, every command a step runs — a task's <code>run:</code>, a resource's check/get/put, a CLI agent — gets <code>TRACEPARENT</code> naming its step's span, locally, in a container and on a worker, so anything in it that speaks OpenTelemetry joins the same trace.</li>
+<li><strong>Every request <code>steps web</code> answers</strong>, named by route, such as <code>PUT /api/pipelines/:pipeline</code> — including one the host check or <a href="authentication.html">authentication</a> refuses.</li>
+<li><strong>The CLI's requests to a daemon</strong> (<code>steps pipeline set</code> and the other verbs). The trace context travels with the request, so a set and the daemon's handling of it are one trace.</li>
+<li><strong>Agent steps, by the OpenTelemetry <a href="https://github.com/open-telemetry/semantic-conventions-genai" target="_blank" rel="noopener">GenAI conventions</a></strong>, in the shape Honeycomb's agent timeline reads. Each agent an agent step or a delegation runs is an <code>invoke_agent &lt;agent&gt;</code> span carrying <code>gen_ai.agent.name</code>, its description, the requested model, the provider when the endpoint's host is one steps recognizes (<code>gen_ai.provider.name</code>; <code>anthropic</code> for a <code>@claude</code> source) and the tokens it spent; a delegation's span sits under the <code>execute_tool</code> call that made it. Each model call under it is a <code>chat &lt;model&gt;</code> span with the model the provider said answered (<code>gen_ai.response.model</code>), why it stopped (<code>gen_ai.response.finish_reasons</code>: <code>stop</code>, <code>tool_call</code>, <code>length</code>, <code>content_filter</code>) and the tokens it reported, cached reads included (<code>gen_ai.usage.cache_read.input_tokens</code>); each HTTP attempt it made, retries included, is a span under that. Each tool call is an <code>execute_tool &lt;tool&gt;</code> span, marked as an error when the tool returned one; the agent above it is not, since a model that reads the error and recovers has not failed. An agent that spent its whole <code>timeout:</code> says on its <code>invoke_agent</code> span what it waited on longest: <code>steps.agent.timeout.waited_on</code> (<code>tool</code> or <code>model</code>), <code>steps.agent.timeout.tool</code> and <code>steps.agent.timeout.waited_seconds</code>. A <code>run_shell</code> call's span also names the first program its command runs, as <code>process.executable.name</code> (the conventions' attribute for a tool that executes commands): past leading <code>VAR=value</code> assignments and an <code>env</code> prefix, with its path dropped, so <code>FOO=1 /usr/bin/git push</code> reads <code>git</code>. A leading <code>cd &lt;dir&gt;</code> followed by <code>&amp;&amp;</code>, <code>;</code> or a newline is read past, so <code>cd sub &amp;&amp; make</code> reads <code>make</code>, and the directory is never recorded; a <code>cd</code> followed by anything else (<code>||</code>, a pipe, more than one argument) still reads <code>cd</code>, as does a chain of more than eight <code>cd</code>s. Queries that grouped by <code>cd</code> before this will see that bucket shrink sharply, its time moving to the programs the <code>cd</code>s led to. A pipeline or any other compound command still reads as its first program, arguments are never recorded, and a command that opens with anything it cannot read for certain, such as <code>$CMD</code> or <code>$(which go)</code>, carries no name at all. A CLI agent's model calls happen inside the CLI, out of steps' sight, so its run is one synthesized <code>chat &lt;model&gt;</code> span under its <code>invoke_agent</code>, timed to cover the whole CLI run: Honeycomb prices only <code>chat</code> spans, and this is the one a CLI agent's cost lands on. It and the <code>invoke_agent</code> both carry the tokens the CLI reported, cache reads (<code>gen_ai.usage.cache_read.input_tokens</code>) and cache writes (<code>gen_ai.usage.cache_creation.input_tokens</code>) apart since they are priced apart, and the model id the CLI said answered (<code>gen_ai.response.model</code>, where the step asked by alias), as a hosted agent's spans do; a query summing tokens should filter to <code>chat</code> spans, which is also all Honeycomb prices. The <code>invoke_agent</code> alone carries the run's cost in dollars as <code>steps.usage.cost_usd</code>, the CLI's own figure, which the GenAI conventions have no name for yet. The <code>chat</code> span carries no messages even when content capture is on, since steps never sees the CLI's. A tool the CLI calls across the bridge is an <code>execute_tool</code> under the <code>invoke_agent</code>, beside the <code>chat</code>, not under it. The CLI is handed <code>TRACEPARENT</code> but none of the <code>OTEL_*</code> settings, so it exports no spans of its own beside these. A preflight probe's <code>chat</code> span names the agent it probed, with no <code>invoke_agent</code> above it. Every one of these spans carries <code>gen_ai.agent.name</code> and <code>gen_ai.conversation.id</code>, the run id, so every agent a run reaches reads as one conversation. A remote MCP server's request sits under the tool call that made it.</li>
+<li><strong>Prompts and responses are not exported unless <code>OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true</code></strong>; <code>run_shell</code>'s program name is the one piece of a tool's arguments exported without it. With it, each <code>chat</code> span carries what was sent (<code>gen_ai.input.messages</code>, <code>gen_ai.system_instructions</code>) and what came back (<code>gen_ai.output.messages</code>), and each <code>execute_tool</code> its arguments and result, as JSON in the conventions' message shape. Nothing redacts them: a secret a tool printed or a prompt quoted is exported as-is, so turn it on only where the backend may hold what the <a href="web.html">web transcript</a> holds. Drop or truncate it in a collector when it is too much. The flag does not cover a failed span's status message — a tool's error, a provider's rejection — which a failure is unreadable without; drop <code>status.message</code> in a collector if those can carry what must not leave.</li>
+<li><strong>Every request steps makes to a server it does not run</strong> — expr <code>http()</code>, the built-in resources' GitHub, Linear, S3 and registry clients, the <a href="infra.html">artifact store</a>, an agent's <code>web_fetch</code>, <code>steps mcp login</code>'s discovery and registration, sign-in with GitHub or Google, and the DigitalOcean, AWS and Google token APIs a cloud worker is driven through — is a client span per attempt, under whatever step, check or tool made it, named by method and host (<code>GET api.github.com</code>) and carrying <code>http.response.status_code</code>. None carries <code>url.full</code> or any part of the query, where tokens ride. An API whose paths name resources and never credentials (GitHub, Linear, S3, a registry, the store, the cloud APIs, sign-in) adds its path as <code>url.path</code>; one whose URL an author or a model wrote (<code>http()</code>, <code>web_fetch</code>, an MCP server's sign-in, whose path can hold a key) records the host alone. A request sent again carries <code>http.request.resend_count</code> and <code>steps.http.retry.wait</code>, the seconds waited in all before it (a server's <code>Retry-After</code>, or the backoff), and the span the retry happened under — a check, a step — gets a <code>steps.http.retry</code> event saying the same, so a slow check reads as the rate limit it waited out. None of these servers is sent the trace context: a third party is not part of the trace. The daemon client, the model provider an agent calls and a remote MCP server's tool requests do still carry it, as above.</li>
+<li><strong>Docker engine calls and GCE calls</strong>, from the clients steps already uses, which trace themselves once a provider is installed. A call a step makes sits under that step's span. A Docker call is named by its route with ids taken out (<code>POST /containers/{id}/wait</code>, <code>GET /images/{name}/json</code>), so a backend groups every container's calls under one name; the path it actually asked is on the span as <code>url.full</code>. Two calls are deliberately not spans: the version ping the client makes ahead of a first call, and the short wait that asks whether a new container died at birth, whose timeout is the healthy answer and would otherwise read as an error on every container. Removing a step's container and volumes happens after the step's own context has ended, and is still traced under the step (or the check) that started them.</li>
+<li><strong>A command's output stream is a span of its own.</strong> Running a command in a container is three engine calls, and the one that starts it ends as soon as its output begins to flow, so the time spent reading that output was under no span. A <code>docker exec stream</code> span under the call that ran the command (a step, a check, an <code>execute_tool</code>) covers it, from attach to the last byte, carrying <code>steps.exec.output_bytes</code> and <code>steps.exec.cut_off</code> (true when the caller gave up, which is not an error). This is where a remote worker's per-call overhead shows. It never carries the command, its environment or its directory.</li>
+<li><strong>A secret lookup is a span of its own</strong>, <code>secret lookup</code>, under the step or check that needed the value: it runs the <a href="secrets.html">source's command</a>, which can take a second or wait for a person. An answer still remembered makes none, so one on every check says <code>--secret-cache-duration</code> is shorter than the time between checks.</li>
+<li><strong>How full a matrix ran.</strong> An <code>across:</code> or <code>parallelism:</code> step's span carries <code>steps.across.cells</code> (how many cells the matrix has), <code>steps.across.max_in_flight</code> (its limit, 1 when serial) and <code>steps.across.cell_time_s</code> (the seconds its cells that started ran, summed). Average slots in use is <code>cell_time_s</code> divided by the span's duration; a matrix stopped early by <code>fail_fast:</code>, a budget or a deadline still reports.</li>
+<li><strong>What a placed step moved.</strong> A step placed on a worker carries <code>steps.worker.bytes_sent</code>, <code>steps.worker.bytes_received</code> and, when its volumes were weighed, <code>steps.worker.volume_bytes</code>: the numbers <code>steps runs where</code> shows, so a slow step can be told from one waiting on a transfer. A missing <code>volume_bytes</code> means nothing weighed the volumes, not zero. A step re-placed after an eviction carries its last placement's.</li>
+<li><strong>Every resource check a poll makes is a trace of its own</strong>, <code>CHECK &lt;resource&gt;</code>, carrying <code>steps.resource</code>, the pipeline it was polled for and, when the resource is placed on a worker, <code>steps.worker</code>, with the check's container and engine calls beneath it. A failed check's span is an error carrying the check's message and <code>error.type</code>. A check a run makes for itself sits under that run instead. With <code>steps web</code> this is one trace per polled resource per <code>--interval</code>, which is most of what an idle daemon sends.</li>
+</ul>
+<p><code>error.type</code> is one of a few values, so a backend can group by it: <code>worker_unreachable</code> (the worker's mapping is sound but it could not be reached: a refused dial, a dropped handshake, a docker daemon that did not answer), <code>worker_timeout</code> (the same, out of time — an overloaded machine), <code>worker_evicted</code> (the cloud reclaimed the machine under the step), <code>canceled</code> (the run or poll was stopped), <code>timeout</code> (the step's or check's own time ran out), <code>exit_nonzero</code> (the command ran and exited non-zero) and <code>_OTHER</code> for anything else, including a worker mapping that is invalid as written.</p>
+<p>Log lines written under a traced request carry <code>trace_id</code> and <code>span_id</code>, so a line can be found from its trace and back.</p>
+<h2 id="what-is-logged">What is logged</h2>
+<p>With logs on, every line steps writes to its terminal is also exported as a log record: the message as the body, its attributes (<code>pipeline</code>, <code>run</code>, <code>job</code>, <code>step</code> and the rest) as attributes rather than text, and the trace and span it was written under, so a backend can join a record to its trace. <code>OTEL_LOGS_EXPORTER=none</code> keeps logs off while traces and metrics stay on.</p>
+<p>Three things hold whatever the settings:</p>
+<ul>
+<li><strong>A record is what the terminal showed, scrubbed.</strong> A secret the run resolved is redacted before the line is exported, exactly as it is before it is printed.</li>
+<li><strong>Nothing below <code>info</code> is exported</strong>, even at <code>--log-level debug</code>. Debug prints rendered commands and their output, which is where a credential in a resource's <code>source:</code> ends up; it stays on the terminal that asked for it. A higher <code>--log-level</code> raises what is exported with what is shown.</li>
+<li><strong>The <code>telemetry.error</code> warning is never exported</strong>, so a collector that is down is not queued a record about each record it missed.</li>
+</ul>
+<h2 id="what-is-measured">What is measured</h2>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Kind</th>
+<th>Attributes</th>
+<th>What it answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cicd.pipeline.run.duration</code></td>
+<td>histogram, seconds</td>
+<td><code>steps.pipeline</code>, <code>cicd.pipeline.name</code> (the job), <code>cicd.pipeline.result</code></td>
+<td>How long runs take, and — its count — how many finished, by result</td>
+</tr>
+<tr>
+<td><code>cicd.pipeline.run.active</code></td>
+<td>up-down counter</td>
+<td><code>steps.pipeline</code>, <code>cicd.pipeline.name</code></td>
+<td>How many runs are executing now</td>
+</tr>
+<tr>
+<td><code>steps.step.duration</code></td>
+<td>histogram, seconds</td>
+<td><code>steps.pipeline</code>, <code>steps.step.kind</code>, <code>cicd.pipeline.task.run.result</code>, <code>steps.skip.reason</code> on a skip</td>
+<td>Which kinds of step are slow, and how often the cache saves work: the share of steps whose result is <code>skip</code> with a cache reason</td>
+</tr>
+<tr>
+<td><code>steps.step.active</code></td>
+<td>up-down counter</td>
+<td><code>steps.pipeline</code>, <code>cicd.pipeline.name</code>, <code>cicd.pipeline.task.name</code> (the step), <code>steps.step.kind</code>, <code>steps.worker</code> (empty on this machine)</td>
+<td>Which steps are running now, and where. A step's span is sent only when it ends, so a step that hangs is visible here and nowhere else until then</td>
+</tr>
+<tr>
+<td><code>steps.check.polls</code></td>
+<td>counter</td>
+<td><code>steps.check.new_version</code></td>
+<td>How many resource checks are made, and how few find anything</td>
+</tr>
+<tr>
+<td><code>steps.check.duration</code></td>
+<td>histogram, seconds</td>
+<td><code>steps.pipeline</code>, <code>steps.resource.type</code>, <code>steps.worker</code> when placed, <code>error.type</code> on failure</td>
+<td>How long checks take, failed ones included: a worker slowing down shows here before checks start failing</td>
+</tr>
+<tr>
+<td><code>steps.queue.pending</code></td>
+<td>gauge</td>
+<td><code>steps.pipeline</code></td>
+<td>Builds <code>steps web</code> has queued and not yet started</td>
+</tr>
+<tr>
+<td><code>steps.worker.stalled</code></td>
+<td>gauge</td>
+<td><code>steps.worker</code></td>
+<td>1 while a worker is stalled and sent no work, 0 in service (<a href="infra.html#when-a-machine-goes-away-and-what-is-recorded">infra.md</a>)</td>
+</tr>
+<tr>
+<td><code>steps.worker.last_contact</code></td>
+<td>gauge, unix seconds</td>
+<td><code>steps.worker</code></td>
+<td>When a worker last answered: a session's handshake, or a ping while it is stalled</td>
+</tr>
+<tr>
+<td><code>gen_ai.client.token.usage</code></td>
+<td>histogram, tokens</td>
+<td><code>gen_ai.request.model</code>, <code>gen_ai.token.type</code> (<code>input</code>/<code>output</code>)</td>
+<td>What agents spend, per model; recorded only when the provider reported usage</td>
+</tr>
+<tr>
+<td><code>gen_ai.client.operation.duration</code></td>
+<td>histogram, seconds</td>
+<td><code>gen_ai.request.model</code>, <code>gen_ai.provider.name</code>, <code>error.type</code> on failure</td>
+<td>How long model calls take</td>
+</tr>
+<tr>
+<td><code>gen_ai.invoke_agent.duration</code></td>
+<td>histogram, seconds</td>
+<td><code>gen_ai.agent.name</code>, <code>error.type</code> on failure</td>
+<td>How long each agent takes, end to end</td>
+</tr>
+<tr>
+<td><code>gen_ai.invoke_agent.inference_calls</code> / <code>…tool_calls</code></td>
+<td>histogram, calls</td>
+<td><code>gen_ai.agent.name</code></td>
+<td>How many model and tool calls an agent makes per invocation; a delegation's own calls count against the sub-agent, not its caller</td>
+</tr>
+<tr>
+<td><code>gen_ai.execute_tool.duration</code></td>
+<td>histogram, seconds</td>
+<td><code>gen_ai.tool.name</code>, <code>gen_ai.agent.name</code>, <code>error.type</code> when the tool answered an error</td>
+<td>Which tools are slow, and which fail</td>
+</tr>
+</tbody>
+</table>
+<p>No metric carries a run id, a hash or a resource's name; a trace has them. The exec stream, matrix and worker-byte numbers above are span attributes only, never metric attributes. Only <code>steps.step.active</code> carries a step's name, so a name templated per run (an <code>across:</code> cell's values) is one series per value. The daemon's HTTP requests and the docker client's calls are measured too, under OpenTelemetry's standard <code>http.server.*</code> and <code>http.client.*</code> names.</p>
+<p>A run's span opens before validation, worker leases, image pulls and preflight, so a run any of them refuses is still a trace — an errored <code>RUN</code> span, with whatever the refusal called (a preflight's model probe, an image pull) underneath — and is counted in the run metrics. What a step says while it runs (a retry's <code>attempt 2/3</code>, a worker starting, an image being pulled) is an event on its span, always named <code>steps.note</code>: the words are in <code>steps.note.text</code>, the level in <code>steps.note.level</code>, and a fact a resource reported (a <code>title</code>, an <code>author</code>, a <code>url</code>) names itself in <code>steps.note.fact</code>. A failed span's status message is cut at about 1KB, since a failed command's error quotes its whole script; the <a href="web.html">web transcript</a> keeps all of it.</p>
+<p><code>GET /healthz</code> answers <code>ok</code> to a platform's health check, without credentials, and is not traced.</p>
+</article></main><script>
 (function(){
   window.addEventListener('message', function(e){
     if(!e.data || e.data.type !== 'topbanana:settheme') return;

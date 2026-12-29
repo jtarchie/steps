@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>steps fmt · steps docs</title><meta name="description" content="steps fmt: the one standard layout for pipeline files, --check and --diff, and why it can never change what a pipeline does."><script>
+(function(){var k='steps-theme',r=document.documentElement;window.stepsTheme=function(t){if(t)r.dataset.theme=t;else delete r.dataset.theme;try{t?localStorage.setItem(k,t):localStorage.removeItem(k)}catch(e){}};var s=null;try{s=localStorage.getItem(k)}catch(e){}if(s==='light'||s==='dark')r.dataset.theme=s;else delete r.dataset.theme;document.addEventListener('DOMContentLoaded',function(){var l=document.querySelector('.statusline');if(!l)return;var b=document.createElement('button');b.type='button';b.className='themebtn';b.title='theme: auto follows the system, or pin light or dark';b.innerHTML='<span class="tv">theme </span><span class="themeicon" aria-hidden="true"></span><span class="themelabel"></span>';b.addEventListener('click',function(){window.stepsTheme({'':'light',light:'dark',dark:''}[r.dataset.theme||''])});l.appendChild(b)})})();
+</script><link rel="stylesheet" href="steps.css"><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
+<a class="tab" aria-current="page" href="index.html">docs</a>
+<a class="tab" href="https://github.com/jtarchie/steps">github</a>
+<a class="tab" href="https://github.com/jtarchie/steps/releases">releases</a></nav></div><main><div class="docsnav"><a href="index.html">start here</a>
+<span class="docsgroup"><span class="docsgrouptitle">Writing pipelines</span>
+<a href="authoring.html">authoring</a><a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a><a aria-current="page" href="fmt.html">fmt</a></span>
+<span class="docsgroup"><span class="docsgrouptitle">Reference</span>
+<a href="web.html">web</a><a href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="secrets.html">secrets</a><a href="agents-internals.html">agents-internals</a><a href="deployment.html">deployment</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="fly-workers.html">fly-workers</a><a href="conformance.html">conformance</a></span></div><article class="docs"><h1 id="steps-fmt">steps fmt</h1>
+<p><code>steps fmt</code> rewrites a pipeline file into one standard layout, so every pipeline reads the same way: top to bottom, with the important part of each block in a predictable place. It never changes what a pipeline does, and it never deletes or rewords a comment. There are no options and no configuration file — one format, the one every example in these docs is already in.</p>
+<pre><code>steps fmt pipeline.yml      rewrite the file in place (prints its path when it changed)
+steps fmt ci/               every .yml/.yaml under the folder; a file that is not
+                            a pipeline (a vars file, a task file) is skipped and named
+steps fmt -                 read standard input, print the result (for editors)
+steps fmt --check &lt;paths&gt;   change nothing; fail naming each file not formatted
+steps fmt --diff &lt;paths&gt;    change nothing; print a unified diff of what would change
+</code></pre>
+<p><code>steps validate</code> and <code>steps pipeline set</code> do <strong>not</strong> refuse an unformatted pipeline: a pipeline that runs is never rejected over whitespace. Put <code>steps fmt --check</code> in a pre-commit hook or a build if you want formatting enforced. Naming rules and &quot;this resource is unused&quot; style findings are not formatting; they stay with <code>steps validate</code>.</p>
+<h2 id="the-layout">The layout</h2>
+<ul>
+<li><strong>Each block starts with what it is.</strong> A step's verb (<code>get:</code>, <code>task:</code>, <code>agent:</code>, <code>do:</code>, …) comes first, then <code>name:</code>, then <code>type:</code>; then its settings in the order you wrote them; then its body (<code>plan:</code>, <code>system:</code>, <code>run:</code>, <code>messages:</code>); then <code>assert:</code>; then its hooks (<code>on_success:</code>, <code>on_failure:</code>, <code>on_error:</code>, <code>on_abort:</code>, <code>ensure:</code>, <code>on_pending:</code>) last. Which mappings are blocks is read from steps' own config types, so a key steps adds tomorrow is placed without a change here.</li>
+<li><strong>Your order is kept where order is your meaning.</strong> Free-form maps (<code>source:</code>, <code>params:</code>, <code>vars:</code>, <code>env:</code>) are never reordered, the top-level sections stay where you put them (except a pipeline <code>assert:</code>, which goes last), and lists — jobs, steps, resources — are never sorted.</li>
+<li><strong>Lists are indented under their key</strong> (<code>resources:</code>, then <code>  - name:</code>), two spaces a level.</li>
+<li><strong>Blank lines follow structure.</strong> One blank line between top-level sections, and between jobs, resources and agents that take more than one line. Anywhere else a single blank line you left (to group the steps of a plan) is kept, and a run of them becomes one.</li>
+<li><strong>Text is left alone.</strong> Prompts, scripts and every other value keep their spelling: never re-wrapped, re-quoted, or switched between <code>|</code> and <code>&gt;</code>. <code>((var))</code> placeholders stay as written — nothing is substituted, so a pipeline formats without its vars.</li>
+<li><strong>Comments are left alone.</strong> Never reworded or re-wrapped; they move with the thing they describe. A trailing comment keeps the column you aligned it to (or, where the deeper indentation leaves no room, the gap you left before it), and a comment line continuing it stays under it. Two places the formatter keeps your key order rather than separate a comment from its subject: keys whose trailing comments, on consecutive lines, read as one sentence, and a block whose last key has a comment written under it.</li>
+<li><strong>Short inline lists stay inline.</strong> <code>tools: [read_file, write_file]</code> is not expanded, though the spacing inside the brackets is normalized (<code>{ a: 1 }</code> becomes <code>{a: 1}</code>).</li>
+<li><strong>Anchors and merges stay as written</strong> (<code>&amp;name</code>, <code>&lt;&lt;: *name</code>, <code>*name</code>), never expanded into copies.</li>
+</ul>
+<p>A file written like this:</p>
+<pre class="hl"><code><span class="hl-nt">jobs</span><span class="hl-p">:</span>
+- <span class="hl-nt">plan</span><span class="hl-p">:</span>
+  - <span class="hl-nt">run</span><span class="hl-p">:</span> echo testing          <span class="hl-c"># stands in for go test ./...</span>
+    <span class="hl-nt">task</span><span class="hl-p">:</span> unit
+  <span class="hl-nt">name</span><span class="hl-p">:</span> test
+  <span class="hl-nt">on_failure</span><span class="hl-p">:</span>
+    <span class="hl-nt">task</span><span class="hl-p">:</span> page
+    <span class="hl-nt">run</span><span class="hl-p">:</span> echo broke
+  <span class="hl-nt">assert</span><span class="hl-p">:</span>
+    <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>unit]
+    <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+</code></pre><p>comes out like this:</p>
+<pre class="hl"><code><span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> test
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> unit
+        <span class="hl-nt">run</span><span class="hl-p">:</span> echo testing      <span class="hl-c"># stands in for go test ./...</span>
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>unit]
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> succeeded
+    <span class="hl-nt">on_failure</span><span class="hl-p">:</span>
+      <span class="hl-nt">task</span><span class="hl-p">:</span> page
+      <span class="hl-nt">run</span><span class="hl-p">:</span> echo broke
+</code></pre><h2 id="guarantees">Guarantees</h2>
+<ul>
+<li><strong>Meaning never changes.</strong> Before writing, <code>steps fmt</code> decodes the original and the result and requires the same values; loads both through the same loader <code>steps run</code> uses and requires the same pipeline (a file that does not load, say for a var it was not given, must still not load); and requires every comment of the original to still be there. Any difference and the file is left untouched, with an error saying which check refused.</li>
+<li><strong>Running it twice changes nothing the second time.</strong></li>
+<li><strong>The docs are the style reference.</strong> Every pipeline example in these pages and in <code>examples/</code> is already formatted; the test suite fails if one drifts.</li>
+</ul>
+</article></main><script>
+(function(){
+  window.addEventListener('message', function(e){
+    if(!e.data || e.data.type !== 'topbanana:settheme') return;
+    var t = e.data.theme;
+    if(typeof t !== 'string' || !/^[a-z]{2,20}$/.test(t)) return;
+    document.documentElement.setAttribute('data-theme', t);
+  });
+})();
+</script></body></html>

@@ -1,139 +1,381 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The daemon · steps docs</title><meta name="description" content="steps web: the daemon that serves the browser UI, holds the pipelines set into it, polls trigger: true resources and runs the jobs they affect."><script>
 (function(){var k='steps-theme',r=document.documentElement;window.stepsTheme=function(t){if(t)r.dataset.theme=t;else delete r.dataset.theme;try{t?localStorage.setItem(k,t):localStorage.removeItem(k)}catch(e){}};var s=null;try{s=localStorage.getItem(k)}catch(e){}if(s==='light'||s==='dark')r.dataset.theme=s;else delete r.dataset.theme;document.addEventListener('DOMContentLoaded',function(){var l=document.querySelector('.statusline');if(!l)return;var b=document.createElement('button');b.type='button';b.className='themebtn';b.title='theme: auto follows the system, or pin light or dark';b.innerHTML='<span class="tv">theme </span><span class="themeicon" aria-hidden="true"></span><span class="themelabel"></span>';b.addEventListener('click',function(){window.stepsTheme({'':'light',light:'dark',dark:''}[r.dataset.theme||''])});l.appendChild(b)})})();
-</script><link rel="stylesheet" href="steps.css"><style>.hl{color:#d8d5c9;background-color:#171a16}.c{color:#83887b;font-style:italic}.k{color:#4e93ff}.p{color:#83887b}.s{color:#a4cb82}.n{color:#d6a43d}.w{color:#b98fc8}.f{color:#75beb5}.d{color:#e0645a}.b{font-weight:bold}.i{font-style:italic}</style><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
+</script><link rel="stylesheet" href="steps.css"><link rel="stylesheet" href="/app.css"></head><body><div class="statusline"><a class="brand" href="/"><b>steps</b> docs</a><nav class="tabs" aria-label="Sections"><a class="tab" href="/">site</a>
 <a class="tab" aria-current="page" href="index.html">docs</a>
 <a class="tab" href="https://github.com/jtarchie/steps">github</a>
 <a class="tab" href="https://github.com/jtarchie/steps/releases">releases</a></nav></div><main><div class="docsnav"><a href="index.html">start here</a>
 <span class="docsgroup"><span class="docsgrouptitle">Writing pipelines</span>
-<a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a>
-</span><span class="docsgroup"><span class="docsgrouptitle">Reference</span>
-<a aria-current="page" href="web.html">web</a><a href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="agents-internals.html">agents-internals</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="conformance.html">conformance</a></span></div><nav class="docstoc" aria-label="On this page"><details open><summary class="docsgrouptitle">on this page</summary><div class="docstoclinks"><a href="#setting-a-pipeline">Setting a pipeline</a><a href="#the-rest-of-the-family">The rest of the family</a><a href="#what-a-restart-does">What a restart does</a><a href="#what-it-shows">What it shows</a><a href="#the-transcript">The transcript</a><a href="#activity">Activity</a><a href="#live-runs">Live runs</a><a href="#following-a-run-you-started">Following a run you started</a><a href="#the-action-bar">The action bar</a><a href="#triggering-retrying-approving-releasing">Triggering, retrying, approving, releasing</a><a href="#aborting-a-run">Aborting a run</a><a href="#one-daemon">One daemon</a><a href="#applying-a-change">Applying a change</a><a href="#one-database-several-pipelines">One database, several pipelines</a><a href="#security">Security</a><a href="#flags">Flags</a></div></details><script>matchMedia("(max-width: 767px)").matches&&document.currentScript.previousElementSibling.removeAttribute("open")</script></nav><article class="docs"><h1 id="the-daemon">The daemon</h1><pre class="hl"><code>steps web                                        <span class="c"># starts empty</span>
-steps pipeline set -c pipeline.yml               <span class="c"># upload one into it</span>
+<a href="authoring.html">authoring</a><a href="resources.html">resources</a><a href="webhooks.html">webhooks</a><a href="expr.html">expr</a><a href="control-flow.html">control-flow</a><a href="agents.html">agents</a><a href="attempts-timeout.html">attempts-timeout</a><a href="workspace.html">workspace</a><a href="infra.html">infra</a><a href="templating.html">templating</a><a href="mcp.html">mcp</a><a href="complete.html">complete</a><a href="fmt.html">fmt</a></span>
+<span class="docsgroup"><span class="docsgrouptitle">Reference</span>
+<a aria-current="page" href="web.html">web</a><a href="observability.html">observability</a><a href="authentication.html">authentication</a><a href="secrets.html">secrets</a><a href="agents-internals.html">agents-internals</a><a href="deployment.html">deployment</a><a href="aws-workers.html">aws-workers</a><a href="gcp-workers.html">gcp-workers</a><a href="do-workers.html">do-workers</a><a href="fly-workers.html">fly-workers</a><a href="conformance.html">conformance</a></span></div><nav class="docstoc" aria-label="On this page"><details open><summary class="docsgrouptitle">on this page</summary><div class="docstoclinks"><a href="#setting-a-pipeline">Setting a pipeline</a><a href="#the-rest-of-the-family">The rest of the family</a><a href="#what-a-restart-does">What a restart does</a><a href="#what-it-shows">What it shows</a><a href="#the-transcript">The transcript</a><a href="#activity">Activity</a><a href="#live-runs">Live runs</a><a href="#language">Language</a><a href="#following-a-run-you-started">Following a run you started</a><a href="#the-action-bar">The action bar</a><a href="#triggering-retrying-approving-releasing">Triggering, retrying, approving, releasing</a><a href="#starting-a-run-from-the-terminal">Starting a run from the terminal</a><a href="#aborting-a-run">Aborting a run</a><a href="#keeping-workers-warm">Keeping workers warm</a><a href="#one-daemon">One daemon</a><a href="#applying-a-change">Applying a change</a><a href="#one-database-several-pipelines">One database, several pipelines</a><a href="#security">Security</a><a href="#configuration-file">Configuration file</a><a href="#keeping-work-off-this-machine-default-tag">Keeping work off this machine (default-tag:)</a><a href="#keeping-files-off-this-machine-artifacts">Keeping files off this machine (artifacts:)</a><a href="#fencing-commands-fence">Fencing commands (fence:)</a><a href="#hooks-on-every-tool-call-tool-hook-pre-tool-hook-post">Hooks on every tool call (tool-hook-pre:, tool-hook-post:)</a><a href="#defaults-and-ceilings-for-every-pipeline">Defaults and ceilings for every pipeline</a><a href="#flags">Flags</a></div></details><script>matchMedia("(max-width: 767px)").matches&&document.currentScript.previousElementSibling.removeAttribute("open")</script></nav><article class="docs"><h1 id="the-daemon">The daemon</h1>
+<pre class="hl"><code>steps web                                        <span class="hl-c"># starts empty</span>
+steps pipeline set -c pipeline.yml               <span class="hl-c"># upload one into it</span>
 </code></pre><p><code>steps web</code> is the long-running mode: it serves the browser UI at
 <code>http://127.0.0.1:8088</code>, holds whatever pipelines have been set into it, polls
-their <code>trigger: true</code> resources, and runs the jobs both of those enqueue.</p><p><strong>It takes no pipeline arguments.</strong> A pipeline arrives by <code>steps pipeline set</code>
+their <code>trigger: true</code> resources, and runs the jobs both of those enqueue.</p>
+<p><strong>It takes no pipeline arguments.</strong> A pipeline arrives by <code>steps pipeline set</code>
 and by nothing else, so vars belong to the pipeline you set rather than to the
 process, a pipeline's identity is a name you chose rather than whatever its
 file was called, and a change happens when somebody asks for it rather than
-when a file moves. Nothing here watches a file.</p><p>Each served pipeline is routed under <code>/p/&lt;name>/</code>, where the name is the one
+when a file moves. Nothing here watches a file.</p>
+<p>Each served pipeline is routed under <code>/p/&lt;name&gt;/</code>, where the name is the one
 <code>set</code> was given. All of them share one state database — <code>.steps/steps.db</code>
 unless <code>--db</code> says otherwise — and stay strangers inside it; see
-<a href="#one-database-several-pipelines">One database, several pipelines</a>.</p><p><strong>Its terminal is log lines, nothing else.</strong> A run is read on its page, so
+<a href="#one-database-several-pipelines">One database, several pipelines</a>.</p>
+<p><strong>Its terminal is log lines, nothing else.</strong> A run is read on its page, so
 what a step prints, its notes and its prompts never reach the daemon's
 stdout. Stderr carries the log: where it serves, what polling enqueued, each
 job starting and finishing, workers and failures. <code>--log-level debug</code> adds
-each step starting, skipping and noting.</p><h2 id="setting-a-pipeline">Setting a pipeline</h2><pre class="hl"><code>steps pipeline set -p app -c app.yml -v repo_uri<span class="p">=</span>https://github.com/acme/app
-</code></pre><ul><li><strong><code>-p</code> is the name on the daemon</strong>, defaulting to the YAML's base name. It is
-the <code>/p/&lt;name>/</code> route, the identity every recorded row is scoped by, and
-what every other verb takes.</li><li><strong><code>-c</code> is the file on YOUR machine.</strong> It is read, <code>((var))</code>-substituted and
-parsed locally, then uploaded. The daemon never reads a path of yours.</li><li><strong><code>-v</code> / <code>--vars-file</code> are per-set.</strong> Substitution happens before the upload,
+each step starting, skipping and noting.</p>
+<h2 id="setting-a-pipeline">Setting a pipeline</h2>
+<pre class="hl"><code>steps pipeline set -p app -c app.yml -v repo_uri<span class="hl-o">=</span>https://github.com/acme/app
+</code></pre><ul>
+<li><strong><code>-p</code> is the name on the daemon</strong>, defaulting to the YAML's base name. It is
+the <code>/p/&lt;name&gt;/</code> route, the identity every recorded row is scoped by, and
+what every other verb takes.</li>
+<li><strong><code>-c</code> is the file on YOUR machine.</strong> It is read, <code>((var))</code>-substituted and
+parsed locally, then uploaded. The daemon never reads a path of yours.</li>
+<li><strong><code>-v</code> / <code>--vars-file</code> are per-set.</strong> Substitution happens before the upload,
 so the daemon holds the substituted text and one file set twice under two var
 sets is two pipelines. Vars are still not a secret store — see
-<a href="templating.html">templating.md</a>.</li><li><strong>Includes travel with it.</strong> A <code>run_file:</code>, <code>system_file:</code> or
+<a href="templating.html">templating.md</a>. <code>--var</code> values are substituted into the pipeline text, uploaded to the daemon, stored in the revision and shown in confirm diffs and <code>pipeline get</code>; keep secrets in <code>secret:</code> sources (see <a href="secrets.html">secrets.md</a>), not <code>--var</code>.</li>
+<li><strong>Includes travel with it.</strong> A <code>run_file:</code>, <code>system_file:</code> or
 <code>message_files:</code> entry is pipeline-relative, and the daemon has no sibling
 filesystem, so <code>set</code> sends <code>{source, includes}</code> and the daemon resolves those
 paths against the upload and nothing else. An include it was not sent is a
-refusal, never a read of the daemon's own disk.</li><li><strong>It diffs, then asks.</strong> <code>set</code> fetches what the daemon is serving, prints
-what would change, and asks. <code>-n</code> skips the prompt and is what scripts pass.</li><li><strong><code>--pause</code> sets it paused.</strong> The pause is written with the configuration,
+refusal, never a read of the daemon's own disk.</li>
+<li><strong>It diffs, then asks.</strong> <code>set</code> fetches what the daemon is serving, prints
+what would change, and asks. <code>-n</code> skips the prompt and is what scripts pass.</li>
+<li><strong><code>--pause</code> sets it paused.</strong> The pause is written with the configuration,
 before the pipeline starts, so a new pipeline never gets its first poll. A
 <code>set</code> followed by a separate <code>pause</code> leaves a gap where that poll, and any
-build it starts, can slip in.</li><li><strong>It is compare-and-set.</strong> The sha you diffed against is sent with the
+build it starts, can slip in.</li>
+<li><strong>It is compare-and-set.</strong> The sha you diffed against is sent with the
 upload; if the configuration moved in between, the daemon refuses and says
-so, rather than applying yours over whatever arrived.</li></ul><p><strong>The refusal lands where you asked.</strong> That is the whole reason this is HTTP
+so, rather than applying yours over whatever arrived. A first set is no
+exception: if you found no pipeline by that name and somebody else created
+one before your upload landed, yours is refused the same way.</li>
+</ul>
+<p><strong>The refusal lands where you asked.</strong> That is the whole reason this is HTTP
 rather than a row written into a database: <code>set</code> needs a synchronous answer
-from the machine that will run the pipeline — is <code>api_key_env:</code> (or a resource expression's <code>env("NAME")</code>) set <em>there</em>, is
-the stdio MCP binary on <em>its</em> <code>PATH</code>, does <code>workspace.root:</code> exist. A
+from the machine that will run the pipeline — is <code>api_key_env:</code> (or a resource expression's <code>env(&quot;NAME&quot;)</code>) set <em>there</em>, is
+the stdio MCP binary on <em>its</em> <code>PATH</code>, can its <code>--workspace-root</code> be written. A
 configuration that fails those is refused, the daemon goes on serving what it
-had, and the terminal that asked prints why:</p><pre><code>$ steps pipeline set -c app.yml
+had, and the terminal that asked prints why:</p>
+<pre><code>$ steps pipeline set -c app.yml
 http://127.0.0.1:8088 refused it: app cannot run here:
   agent &quot;reviewer&quot;  $OPENROUTER_API_KEY is not set (source.api_key_env)
-</code></pre><p>What it does NOT check is the network. A set that passes can still meet a
+</code></pre>
+<p>What it does NOT check is the network. A set that passes can still meet a
 revoked key or a server that is down at run time; <code>steps validate --live</code> is
-the command that asks.</p><h2 id="the-rest-of-the-family">The rest of the family</h2><pre class="hl"><code>steps pipeline list                      <span class="c"># what this daemon holds</span>
-steps pipeline get -p app                <span class="c"># the configuration it is serving</span>
-steps pipeline pause -p app              <span class="c"># stop polling, admitting and triggering</span>
+the command that asks.</p>
+<h2 id="the-rest-of-the-family">The rest of the family</h2>
+<pre class="hl"><code>steps pipeline list                      <span class="hl-c"># what this daemon holds</span>
+steps pipeline get -p app                <span class="hl-c"># the configuration it is serving</span>
+steps pipeline pause -p app              <span class="hl-c"># stop polling, admitting and triggering</span>
 steps pipeline unpause -p app
-steps pipeline rename -p app --to legacy <span class="c"># keeps the history and its mcp logins</span>
-steps pipeline destroy -p app            <span class="c"># forgets it, everything under it, and its mcp logins</span>
+steps jobs pause build -p app            <span class="hl-c"># stop one job; the others go on</span>
+steps jobs unpause build -p app
+steps resources -p app                   <span class="hl-c"># each resource&#39;s state, newest version and type image</span>
+steps resources check repo -p app        <span class="hl-c"># check one resource now, polled or not</span>
+steps resources check repo -p app --from ref<span class="hl-o">=</span>abc123   <span class="hl-c"># file the versions from an older one on</span>
+steps pipeline rename -p app --to legacy <span class="hl-c"># keeps the history and its mcp logins</span>
+steps pipeline destroy -p app            <span class="hl-c"># forgets it, everything under it, and its mcp logins</span>
 </code></pre><p>Every verb takes <code>--target</code> (or <code>STEPS_TARGET</code>), defaulting to
 <code>http://127.0.0.1:8088</code>. There is no <code>login</code> and no saved targets: on a daemon
 with accounts, the credentials ride in the target URL's userinfo
-(<code>http://user:password@host</code>) — see <a href="authentication.html#from-the-cli">authentication.md</a>.</p><ul><li><strong><code>get</code> is the only full copy</strong> of a configuration once you have edited the
-file it came from. It prints the served source and every file it carried.</li><li><strong><code>pause</code> is the pipeline-level circuit breaker.</strong> Paused, nothing is
+(<code>http://user:password@host</code>) — see <a href="authentication.html#from-the-cli">authentication.md</a>.</p>
+<ul>
+<li><strong><code>list</code> says who set each pipeline, and when</strong> (<code>set by local:ops, 2 hours ago</code>), and who last renamed it. On a daemon with no accounts the setter is
+<code>open access (nobody signed in)</code>; a pipeline set before steps recorded
+setters says <code>unknown</code> rather than guessing. A restart keeps all of it: it
+lives in the state database, beside the configuration.</li>
+<li><strong><code>get</code> is the only full copy</strong> of a configuration once you have edited the
+file it came from. It prints the served source and every file it carried.</li>
+<li><strong><code>pause</code> is the pipeline-level circuit breaker.</strong> Paused, nothing is
 polled, nothing is admitted from the queue, a webhook delivery is recorded
 and builds on unpause, and a manual trigger is refused with a message. Every
 page of that pipeline says so, and offers to release it. It is a bigger
-switch than the per-job breaker <code>steps jobs</code> reports, and unrelated to it.</li><li><strong><code>rename</code> keeps history</strong>, because every recorded row reaches its pipeline
+switch than the per-job breaker <code>steps jobs</code> reports, and unrelated to it.</li>
+<li><strong><code>steps resources check &lt;resource&gt;</code> checks one resource now</strong>, as
+Concourse's <code>fly check-resource</code> does, whether or not any job polls it. It
+returns once the daemon has the request, so the result shows on the
+resource's page rather than in the terminal. <strong><code>--from key=value</code> checks
+from an older version</strong> and files the versions the check reports before
+the ones already recorded, so a get pinned to one of them (<code>version:</code> or
+<code>runs trigger --pin</code>) can find it. A pipeline set after upstream moved
+records only the newest version at its first check; this is how to list
+the older ones. A run pinned to one nobody recorded checks from it by
+itself, so it needs no command first. It never changes which version is latest and never starts a
+run. The versions it files are the oldest, so they are the first a
+<code>version_history:</code> cap removes, except one a pin in the configuration
+names. The resource's page has
+the same under <strong>Check from an older version</strong>. A mistyped version is
+logged by the daemon and files nothing.</li>
+<li><strong><code>steps jobs pause &lt;job&gt;</code> takes one job out of the pipeline and leaves the
+rest running</strong>, as Concourse's <code>fly pause-job</code> does. The job starts no new
+run until <code>steps jobs unpause &lt;job&gt;</code>. A run of it already going finishes. A
+run a new version or a cron queues for it is kept, and waits: unpausing
+builds it. Resources are still checked, and every other job runs as usual —
+though a job that takes versions the paused one <code>passed:</code> gets nothing new
+until it is unpaused. The pause survives a restart and a <code>pipeline set</code>, and
+goes with the job if a later configuration drops it. It is a person's
+switch, separate from the circuit breaker: a green run does not lift it. One
+thing differs from Concourse: a manual trigger, retry or resume of a paused
+job is <strong>refused with a message</strong>, as on a paused pipeline, where Concourse
+queues it to wait.</li>
+<li><strong><code>rename</code> keeps history</strong>, because every recorded row reaches its pipeline
 by row id rather than by name. It is <strong>refused while a build of the pipeline is running</strong>, naming the builds
 — the served pipeline is rebuilt under the new name, which would cancel
 them — so wait for them, or stop them with <code>steps runs abort</code>. Queued
 builds are not a reason to refuse: they are kept, and run under the new
-name.</li><li><strong><code>destroy</code> is not recoverable.</strong> The runs, the resource versions, the queue
-and the merkle cache go with the row. It asks unless given <code>-n</code>.</li></ul><h2 id="what-a-restart-does">What a restart does</h2><p>Nothing you have to redo. The daemon loads every pipeline's current
+name.</li>
+<li><strong><code>destroy</code> is not recoverable.</strong> The runs, the resource versions, the queue
+and the merkle cache go with the row. It asks unless given <code>-n</code>.</li>
+</ul>
+<h2 id="what-a-restart-does">What a restart does</h2>
+<p>Nothing you have to redo. The daemon loads every pipeline's current
 configuration from its state database at startup and serves it, so a restart
 picks up where the last process left off — including on a machine where the
 YAML never existed. Queued runs are kept, and a build the restart interrupted
 is <a href="workspace.html#a-daemon-restart-resumes-the-build-it-interrupted">resumed</a>,
 skipping the steps it finished. A daemon that holds nothing serves an index
-saying how to set one.</p><p>A pipeline the restart <strong>cannot</strong> serve — its <code>workspace.root:</code> is gone or
-read-only, a variable it needs is unset in the daemon's environment — does not
+saying how to set one.</p>
+<p>A pipeline the restart <strong>cannot</strong> serve — a variable it needs is unset in the
+daemon's environment, an MCP binary it names is gone — does not
 stop the others. Every pipeline that restores is served, and each one that did
 not is listed as <strong>broken</strong>, with the reason, on <code>/</code>, in <code>/api/pipelines</code> and
 in <code>steps pipeline list</code> (and printed as the daemon starts). Nothing about it
 is served: its pages and its API verbs answer 404 naming the reason, and a
 webhook delivery to it a bare 404, since a sender never passed the daemon's
-credentials. <code>steps pipeline set -p &lt;name></code> with the same configuration
+credentials. <code>steps pipeline set -p &lt;name&gt;</code> with the same configuration
 repairs it once the cause is fixed, and says <code>repaired:</code>; a missing variable is
 the daemon's own environment, so that one needs a restart with it set, or a
 configuration that does not need it. <code>steps pipeline destroy</code> removes a broken
 pipeline whose cause cannot be fixed, and a rename onto or from one is refused.
-Only a state file the daemon cannot read at all stops it from starting.</p><h2 id="what-it-shows">What it shows</h2><table><thead><tr><th>Route</th><th>Answers</th></tr></thead><tbody><tr><td><code>/</code></td><td>With several pipelines served, or any held <a href="#what-a-restart-does">broken</a>: what this process holds, one quiet row each — its mark, its jobs colored by their latest run (a red one is one click from its transcript), and its last run. A row says more only when something is not normal: what waits on you, what its queue still owes, paused, or how many jobs the breaker holds. Its pause button sits at the end of the row, shown when you hover or tab into it. Below is one run feed across every pipeline, newest first: the latest ten, or fifty with <code>?runs=50</code> (the <strong>show 50 runs</strong> link). A broken pipeline is a row with its reason and no links. With one served and none broken, it redirects straight through</td></tr><tr><td><code>/p/:pipeline</code></td><td><a href="#the-pipeline-graph">The pipeline graph</a>: which jobs exist, how each last run went and how long ago, and what feeds each one. Hover a job for how long its run took, why the breaker holds it, or what a queued run waits on</td></tr><tr><td><code>…/runs</code></td><td>One run history across every job of the pipeline, newest first — the cross-job view the per-job history can't give</td></tr><tr><td><code>…/jobs/:job</code></td><td>Where the job stands, without another click: it forwards to the job's <strong>latest run</strong>, running included; with no run but a trigger queued, to the <a href="#following-a-run-you-started">follow page</a> for that trigger; with neither, to the detail page. Every link that names a job goes here, so a job is one click from its transcript from anywhere. It is a temporary redirect on purpose — a bookmark to it re-resolves on every visit</td></tr><tr><td><code>…/jobs/:job/detail</code></td><td>This job's dependencies in both directions, its run history with a duration trend, the resource versions it has passed against, and the resolved limits each agent step runs under. The one job link that leads here rather than to a run is the breadcrumb on a run, a node or the follow page — from inside a run, "latest" is already on the page</td></tr><tr><td><code>…/jobs/:job/follow</code></td><td>The <a href="#following-a-run-you-started">waiting page</a> a trigger lands on, until the queued run starts</td></tr><tr><td><code>…/runs/:run</code></td><td><strong>The transcript</strong>: every step in plan order, what it did, and — for agent steps — what the model said and which tools it called. A run that died on an mcp server links the server it blames</td></tr><tr><td><code>…/nodes/:hash</code></td><td>What a merkle hash is made of, and every run that reused it: the cache's receipt</td></tr><tr><td><code>…/config/:sha</code></td><td>The pipeline as the runs pinned to that hash executed it — readable after the file on disk has moved on</td></tr><tr><td><code>…/approvals</code></td><td>Pending <code>approval:</code> steps, and the decisions already made</td></tr><tr><td><code>…/questions</code></td><td>Pending <code>ask_user</code> questions, and the answers already given</td></tr><tr><td><code>…/resources</code></td><td>Latest checked version per resource, and why any of them is failing its check</td></tr><tr><td><code>…/resources/:resource</code></td><td>Every recorded version, newest first, with a column per job that gets the resource: the latest run of that version and how many there were, or why there is none — <strong>queued</strong> (the job has a queue row and will build it), <strong>waiting</strong> (it would, but nothing has queued the job), <strong>superseded</strong> (a latest-mode job only builds the newest version), <strong>not pinned</strong> (the job only builds its <code>version:</code> pin), or <strong>reaped</strong> (a <code>version: every</code> job took it, and <a href="infra.html#how-much-history-to-keep-run_history"><code>run_history:</code></a> has since removed the run)</td></tr><tr><td><code>…/mcp</code></td><td>Every <code>mcp_servers:</code> entry, who depends on it, and whether it is wired up — with <strong>Connect</strong> to finish an oauth login in this browser and <strong>Test</strong> to probe one server. Present only for a pipeline that declares servers; see <a href="mcp.html#authorizing-from-the-browser-the-mcp-tab">mcp.md</a></td></tr><tr><td><code>…/mcp/exports/:export</code></td><td>One <code>mcp_exports:</code> entry: its address, its tools, its recent calls — see <a href="mcp.html#where-an-export-is-seen">mcp.md</a></td></tr><tr><td><code>/activity</code></td><td><a href="#activity">What people did</a>, across every pipeline. Admins only</td></tr><tr><td><code>/connections</code></td><td>The agents you have let connect to an export, with <strong>Revoke</strong>; on a daemon people sign in to — see <a href="mcp.html">mcp.md</a></td></tr><tr><td><code>/login</code></td><td>The sign-in form, on a daemon with accounts — see <a href="authentication.html#signing-in-from-a-browser">authentication.md</a></td></tr><tr><td><code>/healthz</code></td><td><code>ok</code> and nothing else, for a platform's health check; needs no credentials</td></tr><tr><td><code>/docs</code></td><td>These docs, rendered with syntax-highlighted examples — the same pages <code>steps docs</code> shows in a terminal</td></tr><tr><td><code>/mark</code>, <code>…/mark</code>, <code>…/runs/:run/mark</code></td><td>Not a page: the tab mark alone, for every pipeline, one pipeline, or one run. A tab in the background stops refreshing its page and asks this every 30 seconds instead, so a pinned tab's icon and title stay current — within about a minute, since browsers slow a background tab's timers</td></tr></tbody></table><h3 id="the-pipeline-graph">The pipeline graph</h3><p>The graph is drawn the way Concourse draws a pipeline. Resources are boxes: what a
+Only a state file the daemon cannot read at all stops it from starting.</p>
+<h2 id="what-it-shows">What it shows</h2>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/</code></td>
+<td>With several pipelines served, or any held <a href="#what-a-restart-does">broken</a>: what this process holds, one quiet row each, in name order — its mark, one named cell per job, its latest run, and what moves it next. A cell is its job's name on a tint of its status color, taken from the job's latest <em>finished</em> run like the <a href="#the-tab-mark">tab mark</a>, with a yellow bar along its bottom while a run is in flight and <code>⊘</code> while the breaker holds it; a dashed cell never ran. Only a cell that makes the row red (failed, errored, or <code>⊘</code> held) draws a glyph too, so a healthy row's mark is its only one. Under each cell are ten slots of the job's runs, newest at the right, an errored one hollow and an unfilled one a faint floor line; a pipeline of more than four jobs keeps that strip only on its red ones. Past six jobs the cells would wrap a row to a screenful, so the row is a <strong>job map</strong> instead: one tick per job in config order, in the strips' shapes (failed taller, running half filled, errored hollow, never ran a floor line, held tall and hollow), a named cell only for the jobs that are failed, errored, held or running — three, then <code>+N</code> — and a tally in words (<code>24 jobs · 2 failed · 4 never ran</code>) linking to the pipeline; <code>h</code>/<code>l</code> walk on into the ticks. An arrow joins a job to the one whose <code>passed:</code> it takes. Every cell is one click from that job's transcript. Latest names the job and is the newest run that made the row red when one did, otherwise the newest run; a running one counts up, a finished one is one unit of age. A passed Latest is only its job and age, dim; any other says its status in color, with no glyph. Next is how long until a cron's next slot (<code>in 5h</code>, the clock time on hover), else the trigger resources the pipeline waits on from outside, the first named and the rest counted (<code>on tagged +2</code>; a <code>passed:</code> hand-off is not one, and a held job's triggers are not counted), else <em>manual</em>; blank while paused, which the mark already says. A red row — a job failed or errored, the breaker holds one, or the pipeline is broken — carries a red stripe, and every other row's Latest is dim. A row says more only when something is not normal: what waits on you, what its queue still owes, or paused. Its pause button sits at the end of the row, shown when you hover or tab into it. Below is one run feed across every pipeline, newest first: the latest ten, or fifty with <code>?runs=50</code> (the <strong>show 50 runs</strong> link). A broken pipeline is a row with its reason and no links. With one served and none broken, it redirects straight through</td>
+</tr>
+<tr>
+<td><code>/wall</code></td>
+<td>The fleet for a screen across the room, like Concourse's <code>/hd</code>: a highway message sign, always dark, with one lit word per state so the state is read as a word, not a hue. Each red pipeline — a job failed or errored, the breaker holds one, or it is broken — is its own sign, newest failure on top, its name large and saying which job and how long ago (<code>build failed · 1d</code>), with an amber bar while a run is in flight to fix it. Every other pipeline is a name on one shared sign for its state: <em>building</em> (naming the job in flight), <em>passing</em>, <em>paused</em>, or <em>no runs yet</em>; when every pipeline passes, the wall says <code>all N passing</code> once, large. No header, footer or buttons, and nothing moves. If its 2.5-second polls stop landing for ten seconds — the daemon gone, or answering with an error — every word goes dark and the wall says when it last heard from the daemon, so a TV never keeps showing a green that is no longer true; it lights again when the daemon answers. It needs the same sign-in as every page; a screen that cannot type a password gets a <a href="authentication.html#a-screen-on-the-wall">display key</a></td>
+</tr>
+<tr>
+<td><code>/p/:pipeline</code></td>
+<td><a href="#the-pipeline-graph">The pipeline graph</a>: which jobs exist, how each last run went and how long ago, and what feeds each one. Hover a job for how long its run took, why the breaker holds it, or what a queued run waits on</td>
+</tr>
+<tr>
+<td><code>…/runs</code></td>
+<td>One run history across every job of the pipeline, newest first, 50 to a page with an <code>older</code> link. <code>?job=</code> narrows it to one job (the job row above the table, or any job name in it); <code>?q=</code> keeps runs whose id, status, starter or input versions hold the words, so a Honeybadger fault id, a PR number or a sha finds the run that handled it. Both are in the URL, so a narrowed history can be sent to someone. A finished run has the job page's ⟲ Retry beside it</td>
+</tr>
+<tr>
+<td><code>…/jobs/:job</code></td>
+<td>Where the job stands, without another click: it forwards to the job's <strong>latest run</strong>, running included; with no run but a trigger queued, to the <a href="#following-a-run-you-started">follow page</a> for that trigger; with neither, to the detail page. Every link that names a job goes here, so a job is one click from its transcript from anywhere. It is a temporary redirect on purpose — a bookmark to it re-resolves on every visit</td>
+</tr>
+<tr>
+<td><code>…/jobs/:job/detail</code></td>
+<td>This job's dependencies in both directions, its run history with a duration trend, the resource versions it has passed against, and the resolved limits each agent step runs under. The one job link that leads here rather than to a run is the breadcrumb on a run, a node or the follow page — from inside a run, &quot;latest&quot; is already on the page</td>
+</tr>
+<tr>
+<td><code>…/jobs/:job/follow</code></td>
+<td>The <a href="#following-a-run-you-started">waiting page</a> a trigger lands on, until the queued run starts</td>
+</tr>
+<tr>
+<td><code>…/runs/:run</code></td>
+<td><strong>The transcript</strong>: every step in plan order, what it did, and — for agent steps — what the model said and which tools it called. A run that died on an mcp server links the server it blames — or, when the server answers but lacks a tool an agent grants, says so rather than asking whether it is connected. A run preflight refused is here too: errored, no steps, the reason in its head</td>
+</tr>
+<tr>
+<td><code>…/nodes/:hash</code></td>
+<td>What a merkle hash is made of, and every run that reused it: the cache's receipt</td>
+</tr>
+<tr>
+<td><code>…/config/:sha</code></td>
+<td>The pipeline as the runs pinned to that hash executed it — readable after the file on disk has moved on. Lines are numbered, and each named entry is a place to land: <code>#job-&lt;name&gt;</code>, <code>#resource-&lt;name&gt;</code>, <code>#resourcetype-&lt;name&gt;</code>, <code>#agent-&lt;name&gt;</code>, <code>#task-&lt;name&gt;</code>, <code>#mcp-server-&lt;name&gt;</code>, <code>#mcp-export-&lt;name&gt;</code> scroll to that entry and mark it, and a step is a place of its own inside its job, addressed by the keys that reach it (<code>#job-build:plan.2</code>, <code>#job-build:plan.2.do.0</code>, <code>#job-build:plan.1.on_failure</code>). A name the file declares elsewhere is a link to its entry (<code>get: weekly</code>, a resource's <code>type:</code>, <code>agent:</code>, <code>task:</code>, a <code>passed:</code> job, a tool's <code>mcp:</code>), a <code>run_file:</code> or <code>system_file:</code> path links the file's contents below, and the <code>name:</code> of a job, a resource or an MCP export links its page. A run's page links its job in the configuration the run executed, and each of its steps links that step (a nested step it cannot tell from a sibling links the step around it); a job's, a resource's, an MCP server's and an export's page link theirs in the configuration being served, and each run in a job's history links the configuration it executed, marked when that is not the current one</td>
+</tr>
+<tr>
+<td><code>…/approvals</code></td>
+<td>Pending <code>approval:</code> steps, oldest first, then a page at a time of the decisions already made, each naming the run it held</td>
+</tr>
+<tr>
+<td><code>…/questions</code></td>
+<td>Pending <code>ask_user</code> questions, oldest first, then a page at a time of the answers already given</td>
+</tr>
+<tr>
+<td><code>…/resources</code></td>
+<td>Each resource's status (checked, failing, never checked), latest version, and the jobs that use it, with why any is failing its check. <strong>Check</strong> checks one now rather than at the next poll — any resource, a <code>trigger: true</code> one or not, as Concourse's check button does; a paused pipeline refuses it</td>
+</tr>
+<tr>
+<td><code>…/resources/:resource</code></td>
+<td>Every recorded version, newest first, with <strong>Check</strong> and a ▶ per job that runs that job pinned to that version (an operator only to a version that passed the job's <code>passed:</code>), and a column per job that gets the resource: the latest run of that version and how many there were, or why there is none — <strong>queued</strong> (the job has a queue row and will build it), <strong>waiting</strong> (it would, but nothing has queued the job), <strong>superseded</strong> (a latest-mode job only builds the newest version, or a newer version of the same <a href="infra.html#supersede--a-newer-push-replaces-the-build-of-an-older-one"><code>supersede:</code></a> group replaced it), <strong>not pinned</strong> (the job only builds its <code>version:</code> pin), or <strong>reaped</strong> (a <code>version: every</code> job took it, and <a href="infra.html#how-much-history-to-keep-run_history"><code>run_history:</code></a> has since removed the run)</td>
+</tr>
+<tr>
+<td><code>…/mcp</code></td>
+<td>Every <code>mcp_servers:</code> entry, who depends on it (linked to the jobs an agent runs in), and whether it is wired up — with <strong>Connect</strong> to finish an oauth login in this browser and <strong>Test</strong> to probe one server. Present only for a pipeline that declares servers; see <a href="mcp.html#authorizing-from-the-browser-the-mcp-tab">mcp.md</a></td>
+</tr>
+<tr>
+<td><code>…/mcp/exports/:export</code></td>
+<td>One <code>mcp_exports:</code> entry: its address, its tools, its recent calls — see <a href="mcp.html#where-an-export-is-seen">mcp.md</a></td>
+</tr>
+<tr>
+<td><code>/activity</code></td>
+<td><a href="#activity">What people did</a>, across every pipeline. Admins only</td>
+</tr>
+</tbody>
+</table>
+<p>Every list among them — runs, resources, mcp, approvals, questions — narrows the same way: a search box, a row of chips per field (job, status, type, transport, auth, as the page has them), and above the table the narrowings in force, each with <strong>×</strong> to drop it. A narrowed list is its URL, so it can be sent to somebody, and says how many rows it kept — &quot;2 of 7&quot; where it knows the whole list, &quot;50 shown&quot; where it is paged. Runs, approvals and questions page back with <strong>older</strong>. On a phone a row of a list becomes a small card — its status, name and numbers on a wrapping line, long sentences and versions on a line of their own, its button at the end — so nothing to press is behind a sideways scroll.
+| <code>/connections</code> | The agents you have let connect to an export, and the screens you have added to show <a href="authentication.html#a-screen-on-the-wall"><code>/wall</code></a>, each with <strong>Revoke</strong>; on a daemon people sign in to — see <a href="mcp.html">mcp.md</a> |
+| <code>/login</code> | The sign-in form, on a daemon with accounts — see <a href="authentication.html#signing-in-from-a-browser">authentication.md</a> |
+| <code>/healthz</code> | <code>ok</code> and nothing else, for a platform's health check; needs no credentials |
+| <code>/docs</code> | These docs, rendered with syntax-highlighted examples — the same pages <code>steps docs</code> shows in a terminal |
+| <code>/mark</code>, <code>…/mark</code>, <code>…/runs/:run/mark</code> | Not a page: the tab mark alone, for every pipeline, one pipeline, or one run. A tab in the background stops refreshing its page and asks this every 30 seconds instead, so a pinned tab's icon and title stay current — within about a minute, since browsers slow a background tab's timers |</p>
+<h3 id="the-pipeline-graph">The pipeline graph</h3>
+<p>The graph is drawn the way Concourse draws a pipeline. Resources are boxes: what a
 job gets sits on its left and what it puts sits on its right, including a put
 in a hook. A solid line means the get triggers the job. A dashed line means the
 job only reads it. A <code>passed:</code> constraint arrives from the upstream job's
 output, or through a box of its own when that job only gets the resource. A
 job is as tall as the resources landing on it, so each line meets it at its
-own point.</p><p>A put in one job and a get of the same resource in another are <strong>not</strong>
+own point.</p>
+<p>A put in one job and a get of the same resource in another are <strong>not</strong>
 joined, because nothing makes the second job wait for the first. A line on
 this graph promises that ordering, and only <code>passed:</code> makes it. So a resource
 read beside two jobs in one column is one box, while the same resource further
 right gets its own box. A line that would cross a column runs through a dashed
-copy of its resource instead.</p><h3 id="finding-your-way">Finding your way</h3><p>The header is a path: <strong>steps / <em>pipeline</em> / <em>section</em></strong>. The pipeline comes
+copy of its resource instead.</p>
+<h3 id="finding-your-way">Finding your way</h3>
+<p>The header is a path: <strong>steps / <em>pipeline</em> / <em>section</em></strong>. The pipeline comes
 first because every tab after it — jobs, runs, resources, approvals,
 questions, and mcp when the pipeline declares servers — is about that one
 pipeline; click its name to switch to another the daemon holds. The root,
 the docs and an error page sit above any pipeline, so they offer only the
-switcher and no tabs. On a phone the tabs become one strip that scrolls
-sideways, with the current one brought into view. <strong>jump</strong> (or <code>/</code>) opens a
-palette that searches jobs, runs and pipelines across everything served.</p><p>The footer carries the docs, the source and the version this daemon was built
-from — the thing to quote in a bug report.</p><h3 id="what-needs-you">What needs you</h3><p>The header counts work that is <strong>stuck and waiting on a person</strong>, on the tab
+switcher and no tabs. On a phone, upright or held sideways, the header is one row: the pipeline, a ☰
+menu named for the section you are on, and <strong>jump</strong>. The menu holds the tabs,
+read-only, the theme and your account, and shows the total of every tab's
+count, so something waiting on you is still visible with the menu closed. A
+paused pipeline leaves a blue line under the bar. <strong>jump</strong> (or <code>/</code>) opens a
+palette that searches jobs, runs and pipelines across everything served.
+Beside it is the theme: <strong>auto</strong> follows the system's
+light or dark setting, and a press pins <strong>light</strong>, then <strong>dark</strong>, then back
+to auto. The choice is this browser's own, kept in its local storage; the
+daemon stores nothing.</p>
+<p>On the root, <code>j</code>/<code>k</code> (or the up and down arrows, once inside the table) move
+between pipelines, <code>h</code>/<code>l</code> (or left and right) move along a row's job cells,
+and Enter opens what is focused. The cells are not Tab stops, so Tab passes
+one pipeline at a time. Where you are survives the page refreshing itself.
+A screen reader hears a pipeline once, when it turns red, and the same line
+again when the keys land on its name; a page opened on a red fleet, a
+recovery, and runs starting stay quiet.</p>
+<p>The footer carries the docs, the source and the version this daemon was built
+from — the thing to quote in a bug report.</p>
+<h3 id="what-needs-you">What needs you</h3>
+<p>The header counts work that is <strong>stuck and waiting on a person</strong>, on the tab
 that fixes it, and spells each one out in a list under the header. It is
 absent when nothing is waiting — the presence of the list is the signal, so it
-has no resting state.</p><table><thead><tr><th>Shown as</th><th>Means</th><th>Fixed by</th></tr></thead><tbody><tr><td><code>jobs ●N</code></td><td>N jobs the circuit breaker is holding after repeated failures</td><td><strong>Release</strong> on the job's page</td></tr><tr><td><code>resources ●N</code></td><td>N resources whose <code>check</code> is erroring. A poll stops at the first one, so ONE broken check stops the pipeline triggering</td><td>the resources page, which shows what the check said</td></tr><tr><td><code>mcp ●N</code></td><td>N declared <code>mcp_servers:</code> that cannot be used — a login expired, a command missing, a variable unset</td><td><strong>Connect</strong>, or the thing the status names</td></tr><tr><td><code>approvals ●N</code></td><td>N <code>approval:</code> steps parked on a decision</td><td>approving or rejecting</td></tr><tr><td><code>questions ●N</code></td><td>N <code>ask_user</code> questions parked on an answer</td><td>answering</td></tr></tbody></table><p>The pipeline switcher carries the same count for every pipeline this daemon
+has no resting state.</p>
+<table>
+<thead>
+<tr>
+<th>Shown as</th>
+<th>Means</th>
+<th>Fixed by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>jobs ●N</code></td>
+<td>N jobs the circuit breaker is holding after repeated failures</td>
+<td><strong>Release</strong> on the job's page</td>
+</tr>
+<tr>
+<td><code>resources ●N</code></td>
+<td>N resources whose <code>check</code> is erroring. A poll stops at the first one, so ONE broken check stops the pipeline triggering</td>
+<td>the resources page, which shows what the check said</td>
+</tr>
+<tr>
+<td><code>mcp ●N</code></td>
+<td>N declared <code>mcp_servers:</code> that cannot be used — a login expired, a command missing, a variable unset</td>
+<td><strong>Connect</strong>, or the thing the status names</td>
+</tr>
+<tr>
+<td><code>approvals ●N</code></td>
+<td>N <code>approval:</code> steps parked on a decision</td>
+<td>approving or rejecting</td>
+</tr>
+<tr>
+<td><code>questions ●N</code></td>
+<td>N <code>ask_user</code> questions parked on an answer</td>
+<td>answering</td>
+</tr>
+</tbody>
+</table>
+<p>The pipeline switcher carries the same count for every pipeline this daemon
 holds, and the root lists it per pipeline — otherwise a daemon holding
 several hides every one but the open tab. Each switcher row also leads with
-that pipeline's <a href="#the-tab-mark">mark</a> — <code>✗</code> for a failed job, <code>⏸</code> paused,
-<code>◐</code> while something runs — so a broken pipeline is found by scanning one
-column rather than opening each.</p><p>Activity is shown differently from attention, because a signal that is never
+that pipeline's <a href="#the-tab-mark">mark</a> — <code>✗</code> for a failed job, <code>⏸</code> paused —
+circled in yellow while something runs, or <code>◐</code> alone when nothing has
+finished yet, so a broken pipeline is found by scanning one column rather
+than opening each. A red pipeline being rebuilt is one circled <code>✗</code>, never
+<code>✗</code> and <code>◐</code> side by side.</p>
+<p>Activity is shown differently from attention, because a signal that is never
 quiet is one nobody reads. Runs in flight appear as a dim <code>◐N</code> beside a
 switcher row — quiet the moment nothing is running, and never in the yellow
 of what waits on you. Failures appear as a pipeline's mark and never as a
 count: a count that only clears when somebody fixes the world would be
-permanent. How many resources exist does not appear at all.</p><p>Press <code>/</code> anywhere for a jump palette over pipelines, jobs, and recent runs — across <strong>every</strong> pipeline this process serves, not only the one whose page you are on. The one you are on ranks first, and a hit from anywhere else says which pipeline it belongs to.</p><h3 id="agent-dials">Agent dials</h3><p>A job page lists the <strong>resolved</strong> limits of each agent step in its plan: turns, context ceiling, deadline, and spend budget, after the step, the agent and the built-in default have all had their say. It exists so "why did this step stop at 30 turns" is answerable without cross-referencing three files, and it shows <code>uncapped</code> rather than <code>0</code> for a dial an author explicitly removed — <code>0</code> in a limit column reads as the opposite of what it means. An <code>ensemble:</code> that decides with a judge (<code>decide: &lt;agent></code>) lists the judge as a row of its own, because it runs — and spends — as an agent step the plan never spells out.</p><p><code>Turns</code> is one word for two units and the header says so: a hosted agent's turn is one request/tool-execute round driven by steps, while a CLI agent's is whatever the child reports as <code>num_turns</code> — one per tool round, pooled across every <code>messages:</code> entry — which runs far higher for the same work. A cap that looks generous beside a hosted source can truncate a CLI one mid-task.</p><p>The budget column carries one unit or the other, never both, because the two spellings are exclusive by source kind: a hosted agent is metered in <code>budget.tokens</code> and a CLI agent in <code>budget.usd</code> (see <a href="attempts-timeout.html">attempts-timeout.md</a>). Read <code>uncapped</code> there together with the turn column: for a CLI agent <code>budget.usd</code> is the only ceiling anything enforces mid-conversation, so an uncapped budget beside uncapped turns means the step is held by its deadline and nothing else. The one exception is spelled out in the same cell: an <code>across:</code> block's own <code>budget:</code> caps what its cells spend <em>together</em> (see <a href="control-flow.html">control-flow.md</a>), so such a step reads <code>uncapped per cell · 50,000 tokens for the matrix</code> rather than <code>uncapped</code>.</p><p>It covers the agents a <em>step</em> names. A task's <code>fix:</code> agent and a step's sub-agent <code>tools:</code> grants run under limits of their own and are not listed.</p><h2 id="the-transcript">The transcript</h2><p>The run page is the point of the whole thing. It renders a run the way the
+permanent. How many resources exist does not appear at all.</p>
+<p>Press <code>/</code> anywhere for a jump palette over pipelines, jobs, and recent runs — across <strong>every</strong> pipeline this process serves, not only the one whose page you are on. The one you are on ranks first, and a hit from anywhere else says which pipeline it belongs to.</p>
+<h3 id="agent-dials">Agent dials</h3>
+<p>A job page lists the <strong>resolved</strong> limits of each agent step in its plan: turns, context ceiling, deadline, and spend budget, after the step, the agent and the built-in default have all had their say. It exists so &quot;why did this step stop at 30 turns&quot; is answerable without cross-referencing three files, and it shows <code>uncapped</code> rather than <code>0</code> for a dial an author explicitly removed — <code>0</code> in a limit column reads as the opposite of what it means. An <code>ensemble:</code> that decides with a judge (<code>decide: &lt;agent&gt;</code>) lists the judge as a row of its own, because it runs — and spends — as an agent step the plan never spells out.</p>
+<p><code>Turns</code> is one word for two units and the header says so: a hosted agent's turn is one request/tool-execute round driven by steps, while a CLI agent's is whatever the child reports as <code>num_turns</code> — one per tool round, pooled across every <code>messages:</code> entry — which runs far higher for the same work. A cap that looks generous beside a hosted source can truncate a CLI one mid-task.</p>
+<p>The budget column carries one unit or the other, never both, because the two spellings are exclusive by source kind: a hosted agent is metered in <code>budget.tokens</code> and a CLI agent in <code>budget.usd</code> (see <a href="attempts-timeout.html">attempts-timeout.md</a>). Read <code>uncapped</code> there together with the turn column: for a CLI agent <code>budget.usd</code> is the only ceiling anything enforces mid-conversation, so an uncapped budget beside uncapped turns means the step is held by its deadline and nothing else. The one exception is spelled out in the same cell: an <code>across:</code> block's own <code>budget:</code> caps what its cells spend <em>together</em> (see <a href="control-flow.html">control-flow.md</a>), so such a step reads <code>uncapped per cell · 50,000 tokens for the matrix</code> rather than <code>uncapped</code>.</p>
+<p>It covers the agents a <em>step</em> names. A step's sub-agent <code>tools:</code> grants run under limits of their own and are not listed.</p>
+<h2 id="the-transcript">The transcript</h2>
+<p>The run page is the point of the whole thing. It renders a run the way the
 terminal does — steps in order, prefixed by kind, colored by outcome — with
 the things a scrollback cannot give you. Its head is two lines: what happened
 and where (status, the step that broke, duration, when), then what it ran
 against and what it cost (configuration, workspace, neighbours, the run's
 total spend). The steps follow within the first screen, and each step carries
-what it spent and where it ran on its own row.</p><ul><li><p><strong>Spend is shown against the ceiling it was spent under</strong>, on the agent step's own row: its header names the model and totals the tokens, cache hits and cost, and its body breaks them down and ends <code>of &lt;ceiling></code>, so it reads <code>$0.42 of 2,000,000 tokens</code> — or <code>$3.00</code> for a CLI agent, which is metered in dollars — which answers a question <code>500,000</code> alone does not. The ceiling is the agent's per-invocation one (an <code>across:</code> block's shared <code>budget:</code> is on the job page instead). It comes from the configuration currently loaded, so it is shown only for a run whose recorded config sha still matches it — a run started before an edit says <code>config changed</code> instead. That is deliberate and not a limitation to route around: a recorded revision stores its source but not its include files, so a run older than the last edit cannot be reconstructed, and "what was this capped at when it failed" is exactly the question a stale number would answer wrongly.</p><p>The ceiling distinguishes <code>uncapped</code> from <code>unknown</code>, and the difference is load-bearing. A ceiling belongs to the <strong>agent</strong>, while spend is recorded against the <strong>step</strong> — the same string for an ordinary step, and not for an <code>across:</code> cell, which renames itself. <code>uncapped</code> means the loaded configuration says that agent has no ceiling; <code>unknown</code> means the step's name resolved to no agent here. Reading a miss as <code>uncapped</code> would state the opposite of the truth for a step that had a ceiling, on the run where the ceiling is why it died.</p></li><li><p><strong>A finish reason that outlived its step says so.</strong> <code>finish</code> on an agent step is the <em>provider's</em> word about the last request that completed — for a CLI agent, the last invocation's. A step whose first message finished cleanly and then ran out of a pooled <code>max_turns:</code> or <code>budget: usd</code> before the next message was asked records <code>success</code> on a step that failed, so it reads <code>success — step failed</code>. The provider's word is annotated, never overwritten: it is the only record of how the model itself stopped.</p></li><li><p><strong>A step that stopped early says so.</strong> An agent whose turn budget ran out is asked to answer from what it already gathered, and the answer is <em>degraded</em> — afterwards it is indistinguishable from a confident one unless the record says otherwise. It carries a <code>stopped early</code> badge, live and on reload alike. A <code>truncated</code> badge answers the other half: a response cut off mid-sentence by the model's own output limit.</p></li><li><p><strong>A plan is a tree, and it renders as one.</strong> A block step (<code>across:</code>,
+what it spent and where it ran on its own row.</p>
+<ul>
+<li>
+<p><strong>Spend is shown against the ceiling it was spent under</strong>, on the agent step's own row: its header names the model and totals the tokens, cache hits and cost, and its body breaks them down and ends <code>of &lt;ceiling&gt;</code>, so it reads <code>$0.42 of 2,000,000 tokens</code> — or <code>$3.00</code> for a CLI agent, which is metered in dollars — which answers a question <code>500,000</code> alone does not. The ceiling is the agent's per-invocation one (an <code>across:</code> block's shared <code>budget:</code> is on the job page instead). It comes from the configuration currently loaded, so it is shown only for a run whose recorded config sha still matches it — a run started before an edit says <code>config changed</code> instead. That is deliberate and not a limitation to route around: a recorded revision stores its source but not its include files, so a run older than the last edit cannot be reconstructed, and &quot;what was this capped at when it failed&quot; is exactly the question a stale number would answer wrongly.</p>
+<p>The ceiling distinguishes <code>uncapped</code> from <code>unknown</code>, and the difference is load-bearing. A ceiling belongs to the <strong>agent</strong>, while spend is recorded against the <strong>step</strong> — the same string for an ordinary step, and not for an <code>across:</code> cell, which renames itself. <code>uncapped</code> means the loaded configuration says that agent has no ceiling; <code>unknown</code> means the step's name resolved to no agent here. Reading a miss as <code>uncapped</code> would state the opposite of the truth for a step that had a ceiling, on the run where the ceiling is why it died.</p>
+</li>
+<li>
+<p><strong>A finish reason that outlived its step says so.</strong> <code>finish</code> on an agent step is the <em>provider's</em> word about the last request that completed — for a CLI agent, the last invocation's. A step whose first message finished cleanly and then ran out of a pooled <code>max_turns:</code> or <code>budget: usd</code> before the next message was asked records <code>success</code> on a step that failed, so it reads <code>success — step failed</code>. The provider's word is annotated, never overwritten: it is the only record of how the model itself stopped.</p>
+</li>
+<li>
+<p><strong>A step that stopped early says so.</strong> An agent whose turn budget ran out is asked to answer from what it already gathered, and the answer is <em>degraded</em> — afterwards it is indistinguishable from a confident one unless the record says otherwise. It carries a <code>stopped early</code> badge, live and on reload alike. A <code>truncated</code> badge answers the other half: a response cut off mid-sentence by the model's own output limit.</p>
+</li>
+<li>
+<p><strong>A plan is a tree, and it renders as one.</strong> A block step (<code>across:</code>,
 <code>in_parallel:</code>, <code>race:</code>, <code>ensemble:</code>, <code>do:</code>, <code>try:</code>) holds the steps that ran
 inside it, indented under a guide rail, and folding the block folds its whole
 subtree. A triggering <code>get:</code> holds the entire build its version set off,
-which is what it already is — the get does not finish until that build does.</p></li><li><p><strong>A folded block still says where it stands.</strong> Its row carries the count of
+which is what it already is — the get does not finish until that build does.</p>
+</li>
+<li>
+<p><strong>A folded block still says where it stands.</strong> Its row carries the count of
 what is inside it — <code>3 steps · 2 passed · 1 failed</code> — because the rows that
 would otherwise answer are folded away with it. A block wrapping a single
 step carries no count unless that step failed: one child says nothing its own
-row does not.</p></li><li><p><strong>Only the path to a failure or to live work opens by default.</strong> A reader
+row does not. An <code>across:</code> matrix counts every cell from the moment it starts,
+so a running one says how much is left — <code>8 steps · 3 passed · 1 running · 4 to go</code> — and one that <code>fail_fast:</code>, a budget or a deadline stopped early says how
+many cells were <code>not run</code>. Cells passed over as unchanged count as <code>skipped</code>.</p>
+</li>
+<li>
+<p><strong>Only the path to a failure or to live work opens by default.</strong> A reader
 opening a finished run came for what broke, so a failed, errored or
 aborted step opens, and so does every block holding one; while a run is
 live, so does a running block and the agent whose conversation is
@@ -141,23 +383,38 @@ streaming in. A put opens
 on the version it produced, and a step the run never heard the end of opens
 too. Everything else — a passed agent's transcript, a passed block, a
 failure a <code>try:</code> tolerated, a sibling <code>fail_fast:</code> aborted — is one click
-or e away. A row you open, close or focus stays the way you left
-it, including across the reload when the run ends.</p></li><li><p><strong>The rail lights along the branch that is working.</strong> While a run is in
+or <!-- raw HTML omitted -->e<!-- raw HTML omitted --> away. A row you open, close or focus stays the way you left
+it, including across the reload when the run ends.</p>
+</li>
+<li>
+<p><strong>The rail lights along the branch that is working.</strong> While a run is in
 flight, every block holding something still running is marked, so a reader
 who has folded half the page still knows where to look. A failed branch is
 not marked the same way — the counts above already carry the failure up every
-ancestor.</p></li><li><p><strong>The job's other runs are one click away, on the page.</strong> A strip under
+ancestor.</p>
+</li>
+<li>
+<p><strong>The job's other runs are one click away, on the page.</strong> A strip under
 the header lists this job's recent runs, newest first, as status-colored
 chips — the one you are on is marked, a trigger that has not become a run
 yet leads with a <code>queued</code> chip to its follow page, and <code>all runs</code> opens the
-job's detail page. It refreshes on its own, so an older run of a job says
-when a newer one starts.</p></li><li><p><strong>Keyboard</strong>: j/k walk the tree, e/c
-expand and collapse everything, enter toggles, and f
+run history narrowed to this job. It refreshes on its own, so an older run of a job says
+when a newer one starts.</p>
+</li>
+<li>
+<p><strong>Keyboard</strong>: <!-- raw HTML omitted -->j<!-- raw HTML omitted -->/<!-- raw HTML omitted -->k<!-- raw HTML omitted --> walk the tree, <!-- raw HTML omitted -->e<!-- raw HTML omitted -->/<!-- raw HTML omitted -->c<!-- raw HTML omitted -->
+expand and collapse everything, <!-- raw HTML omitted -->enter<!-- raw HTML omitted --> toggles, and <!-- raw HTML omitted -->f<!-- raw HTML omitted -->
 jumps to the innermost failure — the step that actually broke, rather than
-the outermost block that reports it.</p></li><li><p><strong>A cached step is folded and dimmed</strong>, labeled <code>unchanged — replayed from cache</code>. The steps a chain-skip swallowed are shown too, for the same reason:
+the outermost block that reports it.</p>
+</li>
+<li>
+<p><strong>A cached step is folded and dimmed</strong>, labeled <code>unchanged — replayed from cache</code>. The steps a chain-skip swallowed are shown too, for the same reason:
 a transcript that stops at the cache hit reads as a truncated run rather
-than a cheap one.</p></li><li><p><strong>A failed run leads with where it broke</strong>: its header names the innermost
-failing step — the one that actually broke, which f also jumps
+than a cheap one.</p>
+</li>
+<li>
+<p><strong>A failed run leads with where it broke</strong>: its header names the innermost
+failing step — the one that actually broke, which <!-- raw HTML omitted -->f<!-- raw HTML omitted --> also jumps
 to — as a link, and the error is read on that step, once. The head carries
 an error only when no step holds it: a run that died on an image pull, a
 placement or a resource check before any step failed. The page also says
@@ -166,7 +423,10 @@ content hashes, so each step whose inputs, command, or prompt actually moved
 carries a <code>changed</code> mark on its own row (<code>new</code> for a step that run did not
 have), and the line under the header counts them. A step that broke
 because its content moved carries <code>changed</code>; one that failed with the same
-content as before does not; hooks are never compared.</p></li><li><p><strong>Every run says who or what started it</strong>, after when it started: a
+content as before does not; hooks are never compared.</p>
+</li>
+<li>
+<p><strong>Every run says who or what started it</strong>, after when it started: a
 person by name and where the name came from (<code>by ops (local)</code>), or what
 stood in for one (<code>by new version of repo</code>, <code>by webhook: push</code>,
 <code>by upstream jobs passed</code>, <code>by more versions to build</code>). A retry says what it repeated first
@@ -174,36 +434,80 @@ stood in for one (<code>by new version of repo</code>, <code>by webhook: push</c
 starter. A run started from a terminal with <code>steps run</code> names whoever ran
 the command, marked <code>(this machine, unverified)</code>: nothing checked that
 name, and the page says so in words. A run recorded before steps kept this
-names nobody rather than guessing.</p></li><li><p><strong>Every run names the configuration it executed</strong>, linking the pipeline as
+names nobody rather than guessing.</p>
+</li>
+<li>
+<p><strong>Every run names the configuration it executed</strong>, linking the pipeline as
 it was when that run started — which the file on disk no longer holds once
 anyone edits it. When a failed run's configuration differs from the last
 passed one's, the page says so above the step diff and links both, because
-"the steps moved because the pipeline did" and "the steps moved on their
-own" are different problems and the step diff alone cannot tell them apart.</p></li><li><p><strong>A put opens on the version it produced</strong>, <code>put: image (version: {...})</code>,
+&quot;the steps moved because the pipeline did&quot; and &quot;the steps moved on their
+own&quot; are different problems and the step diff alone cannot tell them apart.</p>
+</li>
+<li>
+<p><strong>A put opens on the version it produced</strong>, <code>put: image (version: {...})</code>,
 as a get's row opens on the version it fetched — or says <code>(no version)</code>
 when its <code>out:</code> printed none. The note that the put made the rest of the
-chain uncacheable sits on the same row.</p></li><li><p><strong>A task step expands into what it printed.</strong> Output is captured as it
+chain uncacheable sits on the same row.</p>
+</li>
+<li>
+<p><strong>A task step expands into what it printed.</strong> Output is captured as it
 prints and bounded at 32KB per step (see <a href="#live-runs">Live runs</a>). Recorded
 whichever way the step ended, and especially when it failed: the error a
 task returns names the exit status, and an assert mismatch names the
 expectation — neither carries the output that explains either. A step that
 printed nothing is not expandable at all, so a chevron never promises detail
-that is not there.</p></li><li><p><strong>An agent step expands into its conversation</strong>: the model's text each turn,
+that is not there.</p>
+</li>
+<li>
+<p><strong>An output the record cut keeps its middle, in the state database.</strong> When a step
+prints past the 32KB record, the whole of it is stored as it prints, and the
+record's line says <code>full output kept</code>. The step's row then links <code>full output</code>, served as plain text at
+<code>/p/&lt;pipeline&gt;/runs/&lt;run&gt;/steps/&lt;step&gt;/output/&lt;n&gt;</code> behind the same
+sign-in, role and <code>access:</code> checks as the run page: a viewer who may not see
+the run gets the answer the run page gives them. What is stored is written
+after the secret scrubber, so a value masked in the record is <code>***</code> there
+too, and it stops at 64MiB with a line saying how much more was dropped. A
+step that fits in the record stores nothing. <code>steps runs output &lt;run&gt; &lt;step&gt; -p &lt;pipeline&gt;</code> prints the same whole output in a terminal, and the record
+itself for a step that stored nothing. Leaving the step off — <code>steps runs output &lt;run&gt; -p &lt;pipeline&gt;</code> — lists the steps that recorded output
+instead, one per line, in the order each first did — a name holding a
+control character or line break prints Go-quoted (<code>&quot;two\nlines&quot;</code>), and
+that quoted line is accepted back as <code>&lt;step&gt;</code>; a step still printing
+joins the list when it finishes, the list naming only what this command can
+print. How, and for how long, is under <a href="#live-runs">Live runs</a>.</p>
+</li>
+<li>
+<p><strong>An agent step expands into its conversation</strong>: the model's text each turn,
 every tool call, and any sub-agent delegation nested underneath, closing with
 the step's <code>answer</code>. Each model reply carries how long the request behind it
 took, measured from when that request was sent (hover it for both times, in
 UTC); a reply that took more than a tenth of the step's <code>timeout:</code> is flagged,
 so the slow ones stand out on a folded page. A step that failed while waiting
 on the model says how long that last request had been in flight — for a
-timed-out step, usually the answer to where the time went.</p></li><li><p><strong>Every payload is rendered as JSON, not printed.</strong> A call's arguments, a
+timed-out step, usually the answer to where the time went. Its system and
+opening prompts are the same on every run of a job, so each is one line —
+its first words and size — that opens in place.</p>
+</li>
+<li>
+<p><strong>Which image a step ran in is named whole once, in its body</strong>: the step's
+placement line starts with the <code>get</code> it came from and the whole reference
+(<code>image toolchain → alpine@sha256:…</code>), then the machine. Its row only points
+at it: a tag as written (<code>golang:1.25</code>), an image pinned by digest cut to its
+first twelve characters (<code>[af8016cedcbf]</code>), never cut shorter at any width.</p>
+</li>
+<li>
+<p><strong>Every payload is rendered as JSON, not printed.</strong> A call's arguments, a
 tool result, a node's content map, a resource version: parsed and
 highlighted, in the order they were recorded. A document that arrived escaped
-inside a string — <code>read_file</code> returns <code>{"content": "…"}</code>, and that content is
+inside a string — <code>read_file</code> returns <code>{&quot;content&quot;: &quot;…&quot;}</code>, and that content is
 often JSON itself — is shown as the document it is, unescaped, still inside
 its quotes so the nesting stays legible. Small payloads sit on the row; a
 bulky one folds behind a summary that names what is inside it (<code>content · 555 B</code>), so one 30KB tool result cannot bury the conversation around it. A
 string value that is not itself JSON is sniffed for a language — Go, YAML,
-a diff, a shebang script — and colored the same way, line by line.</p></li><li><p><strong>What was written for a reader is rendered; what was written to the model,
+a diff, a shebang script — and colored the same way, line by line.</p>
+</li>
+<li>
+<p><strong>What was written for a reader is rendered; what was written to the model,
 and what a program produced, is shown literally and colored.</strong> A model's
 answer, and its running commentary mid-conversation, is markdown — headings,
 lists, tables, emphasis, because that is what a model writes for a person to
@@ -216,62 +520,135 @@ a Go file, an unfenced JSON blob — through the same highlighter <code>/docs</c
 Detection is best-effort over a fragment that may be truncated mid-token, and
 it declines rather than guesses: anything it cannot tell apart from prose
 renders as plain text. No detected language is ever named on the page — a
-guess is not a fact, unlike the byte counts and worker names beside it.</p><p>Rendered markdown's renderer is a deliberately narrowed one, because the text
+guess is not a fact, unlike the byte counts and worker names beside it.</p>
+<p>Rendered markdown's renderer is a deliberately narrowed one, because the text
 came from a model. Raw HTML is dropped rather than parsed. A <code>javascript:</code> or
 <code>data:</code> link renders with no destination, and every surviving link carries
-<code>rel="noopener noreferrer nofollow"</code>. <strong>Images are never fetched</strong> — an
+<code>rel=&quot;noopener noreferrer nofollow&quot;</code>. <strong>Images are never fetched</strong> — an
 <code>![](http://…)</code> in a review is a request the browser makes on its own, so the
 page shows the alt text and the host it wanted instead. Headings mint no
-anchor ids, which are the page's own (<code>#step-…</code>) to hand out.</p></li><li><p><strong>A CLI-backed agent reads the same as a hosted one.</strong> An agent whose
+anchor ids, which are the page's own (<code>#step-…</code>) to hand out.</p>
+</li>
+<li>
+<p><strong>A CLI-backed agent reads the same as a hosted one.</strong> An agent whose
 <code>source.model:</code> is a CLI (<code>@claude/sonnet</code>) runs its own tool loop in a
 subprocess, so steps reads that subprocess's transcript as it streams and
 publishes the same turns: the model's text, every tool call, and every
 result. They appear live while the step runs and are stored with it
-afterwards, so the node page's conversation works for a CLI step too.</p></li><li><p><strong>What a step cost</strong>, when anything reported it. A CLI meters itself and
-prints a figure when it exits; the HTTP paths report tokens and leave pricing
-to whoever knows the rate card. A run where nothing reported one says
+afterwards, so the node page's conversation works for a CLI step too.</p>
+</li>
+<li>
+<p><strong>What a step cost</strong>, when anything reported it. A CLI meters itself and
+prints a figure when it exits, and OpenRouter prices every response; the
+other HTTP paths report tokens and leave pricing to whoever knows the rate
+card. A run where nothing reported one says
 <code>unpriced</code> rather than <code>$0.00</code>, which would read as free, and a run where
 only some steps did says <code>$0.42+3?</code> — a bill for three of six steps
-presented as the whole one is the same lie in the other direction.</p></li><li><p><strong>Which machine a step ran on</strong>, on that step's own row, for a step that was
+presented as the whole one is the same lie in the other direction.</p>
+</li>
+<li>
+<p><strong>Which machine a step ran on</strong>, on that step's own row, for a step that was
 placed: the tag, the platform the worker reported,
 how many bytes had to be pushed to it and how many came back, the identity
 it ran as, and the machine — plus the image if the step ran in a container
-on it. A worker that named no identity — every
+on it, with the digest it resolved to there (shortened; the row's head names
+the image, and hovering it shows the digest). A worker that named no identity — every
 docker+ worker, whose step runs as its image's user — leaves it out rather
-than inventing <code>0:0</code>, which would read as root.</p><p>There is deliberately <strong>no cost column</strong>: what an instance-hour actually
+than inventing <code>0:0</code>, which would read as root.</p>
+<p>There is deliberately <strong>no cost column</strong>: what an instance-hour actually
 cost is not knowable from inside a run — list prices ignore Savings Plans
 and Reserved Instances, a spot instance's paid price is reported by no API,
 and real billing lands up to a day later. That is the opposite call from
 spend above, where the <em>provider</em> reports the dollars and steps only records
-what it was told. <code>steps runs where -p &lt;pipeline></code> reads the same rows in a
-terminal.</p></li><li><p><strong>Every hash is a link</strong> to the node page, and <strong>every step has one too</strong> —
+what it was told. <code>steps runs where -p &lt;pipeline&gt;</code> reads the same rows in a
+terminal.</p>
+</li>
+<li>
+<p><strong>Every hash is a link</strong> to the node page, and <strong>every step has one too</strong> —
 the <code>#</code> beside its name is a URL you can paste at someone, and it opens the
-step it names.</p></li></ul><h2 id="activity">Activity</h2><p><code>/activity</code> — an admin's page, reached from the menu under your name on a
+step it names.</p>
+</li>
+</ul>
+<h3 id="test-results-test_reports">Test results (<code>test_reports:</code>)</h3>
+<p>A task step can name the JUnit XML files its command writes. <strong>JUnit XML</strong> is the file format most test tools can write their results in (Go through gotestsum, pytest, RSpec, Vitest, Jest, Maven and most others). When the command ends, <strong>pass or fail</strong>, steps reads every file the globs match and merges them, and the step's row says how many tests failed — <code>2 of 1,298 tests failed</code> — before anything is opened. Its body starts with one line of counts (failed, passed, skipped, how many reports, the time the tests took) and then each failing test, folded, with its suite and duration: open one to read what it said. The terminal prints the same count as one line, <code>tests: 2 of 1,298 failed (3 reports)</code>.</p>
+<pre class="hl"><code><span class="hl-nt">jobs</span><span class="hl-p">:</span>
+  - <span class="hl-nt">name</span><span class="hl-p">:</span> unit
+    <span class="hl-nt">plan</span><span class="hl-p">:</span>
+      - <span class="hl-nt">task</span><span class="hl-p">:</span> test
+        <span class="hl-nt">test_reports</span><span class="hl-p">:</span> <span class="hl-p">[</span>reports/*.xml]
+        <span class="hl-nt">run</span><span class="hl-p">:</span> <span class="hl-p">|</span><span class="hl-s">
+          mkdir -p reports
+          cat &gt; reports/checkout.xml &lt;&lt;&#39;EOF&#39;
+          &lt;testsuite name=&#34;checkout&#34;&gt;
+            &lt;testcase classname=&#34;checkout&#34; name=&#34;adds an item&#34; time=&#34;0.01&#34;/&gt;
+            &lt;testcase classname=&#34;checkout&#34; name=&#34;applies a coupon&#34; time=&#34;0.03&#34;&gt;
+              &lt;failure message=&#34;total = 4200, want 3780&#34;/&gt;
+            &lt;/testcase&gt;
+          &lt;/testsuite&gt;
+          EOF
+          exit 1</span>
+    <span class="hl-nt">assert</span><span class="hl-p">:</span>
+      <span class="hl-nt">execution</span><span class="hl-p">:</span> <span class="hl-p">[</span>test]
+      <span class="hl-nt">outcome</span><span class="hl-p">:</span> failed
+</code></pre><ul>
+<li><strong>The exit code decides the step, never the report.</strong> A step whose report lists no failures but whose command exits 1 is red, and one whose report lists failures but exits 0 is green. The report says <em>which</em> tests, not <em>whether</em>.</li>
+<li><strong>Globs are relative to the step's working directory</strong>, and <code>*</code> and <code>?</code> match within one directory (<code>reports/*.xml</code>, <code>target/surefire-reports/TEST-*.xml</code>). An absolute path, one that climbs out with <code>..</code>, and a <code>[</code> class are load errors. A matched file that is a symlink, or sits under a symlinked directory leading out of the working directory, is not read.</li>
+<li><strong>A failing step with no report says so.</strong> If the step fails and no file matches — the test runner crashed before writing one — the step gets one warning line, so a missing block is never read as &quot;no failures&quot;. A file that is not JUnit XML gets a warning too, and is not counted; neither ever fails the step.</li>
+<li><strong>What is kept is bounded, whatever the suite.</strong> Passed tests are counted and never listed. At most 20 failing tests are kept per step, in report-name order, each message cut at 2 KB with terminal colour codes removed; the line under them says how many were left out (<code>20 of 312 failures shown</code>) and the counts above stay true. A report is read in pieces, never whole: at most 256 files, 16 MB each and 32 MB together, and anything over is said in a warning.</li>
+<li><strong>Each attempt reports for itself.</strong> Before each attempt after the first, steps deletes the files the globs match, so an attempt that crashes before writing its report is not credited with the last one's. The page shows the last attempt's results.</li>
+<li><strong>A step that timed out or was aborted reads no report</strong>, the same as it brings back nothing else (see <a href="infra.html#what-travels-and-what-stays">infra.md</a>).</li>
+<li><strong>It works wherever the step ran.</strong> In an <code>image:</code> or on a worker, a failed step's files stay where it ran; steps reads the matched reports there, before the step's container or session closes, so only the reports travel — not the tree.</li>
+<li><strong>It is never part of the cache key.</strong> Changing <code>test_reports:</code> does not re-run a cached step, and a step reused from the cache ran no command, so it shows no test results.</li>
+</ul>
+<h2 id="activity">Activity</h2>
+<p><code>/activity</code> — an admin's page, reached from the menu under your name on a
 server you sign in to — is the log of what people did to the daemon's
 pipelines, newest first, across every pipeline: who set one, triggered or
 retried a job, approved or rejected, answered a question, aborted, paused,
 released, renamed, destroyed, or connected, tested or disconnected an MCP
 server. Each line says when, who,
 what, and to which pipeline, and the job, run, revision or page it touched
-is a link.</p><ul><li><strong>Every name narrows it.</strong> Click a person, an action or a pipeline and the
+is a link.</p>
+<ul>
+<li><strong>Every name narrows it.</strong> Click a person, an action or a pipeline and the
 log shows only those; what it is narrowed by is said above the table, each
-with an <code>×</code> to drop it, and the URL is the filter — send it to someone.</li><li><strong>People, not machinery.</strong> A run a new version started is not here: it says
+with an <code>×</code> to drop it, and the URL is the filter — send it to someone.</li>
+<li><strong>People, not machinery.</strong> A run a new version started is not here: it says
 <code>by new version of repo</code> on the run itself. Keeping the log to what people
 did is what stops a busy poll pushing their actions out of a log bounded by
-count.</li><li><strong>Destroying a pipeline does not erase its history.</strong> Its lines stay, under
+count.</li>
+<li><strong>Destroying a pipeline does not erase its history.</strong> Its lines stay, under
 the name it had, marked <code>gone</code>, and the destroy is one of them. A rename
-keeps its history too, and answers to the new name.</li><li><strong>Only what happened is recorded.</strong> A refused action — a read-only server,
-a pipeline that would not load — leaves no line.</li><li><strong>Bounded by count</strong>, <code>--activity-history</code> (default 10,000), the oldest
+keeps its history too, and answers to the new name.</li>
+<li><strong>Only what happened is recorded, with one exception.</strong> A refused action — a
+read-only server, a pipeline that would not load — leaves no line, except a
+destroy: it is recorded as it is asked, because once it succeeds there is no
+pipeline left to record it through, so a destroy of an existing pipeline that
+is then refused (a build still running, a read-only server) leaves its line
+too, an audit of who tried. One from a person without the admin role is
+turned away before it is recorded. Nor does a
+decision that changed nothing: a second operator approving what the first
+already rejected, a double-clicked answer, or a form naming an approval or
+question that no longer waits is settled on with the usual redirect, and
+only the decision that took effect is in the log.</li>
+<li><strong>Bounded by count</strong>, <code>--activity-history</code> (default 10,000), the oldest
 dropped first, whichever pipeline they belong to. Names in it are personal
-data; that bound is how long they are kept.</li><li>On a server nobody signs in to, the who is <code>—</code>.</li></ul><h2 id="live-runs">Live runs</h2><p>A run still in flight streams to the page over server-sent events: steps
+data; that bound is how long they are kept.</li>
+<li>On a server nobody signs in to, the who is <code>—</code>.</li>
+</ul>
+<h2 id="live-runs">Live runs</h2>
+<p>A run still in flight streams to the page over server-sent events: steps
 appear as they start, tool calls arrive as the model makes them, and the page
-settles into its final state when the run ends.</p><p>The stream is built on the same rows the finished-run page reads, so a run
+settles into its final state when the run ends.</p>
+<p>The stream is built on the same rows the finished-run page reads, so a run
 watched live and the same run opened an hour later show the same thing, and a
 dropped connection costs nothing but a reconnect. It also means the UI shows
 runs it did not start — a <code>steps run</code> in another terminal against the same
-pipeline appears here as it happens.</p><p>Recording is the runner's job, not the UI's: <strong>every</strong> run persists its events
+pipeline appears here as it happens.</p>
+<p>Recording is the runner's job, not the UI's: <strong>every</strong> run persists its events
 (<code>run_events</code>), whether or not anything is watching. A job started from a
-terminal leaves the same record as one started from the browser.</p><p>A task's output arrives the same way — a task with <code>assert:</code> or <code>fix:</code> too —
+terminal leaves the same record as one started from the browser.</p>
+<p>A task's output arrives the same way — a task with <code>assert:</code> too —
 and so does what a get's <code>in:</code> or a put's <code>out:</code> prints to stderr; their
 stdout is not recorded, because <code>out:</code>'s is the version the resource protocol
 reads, not something to show. A <code>check</code> records nothing. While the command
@@ -286,48 +663,205 @@ finished build should cost the same on disk however much it printed. A build
 that dies mid-step keeps them, as the only record of what that step said. A
 progress bar's carriage returns are collapsed to the value a terminal would
 show, one per piece, rather than kept as the thousands of lines they would
-otherwise be.</p><h2 id="following-a-run-you-started">Following a run you started</h2><p>Triggering does not drop you back on a list to refresh. A trigger lands on a
+otherwise be.</p>
+<p>What the bound leaves out is not lost. A step that prints past it has every
+byte the record would have held without the bound stored in the state
+database, in 256KiB rows keyed by run, step and <code>n</code> (which counts that step's
+kept outputs, one per attempt), and the run page's <code>full output</code> link streams
+them back in order. Nothing is stored until the output has outgrown the
+record, so a step that fits costs no extra rows, and there is no file or
+directory to configure: sqlite and Postgres hold it alike, and <code>steps run</code> and
+<code>steps test</code> keep it in the state file beside the pipeline the same way. The
+rows go with their run (a run <code>run_history:</code> reaps, or a destroyed pipeline's
+runs; see <a href="infra.html#how-much-history-to-keep-run_history">infra.md</a>), so
+nothing sweeps them separately. They are real database rows: a runaway step
+costs up to 64MiB of state until its run is reaped, and a lower <code>run_history:</code>
+bounds that.</p>
+<h2 id="language">Language</h2>
+<p>The browser UI speaks English, Simplified Chinese (<code>zh-CN</code>), Japanese (<code>ja</code>), Spanish (<code>es</code>) and Brazilian Portuguese (<code>pt-BR</code>). The page uses the <code>steps-lang</code> cookie if the reader set one, then the browser's <code>Accept-Language</code>, then English. A browser asking for a close relative gets the nearest language: Traditional Chinese (<code>zh-TW</code>, <code>zh-HK</code>) gets <code>zh-CN</code>, <code>pt</code> and <code>pt-PT</code> get <code>pt-BR</code>, and Galician (<code>gl</code>) gets <code>es</code>. The footer's picker (<code>auto</code> and one link per language, each in its own name) sets or clears that cookie, and <code>auto</code> goes back to asking the browser.</p>
+<p>Only the browser UI is translated. The command line, logs, these docs, pipeline YAML, and the messages the <code>/api</code> routes return stay in English, and where one of them shows on a translated page it is marked <code>lang=&quot;en&quot;</code>. The words <code>pipeline</code>, <code>job</code>, <code>step</code>, <code>resource</code>, <code>agent</code>, <code>task</code>, <code>get</code> and <code>put</code> stay English everywhere, because they are what people type in YAML. Durations, timestamps and counts such as <code>4m 05s</code> and <code>34,500</code> are spelled the same in every language.</p>
+<h2 id="following-a-run-you-started">Following a run you started</h2>
+<p>Triggering does not drop you back on a list to refresh. A trigger lands on a
 short waiting page that reports what the queue is doing and forwards itself to
 the live transcript the moment a worker picks the job up — a queued job has no
 run id until then, which is why there is a waiting room rather than a
 redirect. While it waits it lists what the drain checks before claiming, each
 line <code>✓</code> clear or <code>⟳</code> blocking — the pipeline is not paused, its serial group
-is free, its <code>max_in_flight</code> has room, a worker has claimed it — so the first
-blocking line answers why it has not started, as Concourse's "preparing build"
+is free, its <code>max_in_flight</code> has room, a worker has claimed it, and, only when it holds, that the job is paused — so the first
+blocking line answers why it has not started, as Concourse's &quot;preparing build&quot;
 does. It lists only checks the drain makes: a held job is not one, because a
-person's trigger runs a held job.</p><p>Every status is one word, one glyph and one colour, on every page:</p><table><thead><tr><th>State</th><th>Of</th><th>Drawn</th><th>Meaning</th></tr></thead><tbody><tr><td>queued</td><td>run</td><td><code>○</code> faint</td><td>triggered, not yet claimed by a worker</td></tr><tr><td>running</td><td>run</td><td><code>◐</code> yellow</td><td>in progress</td></tr><tr><td>passed</td><td>run</td><td><code>✓</code> green</td><td>every step succeeded</td></tr><tr><td>failed</td><td>run</td><td><code>✗</code> red</td><td>a step said no</td></tr><tr><td>errored</td><td>run</td><td><code>!</code> red</td><td>the machinery broke: an image, a daemon, a provider</td></tr><tr><td>aborted</td><td>run</td><td><code>■</code> dim</td><td>a person stopped it; not a failure</td></tr><tr><td>paused</td><td>pipeline</td><td><code>⏸</code> blue</td><td>a person paused it; an unpaused pipeline reads <em>active</em></td></tr><tr><td>held</td><td>job</td><td><code>⊘</code> red</td><td>the <a href="infra.html#circuit-breaker-max_consecutive_failures">circuit breaker</a> stopped its automatic triggers</td></tr><tr><td>unreported</td><td>step</td><td><code>?</code> dim</td><td>the run ended before this step reported how it did</td></tr></tbody></table><h3 id="the-tab-mark">The tab mark</h3><p>The browser tab carries a <strong>mark</strong> for whatever the page is about: a run page
+person's trigger runs a held job.</p>
+<p>Every status is one word, one glyph and one colour, on every page:</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>Of</th>
+<th>Drawn</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>queued</td>
+<td>run</td>
+<td><code>○</code> faint</td>
+<td>triggered, not yet claimed by a worker</td>
+</tr>
+<tr>
+<td>running</td>
+<td>run</td>
+<td><code>◐</code> yellow</td>
+<td>in progress</td>
+</tr>
+<tr>
+<td>passed</td>
+<td>run</td>
+<td><code>✓</code> green</td>
+<td>every step succeeded</td>
+</tr>
+<tr>
+<td>failed</td>
+<td>run</td>
+<td><code>✗</code> red</td>
+<td>a step said no</td>
+</tr>
+<tr>
+<td>errored</td>
+<td>run</td>
+<td><code>!</code> red</td>
+<td>the machinery broke: an image, a daemon, a provider</td>
+</tr>
+<tr>
+<td>aborted</td>
+<td>run</td>
+<td><code>■</code> dim</td>
+<td>a person stopped it; not a failure</td>
+</tr>
+<tr>
+<td>superseded</td>
+<td>run, step</td>
+<td><code>»</code> dim</td>
+<td>a newer version of the same group replaced it (<a href="infra.html#supersede--a-newer-push-replaces-the-build-of-an-older-one"><code>supersede:</code></a>); not a failure</td>
+</tr>
+<tr>
+<td>paused</td>
+<td>pipeline</td>
+<td><code>⏸</code> blue</td>
+<td>a person paused it; an unpaused pipeline reads <em>active</em></td>
+</tr>
+<tr>
+<td>paused</td>
+<td>job</td>
+<td><code>⏸</code> blue</td>
+<td>a person paused this job (<a href="#the-rest-of-the-family"><code>steps jobs pause</code></a>); its queued runs wait and the pipeline's other jobs run. A failed or held job stays red</td>
+</tr>
+<tr>
+<td>held</td>
+<td>job</td>
+<td><code>⊘</code> red</td>
+<td>the <a href="infra.html#circuit-breaker-max_consecutive_failures">circuit breaker</a> stopped its automatic triggers</td>
+</tr>
+<tr>
+<td>unreported</td>
+<td>step</td>
+<td><code>?</code> dim</td>
+<td>the run ended before this step reported how it did</td>
+</tr>
+</tbody>
+</table>
+<h3 id="the-tab-mark">The tab mark</h3>
+<p>The browser tab carries a <strong>mark</strong> for whatever the page is about: a run page
 marks that run, every other pipeline page marks the pipeline, and the root
 marks every pipeline at once. The favicon is a disc colored by status, with a
 yellow ring around it while something is running — so a red disc with a ring
-reads "broken, and a fix is building". The title leads with the same glyphs.
+reads &quot;broken, and a fix is building&quot;. The title leads with the disc's glyph
+alone, since text cannot circle it; the icon beside it carries the ring.
 A pipeline is colored by each job's latest <em>finished</em> run: red when any of
 them failed or errored, blue while paused, green otherwise. The mark follows
 the page as it refreshes, and a run page's mark changes the instant the run
 ends, so a tab left in the background reports the outcome without being
-reopened.</p><p>The jobs graph refreshes itself every couple of seconds, in place — it keeps
+reopened.</p>
+<p>The jobs graph refreshes itself every couple of seconds, in place — it keeps
 your scroll position rather than reloading the page — and pauses while the
-tab is hidden.</p><h2 id="the-action-bar">The action bar</h2><p>Every action on a pipeline's pages lives in one bar under the nav, in the same
+tab is hidden.</p>
+<h2 id="the-action-bar">The action bar</h2>
+<p>Every action on a pipeline's pages lives in one bar under the nav, in the same
 place on every page: the pipeline's <strong>Pause</strong> at the left, what this page's job
 or run can have done to it at the right. Each button's tooltip says what it
 does. A paused pipeline turns the bar blue and its button reads <strong>Unpause</strong>;
-buttons that would start something are disabled, and say why when hovered.</p><table><thead><tr><th>Page</th><th>Right-hand buttons</th></tr></thead><tbody><tr><td>a job</td><td><strong>↻ Trigger</strong>, and <strong>Release</strong> when the breaker holds it</td></tr><tr><td>a run, finished</td><td><strong>↻ Trigger</strong> (a new run of its job) and <strong>⟲ Retry</strong> (this run again)</td></tr><tr><td>a run, live</td><td><strong>↻ Trigger</strong> and <strong>■ Abort</strong></td></tr><tr><td>the follow page</td><td><strong>■ Abort</strong> the queued run</td></tr></tbody></table><h2 id="triggering-retrying-approving-releasing">Triggering, retrying, approving, releasing</h2><p>Nine controls, each doing what a CLI verb does:</p><ul><li><strong>Trigger</strong> enqueues the job into the durable trigger
+buttons that would start something are disabled, and say why when hovered.</p>
+<table>
+<thead>
+<tr>
+<th>Page</th>
+<th>Right-hand buttons</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a job</td>
+<td><strong>↻ Trigger</strong>, and <strong>Release</strong> when the breaker holds it</td>
+</tr>
+<tr>
+<td>a run, finished</td>
+<td><strong>↻ Trigger</strong> (a new run of its job) and <strong>⟲ Retry</strong> (this run again)</td>
+</tr>
+<tr>
+<td>a run, failed</td>
+<td>as finished, plus <strong>⏵ Resume from <em>step</em></strong> when the run can continue where it stopped</td>
+</tr>
+<tr>
+<td>a run, live</td>
+<td><strong>↻ Trigger</strong> and <strong>■ Abort</strong></td>
+</tr>
+<tr>
+<td>the follow page</td>
+<td><strong>■ Abort</strong> the queued run</td>
+</tr>
+</tbody>
+</table>
+<h2 id="triggering-retrying-approving-releasing">Triggering, retrying, approving, releasing</h2>
+<p>Eleven controls, each doing what a CLI verb does:</p>
+<ul>
+<li><strong>Trigger</strong> enqueues the job into the durable trigger
 queue <code>steps web</code> uses — the same queue this process's own polling fills.
 <code>steps web</code> drains it in-process by calling <code>pipeline.RunJob</code> — there is no
 second execution path, so a job run from a browser gets the same caching,
 hooks, serial groups, and recording as any other. A trigger builds the newest versions the job has not built, and honors the cache,
-which on an unchanged pipeline correctly does almost nothing; Retry, or <code>steps run --force</code> from a terminal, is how to run unchanged steps again. A job the breaker holds is still triggered, since the breaker stops only automatic triggers.</li><li><strong>Retry</strong> is <code>fly rerun-build</code>: a new run, the whole plan from the top, against exactly the versions the run was created with — what <code>steps run --rerun &lt;run></code> does. A <code>version: every</code> job builds each version as a run of its own, so Retry rebuilds that one version. Nothing that arrived since joins it, <code>passed:</code> is not asked again, and it takes no version, so it disturbs no other build. It skips the step cache, since a retry of a run that passed would otherwise do nothing. The new run links the run it retried, and a retry of an old run does not become its job's status — only a retry of the job's latest run does, as in Concourse. See <a href="conformance.html">conformance.md</a>.</li><li><strong>Approve / Reject</strong> on an <code>approval:</code> step, with the reason recorded — the
+which on an unchanged pipeline correctly does almost nothing; Retry, or <code>steps run --force</code> from a terminal, is how to run unchanged steps again. A job the breaker holds is still triggered, since the breaker stops only automatic triggers.</li>
+<li><strong>Retry</strong> is <code>fly rerun-build</code>: a new run, the whole plan from the top, against exactly the versions the run was created with — what <code>steps run --rerun &lt;run&gt;</code> does. A <code>version: every</code> job builds each version as a run of its own, so Retry rebuilds that one version. Nothing that arrived since joins it, <code>passed:</code> is not asked again, and it takes no version, so it disturbs no other build. It skips the step cache, since a retry of a run that passed would otherwise do nothing. A run preflight refused recorded no versions, so its retry resolves afresh and takes what it builds — the run it would have been. The new run links the run it retried, and a retry of an old run does not become its job's status — only a retry of the job's latest run does, as in Concourse — though the job is drawn running while any retry runs, as Concourse's is. See <a href="conformance.html">conformance.md</a>.</li>
+<li><strong>Resume from <em>step</em></strong> continues a failed run from the step that failed, in the run's own tree, skipping every step it already finished — what <code>steps run --resume &lt;run&gt;</code> does. It is the same run, put back in flight, not a new one, so the button lands on the run's page. The button names the step the run picks up at, and its tooltip how many finished steps it keeps; it is offered only when there is something to keep and somewhere to keep it: the run failed, finished at least one step after its first <code>get</code>, its tree is still on disk, and no <code>pipeline set</code> since has moved a finished step from its place (a fix to the failed step keeps the button). A run whose tree retention has removed offers only Retry, and asking anyway (<code>steps runs resume</code>, or a tab left open) is refused 409 rather than quietly building from the top — the full run a person pressing Resume chose not to pay for. The same holds if the tree goes between the press and the claim: the queued resume fails, naming Retry. Concourse has no resume; it exists for the plan whose sixth agent fails after five paid for themselves — an exhausted provider key, a rate limit — where Retry would spend all five again. A job with no <code>get</code> is not offered one.</li>
+<li><strong>Approve / Reject</strong> on an <code>approval:</code> step, with the reason recorded — the
 same row <code>steps approvals approve</code> writes, under the name of whoever signed
-in (a decision on a server nobody signs in to reads <code>by web</code>).</li><li><strong>Answer</strong> an <code>ask_user</code> question a step is parked on — one click for an
+in (a decision on a server nobody signs in to reads <code>by web</code>).</li>
+<li><strong>Answer</strong> an <code>ask_user</code> question a step is parked on — one click for an
 offered option, or your own words — the same row <code>steps questions answer</code> writes. See
-<a href="agents.html">agents.md</a>.</li><li><strong>Release</strong> a job the circuit breaker is holding — what <code>steps jobs release</code> does.</li><li><strong>Pause / Unpause</strong> the whole pipeline — what <code>steps pipeline pause</code> throws.
+<a href="agents.html">agents.md</a>.</li>
+<li><strong>Release</strong> a job the circuit breaker is holding — what <code>steps jobs release</code> does.</li>
+<li><strong>Pause job / Unpause job</strong>, in the bar of the job's own page and of each of its runs' pages — what <code>steps jobs pause</code> does. The board's node then
+reads <code>· paused</code>, the root's cell for the job turns blue, and the job's <strong>Trigger</strong> is disabled, saying why.</li>
+<li><strong>Pause / Unpause</strong> the whole pipeline — what <code>steps pipeline pause</code> throws.
 The action bar carries it on every page of the pipeline, and the root lists
 it for every pipeline at once. Each puts you back on the page you pressed it
-from.</li><li><strong>Abort</strong> a running run from its page's bar, or a queued one from the page a
+from.</li>
+<li><strong>Pause all / Resume all</strong>, in the root's action bar (blue while it holds), stops every pipeline at once, as a
+stop gap. It does not touch any pipeline's own pause: while it holds, each
+row and each pipeline's button still say that pipeline's own state, and
+<strong>Resume all</strong> hands every pipeline back exactly that — one paused before
+stays paused. It survives a restart, needs the admin role (it stops
+pipelines whose own rules may not let an operator touch them), and is
+logged as <code>pause all</code> / <code>unpause all</code> against every pipeline it reached.</li>
+<li><strong>Abort</strong> a running run from its page's bar, or a queued one from the page a
 trigger lands on — what <code>steps runs abort</code> asks for. See
-<a href="#aborting-a-run">Aborting a run</a>.</li><li><strong>Connect</strong> an oauth <code>mcp_servers:</code> entry from the
+<a href="#aborting-a-run">Aborting a run</a>.</li>
+<li><strong>Connect</strong> an oauth <code>mcp_servers:</code> entry from the
 <a href="mcp.html#authorizing-from-the-browser-the-mcp-tab">mcp tab</a>, finishing the
-login in the browser you are already in.</li><li><strong>Test</strong> any declared <code>mcp_servers:</code> entry from the same tab — the only
-thing on that page that connects to anything.</li></ul><p><code>--read-only</code> withholds all nine: the controls disappear from the pages and
+login in the browser you are already in.</li>
+<li><strong>Test</strong> any declared <code>mcp_servers:</code> entry from the same tab — the only
+thing on that page that connects to anything.</li>
+</ul>
+<p><code>--read-only</code> withholds all eleven: the controls disappear from the pages and
 the routes refuse. The mcp tab keeps its status column — that a server needs a
 login is a diagnostic a build box should still show, and the row names the CLI
 command instead. The queue is still drained, polling still runs, and
@@ -335,70 +869,195 @@ command instead. The queue is still drained, polling still runs, and
 browser's surface, not about what the process does on its own or about how it
 is deployed. It also serves no <a href="mcp.html#sharing-tools-with-other-agents-mcp_exports"><code>mcp_exports:</code></a>,
 since calling a tool is acting. <code>--listen 0.0.0.0:8088 --read-only</code> is a build box that still has
-to notice new versions; read <a href="#security">Security</a> before you expose one.</p><p><strong>The webhook route is the one exception, deliberately.</strong>
-<code>POST /p/&lt;slug>/hooks/&lt;resource></code> still works under <code>--read-only</code>, and the job
+to notice new versions; read <a href="#security">Security</a> before you expose one.</p>
+<p><strong>The webhook route is the one exception, deliberately.</strong>
+<code>POST /p/&lt;slug&gt;/hooks/&lt;resource&gt;</code> still works under <code>--read-only</code>, and the job
 it enqueues still runs. It is not a UI control: it carries the sender's own
 signature, which is a stronger check than any control above has, and withholding
 it would mean a read-only box could not be the thing GitHub notifies — which is
 most of why a build box is exposed at all. <code>--read-only</code> says a <em>browser</em>
 cannot start work here; it does not say nothing can. If that is what you
 want, do not give the pipeline a <code>type: webhook</code> resource — with none, the
-route is a 404. See <a href="webhooks.html#receiving-deliveries">webhooks.md</a>.</p><h2 id="aborting-a-run">Aborting a run</h2><p>Stopping one run leaves the daemon and every other run alone:</p><pre class="hl"><code>steps runs abort -p app 46UMHVPYRA6YHB7M   <span class="c"># stop a running run</span>
-steps runs abort -p app --queued build     <span class="c"># drop build&#39;s queued run before it starts</span>
-</code></pre><p>or <strong>■ Abort</strong> on the run's page. It means what it means in Concourse:</p><ul><li>The run reads <strong>aborted</strong>, not failed — the status a Ctrl-C gives a
+route is a 404. See <a href="webhooks.html#receiving-deliveries">webhooks.md</a>.</p>
+<h2 id="starting-a-run-from-the-terminal">Starting a run from the terminal</h2>
+<p><code>steps run</code> runs a job on the machine you type it on. To have the <strong>daemon</strong> run it instead, with the logins it holds, in its queue and its history, ask it:</p>
+<pre class="hl"><code>steps runs trigger -p app build                      <span class="hl-c"># queue build, as the Trigger button does</span>
+steps runs trigger -p app review --pin number<span class="hl-o">=</span><span class="hl-m">87</span>     <span class="hl-c"># queue it against the version whose number is 87</span>
+steps runs retry   -p app 46UMHVPYRA6YHB7M           <span class="hl-c"># queue a retry of a recorded run, as its Retry button does</span>
+steps runs resume  -p app 46UMHVPYRA6YHB7M           <span class="hl-c"># continue a failed run from the step that failed, as its Resume button does</span>
+</code></pre><ul>
+<li>A plain trigger merges into a run of that job already waiting, exactly as a second click of the button does.</li>
+<li><strong><code>--pin</code></strong> takes the same <code>field=value</code> pairs <code>steps run --pin</code> takes, and is repeatable. A pinned trigger is a queue row of its own, because it builds something the job's ordinary trigger does not; asking for the same pin twice while it waits is still one run. The pin is stored with the row, so a daemon restarted before the run starts still builds what you asked for. A pin is matched against the versions already recorded first (on a <code>passed:</code> get, the ones upstream passed), and the check runs only when none matches — so a <a href="webhooks.html">webhook</a> delivery, which no check can report, is rebuilt by pinning its <code>id</code>. In a job with several gets, the pin applies to the gets whose versions carry the pinned fields: <code>--pin number=87</code> picks the pull request, and an image beside it whose versions are <code>{digest}</code> takes its own <code>version:</code> pin or its latest. A pin no get takes fails the run rather than building the latest of everything, and a pin that matches several versions builds the newest of them (<a href="resources.html#version-on-a-get-step">resources</a>).</li>
+<li><strong>A pin skips <code>passed:</code></strong>: the pinned run builds the version it names, whether or not the upstream jobs passed it. So on a job with a <code>passed:</code> get, an operator may only pin a version every job in that <code>passed:</code> has passed; pinning anything else needs the <strong>admin</strong> role and is refused 403 otherwise. Without <code>--role</code> rules everyone is an admin. Each constrained resource is judged on its own: a fan-in whose pinned versions passed upstream in different builds is not caught.</li>
+<li><strong><code>--force</code></strong> skips the step cache for that run. It cannot be combined with <code>--pin</code>.</li>
+<li><strong><code>resume</code></strong> continues a failed run in place, keeping what it finished; refused, naming Retry, when the button would not be offered.</li>
+<li><strong><code>retry</code></strong> rebuilds a past run against the versions it was built with, which is Concourse's <code>fly rerun-build</code>.</li>
+<li>Each is refused where the button is: on a <code>--read-only</code> daemon, on a paused pipeline, for a job the configuration no longer names.</li>
+</ul>
+<p><strong><code>--follow</code></strong> (or <code>-w</code>, <code>--watch</code>, as in Concourse's <code>fly trigger-job -w</code>) waits for the run this trigger queued to start, then follows it to its end and exits as it did — 0 for succeeded, the failure code for failed, the abort code for aborted — so <code>steps runs trigger -p app build -w &amp;&amp; deploy</code> deploys only on success. It follows exactly that run: if the trigger merged into a waiting one, two terminals that both asked follow the same run, and a newer run of the job is never picked up by mistake. If the run is aborted before it starts (<code>steps runs abort --queued</code>), the terminal says so and exits as an abort. Ctrl-C detaches and the run goes on, as with <code>steps runs follow</code>. Without <code>--follow</code>, the trigger returns at once; follow it later with <code>steps runs follow -p app --job build</code>.</p>
+<h3 id="a-one-off-from-a-file">A one-off from a file</h3>
+<p><code>steps run</code> with <strong><code>--target</code></strong> hands a job from a pipeline file to a daemon instead of running it here, like Concourse's <code>fly execute</code>, and follows it from your terminal:</p>
+<pre class="hl"><code>steps run ci.yml --job build --target http://127.0.0.1:8088
+export STEPS_TARGET<span class="hl-o">=</span><span class="hl-s">&#34;http://alex:</span><span class="hl-k">$(</span>cat .steps/web-password<span class="hl-k">)</span><span class="hl-s">@ci.example.com:8088&#34;</span>   <span class="hl-c"># the password, out of the command line</span>
+steps run ci.yml --job build --target http://ci.example.com:8088
+</code></pre><ul>
+<li>The daemon validates the file as a set would, on its own machine, and serves it under a pipeline it names itself (<code>one-off.&lt;random&gt;</code>), so a one-off can never replace a pipeline you set. That pipeline is not polled: only the job you named runs, never what a <code>trigger: true</code> resource would start.</li>
+<li>The run is the daemon's — its workers, its logins, its history and its run page, which the terminal prints a link to. Ctrl-C detaches and the run goes on; the detach line names the <code>steps runs follow --target</code> that reattaches.</li>
+<li>The terminal names the one-off as soon as it is queued (<code>queued: build on … as one-off.&lt;random&gt;</code>). If its run is aborted before it starts — <code>steps runs abort -p one-off.&lt;random&gt; --queued build</code>, say, while it waits behind <code>--max-runs</code> — the terminal says so and exits as an abort.</li>
+<li><strong><code>--pin</code></strong> and <strong><code>--force</code></strong> go to the daemon and mean what they mean on <code>steps runs trigger</code>. <code>--force</code> matters even on a new pipeline, because every one-off files its step cache under one scope shared by all one-offs, rather than under the name minted for it: a second one-off of the same file is answered from the first's outputs unless forced. Together they are refused before anything is sent, since the daemon cannot skip the cache for a pinned run.</li>
+<li>The daemon keeps the last <strong><code>--one-off-history</code></strong> finished one-offs (default 10) — each one's run page, transcript and <code>steps runs -p one-off.&lt;random&gt;</code> entry. Once a newer one-off finishes past that count, the oldest finished one is no longer served and everything it recorded is deleted. A one-off still running is never counted or forgotten, and one retried from its page counts as finished when the retry does. <code>0</code> keeps every one. A restart serves the kept one-offs again, still unpolled, and resumes any interrupted run. (Concourse keeps <code>fly execute</code> builds forever, since its build-log retention only trims job builds; here a one-off is a whole pipeline in the list, so it is bounded.)</li>
+<li>It needs the <strong>admin</strong> role, because it is arbitrary commands on the daemon's machine — what a set is. Names starting <code>one-off.</code> are the daemon's own: a set or rename onto one is refused.</li>
+<li>Only the file and its <code>run_file:</code> includes travel, unless you send folders with <code>--input</code> (below). <code>--resume</code>, <code>--replay</code>, <code>--rerun</code> and <code>--db</code> do not apply.</li>
+</ul>
+<p><strong><code>--input GET=PATH</code></strong> uploads a folder from your machine and uses it in place of that <code>get</code>, as Concourse's <code>fly execute -i</code> does — so the run sees your checkout, edits not yet committed included, and a <code>get</code> of a path only your laptop has (<code>uri: /Users/...</code>) can run on a daemon elsewhere:</p>
+<pre class="hl"><code>steps run ci.yml --job build --target http://127.0.0.1:8088 --input src<span class="hl-o">=</span>.
+steps run ci.yml --job build --target http://127.0.0.1:8088 --input src<span class="hl-o">=</span>. --input config<span class="hl-o">=</span>../ci-config --exclude node_modules
+</code></pre><ul>
+<li>Any <code>get</code> in the job may be replaced, one <code>--input</code> each. One the job does not have is refused before anything is sent.</li>
+<li>The replaced get's resource is neither checked nor fetched for the run. The folder is a one-off version of that get: it is never added to the resource's versions, never counts as having passed the job, cannot trigger anything, and never becomes the newest version a later run picks up. Its version is the hash of what was sent (<code>{&quot;upload&quot;: &quot;&lt;sha256&gt;&quot;}</code>), so a second upload of the same files is answered from the step cache, as any repeated work is — <code>--force</code> re-runs it.</li>
+<li><strong>Files git ignores are left out</strong>, as in Concourse: inside a git repository, what is sent is what <code>git ls-files</code> lists — tracked files still on disk, plus untracked files no <code>.gitignore</code> excludes. <strong><code>--include-ignored</code></strong> sends the whole folder instead (the <code>.git</code> directory included). Outside a repository, the whole folder is sent.</li>
+<li><strong><code>--exclude GLOB</code></strong> (repeatable) leaves out what matches, by path or by name: <code>--exclude node_modules</code> drops that directory wherever it is at the top, <code>--exclude '*.log'</code> every log file, <code>--exclude 'build/*'</code> what is under <code>build/</code>.</li>
+<li>Empty directories are not sent, as git does not keep them either. Outputs do not come back (Concourse's <code>-o</code> is not offered).</li>
+<li>The daemon reads every folder before the run is queued, and refuses the lot — starting nothing — once they unpack past <strong><code>--one-off-input-max-bytes</code></strong> (default 1 GiB, <code>0</code> is no limit). The folders are kept with the one-off and deleted when it is forgotten, so a restart that resumes an interrupted one-off resumes it on what it was sent.</li>
+<li><code>--input</code>, <code>--include-ignored</code> and <code>--exclude</code> apply only with <code>--target</code>; a local <code>steps run</code> already reads your folders.</li>
+<li><code>--target</code> is read from the flag only, never from <code>STEPS_TARGET</code>: exported for the control verbs, it would quietly send every local run away. Its credentials are the exception: a <code>--target</code> without any takes <code>STEPS_TARGET</code>'s when both name the same scheme and host, which keeps the password out of the command line (<a href="authentication.html#from-the-cli">authentication.md</a>). <code>steps runs follow --target</code> does the same.</li>
+</ul>
+<p><strong><code>steps runs follow --target &lt;daemon&gt; -p &lt;name&gt; [run]</code></strong> follows a run through the daemon's API rather than the state file, which is how a daemon on another host is followed. It reads one page of events at a time, and each page asks the daemon's access rules again — a pipeline's <code>access:</code> hides those reads exactly as it hides its pages.</p>
+<h3 id="another-branch-without-changing-the-pipeline---source">Another branch, without changing the pipeline (<code>--source</code>)</h3>
+<p><code>steps runs trigger</code> with <strong><code>--source RESOURCE.FIELD=VALUE</code></strong> runs jobs of a pipeline the daemon already holds against something other than what its resources watch — typically another branch — without editing or setting the pipeline again:</p>
+<pre class="hl"><code>steps runs trigger -p app build test --source repo.branch<span class="hl-o">=</span>cool-branch -w
+steps runs trigger -p app build --source repo.branch<span class="hl-o">=</span>cool-branch --pin ref<span class="hl-o">=</span>4b2c9e1 --input config<span class="hl-o">=</span>../ci-config
+</code></pre><ul>
+<li>The run happens in a <strong>one-off copy of the set pipeline</strong> (<code>one-off.&lt;random&gt;</code>), with each named <code>source:</code> field replaced. The daemon checks and fetches the replaced source itself, so no local checkout or pipeline file is needed. The copy is the same kind of one-off as <a href="#a-one-off-from-a-file"><code>steps run --target</code></a>'s: unpolled, admin role, kept under <code>--one-off-history</code>.</li>
+<li><strong><code>--source</code> is repeatable</strong> and may replace any field of any resource's <code>source:</code>; the pipeline needs no opt-in. The value is a plain string. A replaced field is <strong>replaced, not merged</strong>: a <code>((var))</code> or <code>((secret))</code> inside it is gone for this run, so a <code>uri:</code> that carried a credential needs the credential written into the new value. A field the source does not set yet (a <code>branch:</code> left to the default) is added. Before anything is queued the terminal lists each field it replaces (<code>source: repo.branch replaced</code>), and marks one the source did not set <code>ADDED</code>, since that is as likely a typo as a default; it never prints a value, because a <code>uri:</code> may carry a token. A resource the pipeline does not declare is refused.</li>
+<li><strong>Name the jobs to run</strong>, one or several. A job you do not name never runs — it is not even in the copy — so a branch run cannot wander into a deploy you did not ask for. Each named job runs exactly as written, puts included: if you do not want a deploy, do not name the deploy job.</li>
+<li>A named job starts once <strong>the named jobs its <code>passed:</code> reaches</strong> have passed in the copy, on the copy's versions. A job whose upstream fails, or is aborted, never runs, and the terminal says <code>not run: test, as build did not pass</code>.</li>
+<li>A named job whose <code>passed:</code> names a job you did <strong>not</strong> name takes, for that get, the version that job passed <strong>in the real pipeline</strong> — as <code>fly execute --inputs-from</code> takes a job's inputs. When nothing has passed there yet, the trigger is refused. When the gated resource is the one <code>--source</code> replaces, it is refused too, naming the job and the resource: nothing of the new source can have passed a job that never runs, so name that job as well.</li>
+<li><strong><code>--pin</code></strong> applies to every job of the chain (a version of the replaced source, say); <strong><code>--input GET=PATH</code></strong> uploads a folder in place of a get, as with <code>steps run --target</code>, folders only. <code>--force</code> with <code>--pin</code> is still refused. A pin the new source's history lacks is checked from, so a <code>type: git</code> resource can be pinned to any commit its remote still has.</li>
+<li><strong>The real pipeline is untouched.</strong> The copy's versions never count as having passed a job in the real pipeline, never become its newest version, and its runs are the copy's: the <code>passed:</code> graph of the branch the pipeline watches stays clean.</li>
+<li><strong><code>-w</code></strong> follows each named job in turn and exits as the first that did not pass. Whether a job will still run is the daemon's answer (<code>GET /api/pipelines/&lt;copy&gt;/chain</code>), not the terminal's guess, so a job the daemon gave up on — say its upstream was retried from the page and failed — ends the follow with <code>not run</code>. Without <code>-w</code>, the trigger names the copy and returns.</li>
+<li>One job without <code>--source</code> is the ordinary trigger above. Several jobs, or <code>--input</code>, without <code>--source</code> are refused: a chain needs a copy whose versions cannot leak into the real pipeline.</li>
+<li>A restart serves the copy again and resumes what was queued, but queues no more of its chain; a terminal still following says so and ends.</li>
+</ul>
+<p>Concourse has no direct equivalent. Pinning cannot change <code>source:</code>; <code>fly execute --inputs-from</code> runs a single task with uploaded inputs; instanced pipelines (<code>fly set-pipeline --instance-var branch=x</code>) change the branch but need the pipeline written as a template and persist. This is closest to an ephemeral, one-off instanced pipeline.</p>
+<h2 id="aborting-a-run">Aborting a run</h2>
+<p>Stopping one run leaves the daemon and every other run alone:</p>
+<pre class="hl"><code>steps runs abort -p app 46UMHVPYRA6YHB7M   <span class="hl-c"># stop a running run</span>
+steps runs abort -p app --queued build     <span class="hl-c"># drop build&#39;s queued run before it starts</span>
+</code></pre><p>or <strong>■ Abort</strong> on the run's page. It means what it means in Concourse:</p>
+<ul>
+<li>The run reads <strong>aborted</strong>, not failed — the status a Ctrl-C gives a
 <code>steps run</code> too. Its <code>on_abort:</code> and <code>ensure:</code> hooks still run, with the
 60-second grace every abort gets, so the command returns before the run has
-finished stopping.</li><li>Nothing it did is cached as done: running the job again runs the aborted
-step again, and no version is marked as having passed it.</li><li>A placed step is interrupted on its worker rather than orphaned there, and a
+finished stopping.</li>
+<li>Nothing it did is cached as done: running the job again runs the aborted
+step again, and no version is marked as having passed it.</li>
+<li>A placed step is interrupted on its worker rather than orphaned there, and a
 machine the run acquired is given back the way any finished run gives it
-back.</li><li>Its queue row is finalized <strong>aborted</strong>, so a restart does not run it again,
+back.</li>
+<li>Its queue row is finalized <strong>aborted</strong>, so a restart does not run it again,
 the circuit breaker neither counts nor clears it, and its <code>serial:</code> /
-<code>max_in_flight</code> slot frees once the run has actually stopped.</li><li>An aborted queued run keeps its row, reads aborted, and never starts.
+<code>max_in_flight</code> slot frees once the run has actually stopped.</li>
+<li>A step that runs on the daemon's own machine (no <code>image:</code>) is stopped by
+killing its process group. A process the step moved out of that group on
+purpose — <code>setsid</code>, a daemonizing <code>nohup … &amp;</code>, anything that starts a new
+session — is not in it and outlives the abort, reparented to init, as it
+would outlive a Ctrl-C of <code>steps run</code>. A container step has no such gap:
+its container is stopped. Run a step that starts background services in
+an <code>image:</code>.</li>
+<li>An aborted queued run keeps its row, reads aborted, and never starts.
 <code>--queued</code> names a job rather than a run because a queued build has no run
-id yet, and a job has at most one queued at a time.</li></ul><p>It goes through the daemon rather than the database — what it stops is a
+id yet, and a job has at most one queued at a time.</li>
+</ul>
+<p>It goes through the daemon rather than the database — what it stops is a
 context inside that process — so it needs a running <code>steps web</code>, takes
 <code>--target</code> like <code>steps pipeline</code> does, and is refused under <code>--read-only</code>. A
 run this daemon is not executing — one a <code>steps run</code> started against the same
 file, or one a crashed daemon left marked running — is refused with a message
-saying so.</p><h2 id="one-daemon">One daemon</h2><p><code>steps web</code> is the whole long-running mode: it serves the UI, holds the
+saying so.</p>
+<h2 id="keeping-workers-warm">Keeping workers warm</h2>
+<p>A <code>--worker</code> mapping with <code>?min=</code> keeps that many machines of an exclusive pool
+launched (see <a href="infra.html#remote-workers-tags">infra.md</a>). The daemon's floor can
+be changed without a restart:</p>
+<pre class="hl"><code>steps workers floor linux <span class="hl-m">2</span>   <span class="hl-c"># keep two of linux&#39;s machines launched</span>
+steps workers floor linux <span class="hl-m">0</span>   <span class="hl-c"># give back the idle ones; keep none warm</span>
+</code></pre><ul>
+<li>
+<p><strong>A raised floor launches at once</strong>, up to the pool's <code>?max=</code>; a floor above
+<code>?max=</code> is refused, and so is one on a tag whose mapping is not an exclusive
+launch rung, or a tag the daemon's <code>--worker</code> flags do not map.</p>
+</li>
+<li>
+<p><strong>A lowered floor gives back the idle machines above it</strong> — at once, or after
+their <code>?idle=</code> window if the mapping has one. A machine a job is using is
+never taken from it; it goes back when its job ends, if the pool is still
+above the floor.</p>
+</li>
+<li>
+<p><strong>The value lives in the daemon's memory.</strong> A restart goes back to what the
+<code>--worker</code> URL says, so a schedule that lowers the floor in the evening must
+also run after a restart it might have missed. Run it from cron or launchd
+for working hours:</p>
+<pre class="hl"><code><span class="hl-m">0</span> <span class="hl-m">8</span> * * 1-5  steps workers floor linux <span class="hl-m">2</span>
+<span class="hl-m">0</span> <span class="hl-m">19</span> * * 1-5 steps workers floor linux <span class="hl-m">0</span>
+</code></pre></li>
+</ul>
+<p>It takes <code>--target</code> like <code>steps pipeline</code> does, asks for the <strong>admin</strong> role
+(it decides how many machines the daemon pays for), and, like <code>steps pipeline set</code>, is not withheld by <code>--read-only</code>. The daemon logs each change as
+<code>worker.floor_set</code>, and each floor machine it launches, refills or loses as
+<code>worker.warming</code>, <code>worker.warm</code>, <code>worker.warm_failed</code> and <code>worker.warm_reclaimed</code>.</p>
+<h2 id="one-daemon">One daemon</h2>
+<p><code>steps web</code> is the whole long-running mode: it serves the UI, holds the
 pipelines, polls every <code>trigger: true</code> resource, and drains the queue all of
 that fills. There is no separate watcher and no one-shot — a front end that
 drains a queue nothing fills is a runner that looks alive and notices nothing,
-and two processes against one state database claim each other's work.</p><pre class="hl"><code>steps web                      <span class="c"># serve, and poll every 30s</span>
-steps web --interval 5m        <span class="c"># slower</span>
-steps web --max-concurrent <span class="n">4</span>   <span class="c"># up to four queued jobs at a time, per pipeline</span>
-steps web --max-runs <span class="n">6</span>         <span class="c"># and at most six runs at once across all of them</span>
+and two processes against one state database claim each other's work.</p>
+<pre class="hl"><code>steps web                      <span class="hl-c"># serve, and poll every 30s</span>
+steps web --interval 5m        <span class="hl-c"># slower</span>
+steps web --max-concurrent <span class="hl-m">4</span>   <span class="hl-c"># up to four queued jobs at a time, per pipeline</span>
+steps web --max-runs <span class="hl-m">6</span>         <span class="hl-c"># and at most six runs at once across all of them</span>
 </code></pre><p><code>--max-concurrent</code> is per pipeline; <code>--max-runs</code> is the whole daemon's. A
 triggered run that a limit holds back — either flag, a job's <code>serial:</code> or
 <code>max_in_flight:</code>, a paused pipeline — stays <strong>pending</strong>: a row in the queue,
 not a run yet, and the follow page names which limit is holding it. A pending
 run has not started, so a restart keeps it and runs it; a build that was
-going is resumed instead (see <a href="#what-a-restart-does">What a restart does</a>).</p><p><strong>There is no one-shot mode.</strong> A process that never binds has nothing to be
+going is resumed instead (see <a href="#what-a-restart-does">What a restart does</a>).</p>
+<p><strong>There is no one-shot mode.</strong> A process that never binds has nothing to be
 set into, and a server is its own scheduler — run it under systemd as a
 service rather than a timer, and let <code>--interval</code> be the schedule. A job that should run at a
 time of day gets a <a href="resources.html#the-built-in-cron-type"><code>cron</code> resource</a>; the
-interval is only how often that clock is read.</p><ul><li><strong>One poller per pipeline.</strong> Within one pipeline the poller is handed the
+interval is only how often that clock is read.</p>
+<ul>
+<li><strong>One poller per pipeline.</strong> Within one pipeline the poller is handed the
 store handle its drain already uses rather than opening a second one.
 <code>trigger.Poll</code>'s doc comment has the why; the short version is that a store
 is a single pooled connection, so sharing it queues the poll's writes behind
 the drain's instead of adding a second connection to fight for the same
-write lock.</li><li><strong>One <code>steps</code> process per state database, and nothing enforces it.</strong> Two of
+write lock.</li>
+<li><strong>One <code>steps</code> process per state database, and nothing enforces it.</strong> Two of
 them claim each other's work, and startup recovery — re-queueing rows a
 crashed process left claimed — reads every <code>running</code> row as abandoned, which
 is true only when nothing else is alive. A second <code>steps web</code> against one
-state file is a deployment mistake, not a supported pairing.</li><li><strong>A pipeline with no <code>trigger: true</code> get is not an error.</strong> It is noted in
+state file is a deployment mistake, not a supported pairing.</li>
+<li><strong>A pipeline with no <code>trigger: true</code> get is not an error.</strong> It is noted in
 the log and served anyway, because plenty of pipelines are run by hand and
-the UI is where you would run them from.</li><li><strong>Preflight runs before the first poll</strong>, the same check <code>steps run</code> does,
+the UI is where you would run them from.</li>
+<li><strong>Preflight runs before the first poll</strong>, the same check <code>steps run</code> does,
 with one asymmetry: a problem <em>waiting cannot fix</em> — an <code>mcp:</code> tool the
 server does not expose — stops that pipeline's polling and says so, while a
 problem waiting might fix — a server that did not answer, a token a refresh
 would renew — is logged once as <code>trigger.preflight_transient</code> and left to
 the loop, which retries by its nature. <code>--no-preflight</code> skips the
-check entirely. It runs inside the poller, so it never delays serving.</li></ul><h2 id="applying-a-change">Applying a change</h2><p>Set it again. There is no watcher and no <code>--watch</code>:</p><pre class="hl"><code>steps pipeline set -c pipeline.yml       <span class="c"># edit, set, and it is serving</span>
+check entirely. It runs inside the poller, so it never delays serving.</li>
+</ul>
+<h2 id="applying-a-change">Applying a change</h2>
+<p>Set it again. There is no watcher and no <code>--watch</code>:</p>
+<pre class="hl"><code>steps pipeline set -c pipeline.yml       <span class="hl-c"># edit, set, and it is serving</span>
 </code></pre><p><strong>A save-to-apply loop is a one-line wrapper</strong> around this — <code>watchexec -w pipeline.yml -- steps pipeline set -c pipeline.yml -n</code> — and that is where it
 belongs. A watcher inside the daemon would be a set that fires with nobody
 attached; a configuration the daemon will not accept is refused to the
-terminal that set it instead.</p><p><strong>A run in flight finishes against the configuration it started under.</strong> The
+terminal that set it instead.</p>
+<p><strong>A run in flight finishes against the configuration it started under.</strong> The
 swap is immediate for everything after it: the pages, the trigger poller, the
 webhook endpoints, and the next job the queue admits — including the <code>serial:</code>,
 <code>serial_groups:</code> and <code>max_in_flight:</code> a job is admitted under, which live in the
@@ -407,29 +1066,39 @@ running job is executing does not change underneath it, and the run records
 which configuration that was — the <code>CONFIG</code> column <code>steps runs</code> prints and the
 revision named on the run page, where it links the configuration itself. A
 <code>--resume</code> is the exception, and deliberately: it continues a failed run under
-the configuration it is resumed <em>with</em>, which is usually the one that fixed it.</p><p><strong>Adding or removing a <code>trigger: true</code> get takes effect too.</strong> The poll loop
+the configuration it is resumed <em>with</em>, which is usually the one that fixed it.</p>
+<p><strong>Adding or removing a <code>trigger: true</code> get takes effect too.</strong> The poll loop
 re-decides what it can check each time the configuration changes, so a resource
 a set adds is preflighted and then polled, and one a set removes stops being
 checked. A pipeline with nothing to poll is a state the loop sits in, not a
-reason it was never started.</p><p><strong>A changed <code>workspace:</code> is adopted.</strong> The provider that materializes build
-directories is rebuilt when the block moves, and a run already in flight keeps
-the one it started with until it finishes — so a set never deletes the tree a
-build is working in. One this machine cannot provide is refused like any other
-part of the configuration.</p><h2 id="one-database-several-pipelines">One database, several pipelines</h2><p>A daemon holds every pipeline set into it in ONE state database — <code>.steps/steps.db</code>
-unless <code>--db</code> names another:</p><pre class="hl"><code>steps web --db /var/lib/steps/state.db
+reason it was never started.</p>
+<p><strong>Where build trees live is the daemon's, not the pipeline's.</strong> Every pipeline
+a daemon serves builds under its <code>--workspace-root</code>, which defaults to
+<code>workspace/</code> beside its sqlite state file (<code>.steps/workspace</code> for the default
+database, and for a postgres one, in the working directory), so a daemon always
+keeps the step cache, task caches and resource cache across builds. A set
+never moves it, so a set never deletes the tree a build is working in. A root
+the daemon cannot write refuses every set, naming the root.</p>
+<h2 id="one-database-several-pipelines">One database, several pipelines</h2>
+<p>A daemon holds every pipeline set into it in ONE state database — <code>.steps/steps.db</code>
+unless <code>--db</code> names another:</p>
+<pre class="hl"><code>steps web --db /var/lib/steps/state.db
 steps pipeline set -p app -c app.yml
 steps pipeline set -p infra -c infra/pipeline.yml
 </code></pre><p>A bare path is a sqlite file, and so is <code>sqlite:///var/lib/steps/state.db</code>
 — the scheme chooses the driver, the way <code>--worker</code> takes <code>ssh://</code> and
 <code>aws://</code>, and <code>postgres://</code> is the other one (below). A scheme no driver
-answers to is refused before anything is opened.</p><p>One file to back up, and one file to delete. What it is <em>not</em> is a merge:
+answers to is refused before anything is opened.</p>
+<p>One file to back up, and one file to delete. What it is <em>not</em> is a merge:
 inside the database every row carries the pipeline it belongs to, so histories,
 resource versions, queues, serial groups and the merkle cache stay separate.
 Two pipelines each with a job named <code>build</code> running an identical task do not
 share a cache entry, and one pipeline's <code>run_history:</code> cap never reaps
-another's runs.</p><p>Reading it back needs no pipeline argument. <code>steps runs</code> lists what the file
+another's runs.</p>
+<p>Reading it back needs no pipeline argument. <code>steps runs</code> lists what the file
 holds and interleaves the newest runs of all of it, which is the terminal's
-version of the web root:</p><pre class="hl"><code>$ steps runs --db /var/lib/steps/state.db
+version of the web root:</p>
+<pre class="hl"><code>$ steps runs --db /var/lib/steps/state.db
 
 PIPELINE  PATH
 app       /src/app/app.yml
@@ -442,10 +1111,12 @@ WHEN                 PIPELINE  JOB      STATUS     RUN               CONFIG
 break one down with: steps runs cost -p &lt;pipeline&gt; &lt;run&gt; --db /var/lib/steps/state.db
 </code></pre><p><code>PATH</code> is where the configuration was last set FROM — a file on whoever's
 machine ran <code>set</code>, recorded so a reader can tell two checkouts apart, and never
-opened here.</p><p><strong>The read commands take <code>-p &lt;name></code>, not a path</strong>, because a served pipeline
-has no file on this machine:</p><pre class="hl"><code>steps runs -p app                      <span class="c"># what ran</span>
-steps runs steps -p app                <span class="c"># why a step did what it did</span>
-steps runs follow -p app               <span class="c"># watch the newest run to its end</span>
+opened here.</p>
+<p><strong>The read commands take <code>-p &lt;name&gt;</code>, not a path</strong>, because a served pipeline
+has no file on this machine:</p>
+<pre class="hl"><code>steps runs -p app                      <span class="hl-c"># what ran</span>
+steps runs steps -p app                <span class="hl-c"># why a step did what it did</span>
+steps runs follow -p app               <span class="hl-c"># watch the newest run to its end</span>
 steps runs cost -p app 46UMHVPYRA6YHB7M
 steps approvals -p app
 steps questions -p app
@@ -453,70 +1124,91 @@ steps jobs -p app
 </code></pre><p>They read the database directly rather than going through the daemon, so they
 work against a stopped one — and they take <code>--db</code> when it is not the default.
 <code>steps run</code>, <code>steps test</code>, <code>steps validate</code> and <code>steps plan</code> still take a file
-path and still default to <code>.steps/&lt;filename>.db</code> beside it: those are the local
-commands, and a local command has a file.</p><p>Run ids stay globally unique, but <code>--resume</code> and <code>--replay</code> still refuse an id
+path and still default to <code>.steps/&lt;filename&gt;.db</code> beside it: those are the local
+commands, and a local command has a file. (<code>steps run --target</code> sends that file
+to a daemon instead; see <a href="#a-one-off-from-a-file">A one-off from a file</a>.)</p>
+<p>Run ids stay globally unique, but <code>--resume</code> and <code>--replay</code> still refuse an id
 belonging to a different pipeline in the same file: continuing another
 pipeline's run would reuse its workspace and step indexes against this
-pipeline's plan.</p><p><strong>A database an older steps wrote is upgraded when it is opened</strong>, by any
+pipeline's plan.</p>
+<p><strong>A database an older steps wrote is upgraded when it is opened</strong>, by any
 command that writes to it (<code>steps web</code>, <code>steps run</code>, <code>steps test</code>). Before upgrading a file, steps copies it beside
-itself as <code>&lt;file>.v&lt;old schema>.bak</code>, keeping only the newest copy; if the
+itself as <code>&lt;file&gt;.v&lt;old schema&gt;.bak</code>, keeping only the newest copy; if the
 upgrade fails, the file is left as it was and the error names the copy. A
 read command (<code>steps runs</code> and the like) does not upgrade, and says which
 command will. Two cases are still refused: a file older than v0.1.0,
 whose answer is deleting it (losing run history and cache, nothing else), and
-a file a NEWER steps wrote, whose answer is that steps.</p><h3 id="postgres">Postgres</h3><p>History can live in a Postgres server you already run instead of a file on the
-daemon's disk — same commands, same web UI, same pipelines:</p><pre class="hl"><code>export PGPASSWORD<span class="p">=</span>…
-steps web --db <span class="s">&#39;postgres://steps@db.internal:5432/ci?sslmode=verify-full&#39;</span>
-steps runs --db <span class="s">&#39;postgres://steps@db.internal:5432/ci?sslmode=verify-full&#39;</span>
+a file a NEWER steps wrote, whose answer is that steps.</p>
+<h3 id="postgres">Postgres</h3>
+<p>History can live in a Postgres server you already run instead of a file on the
+daemon's disk — same commands, same web UI, same pipelines:</p>
+<pre class="hl"><code>export PGPASSWORD<span class="hl-o">=</span>…
+steps web --db <span class="hl-s">&#39;postgres://steps@db.internal:5432/ci?sslmode=verify-full&#39;</span>
+steps runs --db <span class="hl-s">&#39;postgres://steps@db.internal:5432/ci?sslmode=verify-full&#39;</span>
 </code></pre><p><code>postgresql://</code> is the same thing, and a unix socket is
 <code>postgres:///ci?host=/var/run/postgresql</code>. Only the url form is accepted, not a
-<code>key=value</code> string. Quote the url: its <code>?</code> and <code>&</code> mean something to a shell.</p><ul><li><strong>The database must exist; steps never creates it.</strong> Create it with
+<code>key=value</code> string. Quote the url: its <code>?</code> and <code>&amp;</code> mean something to a shell.</p>
+<ul>
+<li><strong>The database must exist; steps never creates it.</strong> Create it with
 <code>createdb</code> first. Inside it, steps creates and uses one schema, <code>steps</code>, and
 touches nothing outside it — so it can share a database with an application
-that has its own <code>runs</code> table. <code>search_path=&lt;schema></code> in the url picks
+that has its own <code>runs</code> table. <code>search_path=&lt;schema&gt;</code> in the url picks
 another schema (never <code>public</code>, which is refused); each schema is its own
 state database, so two daemons can share a server as long as each has its
-own.</li><li><strong>Credentials do not belong in the url.</strong> A password in <code>--db</code> is kept by
+own.</li>
+<li><strong>Credentials do not belong in the url.</strong> A password in <code>--db</code> is kept by
 every process listing and shell history that saw the command, and steps warns
 when it sees one. Set <code>PGPASSWORD</code>, or use <code>~/.pgpass</code> or <code>PGSERVICEFILE</code>.
 Nothing steps prints — a banner, an error, a pasteable hint — carries the
-password, and the hints drop it from the url they print.</li><li><strong>Off the machine, use <code>sslmode=verify-full</code>.</strong> The default is libpq's
-<code>prefer</code>, which quietly falls back to an unencrypted connection.</li><li><strong>Behind PgBouncer in transaction mode</strong>, add
+password, and the hints drop it from the url they print.</li>
+<li><strong>Off the machine, use <code>sslmode=verify-full</code>.</strong> The default is libpq's
+<code>prefer</code>, which quietly falls back to an unencrypted connection.</li>
+<li><strong>Behind PgBouncer in transaction mode</strong>, add
 <code>default_query_exec_mode=simple_protocol</code>: prepared statements do not survive
 a pooler that hands each transaction a different server connection. List
 <code>search_path</code> in PgBouncer's <code>track_extra_parameters</code>, not
 <code>ignore_startup_parameters</code>: a session that lost it is refused on open,
-since steps' tables would otherwise land in <code>public</code>.</li><li><strong>Still one <code>steps web</code> per state database</strong> — per schema, here. Nothing
-arbitrates two daemons sharing one, exactly as with a file.</li><li><strong>The first open creates the schema; every later one only reads its
+since steps' tables would otherwise land in <code>public</code>.</li>
+<li><strong>Still one <code>steps web</code> per state database</strong> — per schema, here. Nothing
+arbitrates two daemons sharing one, exactly as with a file.</li>
+<li><strong>The first open creates the schema; every later one only reads its
 version</strong>, so once it exists the role steps connects as needs no <code>CREATE</code>
 privilege — <code>SELECT</code>, <code>INSERT</code>, <code>UPDATE</code> and <code>DELETE</code> on the schema's tables
 (and <code>USAGE</code> on its sequences) are enough, and a role with only <code>SELECT</code> can
-run the read commands.</li><li><strong>A schema an older steps wrote is upgraded on open, in one transaction</strong>,
+run the read commands.</li>
+<li><strong>A schema an older steps wrote is upgraded on open, in one transaction</strong>,
 so a failed upgrade leaves it as it was (Postgres DDL is transactional; take
 your own backup if you want one). Upgrading needs the role to own the
 tables, which a role with only <code>SELECT</code>/<code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code> does not —
 open it once as the owner. A schema older than v0.1.0, or one a newer steps
 wrote, is refused; for the first, <code>DROP SCHEMA steps CASCADE</code> and run again,
-which loses steps' run history and cache and nothing else in the database.</li></ul><h2 id="security">Security</h2><p>On the loopback address it binds by default there is nothing to authenticate
+which loses steps' run history and cache and nothing else in the database.</li>
+</ul>
+<h2 id="security">Security</h2>
+<p>On the loopback address it binds by default there is nothing to authenticate
 against: this is the local runner's own front end, in the same trust domain as
 the shell that started it. A daemon reachable from anywhere else turns on
 accounts — local ones, or GitHub or Google sign-in — and roles that say who may
 do what, on every route but a few that carry their own credential (the webhook
-one among them). See <a href="authentication.html">authentication.md</a>.</p><p><strong>Two browser-reachable routes make the daemon act on the outside world</strong>, and they are the only ones that do: the mcp tab's <strong>Connect</strong> starts an oauth login and <strong>Test</strong> connects to a declared server. Both need the daemon's credentials, both are refused cross-origin, neither can name a server the pipeline does not already declare, and <code>--read-only</code> withholds both while keeping the page. The reasoning is in <a href="authentication.html#what-a-browser-may-start">authentication.md</a>.</p><p><strong><code>steps pipeline set</code> is a remote-shell endpoint. Say that plainly: a
+one among them). See <a href="authentication.html">authentication.md</a>.</p>
+<p><strong>Two browser-reachable routes make the daemon act on the outside world</strong>, and they are the only ones that do: the mcp tab's <strong>Connect</strong> starts an oauth login and <strong>Test</strong> connects to a declared server. Both need the daemon's credentials, both are refused cross-origin, neither can name a server the pipeline does not already declare, and <code>--read-only</code> withholds both while keeping the page. The reasoning is in <a href="authentication.html#what-a-browser-may-start">authentication.md</a>.</p>
+<p><strong><code>steps pipeline set</code> is a remote-shell endpoint. Say that plainly: a
 pipeline is arbitrary commands, so anyone who can reach this port can run
 anything they like as the user running the daemon.</strong> With no accounts
 configured there is no token, no password, no allow-list; with them, it takes
 the <code>admin</code> <a href="authentication.html#who-may-do-what-roles">role</a>. <code>--read-only</code> does
 not close it either — that flag has always been
 a statement about the <em>browser's</em> surface, and the set endpoint is the
-deployment path, not a button on a page.</p><p>That is the reason for the loopback default, and it is a stronger reason than
+deployment path, not a button on a page.</p>
+<p>That is the reason for the loopback default, and it is a stronger reason than
 the trigger controls ever were. <strong>Binding to a routable address hands the
 machine to whoever can reach the port.</strong> <code>--listen 0.0.0.0:8088</code> exists for
 someone who has decided that is what they want; put credentials on it
 (<a href="authentication.html">authentication.md</a>) and TLS in front of it, or put it
 behind something else that authenticates — an SSH tunnel, a reverse proxy, a
 network nobody else is on — and treat <code>--read-only</code> as being about the browser
-only.</p><p><strong>Loopback keeps other machines off the port, not other web pages.</strong> A page
+only.</p>
+<p><strong>Loopback keeps other machines off the port, not other web pages.</strong> A page
 open in a browser on this machine can re-point its own hostname at <code>127.0.0.1</code>
 after it loads — DNS rebinding — and from then on its requests reach this port
 carrying that name as both <code>Host</code> and <code>Origin</code>, which is exactly what a
@@ -525,14 +1217,27 @@ same-origin request looks like. So everything under <code>/api/</code> — what
 header only a browser attaches: an <code>Origin</code> of any value, which every browser
 sends on the <code>PUT</code>, <code>POST</code> and <code>DELETE</code> those verbs use, or a <code>Sec-Fetch-Site</code>
 saying anything but <code>none</code>, which is a URL typed into the address bar. The CLI
-sends neither, and no page in the UI calls <code>/api/</code>. <code>Host</code> is not checked by
-default, because a reverse proxy in front of the daemon forwards the name the
-client used — only you know which names are this daemon's.</p><p>The browser's own controls — trigger, retry, approve, answer, release, pause,
+sends neither, and no page in the UI calls <code>/api/</code>.</p>
+<p><strong>On a loopback <code>--listen</code>, other names are refused by default.</strong> A browser
+can reach a daemon bound to <code>127.0.0.1</code> by a loopback name and by nothing
+else, so a request carrying any other <code>Host</code> is a rebinding page and gets a
+403 before it reaches a page or a button. Two names pass anyway: the host of
+<code>--external-url</code>, which is what a reverse proxy on this machine forwards, and
+anything on a webhook delivery route (<code>/p/&lt;pipeline&gt;/hooks/&lt;resource&gt;</code>),
+because a tunnel forwards the sender's own name and a delivery is admitted by
+its signature, which a rebinding page has no more of than any other site.
+Naming <code>--allowed-host</code> replaces this list with yours, hooks included. On any
+other <code>--listen</code>, <code>Host</code> is not checked unless you name <code>--allowed-host</code>,
+because a reverse proxy in front of the daemon forwards the name the client
+used — only you know which names are this daemon's.</p>
+<p>The browser's own controls — trigger, retry, approve, answer, release, pause,
 abort, connect, test — are <code>POST</code>s refused when their <code>Origin</code> names another host, which stops another
-site aiming a form at your port. A rebinding page is not another host: it can
-read every page, configurations included, and press those controls, unless
-<code>--allowed-host</code> refuses its name or <code>--read-only</code> has withheld them. It cannot set, destroy or rename a pipeline:
-those verbs live under <code>/api</code>, which refuses anything browser-shaped.</p><p><strong><code>--allowed-host</code> closes rebinding.</strong> Name every host this daemon is reached
+site aiming a form at your port. A rebinding page is not another host: on a
+non-loopback <code>--listen</code> it can read every page, configurations included, and
+press those controls, unless <code>--allowed-host</code> refuses its name or
+<code>--read-only</code> has withheld them. It cannot set, destroy or rename a pipeline:
+those verbs live under <code>/api</code>, which refuses anything browser-shaped.</p>
+<p><strong><code>--allowed-host</code> closes rebinding.</strong> Name every host this daemon is reached
 by — the one in <code>--external-url</code>, the one a reverse proxy forwards, the one a
 webhook provider was given — and any request whose <code>Host</code> is not one of them,
 or a loopback name (<code>localhost</code>, <code>127.0.0.1</code>, <code>::1</code>), is refused with a 403
@@ -540,21 +1245,422 @@ before it reaches a page, a button or <code>/api</code>. Repeat the flag, or put
 comma-separated list in <code>STEPS_ALLOWED_HOSTS</code>. A port is ignored, and so is
 case. It applies to every route, webhooks included — a delivery that names
 another host is refused like anything else — except <code>/healthz</code>, which a
-platform's probe reaches by IP and which answers <code>ok</code> and nothing more.</p><pre><code>steps web --listen 0.0.0.0:8088 --allowed-host steps.example.com
-</code></pre><p><strong>Pause and unpause are on the browser's side of that line, deliberately.</strong>
+platform's probe reaches by IP and which answers <code>ok</code> and nothing more.</p>
+<pre><code>steps web --listen 0.0.0.0:8088 --allowed-host steps.example.com
+</code></pre>
+<p><strong>Pause and unpause are on the browser's side of that line, deliberately.</strong>
 They are the one pair a page can reach that <code>/api</code> also serves, and the reason
 is that the envelope does not grow: a page that can press <strong>Trigger</strong> already
 runs arbitrary commands as this user, so unpausing grants it nothing it did not
 have, and pausing is a smaller stop than <strong>Abort</strong> next to it. What is <em>not</em>
-on this side is everything that changes what a pipeline IS.</p><h2 id="flags">Flags</h2><p><code>steps web</code> — facts about the box, all of them:</p><pre><code>--listen         address to serve on (default 127.0.0.1:8088)
+on this side is everything that changes what a pipeline IS.</p>
+<p><strong>What an anonymous caller can make the daemon hold is bounded.</strong> A request
+body is capped at 1 MiB, except a <code>steps pipeline set</code> under <code>/api</code> (8 MiB)
+and a webhook delivery (bounded by the resource that reads it). An approval's
+reason and a question's answer are capped at 64 KiB each, from the browser and
+from <code>steps approvals</code>/<code>steps questions answer</code> alike. In-flight sign-ins,
+consents and authorization codes are each held to at most 1,000 entries; a
+flood of them evicts the oldest rather than growing without end. A sign-in
+start is also held to 32 in flight per address the connection came from (an
+IPv6 address counts by its /64), past which an address displaces only its own,
+so a flood from one place cannot push out anybody else's sign-in. Behind a
+proxy every visitor shares the proxy's address and that cap. Consents and
+authorization codes are minted for somebody signed in, so each person is held
+to 32 unanswered consents and 32 unexchanged codes the same way. A live stream
+is authorized when it opens and re-checked every 30 seconds, so a sign-out, a
+removed account or a narrowed <code>access:</code> rule stops it without waiting for the
+run to end.</p>
+<h2 id="configuration-file">Configuration file</h2>
+<p>Every <code>steps web</code> flag can also live in one YAML file, under a <code>web:</code> key,
+given with <code>--config</code> or <code>STEPS_CONFIG</code>:</p>
+<pre class="hl"><code>steps web --config /etc/steps/steps.yml
+</code></pre><pre class="hl"><code><span class="hl-nt">web</span><span class="hl-p">:</span>
+  <span class="hl-nt">db</span><span class="hl-p">:</span> postgres://steps@db/steps
+  <span class="hl-nt">listen</span><span class="hl-p">:</span> 0.0.0.0:8088
+  <span class="hl-nt">external-url</span><span class="hl-p">:</span> https://ci.example.com
+  <span class="hl-nt">allowed-host</span><span class="hl-p">:</span> <span class="hl-p">[</span>ci.example.com]
+  <span class="hl-nt">interval</span><span class="hl-p">:</span> 1m
+  <span class="hl-nt">workspace-root</span><span class="hl-p">:</span> /var/lib/steps/workspace
+  <span class="hl-nt">resource-cache-max</span><span class="hl-p">:</span> <span class="hl-m">200</span>
+  <span class="hl-nt">worker</span><span class="hl-p">:</span>
+    <span class="hl-nt">gpu</span><span class="hl-p">:</span> ssh://ci@gpu-box
+  <span class="hl-nt">role</span><span class="hl-p">:</span>
+  - admin=Provider == &#34;github&#34; &amp;&amp; &#34;platform&#34; in Groups
+  - viewer=Provider == &#34;github&#34;
+</code></pre><p><strong>Every key is exactly one flag</strong>, spelled as the flag is (<code>external-url</code>, not
+<code>externalUrl</code>), so nothing can be set in one place but not the other. A
+repeatable flag takes a list; a <code>name=value</code> one (<code>--worker</code>, <code>--pin</code>) takes a
+map. A key that is not a flag is a startup error, never silently ignored. A
+path in the file (<code>local-users-file</code>) is resolved against the working
+directory, not against the file.</p>
+<p><strong>Precedence is flag, then file, then environment variable, then default.</strong> A
+flag on the command line always wins, so <code>--listen</code> on the line beats the
+file's; the file beats <code>STEPS_ALLOWED_HOSTS</code> and the other <code>STEPS_*</code> variables.</p>
+<p><strong>The file is a privilege boundary.</strong> It will name commands the daemon runs
+as its own user, so it is held to what sshd asks of its own config: refused if
+it is writable by group or others, or owned by another user. It is never
+discovered from the working directory — a cloned repository's <code>steps.yml</code> is
+just a file — only <code>--config</code> or <code>STEPS_CONFIG</code> names it.</p>
+<p><strong>It never holds a credential.</strong> The file is meant to be committed and
+reviewed. <code>basic-auth-password</code> is refused in it and stays
+<code>STEPS_BASIC_AUTH_PASSWORD</code>; the OAuth client secrets already come from the
+variables <code>--github-client-secret-env</code> and <code>--google-client-secret-env</code> name.</p>
+<p><strong><code>secret:</code> is the one key that is not a flag</strong>, a nested object no flag can
+carry. It names the commands the daemon runs to fetch a credential.
+A daemon with a secret source refuses to start unless somebody has to sign in
+(<code>--local-user</code>, <code>--basic-auth-username</code> or a sign-in provider), loopback
+included: a daemon nobody signs in to treats every request as admin, and every
+step is handed <code>STEPS_URL</code>, so any step could set a pipeline that reads another
+pipeline's secrets.</p>
+<p><code>steps web</code> reads all of it. <code>steps validate</code> reads only <code>fence:</code>, <code>default-tag:</code>,
+<code>default-model:</code>, <code>base-resource-type-defaults:</code> and <code>artifacts:</code> with <code>worker:</code> (below) and,
+with <code>--live</code>, <code>secret:</code>. <code>steps run</code> and <code>steps test</code> take <code>--config</code> too (and
+never <code>STEPS_CONFIG</code>) but read only <code>secret:</code>,
+so a pipeline with secrets can be run without a daemon; see
+<a href="secrets.html#running-from-the-cli">secrets.md</a>.
+<code>steps pipeline set</code> and the rest take their flags on the command line as
+before.</p>
+<h2 id="keeping-work-off-this-machine-default-tag">Keeping work off this machine (<code>default-tag:</code>)</h2>
+<p>A step, resource or job that names no <a href="infra.html#remote-workers-tags"><code>tags:</code></a>
+runs on the daemon's own machine. For a small web machine with the heavy work on
+workers, that rests on every pipeline author tagging everything. <code>default-tag:</code>
+(or <code>--default-tag</code>) makes it the operator's setting instead:</p>
+<pre class="hl"><code><span class="hl-nt">web</span><span class="hl-p">:</span>
+  <span class="hl-nt">default-tag</span><span class="hl-p">:</span> build
+  <span class="hl-nt">worker</span><span class="hl-p">:</span>
+    <span class="hl-nt">build</span><span class="hl-p">:</span> docker+ssh://ci@build-box
+</code></pre><ul>
+<li><strong>It is the lowest rung of <a href="infra.html#a-whole-job-or-a-block-on-one-worker">nearest tag wins</a></strong>: a
+step's own <code>tags:</code>, then its resource's, then a <code>do:</code>/<code>in_parallel:</code>'s, then
+the job's, then the default. Override, never union, so a pipeline's own tag
+always beats it.</li>
+<li><strong>It reaches resources</strong>: an untagged resource is checked, fetched and put on
+the default's worker, by the poller as by a build.</li>
+<li><strong>What cannot be placed ignores it</strong>: steps that run no command
+(<code>approval:</code>, <code>load_var:</code>) and resources whose type runs inside this process
+(<code>github-*</code>, <code>webhook</code>, <code>cron</code>, <code>linear-*</code>, <code>registry-image</code>, <code>mcp:</code>/<code>expr:</code>
+types) stay here, as they do under an inherited job tag. A hook on such a
+<code>get</code> still takes the default.</li>
+<li><strong>A step that cannot be placed whole is refused at <code>steps pipeline set</code></strong>,
+exactly as under an inherited job tag (an agent without <code>image:</code>, a step with <code>sandbox: true</code>), and the error says the tag was
+<code>inherited from the daemon's default-tag</code>. Give the step what it needs; there
+is no opt-out, since <code>tags: []</code> stays refused.</li>
+<li><strong>A pull request's tree laid down here is refused</strong>: a <code>github-prs</code> or
+<code>github-comments</code> <code>get</code> with the default <code>checkout:</code> (or <code>checkout: git</code> with
+no image) fetches the tree onto this machine and relays it to the worker on
+every build. Either set <code>checkout: git</code> and give the type an image (a
+<code>resource_types:</code> entry of its name with only <code>image:</code>), so the get takes the
+default and <a href="resources.html#on-a-worker">clones on the worker</a>, or set
+<code>checkout: false</code> and clone the repository in a task there. The check and the
+metadata files stay here either way. A <code>github-comments</code> resource watching
+only <code>kinds: [issue]</code> lays no tree and is allowed.</li>
+<li><strong>It must name a <code>--worker</code></strong>: a default no mapping names is a startup error.</li>
+<li><strong>It re-runs nothing</strong>: tags are outside the cache key, so a step that ran
+here is not run again on the worker because the option was turned on.</li>
+<li><strong>It is the daemon's alone.</strong> A pipeline cannot loosen it, and the same file
+still runs untagged under <code>steps run</code> and <code>steps test</code>, which do not take it.
+<code>steps validate --config</code> loads the pipeline under it, so a refusal shows
+before a set. A stored pipeline the default refuses is shown broken after a
+restart, until a set repairs it.</li>
+</ul>
+<h2 id="keeping-files-off-this-machine-artifacts">Keeping files off this machine (<code>artifacts:</code>)</h2>
+<p><code>default-tag:</code> keeps the work on the workers. Files can still come back: a step's
+outputs stay <a href="workspace.html">on the docker worker that made them</a> until something on
+this machine reads them, and then the whole artifact is copied here. <code>artifacts:</code>
+(or <code>--artifacts</code>) says whether that may happen:</p>
+<pre class="hl"><code><span class="hl-nt">web</span><span class="hl-p">:</span>
+  <span class="hl-nt">artifacts</span><span class="hl-p">:</span> warn
+  <span class="hl-nt">default-tag</span><span class="hl-p">:</span> build
+  <span class="hl-nt">worker</span><span class="hl-p">:</span>
+    <span class="hl-nt">build</span><span class="hl-p">:</span> docker+ssh://ci@build-box
+</code></pre><ul>
+<li><strong><code>any</code></strong> (the default) changes nothing.</li>
+<li><strong><code>warn</code></strong> accepts every pipeline. A <code>steps pipeline set</code> that sends a change
+lists each step that would copy a worker's files here, under a <code>warning:</code> line,
+and a run says so in its transcript each time one is copied.</li>
+<li><strong><code>placed</code></strong> refuses such a pipeline at <code>steps pipeline set</code>, naming every step.
+A pipeline restored at startup is judged the same way and shown <strong>broken</strong> until
+it complies, so roll out <code>warn</code> first. A <code>steps run --target</code> one-off is judged
+too. It cannot be combined with <code>--artifact-store</code>, which copies every cached
+output here to upload it.</li>
+</ul>
+<p>Three things copy a worker's files here, and each line says which:</p>
+<ul>
+<li>a step that runs on this machine (no <code>tags:</code>, whether or not it has an
+<code>image:</code>) reads a worker's artifact, or a CLI agent with <code>settings: project</code> does;</li>
+<li>a step on one worker reads what another holds, which is piped through this
+machine's disk;</li>
+<li>a step on a bare <code>ssh://</code> worker has outputs, since that worker keeps nothing.</li>
+</ul>
+<p>Files that never were on a worker are not counted: what a step on this machine
+makes, or a <code>get</code> that runs inside this process. Neither is a <code>local:</code> worker,
+whose docker is this machine's own. Single files steps itself needs (a
+<code>load_var:</code>, a <code>put:</code>'s <code>body_file:</code>) are read out of the worker's copy and
+are allowed.</p>
+<p>Under <code>placed</code> the state database is all the daemon needs to keep:</p>
+<ul>
+<li>With no <code>--workspace-root</code>, build trees go in a scratch directory under the
+system's temp directory instead of beside the database. It is the same one each
+start and only the daemon's user can open it. Losing it costs what was kept in
+it: larger trees fetched here, and an unfinished run that used one.</li>
+<li>A small tree a <code>get</code> fetched inside this process (a <code>cron</code> tick, a webhook's
+body, an issue; up to 64 KiB) is kept in the run's record and sent to the worker
+that reads it. A failed run can still be resumed after the scratch directory is
+gone.</li>
+<li>The <a href="workspace.html">resource cache</a>'s small trees, which are in the database
+already, are found again after a restart with a new directory.</li>
+</ul>
+<p>Some copies cannot be seen in the file: the cells of a matrix that ran on
+different machines, or two machines behind one pooled tag. Under <code>placed</code> the run
+refuses the copy when it comes to it, and the step that needed it fails with that
+reason.</p>
+<p><code>steps validate --config /etc/steps/steps.yml pipeline.yml</code> reports the same, judged
+against the <code>worker:</code> map in that file.</p>
+<h2 id="fencing-commands-fence">Fencing commands (<code>fence:</code>)</h2>
+<p>Whether a command runs fenced is up to whoever wrote the pipeline, and a
+pipeline somebody else sets runs as the daemon's own user. <code>fence:</code> is the
+operator's say in it:</p>
+<pre class="hl"><code><span class="hl-nt">web</span><span class="hl-p">:</span>
+  <span class="hl-nt">fence</span><span class="hl-p">:</span> warn
+</code></pre><ul>
+<li><strong><code>off</code></strong> (the default) changes nothing.</li>
+<li><strong><code>warn</code></strong> accepts every pipeline, and lists each command that would run
+<strong>unfenced</strong>: in the answer of a <code>steps pipeline set</code> that sends a change,
+under a <code>warning:</code> line (a set of the file already served sends nothing and
+says <code>unchanged</code>), and in a notice at the top of the pipeline's page. A pipeline restored at
+startup is judged the same way, so the notice is there after a restart too.</li>
+<li><strong><code>enforce</code></strong> refuses such a pipeline at <code>steps pipeline set</code>, naming every
+unfenced command and what would fence it. <a href="#no-exceptions">There are no exceptions</a>.
+A pipeline restored at startup is judged the same way: one that no longer
+complies, because the policy tightened or this machine has no sandbox, is
+shown <strong>broken</strong> with the reason, as a <code>--worker</code> change would leave it,
+until a set repairs it or the daemon restarts with a policy it meets. Roll
+out <code>warn</code> first: under <code>enforce</code> every stored pipeline that runs something
+unfenced is broken on the next restart. A <code>steps run --target</code> one-off is
+judged the same way.
+<strong><code>enforce</code> refuses to start unless somebody has to sign in</strong>
+(<code>--local-user</code>, <code>--basic-auth-username</code> or a sign-in provider), loopback
+included, as a secret source does: a daemon nobody signs in to treats every
+request as admin and hands every step <code>STEPS_URL</code>, and a <code>sandbox: true</code>
+step keeps the loopback network, so code the fence calls contained could
+set a pipeline of its own.</li>
+</ul>
+<p>A command is <strong>fenced</strong> when it runs in an <code>image:</code> without <code>privileged: true</code>
+and on a network of its own (not <code>network: host</code> or <code>network: container:&lt;name&gt;</code>,
+which reach the daemon's loopback and a cloud's metadata address), or under <a href="infra.html#host-sandbox-sandbox"><code>sandbox: true</code></a> on a daemon whose
+machine has the sandbox: darwin, or linux with Landlock (kernel 6.2+). Elsewhere,
+a linux kernel without Landlock included, a sandboxed command is listed.
+A step placed on a <code>docker+ssh://</code>, <code>aws://</code>, <code>gcp://</code>, <code>do://</code>, <code>fly://</code> or <code>local:</code>
+worker runs in its image, so it counts as fenced; one on a bare <code>ssh://</code> worker
+does not. Anything that runs no command has nothing to fence: an <code>expr:</code>
+resource, steps' other built-ins, <code>approval:</code>, <code>load_var:</code>, an agent whose
+tools touch no files and run no shell, until it carries a <code>when:</code> guard.</p>
+<p>Everything else is listed, each place named with what runs there: a task or
+agent step with no <code>image:</code> or <code>sandbox:</code> (job hooks included), a container
+with <code>privileged: true</code> or on <code>network: host</code>/<code>container:&lt;name&gt;</code>, a resource whose type runs <code>check</code>/<code>in</code>/<code>out</code> on the
+host (the built-in <code>git</code> type does, until a <code>resource_types:</code> entry of its
+name gives it an <code>image:</code>), a <code>github-prs</code>/<code>github-comments</code> resource with
+<code>checkout: git</code> and no such image, every stdio <code>mcp_servers:</code> entry without <code>image:</code> (one that runs <code>docker</code> itself included), an
+<code>mcp_exports:</code> entry whose custom <code>run:</code> tools or exported agents have no
+<code>image:</code>, an agent or export that hands work to an agent running
+host tools under no <code>image:</code> or <code>sandbox:</code> of its own (a sub-agent, a rule's
+<code>judged_by:</code> judge or an <code>ask_user</code> <code>answered_by:</code> responder: the caller's
+<code>image:</code> or <code>sandbox: true</code> does not reach it), an <code>ensemble:</code> whose
+<code>decide: &lt;agent&gt;</code> judge runs host tools, a <code>when:</code> guard on a step
+with no host command of its own (a block, <code>approval:</code>, <code>load_var:</code>, an agent
+whose tools touch nothing, a <code>put:</code> of a built-in type) where it cannot run
+<a href="control-flow.html#conditional-steps-when">fenced by default</a> — on a machine
+with no OS sandbox, or inside a block that says <code>sandbox: false</code> — and a CLI agent with <code>settings: project</code>, whose repository hooks run
+on this machine whatever fences its tools.</p>
+<p><a href="agents.html#run_js"><code>run_js</code></a> is not on the list. Its script is interpreted in
+the daemon's own process with no memory limit, so a script that allocates without
+end can take the daemon down; that risk is accepted deliberately, even under
+<code>enforce</code>. The script itself reaches nothing: no filesystem, network or
+<code>require</code>, and every tool it calls is judged here exactly as a direct call is.</p>
+<p>Because the policy lives in the daemon's config file, a pipeline cannot loosen
+the rule that judges it. To see the list before a set, give <code>steps validate</code>
+the same file: <code>steps validate --config /etc/steps/steps.yml pipeline.yml</code>
+prints it as warnings and still passes under <code>warn</code>, and fails as the set
+would under <code>enforce</code>. It judges the pipeline under the name it would be set
+as (the file's name, or <code>--name app=pipeline.yml</code>). For this it reads only <code>fence:</code>
+and, with <code>--live</code>, <code>secret:</code>, and judges <code>sandbox: true</code> by
+the machine it runs on, so validate on the daemon's machine (a darwin laptop
+does not see what a linux daemon without Landlock lists).</p>
+<h3 id="no-exceptions">No exceptions</h3>
+<p><code>enforce</code> has no opt-out. A command that cannot be fenced (a task that posts
+with the machine's own <code>gh</code> login, a build that needs <code>privileged: true</code>)
+belongs on a daemon whose <code>fence:</code> is <code>warn</code> or <code>off</code>, not in an exception the
+pipeline or the operator grants: an exception list is a fence with a hole that
+grows a line at a time. Fence the command instead: give it an <code>image:</code> and the
+credential as a variable through <code>env:</code>, <code>sandbox: true</code> where reading the
+machine's files is what it needs and its writes stay in its workspace, or, for
+an image build, <a href="resources.html#building-without-privilege-builtinkaniko-build"><code>@builtin/kaniko-build</code></a>.</p>
+<p>An earlier release had one, <code>unfenced: &quot;&lt;reason&gt;&quot;</code> on the pipeline's entity
+and <code>allow-unfenced:</code> in the daemon's config file. Both are refused by name
+now, so a daemon whose config still holds <code>allow-unfenced:</code> does not start,
+and a pipeline that still says <code>unfenced:</code> does not load.</p>
+<h2 id="hooks-on-every-tool-call-tool-hook-pre-tool-hook-post">Hooks on every tool call (<code>tool-hook-pre:</code>, <code>tool-hook-post:</code>)</h2>
+<p>A pipeline's <a href="agents.html#tool_hooks--commands-around-every-call"><code>tool_hooks:</code></a> are its author's. An operator who needs a policy that holds for <strong>every</strong> pipeline the daemon runs (an audit trail of every tool an agent used, a company check before a command runs) sets the same thing on the daemon:</p>
+<pre class="hl"><code><span class="hl-nt">web</span><span class="hl-p">:</span>
+  <span class="hl-nt">tool-hook-pre</span><span class="hl-p">:</span>
+  - /usr/local/bin/policy-check
+  <span class="hl-nt">tool-hook-post</span><span class="hl-p">:</span>
+  - /usr/local/bin/audit-log
+  <span class="hl-nt">tool-hook-timeout</span><span class="hl-p">:</span> 10s
+</code></pre><p>or <code>--tool-hook-pre CMD</code> / <code>--tool-hook-post CMD</code> (each repeatable) and <code>--tool-hook-timeout</code> on the command line.</p>
+<ul>
+<li><strong>They wrap the pipeline's own</strong>, in this order around each call: the operator's pre hooks, the pipeline's pre hooks, the call, the pipeline's post hooks, the operator's post hooks. A pipeline cannot turn them off or replace them.</li>
+<li><strong>Same contract as a pipeline's hooks</strong>: the call as JSON on stdin with the run's secrets masked, so the operator's audit sink never receives a raw <code>((secret))</code>; a pre hook's nonzero exit, crash or timeout refuses the call, named as <code>--tool-hook-pre[0]</code> in the refusal the model reads; a post hook only observes and a failure is logged. Neither changes a call. Calls a pipeline's <code>rules:</code> or <code>tool_hooks:</code> refused before the call reach none of the operator's post hooks.</li>
+<li><strong>They run on the daemon's machine</strong>, with the daemon's own environment (plus the run's <code>STEPS_*</code> <a href="infra.html">build metadata</a>), never on a worker or in a step's image. That machine is trusted, holds the operator's credentials and log sinks, and a pipeline's image cannot tamper with them or leave out what they need. They are the operator's commands, so <code>fence:</code> does not count them.</li>
+<li><strong>One timeout for all of them</strong>, <code>--tool-hook-timeout</code> (default 30s); there is no per-hook timeout or tool narrowing: the hook reads <code>tool</code> from its stdin and decides.</li>
+<li><strong>Never hashed</strong>: changing them must not re-run every cached step in every pipeline. A cached step replays its result without running, so <strong>no hook fires for it</strong>, the operator's included.</li>
+<li><strong>The daemon's alone.</strong> <code>steps run</code>, <code>steps test</code> and <code>steps validate</code> do not read them, and a call an outside agent makes to an <a href="mcp.html"><code>mcp_exports:</code></a> tool reaches none, as with a pipeline's hooks.</li>
+</ul>
+<h2 id="defaults-and-ceilings-for-every-pipeline">Defaults and ceilings for every pipeline</h2>
+<p>Whoever runs the daemon owns the machine and the model bill, so a few settings
+a pipeline leaves out are the operator's to fill in:</p>
+<pre class="hl"><code><span class="hl-nt">web</span><span class="hl-p">:</span>
+  <span class="hl-nt">default-task-memory-limit</span><span class="hl-p">:</span> <span class="hl-m">2147483648</span>
+  <span class="hl-nt">default-task-cpu-limit</span><span class="hl-p">:</span> <span class="hl-m">512</span>
+  <span class="hl-nt">default-task-pids-limit</span><span class="hl-p">:</span> <span class="hl-m">1024</span>
+  <span class="hl-nt">default-task-timeout</span><span class="hl-p">:</span> 1h
+  <span class="hl-nt">default-get-timeout</span><span class="hl-p">:</span> 10m
+  <span class="hl-nt">default-put-timeout</span><span class="hl-p">:</span> 10m
+  <span class="hl-nt">default-agent-timeout</span><span class="hl-p">:</span> 20m
+  <span class="hl-nt">max-agent-tokens</span><span class="hl-p">:</span> <span class="hl-m">2000000</span>
+  <span class="hl-nt">max-agent-usd</span><span class="hl-p">:</span> <span class="hl-m">5</span>
+  <span class="hl-nt">default-model</span><span class="hl-p">:</span> openrouter/qwen/qwen3.7-flash
+  <span class="hl-nt">default-approval-timeout</span><span class="hl-p">:</span> 8h
+  <span class="hl-nt">default-ask-user-wait</span><span class="hl-p">:</span> 10m
+  <span class="hl-nt">memory-entries</span><span class="hl-p">:</span> <span class="hl-m">200</span>
+  <span class="hl-nt">preflight-timeout</span><span class="hl-p">:</span> 60s
+  <span class="hl-nt">preflight-cache-duration</span><span class="hl-p">:</span> 10m
+  <span class="hl-nt">max-webhook-body</span><span class="hl-p">:</span> <span class="hl-m">5242880</span>
+</code></pre><ul>
+<li><strong>A default is what a pipeline gets when it says nothing; the pipeline's own
+value always wins.</strong> These follow Concourse's <code>CONCOURSE_DEFAULT_TASK_{CPU,MEMORY}_LIMIT</code>
+and <code>CONCOURSE_DEFAULT_{TASK,GET,PUT}_TIMEOUT</code>.
+<ul>
+<li><code>default-task-cpu-limit</code>, <code>default-task-memory-limit</code> (bytes) and
+<code>default-task-pids-limit</code> fill each field a task's or agent's
+<a href="infra.html"><code>container_limits:</code></a> leaves out, one at a time: a step that
+sets only <code>memory:</code> still takes the default <code>cpu:</code> and <code>pids:</code>. Only a
+step that runs in an <code>image:</code> has a container to cap. A resource's
+container (check, get, put) is not a task's and keeps its own, as in
+Concourse. A pipeline cannot spell &quot;no cpu or memory limit&quot; under a
+default, also as in Concourse.</li>
+<li><code>default-task-timeout</code> binds a task step whose step and <code>tasks:</code> entry
+name no <code>timeout:</code>; <code>default-get-timeout</code> and <code>default-put-timeout</code> do the
+same for <code>get:</code> and <code>put:</code>. Per attempt, like the field. There is no
+spelling for &quot;no deadline&quot; under one, as in Concourse.</li>
+<li><code>default-agent-timeout</code> replaces the 30-minute fallback of an agent
+step whose step and <code>agents:</code> entry name no <code>timeout:</code>; <code>timeout: &quot;0&quot;</code> on
+either still means none (<a href="attempts-timeout.html#zero-means-no-limit">attempts-timeout.md</a>).</li>
+<li><code>default-model</code> is the model an agent takes when its own <code>source.model</code>,
+<code>$STEPS_MODEL</code> and the pipeline's <code>defaults.model</code> all name none. A model is
+part of an agent's cache key, so changing it re-runs the agents that take it.</li>
+<li><code>default-approval-timeout</code> replaces the 24-hour wait of an
+<a href="control-flow.html"><code>approval:</code> or <code>ask:</code> step</a>, and <code>default-ask-user-wait</code> the
+30-minute wait of an agent's <a href="agents.html#ask_user"><code>ask_user</code></a> question.</li>
+<li><code>memory-entries</code> replaces the 100 entries an agent's <a href="agents.html"><code>memory:</code></a>
+scope keeps.</li>
+<li><code>preflight-timeout</code> and <code>preflight-cache-duration</code> replace the 30s one
+check of a model or MCP server may take before a run, and the 5m a passed
+one is trusted. The second is at most 15m, as in a pipeline.</li>
+</ul>
+</li>
+<li><strong>A ceiling is a cap the pipeline cannot pass.</strong> <code>max-agent-tokens</code> holds
+every hosted agent, and <code>max-agent-usd</code> every CLI agent, to at most that
+much per invocation, in the unit its <a href="agents.html"><code>budget:</code></a> takes. A lower
+<code>budget:</code> stands; a higher or absent one becomes the ceiling, and the
+step's transcript says so (<code>budget: held to the daemon's max-agent-tokens ceiling of ...</code>). A job's or an <code>across:</code> block's <code>budget:</code> is untouched,
+and an <code>across:</code> block does not reserve the ceiling per cell for an agent
+whose own <code>budget:</code> set none. <code>max-webhook-body</code> (bytes) holds every
+<a href="webhooks.html">webhook</a> delivery: a lower <code>max_body:</code> stands, a higher or
+absent one becomes the ceiling, and a bigger delivery is answered 413.</li>
+<li><strong>A limit re-runs the cached steps it reaches, a timeout or a budget
+re-runs nothing.</strong> Container limits are part of a step's cache key, as a
+pipeline's own are, so turning a limit default on runs each containerized
+step it reaches once more, under the limit; that run is the one that shows
+whether the limit breaks it.</li>
+<li><strong>The web UI shows what is in force</strong>: an agent's timeout and budget there
+are the daemon's where it filled them in.</li>
+<li><strong>The daemon's alone.</strong> <code>steps run</code> and <code>steps test</code> do not read them.</li>
+</ul>
+<h3 id="defaults-for-a-resource-types-source">Defaults for a resource type's source</h3>
+<p>A company on GitHub Enterprise, or behind a registry signed by its own CA, would
+otherwise repeat the same <code>source:</code> fields in every pipeline.
+<code>base-resource-type-defaults</code> names one file that holds them, keyed by built-in
+resource type, as Concourse's <code>CONCOURSE_BASE_RESOURCE_TYPE_DEFAULTS</code> is:</p>
+<pre class="hl"><code><span class="hl-nt">github-prs</span><span class="hl-p">:</span> <span class="hl-c">&amp;ghe</span>
+  <span class="hl-nt">endpoint</span><span class="hl-p">:</span> https://ghe.example.com/api/v3
+  <span class="hl-nt">token_env</span><span class="hl-p">:</span> GHE_TOKEN
+<span class="hl-nt">github-pr-comment</span><span class="hl-p">:</span> <span class="hl-c">*ghe</span>
+<span class="hl-nt">registry-image</span><span class="hl-p">:</span>
+  <span class="hl-nt">ca_certs</span><span class="hl-p">:</span>
+    - <span class="hl-p">|</span><span class="hl-s">
+      -----BEGIN CERTIFICATE-----
+      ...</span>
+</code></pre><ul>
+<li><strong>A resource's own field wins</strong>, one field at a time. A field that only the
+file supplies counts as set, so a pipeline may leave out a required one.</li>
+<li><strong>A changed default is a changed <code>source:</code></strong>: the resources that take it start
+a new version history, as in Concourse.</li>
+<li><strong>Built-in types only.</strong> A type the pipeline declares in <code>resource_types:</code>,
+under a built-in's name or its own, takes none.</li>
+<li><strong><code>registry-image</code> also reaches <code>image:</code>.</strong> Looking up the tag of an
+<a href="infra.html"><code>image:</code></a> trusts the file's <code>ca_certs</code> and <code>insecure</code>, but never
+uses its login, which belongs to one registry.</li>
+<li><strong>A login set here goes wherever a resource points.</strong> <code>username</code> and
+<code>password_env</code> are for a daemon whose <code>registry-image</code> resources share one registry.</li>
+<li><strong>A slip stops the daemon.</strong> A type steps does not ship, or a field its
+<code>source:</code> does not have, is refused at start. The file is read then only, so
+an edit needs a restart.</li>
+<li><strong>It names variables, never values</strong>, as a pipeline does: <code>token_env: GHE_TOKEN</code>
+is a name the daemon's environment holds. A Slack type still reads only the
+names <a href="resources.html">its <code>env:</code> lists</a>.</li>
+</ul>
+<h2 id="flags">Flags</h2>
+<p><code>steps web</code> — facts about the box, all of them:</p>
+<pre><code>--config         a YAML file of these flags under a web: key ($STEPS_CONFIG;
+                 see Configuration file)
+--listen         address to serve on (default 127.0.0.1:8088)
 --external-url   the URL published to every step as STEPS_URL (default http://&lt;listen&gt;;
                  unset for a wildcard listen address). http(s) only, no credentials,
                  query or fragment: credentials would land in every step's environment
 --interval       how often to poll trigger: true resources (default 30s)
+--secret-cache-duration
+                 how long a secret looked up for a poll or a webhook delivery
+                 is reused before its source is asked again (default 1m)
 --max-concurrent maximum queued jobs running at once, per pipeline (default 1)
 --max-runs       maximum runs at once across every pipeline (default 0, no limit)
 --pin / --force  pin a version field; ignore the step cache (not the every-cursor)
 --no-preflight   skip the pre-poll health check of models and MCP servers
+--workspace-root where build trees, the step cache, task caches and the resource
+                 cache live ($STEPS_WORKSPACE_ROOT; default workspace/ beside the
+                 sqlite state file, .steps/workspace for a postgres --db)
+--resource-cache-max
+                 how many fetched resource versions the root keeps, least
+                 recently used evicted first (default 50)
+--store-max-bytes
+                 how many bytes of cached trees the root's store keeps, least
+                 recently used evicted first (default 8 GiB)
+--fence          off (default); warn to list every command a pipeline would
+                 run unfenced, on set and on its page; or enforce to refuse it,
+                 with no exceptions (see Fencing commands)
+--artifacts      any (default); warn to list every step a pipeline would copy
+                 a worker's files to this machine for; or placed to refuse it
+                 (see Keeping files off this machine)
+--tool-hook-pre / --tool-hook-post
+                 a command run on this machine before / after every agent
+                 tool call in every pipeline, given the call as JSON on stdin;
+                 a pre hook's nonzero exit refuses the call (repeatable; see
+                 Hooks on every tool call)
+--tool-hook-timeout
+                 how long one of those may run (default 30s)
+--worker-wait    how long a step waits for a stalled worker, one that failed to
+                 answer 3 times running, before it errors (default 30m; see
+                 infra.md, When a machine goes away)
 --read-only      serve without trigger, retry, approve/reject, answer, release,
                  pause, abort, connect or test controls, and serve no mcp_exports
                  (steps pipeline set is NOT withheld — see Security)
@@ -571,15 +1677,53 @@ on this side is everything that changes what a pipeline IS.</p><h2 id="flags">Fl
                  names), and needs --external-url and --role
 --role           who may do what: viewer, operator or admin, each a rule about
                  the signed-in person (repeatable; see authentication.md)
+--mcp-access     who may connect an agent to read the daemon at /mcp, a rule
+                 in --role's language (default: anyone with the viewer role;
+                 needs somebody to sign in; see mcp.md)
 --activity-history
                  how many entries the activity log keeps across every pipeline
                  (default 10000, 0 is no limit; see Activity)
+--one-off-history
+                 how many finished steps run --target one-offs stay served
+                 with their runs (default 10, 0 is no limit; see A one-off
+                 from a file)
+--one-off-input-max-bytes
+                 how many bytes the folders a steps run --target --input sends
+                 may unpack to, all together (default 1 GiB, 0 is no limit)
 --allowed-host   refuse any request whose Host is not this name (repeatable;
-                 loopback names always pass; env STEPS_ALLOWED_HOSTS,
-                 comma-separated; see Security)
+                 loopback names always pass; implied on a loopback --listen;
+                 env STEPS_ALLOWED_HOSTS, comma-separated; see Security)
 --run-history / --version-history
                  how many runs of each job / versions of each resource to keep;
                  a pipeline's defaults: wins (see infra.md)
+--max-run-history
+                 the most runs of any job to keep, whatever a pipeline asks,
+                 its 0 included (default 0, no ceiling; see infra.md)
+--default-task-cpu-limit / --default-task-memory-limit / --default-task-pids-limit
+                 cpu shares, memory bytes and process count for a task or agent
+                 container whose container_limits: leaves that field out
+                 (see Defaults and ceilings for every pipeline)
+--default-task-timeout / --default-get-timeout / --default-put-timeout
+                 the timeout of a task, get or put step that names none
+                 (default none)
+--default-agent-timeout
+                 the timeout of an agent step that names none (default 30m)
+--max-agent-tokens / --max-agent-usd
+                 the most one hosted / CLI agent invocation may spend, whatever
+                 its budget: asks (default 0, no ceiling)
+--default-model  the model an agent takes when nothing else names one
+--base-resource-type-defaults
+                 a YAML file of source: fields by built-in resource type
+--default-approval-timeout / --default-ask-user-wait
+                 how long an approval: or ask: step (default 24h) and an
+                 agent's ask_user question (default 30m) wait for a person
+--max-webhook-body
+                 the most bytes one webhook delivery may hold, whatever its
+                 max_body: asks (default 0, no ceiling)
+--memory-entries how many entries an agent memory scope keeps (default 100)
+--preflight-timeout / --preflight-cache-duration
+                 how long one check before a run may take (default 30s) and
+                 how long a passed one is trusted (default 5m)
 --artifact-store mirror cached step outputs to a content-addressed store,
                  e.g. s3://bucket/prefix
 --keep-workspace leave build workspaces on disk ($STEPS_KEEP_WORKSPACE)
@@ -588,9 +1732,12 @@ on this side is everything that changes what a pipeline IS.</p><h2 id="flags">Fl
 --db             state database: a sqlite path, sqlite:// or postgres:// url
                  (default .steps/steps.db; see Postgres above)
 --log-level      debug, info, warn or error (default info, $STEPS_LOG_LEVEL)
-</code></pre><p><code>--deliver</code> is listed by <code>--help</code> but refused: a daemon receives deliveries at
-<code>POST /p/&lt;pipeline>/hooks/&lt;resource></code>, and the flag is for <code>steps run</code> and
-<code>steps test</code>.</p><p><code>steps pipeline &lt;verb></code> — facts about one pipeline:</p><pre><code>--target         the daemon to talk to (default http://127.0.0.1:8088, $STEPS_TARGET),
+</code></pre>
+<p><code>--deliver</code> is listed by <code>--help</code> but refused: a daemon receives deliveries at
+<code>POST /p/&lt;pipeline&gt;/hooks/&lt;resource&gt;</code>, and the flag is for <code>steps run</code> and
+<code>steps test</code>.</p>
+<p><code>steps pipeline &lt;verb&gt;</code> — facts about one pipeline:</p>
+<pre><code>--target         the daemon to talk to (default http://127.0.0.1:8088, $STEPS_TARGET),
                  optionally http://user:password@host
 -p / --pipeline  its name on the daemon (set defaults to the YAML's base name)
 -c / --config    the YAML to upload (set only)
@@ -598,7 +1745,8 @@ on this side is everything that changes what a pipeline IS.</p><h2 id="flags">Fl
 --pause          set it paused (set only)
 -n / --non-interactive    do not diff or ask; apply it (set, destroy)
 --to             the new name (rename only)
-</code></pre></article></main><script>
+</code></pre>
+</article></main><script>
 (function(){
   window.addEventListener('message', function(e){
     if(!e.data || e.data.type !== 'topbanana:settheme') return;
