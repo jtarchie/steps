@@ -481,6 +481,8 @@
  "queue.abort.title": "drop this queued run before it starts",
  "resource.check": "Check",
  "resource.check.title": "check this resource now, rather than at the next poll",
+ "resource.checkfrom": "Check from an older version",
+ "resource.checkfrom.hint": "Lists the versions from this one on, so a job can be run or pinned to one of them. Starts no run.",
  "resource.failingcheck": "this resource is failing its check",
  "resource.lastchecked": "last checked %[1]s",
  "resource.lasttried": "last tried %[1]s",

@@ -120,7 +120,9 @@ with accounts, the credentials ride in the target URL's userinfo
   itself, so it needs no command first. It never changes which version is latest and never starts a
   run. The versions it files are the oldest, so they are the first a
   `version_history:` cap removes, except one a pin in the configuration
-  names. A mistyped version is logged by the daemon and files nothing.
+  names. The resource's page has
+  the same under **Check from an older version**. A mistyped version is
+  logged by the daemon and files nothing.
 - **`steps jobs pause <job>` takes one job out of the pipeline and leaves the
   rest running**, as Concourse's `fly pause-job` does. The job starts no new
   run until `steps jobs unpause <job>`. A run of it already going finishes. A

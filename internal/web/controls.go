@@ -60,7 +60,10 @@ func (s *Server) handleTrigger(c *echo.Context) error {
 const pinFromPrefix = "pin."
 
 // pinFrom is the version a page's trigger names, or nil for the job's ordinary trigger.
-func pinFrom(c *echo.Context) map[string]string {
+func pinFrom(c *echo.Context) map[string]string { return versionFrom(c, pinFromPrefix) }
+
+// versionFrom is the version a form spells one field at a time under prefix, or nil when it spells none.
+func versionFrom(c *echo.Context, prefix string) map[string]string {
 	form, err := c.FormValues()
 	if err != nil {
 		return nil
@@ -69,7 +72,7 @@ func pinFrom(c *echo.Context) map[string]string {
 	var pin map[string]string
 
 	for key, values := range form {
-		field, found := strings.CutPrefix(key, pinFromPrefix)
+		field, found := strings.CutPrefix(key, prefix)
 		if !found || len(values) == 0 {
 			continue
 		}

@@ -481,6 +481,8 @@
  "queue.abort.title": "descartar esta execução na fila antes que comece",
  "resource.check": "Verificar",
  "resource.check.title": "verificar este recurso agora, em vez de na próxima consulta",
+ "resource.checkfrom": "Verificar a partir de uma versão anterior",
+ "resource.checkfrom.hint": "Lista as versões a partir desta, para que um job possa ser executado com uma delas ou fixado nela. Não inicia nenhuma execução.",
  "resource.failingcheck": "este recurso está com a verificação falhando",
  "resource.lastchecked": "verificado %[1]s",
  "resource.lasttried": "última tentativa %[1]s",

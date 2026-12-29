@@ -3,8 +3,10 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -153,7 +155,7 @@ func (s *Server) handleResource(c *echo.Context) error {
 	list.searched()
 
 	// Before the rows are built, which costs a query per version: a narrowed page reads only what it shows.
-	total := len(lines)
+	total, fields := len(lines), versionFields(lines)
 	lines = slices.DeleteFunc(lines, func(line store.VersionKey) bool { return !matches(list.Text, string(line)) })
 	list.Shown, list.Total = len(lines), total
 
@@ -203,6 +205,7 @@ func (s *Server) handleResource(c *echo.Context) error {
 		"List":      list,
 		"Total":     total,
 		"CanCheck":  pipeline.CheckNow != nil,
+		"FromKeys":  fields,
 	})
 }
 
@@ -272,13 +275,52 @@ func (s *Server) handleCheck(c *echo.Context) error {
 		return err
 	}
 
-	name, err := requestCheck(c, nil)
+	from, err := checkedFrom(c)
+	if err != nil {
+		return err
+	}
+
+	name, err := requestCheck(c, from)
 	if err != nil {
 		return err
 	}
 
 	//nolint:wrapcheck // echo's redirect error is returned verbatim
 	return c.Redirect(http.StatusSeeOther, returnTo(c, "/p/"+pipelineOf(c).Slug+"/resources/"+name))
+}
+
+// checkFromPrefix marks a form field naming one field of the version to check from.
+const checkFromPrefix = "from."
+
+// checkedFrom is the version the page's form checks from, nil for the plain button. A form sent with every field blank is refused: a plain check in its place would look like an answer.
+func checkedFrom(c *echo.Context) (map[string]any, error) {
+	spelled := versionFrom(c, checkFromPrefix)
+	if spelled == nil {
+		return nil, nil //nolint:nilnil // no version is the ordinary check
+	}
+
+	from := make(map[string]any, len(spelled))
+
+	for field, value := range spelled {
+		if value = strings.TrimSpace(value); value != "" {
+			from[field] = value
+		}
+	}
+
+	if len(from) == 0 {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, "name the version to check from: every field was blank")
+	}
+
+	return from, nil
+}
+
+// versionFields are the fields of a resource's newest version, which the form asks for by name; none before its first check, when there is no older version to reach.
+func versionFields(newestFirst []store.VersionKey) []string {
+	if len(newestFirst) == 0 {
+		return nil
+	}
+
+	return slices.Sorted(maps.Keys(versionRow{Version: newestFirst[0]}.Pin()))
 }
 
 // handleAPICheck is the check button for steps resources check. 202 because the poller was asked, not because the check ran.

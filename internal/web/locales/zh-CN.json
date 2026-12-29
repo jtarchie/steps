@@ -463,6 +463,8 @@
  "queue.abort.title": "在开始前丢弃这次排队的运行",
  "resource.check": "检查",
  "resource.check.title": "立即检查此资源，而不是等到下次轮询",
+ "resource.checkfrom": "从较早的版本开始检查",
+ "resource.checkfrom.hint": "列出从此版本起的各个版本，以便用其中之一运行作业或将作业固定到该版本。不会启动任何运行。",
  "resource.failingcheck": "此资源的检查失败",
  "resource.lastchecked": "%[1]s检查",
  "resource.lasttried": "%[1]s尝试",
