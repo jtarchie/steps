@@ -1191,7 +1191,7 @@ Sun 02:00  nightly-summary HELD after 3 consecutive failures — release with: s
 
 ## How much history to keep: `run_history:`
 
-`steps web` runs for weeks, and every build it does writes a run row, an event per step, what each agent step spent, the full text of every agent conversation, and a cached node per step. None of that used to be cleaned up. Measured on a pipeline answering Slack mentions overnight, one build cost about **23KB** — so a hundred builds a day added a couple of megabytes a day, forever, and three quarters of it was cached nodes and agent transcripts.
+`steps web` runs for weeks, and every build it does writes a run row, an event per step, what each agent step spent, the full text of every agent conversation, and a cached node per step. None of that used to be cleaned up. Measured on a pipeline answering Slack mentions overnight, one build cost about **23KB** — so a hundred builds a day added a couple of megabytes a day, forever, and three quarters of it was cached nodes and agent conversations.
 
 `defaults.run_history:` caps it per job, keeping the newest:
 
@@ -1224,7 +1224,7 @@ jobs:
 - **It also bounds the step cache**, but by COUNT rather than by age — cached steps are capped at a generous multiple of this number and the oldest go first. The distinction matters: a pipeline that is fully cached does no new work, so it adds no new cache entries, so nothing is ever evicted from it. Eviction happens only while new entries are being made, which is when the old ones are going stale anyway. What losing one costs is a re-run of a step whose content had not changed; nothing is recomputed *wrongly*.
 - **What is NOT trimmed is what would change behavior.** Recorded resource versions have their own separate limit (`version_history:`), the per-job version cursor is never touched, and the chain-level "this content already succeeded" index is aged out on the same horizon rather than tied to node retention — so bounding history never re-answers a version a job has already handled, and never re-triggers.
 - **Agent memory is not history.** What an agent step [remembers](agents.md#memory-across-runs-memory) is meant to outlive the run that wrote it, so reaping a run keeps the fact and forgets only which run it came from. Its bound is its own, `memory_entries:`, per scope.
-- **An agent transcript is capped on its own too**, at 256KB, regardless of this setting: a conversation has as many turns as it needs, and one very long step should not be able to outweigh every other row in the database.
+- **An agent's conversation goes with its run.** It is stored once, in the run's events. A cached step outlives the run that did the work, so its page still says what the step was asked and what it answered, but the turns in between are gone once the run is.
 
 ### One job keeps a different number: `build_log_retention:`
 

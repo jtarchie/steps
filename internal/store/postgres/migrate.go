@@ -167,6 +167,8 @@ UPDATE resources r SET check_error = e.message, check_failed_at = e.failed_at FR
 DROP TABLE resource_configs, resource_checks, resource_check_errors`,
 	`CREATE INDEX IF NOT EXISTS idx_run_events_steps ON run_events(run_id, seq) WHERE substr(type, 1, 6) <> 'agent_';
 CREATE INDEX IF NOT EXISTS idx_run_events_turns ON run_events(run_id, step_id, seq) WHERE substr(type, 1, 6) = 'agent_'`,
+	`DROP TABLE node_transcripts;
+ALTER TABLE run_step_outputs ADD COLUMN zipped BOOLEAN NOT NULL DEFAULT FALSE`,
 }
 
 // migrate brings a schema from found to schemaVersion inside the caller's transaction, which also holds the schema lock — so a failed step leaves it exactly as it was, Postgres DDL being transactional.

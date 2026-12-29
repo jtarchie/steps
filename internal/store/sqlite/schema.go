@@ -8,6 +8,7 @@ package sqlite
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was deleting the file.
 //
+// 55 dropped node_transcripts, a second copy of the turns run_events holds; added run_step_outputs.zipped; and rewrote the last whole-second timestamps as sortableNano (steps#446).
 // 53 folded job_concurrency, job_breaker and job_pauses into jobs, and resource_configs, resource_checks and resource_check_errors into resources: each was one row per job or resource, kept apart only because the parent row did not exist until 47.
 // 52 added job_pauses: a person's pause of one job (store.Queue.PauseJob), apart from job_breaker because a green run clears that.
 // 51 added cache_entry_trees.inline (steps#412): a small tree's own bytes, so a get that ran on no worker files nothing in this machine's store.
@@ -125,7 +126,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 54
+const schemaVersion = 55
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -696,6 +697,8 @@ CREATE TABLE IF NOT EXISTS run_step_outputs (
     n       INTEGER NOT NULL,
     seq     INTEGER NOT NULL,
     chunk   BLOB NOT NULL,
+    -- 1 when chunk is zlib-compressed: 0 is a row from before 55, or one compressing would have grown.
+    zipped  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (run_id, step_id, n, seq)
 );
 
@@ -1129,23 +1132,6 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 -- The SET NULL child key: without it every pipeline destroyed scans the log.
 CREATE INDEX IF NOT EXISTS idx_activity_pipeline ON activity(pipeline_id);
-
--- Full agent conversation transcripts, one row per agent node, kept OUT of
--- nodes.result deliberately: result rides along on every node listing (the
--- CLI's node table, the web UI's node and run pages) and must stay bounded,
--- while a transcript is read on demand ("what did this step actually say and
--- do"). Same hash key as nodes; replaces on re-record like nodes does.
---
--- The largest single value the schema stores, and the one whose bound was
--- missing: internal/agent caps a single tool RESULT, but a conversation has
--- unboundedly many turns, so the row itself needs store.MaxTranscriptBytes.
-CREATE TABLE IF NOT EXISTS node_transcripts (
-    pipeline_id INTEGER NOT NULL,
-    hash       TEXT NOT NULL,
-    transcript TEXT NOT NULL,
-    PRIMARY KEY (pipeline_id, hash),
-    FOREIGN KEY (pipeline_id, hash) REFERENCES nodes(pipeline_id, hash) ON DELETE CASCADE
-);
 ` + ensureParents
 
 // ensureParents files a job or a resource in its parent table the first time a row names it. WHERE NOT EXISTS rather than INSERT OR IGNORE: a trigger's conflict clause is replaced by the firing statement's, so under an INSERT OR REPLACE the parent would be replaced, and its cascade would delete everything recorded under it. Migration 47 runs this text too (with ensureParentsFolded, the triggers of the tables 53 folded away), so it is frozen: a change is a new migration that drops and recreates what it changes.

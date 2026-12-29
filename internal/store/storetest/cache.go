@@ -3,12 +3,10 @@ package storetest
 // The merkle skip index and the transcripts hung off it.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/jtarchie/steps/internal/store"
 )
@@ -223,7 +221,7 @@ func (s suite) TestRecordNodeStoresWhatItWasGiven(t *testing.T) {
 // mustRecordNode records a minimal node under a hash, so a row that references
 // it has something to point at.
 //
-// agent_usage.node_hash and node_transcripts.hash are foreign keys into nodes,
+// agent_usage.node_hash is a foreign key into nodes,
 // which is what lets retention delete a node and take its dependents with it.
 // job_runs.root_hash deliberately is NOT one (see the schema, and the negative
 // assertion in footprint_test.go) — but a job_runs row still names a chain leaf,
@@ -356,71 +354,6 @@ func (s suite) TestStoreRecordNode(t *testing.T) {
 	}
 }
 
-// TestNodeTranscriptRoundTrip covers the transcript store: absent before any
-// save, returned verbatim after, and replaced (not duplicated) on a re-save
-// under the same hash — the same replace-on-re-record shape nodes has.
-func (s suite) TestNodeTranscriptRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	st := s.open(t, "test")
-
-	ctx := ctxFor(t)
-
-	_, ok, err := st.NodeTranscript(ctx, "abc123")
-	if err != nil {
-		t.Fatalf("NodeTranscript (empty): %v", err)
-	}
-
-	if ok {
-		t.Fatal("expected no transcript before any save")
-	}
-
-	mustRecordNode(t, st, "build", "abc123")
-
-	err = st.SaveNodeTranscript(ctx, "abc123", `[{"type":"text","text":"hi"}]`)
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
-	got, ok, err := st.NodeTranscript(ctx, "abc123")
-	if err != nil || !ok {
-		t.Fatalf("NodeTranscript: ok=%v err=%v", ok, err)
-	}
-
-	if got != `[{"type":"text","text":"hi"}]` {
-		t.Errorf("transcript = %q", got)
-	}
-}
-
-// TestNodeTranscriptReplace pins that a re-save under the same hash replaces
-// the row rather than duplicating or erroring — the same replace-on-re-record
-// shape nodes has.
-func (s suite) TestNodeTranscriptReplace(t *testing.T) {
-	t.Parallel()
-
-	st := s.open(t, "test")
-
-	ctx := ctxFor(t)
-
-	mustRecordNode(t, st, "build", "abc123")
-
-	for _, transcript := range []string{`[{"type":"text","text":"hi"}]`, `[{"type":"text","text":"replaced"}]`} {
-		err := st.SaveNodeTranscript(ctx, "abc123", transcript)
-		if err != nil {
-			t.Fatalf("SaveNodeTranscript: %v", err)
-		}
-	}
-
-	got, ok, err := st.NodeTranscript(ctx, "abc123")
-	if err != nil || !ok {
-		t.Fatalf("NodeTranscript: ok=%v err=%v", ok, err)
-	}
-
-	if got != `[{"type":"text","text":"replaced"}]` {
-		t.Errorf("replaced transcript = %q", got)
-	}
-}
-
 // TestAFailedRerunUngreensTheChain: --force re-runs a chain the index holds
 // as green. If that run fails, the next unforced run must not skip it on the
 // strength of the older success.
@@ -479,131 +412,5 @@ func (s suite) TestFailedChainsDoNotCrowdOutGreenOnes(t *testing.T) {
 		if !got[hash] {
 			t.Errorf("green chain %q was evicted by failed ones — the next run redoes work that succeeded", hash)
 		}
-	}
-}
-
-// TranscriptJSON is a transcript of one text event carrying size bytes of
-// text — the shape a cap test needs, exported so a driver's own footprint
-// measurement can store the same thing.
-func TranscriptJSON(size int) string {
-	events := []map[string]string{{"type": "text", "text": strings.Repeat("t", size)}}
-
-	encoded, err := json.Marshal(events)
-	if err != nil {
-		panic(err)
-	}
-
-	return string(encoded)
-}
-
-// TestNodeTranscriptIsCapped: a transcript is the largest single value a
-// driver stores, and a conversation has unboundedly many turns. Over the cap
-// it is truncated, not dropped — the head is where the task and the first
-// decisions are — and what remains is still JSON.
-func (s suite) TestNodeTranscriptIsCapped(t *testing.T) {
-	t.Parallel()
-
-	ctx := ctxFor(t)
-	st := s.open(t, "test")
-
-	mustRecordNode(t, st, "job", "agent-node")
-
-	err := st.SaveNodeTranscript(ctx, "agent-node", TranscriptJSON(store.MaxTranscriptBytes*3))
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
-	transcript, ok, err := st.NodeTranscript(ctx, "agent-node")
-	if err != nil || !ok {
-		t.Fatalf("NodeTranscript: ok=%v err=%v", ok, err)
-	}
-
-	if transcript == "" {
-		t.Fatal("a transcript over the cap was stored as nothing at all")
-	}
-
-	if len(transcript) > store.MaxTranscriptBytes {
-		t.Errorf("stored transcript is %d bytes, want at most %d", len(transcript), store.MaxTranscriptBytes)
-	}
-
-	if !json.Valid([]byte(transcript)) {
-		t.Error("the truncated transcript is not valid JSON")
-	}
-}
-
-func roundTripTranscript(t *testing.T, st store.Store, hash, transcript string) string {
-	t.Helper()
-
-	ctx := ctxFor(t)
-
-	mustRecordNode(t, st, "job", hash)
-
-	err := st.SaveNodeTranscript(ctx, hash, transcript)
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
-	stored, ok, err := st.NodeTranscript(ctx, hash)
-	if err != nil || !ok {
-		t.Fatalf("NodeTranscript: ok=%v err=%v", ok, err)
-	}
-
-	return stored
-}
-
-// TestATranscriptAtTheCapIsStoredVerbatim: a truncation path that rewrites transcripts that were never too big silently changes what a node page shows.
-func (s suite) TestATranscriptAtTheCapIsStoredVerbatim(t *testing.T) {
-	t.Parallel()
-
-	st := s.open(t, "test")
-	exactly := TranscriptJSON(store.MaxTranscriptBytes - len(TranscriptJSON(0)))
-
-	for i, original := range []string{TranscriptJSON(1_024), exactly} {
-		if got := roundTripTranscript(t, st, hashOf(i+1), original); got != original {
-			t.Errorf("a transcript of %d bytes, at most the cap, was stored as %d", len(original), len(got))
-		}
-	}
-}
-
-// TestTranscriptTruncationKeepsAsMuchAsFits: the head kept is the longest run of whole events the cap has room for beside the notice. A budget off by a few bytes passes every check that only asks for "under the cap".
-func (s suite) TestTranscriptTruncationKeepsAsMuchAsFits(t *testing.T) {
-	t.Parallel()
-
-	st := s.open(t, "test")
-
-	// One-byte events after the first, so each one more costs exactly two; two widths of the first, so one of them fills the cap to the byte.
-	for i, first := range []string{"1", "12"} {
-		events := []string{first}
-		for len(events) < store.MaxTranscriptBytes {
-			events = append(events, "1")
-		}
-
-		got := roundTripTranscript(t, st, hashOf(i+1), "["+strings.Join(events, ",")+"]")
-
-		var parsed []json.RawMessage
-
-		err := json.Unmarshal([]byte(got), &parsed)
-		if err != nil || !strings.HasPrefix(got, "["+first+",1,") || !strings.Contains(string(parsed[len(parsed)-1]), "truncated") {
-			t.Fatalf("first event %s: truncated to %.60q…, want the head, then the notice, as one array", first, got)
-		}
-
-		if len(got) > store.MaxTranscriptBytes || len(got) < store.MaxTranscriptBytes-1 {
-			t.Errorf("first event %s: kept %d bytes, want %d or one less — one more event costs two", first, len(got), store.MaxTranscriptBytes)
-		}
-	}
-}
-
-// TestTranscriptTruncationSurvivesNonJSON: the cap is a storage bound, not a validator, and a byte-offset cut must not split a multi-byte rune.
-func (s suite) TestTranscriptTruncationSurvivesNonJSON(t *testing.T) {
-	t.Parallel()
-
-	got := roundTripTranscript(t, s.open(t, "test"), hashOf(1), strings.Repeat("日本語", store.MaxTranscriptBytes))
-
-	if len(got) > store.MaxTranscriptBytes || len(got) < store.MaxTranscriptBytes-(utf8.UTFMax-1) {
-		t.Errorf("non-JSON transcript stored %d bytes, want the longest whole-rune prefix of the %d cap", len(got), store.MaxTranscriptBytes)
-	}
-
-	if !utf8.ValidString(got) {
-		t.Error("truncation split a multi-byte rune, leaving invalid UTF-8")
 	}
 }

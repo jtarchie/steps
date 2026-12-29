@@ -407,8 +407,6 @@
  "nav.theme.title": "テーマ: 自動はシステムに従います。ライトまたはダークに固定もできます",
  "node.content": "内容",
  "node.content.note": "— このハッシュの構成要素",
- "node.conversation": "会話",
- "node.conversation.note": "— やり取りの全体（サブエージェントは入れ子）",
  "node.crumb": "ノード %[1]s",
  "node.error": "エラー:",
  "node.executed": "%[1]s に実行",

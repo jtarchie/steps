@@ -187,9 +187,7 @@ func runHappyPath(t *testing.T) {
 	assertSucceeded(t, nodes, "agent", "reviewer")
 	assertSucceeded(t, nodes, "put", "results")
 
-	// The agent node also persisted its full transcript (node_transcripts),
-	// carrying what the bounded trajectory in nodes.result drops: the model's
-	// mid-conversation text and the tool results.
+	// The run's events carry what the bounded trajectory in nodes.result drops: the model's mid-conversation text and the tool results.
 	transcript := storeTranscript(t, path, "reviewer")
 	for _, want := range []string{`"type":"call"`, `"name":"write_file"`, `"type":"result"`, `"type":"text"`, "I have finished reviewing."} {
 		if !strings.Contains(transcript, want) {

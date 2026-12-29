@@ -1,13 +1,11 @@
 package postgres
 
-// nodes: the content-addressed record of what each step was and how it went,
-// plus the transcripts agent nodes hang off.
+// nodes: the content-addressed record of what each step was and how it went.
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -160,42 +158,6 @@ func (s *Store) NodesByHash(ctx context.Context, hashes []string) (map[string]st
 	}
 
 	return found, nil
-}
-
-// SaveNodeTranscript stores (or replaces) an agent node's transcript, capped
-// at MaxTranscriptBytes.
-func (s *Store) SaveNodeTranscript(ctx context.Context, hash, transcript string) error {
-	transcript = store.TruncateTranscript(clean(transcript))
-
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO node_transcripts (pipeline_id, hash, transcript)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (pipeline_id, hash) DO UPDATE SET
-			transcript = excluded.transcript
-	`, s.pipelineID, hash, transcript)
-	if err != nil {
-		return fmt.Errorf("could not save transcript for node %q: %w", hash, err)
-	}
-
-	return nil
-}
-
-// NodeTranscript returns the stored transcript for a node hash.
-func (s *Store) NodeTranscript(ctx context.Context, hash string) (string, bool, error) {
-	var transcript string
-
-	err := s.db.QueryRowContext(ctx,
-		`SELECT transcript FROM node_transcripts WHERE pipeline_id = $1 AND hash = $2`,
-		s.pipelineID, hash).Scan(&transcript)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-
-	if err != nil {
-		return "", false, fmt.Errorf("could not read transcript for node %q: %w", hash, err)
-	}
-
-	return transcript, true, nil
 }
 
 // RecordChainSucceeded adds (jobName, rootHash) to the skip index.

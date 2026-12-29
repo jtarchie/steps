@@ -154,6 +154,18 @@ DROP TABLE resource_checks;
 DROP TABLE resource_check_errors;`),
 	execStep(`CREATE INDEX IF NOT EXISTS idx_run_events_steps ON run_events(run_id, seq) WHERE substr(type, 1, 6) <> 'agent_';
 CREATE INDEX IF NOT EXISTS idx_run_events_turns ON run_events(run_id, step_id, seq) WHERE substr(type, 1, 6) = 'agent_';`),
+	execStep(`DROP TABLE node_transcripts;
+ALTER TABLE run_step_outputs ADD COLUMN zipped INTEGER NOT NULL DEFAULT 0;
+UPDATE nodes SET created_at = substr(created_at, 1, 19) || '.000000000Z' WHERE length(created_at) = 20;
+UPDATE job_versions SET recorded_at = substr(recorded_at, 1, 19) || '.000000000Z' WHERE length(recorded_at) = 20;
+UPDATE agent_usage SET created_at = substr(created_at, 1, 19) || '.000000000Z' WHERE length(created_at) = 20;
+UPDATE run_placements SET created_at = substr(created_at, 1, 19) || '.000000000Z' WHERE length(created_at) = 20;
+UPDATE approvals SET requested_at = substr(requested_at, 1, 19) || '.000000000Z' WHERE length(requested_at) = 20;
+UPDATE approvals SET decided_at = substr(decided_at, 1, 19) || '.000000000Z' WHERE length(decided_at) = 20;
+UPDATE approvals SET notified_at = substr(notified_at, 1, 19) || '.000000000Z' WHERE length(notified_at) = 20;
+UPDATE questions SET notified_at = substr(notified_at, 1, 19) || '.000000000Z' WHERE length(notified_at) = 20;
+UPDATE jobs SET held_at = substr(held_at, 1, 19) || '.000000000Z' WHERE length(held_at) = 20;
+UPDATE resources SET check_failed_at = substr(check_failed_at, 1, 19) || '.000000000Z' WHERE length(check_failed_at) = 20;`),
 }
 
 // ensureJobPausesParent is ensureParents for job_pauses, apart because that text is frozen; migration 52 runs this one, and 53 drops the table.

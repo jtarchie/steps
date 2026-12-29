@@ -139,7 +139,7 @@ func assertHasSucceeded(t *testing.T, st *Store, jobName, rootHash string, want 
 // mustRecordNode records a minimal node under a hash, so a row that references
 // it has something to point at.
 //
-// agent_usage.node_hash and node_transcripts.hash are foreign keys into nodes,
+// agent_usage.node_hash is a foreign key into nodes,
 // which is what lets retention delete a node and take its dependents with it.
 // job_runs.root_hash deliberately is NOT one (see the schema, and the negative
 // assertion in footprint_test.go) — but a job_runs row still names a chain leaf,

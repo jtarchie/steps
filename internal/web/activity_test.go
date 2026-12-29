@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -157,4 +158,30 @@ func mutatingRoutes(server *Server) map[string]bool {
 	}
 
 	return routes
+}
+
+// TestOnlyAPauseThatChangesSomethingIsRecorded: 1,164 of one daemon's activity rows were a pause of what was already paused, or an unpause of what was not (steps#446).
+func TestOnlyAPauseThatChangesSomethingIsRecorded(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/p/demo/%s", "/p/demo/jobs/build/%s", "/%s-all"} {
+		server, pipeline := runnableServer(t)
+
+		for _, verb := range []string{"unpause", "pause", "pause", "unpause", "unpause"} {
+			code, _ := postForm(t, server, fmt.Sprintf(path, verb), nil)
+			if code != http.StatusSeeOther {
+				t.Fatalf("%s on %s = %d", verb, path, code)
+			}
+		}
+
+		entries, err := pipeline.Store.Reader().Activity(t.Context(), store.ActivityFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Newest first.
+		if len(entries) != 2 || !strings.HasPrefix(entries[0].Action, "unpause") || !strings.HasPrefix(entries[1].Action, "pause") {
+			t.Errorf("after five requests to %s the log reads %+v, want one pause and one unpause", path, entries)
+		}
+	}
 }

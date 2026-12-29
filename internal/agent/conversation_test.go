@@ -302,22 +302,23 @@ func TestWrapUpNudgesOnceAcrossLimits(t *testing.T) {
 
 	conv := newTestConversation(t, "do the thing", dir)
 	conv.maxTurns = 3
+	log := watched(t, &conv)
 
-	res, err := runAgentConversation(ctx, fake, conv)
+	_, err := runAgentConversation(ctx, fake, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
 	nudges := 0
 
-	for _, ev := range res.transcript {
+	for _, ev := range log.all() {
 		if ev.Type == "user" && ev.Text != "do the thing" {
 			nudges++
 		}
 	}
 
 	if nudges != 1 {
-		t.Errorf("got %d wrap-up nudges with the deadline and the turn cap both low, want 1: %+v", nudges, res.transcript)
+		t.Errorf("got %d wrap-up nudges with the deadline and the turn cap both low, want 1: %+v", nudges, log.all())
 	}
 }
 
@@ -363,6 +364,8 @@ func TestTimeoutWarningFiresBeforeDeadline(t *testing.T) {
 	fake := &fakeLLM{responses: timeoutWarningTestResponses(), delay: 200 * time.Millisecond}
 	conv := newTestConversation(t, "do the thing", dir)
 
+	log := watched(t, &conv)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
@@ -391,7 +394,7 @@ func TestTimeoutWarningFiresBeforeDeadline(t *testing.T) {
 		t.Error("tools must stay granted after the warning — unlike answerWithoutTools, this is not a wrap-up")
 	}
 
-	assertTimeoutWarningRecorded(t, res.transcript)
+	assertTimeoutWarningRecorded(t, log.all())
 }
 
 // assertTimeoutWarningRecorded checks the warning landed in the persisted
@@ -400,10 +403,10 @@ func TestTimeoutWarningFiresBeforeDeadline(t *testing.T) {
 // reader reconstructing why the model suddenly wrapped up needs to see what
 // it was shown. Pulled out of TestTimeoutWarningFiresBeforeDeadline to keep
 // that test's cyclomatic complexity under the linter budget.
-func assertTimeoutWarningRecorded(t *testing.T, transcript []transcriptEvent) {
+func assertTimeoutWarningRecorded(t *testing.T, transcript []turn) {
 	t.Helper()
 
-	var got []transcriptEvent
+	var got []turn
 
 	for _, ev := range transcript {
 		if ev.Type == "user" {

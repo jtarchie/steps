@@ -503,7 +503,7 @@ type saveUsageArgs struct {
 
 // saveAgentUsage persists one agent step's spend.
 //
-// Best-effort, like saveAgentTranscript: a bookkeeping write must never turn a
+// Best-effort: a bookkeeping write must never turn a
 // step that did its work into a failed one. A dropped row costs a line in a
 // cost report; a failed step costs the run.
 //

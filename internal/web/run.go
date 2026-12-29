@@ -442,11 +442,6 @@ func (s *Server) handleNode(c *echo.Context) error {
 		return fmt.Errorf("web: %w", err)
 	}
 
-	transcript, hasTranscript, err := pipeline.Store.NodeTranscript(ctx, hash)
-	if err != nil {
-		return fmt.Errorf("web: %w", err)
-	}
-
 	// A node knows which job recorded it, but not which run a reader came
 	// from — so the trail goes up through the job when there is one.
 	loc := s.renderer.localeOf(c)
@@ -459,14 +454,13 @@ func (s *Server) handleNode(c *echo.Context) error {
 
 	//nolint:wrapcheck // render errors surface through the shared error handler
 	return c.Render(http.StatusOK, "node", map[string]any{
-		"Nav":        s.nav(c),
-		"Title":      loc.text("node.crumb", shortID(hash)),
-		"Crumbs":     crumbs,
-		"Node":       node,
-		"Content":    node.Content,
-		"Result":     node.Result,
-		"Runs":       runs,
-		"Transcript": transcriptEvents(transcript, hasTranscript),
+		"Nav":     s.nav(c),
+		"Title":   loc.text("node.crumb", shortID(hash)),
+		"Crumbs":  crumbs,
+		"Node":    node,
+		"Content": node.Content,
+		"Result":  node.Result,
+		"Runs":    runs,
 	})
 }
 

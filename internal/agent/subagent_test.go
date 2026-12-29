@@ -53,8 +53,8 @@ func TestSubAgentRunReturnsResult(t *testing.T) {
 }
 
 // TestSubAgentRunNestsChildSystemAndUser asserts a delegation's system prompt
-// and opening message land in the PARENT's transcript nested under the
-// "subagent" event, exactly like the child's text/call/result already do —
+// and opening message are published one level under the parent's, exactly like
+// the child's text/call/result already are —
 // buildAgentRequest needs no sub-agent-specific handling for this, since
 // preparedSubAgent.run hands the child a childRecorder() off the parent's own.
 func TestSubAgentRunNestsChildSystemAndUser(t *testing.T) {
@@ -66,21 +66,22 @@ func TestSubAgentRunNestsChildSystemAndUser(t *testing.T) {
 
 	child := newTestSubAgent(t, fake)
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	env := toolEnv{dir: t.TempDir(), transcript: rec}
 
 	child.run(context.Background(), map[string]any{"request": "summarize this"}, env)
 
-	if len(rec.events) != 1 || rec.events[0].Type != "subagent" {
-		t.Fatalf("parent transcript = %+v, want exactly one subagent event", rec.events)
+	if got := log.types(); got != "system,user,text,subagent" {
+		t.Fatalf("published %s, want the child's turns and then its delegation", got)
 	}
 
-	nested := rec.events[0].Events
-	if len(nested) < 2 || nested[0].Type != "system" || nested[1].Type != "user" {
-		t.Fatalf("nested child events = %+v, want it to lead with a system then a user event", nested)
+	turns := log.all()
+	if turns[1].Text != "summarize this" || turns[1].Depth != "depth:1" {
+		t.Errorf("the child's opening message = %+v, want %q one level down", turns[1], "summarize this")
 	}
 
-	if nested[1].Text != "summarize this" {
-		t.Errorf("nested opening message = %q, want %q", nested[1].Text, "summarize this")
+	if turns[3].Depth != "" {
+		t.Errorf("the delegation = %+v, want it at the parent's own level", turns[3])
 	}
 }
 

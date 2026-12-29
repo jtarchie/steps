@@ -79,15 +79,6 @@ type conversationResult struct {
 	// because the checkpoint is not what a step records.
 	compactions       int
 	compactionStalled bool
-	// transcript is the full ordered exchange — model text, tool calls,
-	// results, nested sub-agent traces — attached on every exit path.
-	// Persisted to node_transcripts (see saveAgentTranscript), never into
-	// nodes.result, which stays bounded to the trajectory.
-	//
-	// Attached by runAgentConversation on the hosted path, and by
-	// runCLIConversation on the delegated one, which never enters this loop
-	// and reads the child's own stream instead (clistream.go).
-	transcript []transcriptEvent
 	// checkpoint is everything this attempt would have to hand the next
 	// source for a swap to CONTINUE the conversation rather than restart it.
 	// Set on every return path, success or failure alike. It is internal
@@ -363,19 +354,10 @@ func buildAgentRequest(conv agentConversation) *model.LLMRequest {
 // defaultCompactAfterTokens), unlike every other value-gated field in this
 // package.
 func runAgentConversation(ctx context.Context, llm model.LLM, conv agentConversation) (conversationResult, error) {
-	// The recorder is attached here, not inside the loop, so every exit path
-	// — success, transport error, loop detection, turn exhaustion — carries
-	// whatever was captured up to that point. It rides in conv.env because
-	// the env already reaches every toolImpl (see toolEnv.transcript).
-	rec := conv.recorder
-	if rec == nil {
-		rec = &transcriptRecorder{}
-	}
-
-	conv.env.transcript = rec
+	// It rides in conv.env because the env already reaches every toolImpl (see toolEnv.transcript).
+	conv.env.transcript = conv.recorder
 
 	res, err := runConversationLoop(ctx, llm, conv)
-	res.transcript = rec.recorded()
 
 	return res, conv.blameUnmet(err, res.trajectory)
 }

@@ -116,21 +116,13 @@ func resolveAgentDir(workspaceDir, stepDir string) (string, error) {
 
 // StepStore is the part of the state database an agent step's conversation
 // touches: its spend in the usage ledger, the questions it parks for a person,
-// what its memory: scope keeps, and its transcript. Not the node it is recorded
+// and what its memory: scope keeps. Not the node it is recorded
 // under, nor the skip index — internal/pipeline owns both for every step kind,
 // and this type having no way to write either is what keeps it so.
 type StepStore interface {
 	store.Usage
 	store.Questions
 	store.Memories
-	TranscriptStore
-}
-
-// TranscriptStore files a conversation's transcript under the node
-// internal/pipeline recorded for it. The one store.Cache method an agent step
-// needs, declared alone because the rest of that facet is pipeline's.
-type TranscriptStore interface {
-	SaveNodeTranscript(ctx context.Context, hash, transcript string) error
 }
 
 // PreparedStep is an agent step resolved and materialized, with its memory:
@@ -219,13 +211,11 @@ type StepResult struct {
 	Note     string
 }
 
-// Run runs the conversation and checks its assert:. Its usage and transcript
-// are saved on every outcome, before the error is returned, so a step that
-// FAILED still records what it spent and said — a failed agent step is often
-// the expensive one, and its transcript is the one that gets read. Both writes
-// are best-effort and detached (see saveAgentUsage, saveAgentTranscript), and
-// both reference run.NodeHash, which is why the caller records that node
-// before calling this.
+// Run runs the conversation and checks its assert:. Its usage is saved on
+// every outcome, before the error is returned, so a step that FAILED still
+// records what it spent — a failed agent step is often the expensive one. The
+// write is best-effort and detached (see saveAgentUsage), and references
+// run.NodeHash, which is why the caller records that node before calling this.
 func (s *PreparedStep) Run(ctx context.Context, run StepRun) (StepResult, error) {
 	prepared := &s.prepared
 
@@ -246,8 +236,6 @@ func (s *PreparedStep) Run(ctx context.Context, run StepRun) (StepResult, error)
 		usage:          prepared.conv.usage.persistedSnapshot(),
 		duration:       time.Since(stepStarted),
 	})
-
-	saveAgentTranscript(ctx, s.st, run.NodeHash, run.JobName, res)
 
 	out := StepResult{Record: agentResultRecord(res, redact.SecretsFrom(ctx)), Response: res.text}
 	if err != nil {

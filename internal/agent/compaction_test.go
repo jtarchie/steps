@@ -442,6 +442,7 @@ func TestMaybeCompactMarksTheTranscript(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	conv := agentConversation{messages: []string{"the original request"}, compactAfterTokens: 150}
 	conv.env.transcript = rec
 	fake := &fakeLLM{responses: []*model.LLMResponse{textResponse("Summary: discussed a and b.")}}
@@ -451,19 +452,19 @@ func TestMaybeCompactMarksTheTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recorded := rec.recorded()
-	if len(recorded) != 1 || recorded[0].Type != "compaction" {
-		t.Fatalf("transcript = %+v, want one compaction event", recorded)
+	turns := log.all()
+	if len(turns) != 1 || turns[0].Type != "compaction" {
+		t.Fatalf("transcript = %+v, want one compaction event", turns)
 	}
 
-	if recorded[0].Text != "Summary: discussed a and b." {
-		t.Errorf("compaction text = %q, want the summary the model was handed", recorded[0].Text)
+	if turns[0].Text != "Summary: discussed a and b." {
+		t.Errorf("compaction text = %q, want the summary the model was handed", turns[0].Text)
 	}
 
 	// The last contents are kept verbatim, so the label must not claim every
 	// turn above the marker was summarized.
-	if want := "compacted: 2 older messages summarized, last 2 kept verbatim"; recorded[0].Name != want {
-		t.Errorf("compaction label = %q, want %q", recorded[0].Name, want)
+	if want := "compacted: 2 older messages summarized, last 2 kept verbatim"; turns[0].Name != want {
+		t.Errorf("compaction label = %q, want %q", turns[0].Name, want)
 	}
 }
 
@@ -526,6 +527,7 @@ func TestMaybeCompactStopsWhenTheSummaryCrossesTheBudget(t *testing.T) {
 	summary.Content = textResponse("Summary.").Content
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	conv := agentConversation{
 		messages: []string{"the original request"}, compactAfterTokens: 150,
 		usage: &stepUsage{name: "writer", budget: 500},
@@ -544,8 +546,8 @@ func TestMaybeCompactStopsWhenTheSummaryCrossesTheBudget(t *testing.T) {
 		t.Error("a summary that crossed the budget was applied anyway")
 	}
 
-	if state.summary != "" || state.compactions != 0 || len(rec.recorded()) != 0 {
-		t.Errorf("state = %+v, transcript = %+v; want nothing recorded for a summary the model never saw", state, rec.recorded())
+	if state.summary != "" || state.compactions != 0 || len(log.all()) != 0 {
+		t.Errorf("state = %+v, transcript = %+v; want nothing recorded for a summary the model never saw", state, log.all())
 	}
 
 	if spent := conv.usage.snapshot().Total; spent != 600 {
@@ -559,6 +561,7 @@ func TestMaybeCompactTransportErrorCountsNothing(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	conv := agentConversation{messages: []string{"the original request"}, compactAfterTokens: 150, usage: &stepUsage{budget: 1}}
 	conv.env.transcript = rec
 	fake := &fakeLLM{errs: []error{errors.New("boom")}}
@@ -570,8 +573,8 @@ func TestMaybeCompactTransportErrorCountsNothing(t *testing.T) {
 		t.Fatalf("err = %v, want a failed summary passed through", err)
 	}
 
-	if len(req.Contents) != 4 || state.compactions != 0 || state.stalled || len(rec.recorded()) != 0 {
-		t.Errorf("contents %d, state %+v, transcript %+v; want nothing changed", len(req.Contents), state, rec.recorded())
+	if len(req.Contents) != 4 || state.compactions != 0 || state.stalled || len(log.all()) != 0 {
+		t.Errorf("contents %d, state %+v, transcript %+v; want nothing changed", len(req.Contents), state, log.all())
 	}
 
 	if spent := conv.usage.snapshot().Total; spent != 0 {
@@ -583,9 +586,10 @@ func TestCompactionRecordsATruncatedSummary(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	rec.compaction("label", strings.Repeat("s", maxRecordedResultBytes+100))
 
-	got := rec.recorded()[0].Text
+	got := log.all()[0].Text
 	if len(got) >= maxRecordedResultBytes+100 || !strings.Contains(got, "truncated") {
 		t.Errorf("recorded summary is %d bytes, want it capped at %d with a marker", len(got), maxRecordedResultBytes)
 	}

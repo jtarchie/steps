@@ -268,10 +268,8 @@ func (c preparedSubAgent) run(ctx context.Context, args map[string]any, env tool
 	slog.InfoContext(ctx, "agent.subagent_finish", "run", live.runID, "job", live.job, "step", live.stepName, "index", live.stepIndex,
 		"depth", live.depth+1, "agent", c.ri.AgentName, "duration", time.Since(started), "error", runErr)
 
-	// Nest the child's transcript into the PARENT's recorder (env.transcript
-	// is the caller's), before the error branch: a failed child's trace is
-	// the one worth reading afterwards.
-	env.transcript.subagent(c.ri.AgentName, request, res.transcript)
+	// Before the error branch: a failed child's trace is the one worth reading afterwards.
+	env.transcript.subagent(c.ri.AgentName, request)
 
 	if runErr != nil {
 		return errorResult(runErr.Error())

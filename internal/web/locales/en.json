@@ -424,8 +424,6 @@
  "nav.theme.title": "theme: auto follows the system, or pin light or dark",
  "node.content": "Content",
  "node.content.note": "— what this hash is made of",
- "node.conversation": "Conversation",
- "node.conversation.note": "— the full exchange, sub-agents nested",
  "node.crumb": "node %[1]s",
  "node.error": "error:",
  "node.executed": "executed %[1]s",

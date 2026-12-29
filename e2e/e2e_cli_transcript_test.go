@@ -163,9 +163,7 @@ func TestE2ECLIAgentPublishesAForkedSlashCommand(t *testing.T) {
 	}
 }
 
-// TestE2ECLIAgentStoresItsTranscript is the other half of the same record: a
-// run read back an hour later has to say what a run watched live said. The
-// node page's Conversation section reads this row.
+// TestE2ECLIAgentStoresItsTranscript: a run read back an hour later has to say what a run watched live said.
 func TestE2ECLIAgentStoresItsTranscript(t *testing.T) {
 	t.Parallel()
 
@@ -183,34 +181,7 @@ func TestE2ECLIAgentStoresItsTranscript(t *testing.T) {
 	path := cliPipeline(t, dir)
 	mustRun(t, "run", path, "--job", "review")
 
-	st := openStoreFor(t, path)
-
-	nodes, err := st.ListNodes(t.Context(), "", 50)
-	if err != nil {
-		t.Fatalf("ListNodes: %v", err)
-	}
-
-	stored := ""
-
-	for _, node := range nodes {
-		if node.Kind != "agent" {
-			continue
-		}
-
-		transcript, ok, readErr := st.NodeTranscript(t.Context(), node.Hash)
-		if readErr != nil {
-			t.Fatalf("NodeTranscript: %v", readErr)
-		}
-
-		if ok {
-			stored = transcript
-		}
-	}
-
-	if stored == "" {
-		t.Fatal("a cli agent step stored no transcript")
-	}
-
+	stored := storeTranscript(t, path, "reviewer")
 	if !strings.Contains(stored, "Working on it") {
 		t.Errorf("the stored transcript does not carry the model's text: %s", stored)
 	}

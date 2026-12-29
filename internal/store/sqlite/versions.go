@@ -144,7 +144,7 @@ func (s *Store) RecordCheckError(ctx context.Context, resourceName, message stri
 		`INSERT INTO resources (pipeline_id, name, check_error, check_failed_at)
 		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT (pipeline_id, name) DO UPDATE SET check_error = excluded.check_error, check_failed_at = excluded.check_failed_at`,
-		s.pipelineID, resourceName, store.BoundedError(message), now(),
+		s.pipelineID, resourceName, store.BoundedError(message), nowNano(),
 	)
 	if err != nil {
 		return fmt.Errorf("could not record the check error for %q: %w", resourceName, err)
@@ -214,7 +214,7 @@ func (s *Store) RecordPassedVersions(ctx context.Context, passes []store.Pass) e
 			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT (pipeline_id, job_name, resource_name, version_json)
 			DO UPDATE SET build_id = excluded.build_id, recorded_at = excluded.recorded_at
-		`, s.pipelineID, pass.JobName, pass.Resource, pass.Version, now(), pass.BuildID)
+		`, s.pipelineID, pass.JobName, pass.Resource, pass.Version, nowNano(), pass.BuildID)
 		if err != nil {
 			return fmt.Errorf("could not record a passed version for job %q: %w", pass.JobName, err)
 		}

@@ -169,13 +169,6 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 
 		recordCLIOpening(prepared, plan)
 
-		// Reserved BEFORE the attempt runs: recordCLIMessageDelivery only
-		// learns delivery succeeded after runCLIAttempt has already streamed
-		// the child's whole reply into this same recorder, so without this
-		// the prompt would land in the persisted transcript AFTER the answer
-		// it prompted. See transcriptRecorder.insertUserAt.
-		pendingAt := prepared.conv.recorder.pendingIndex()
-
 		if plan.outOfTurns() {
 			return retry.Stop(outcome.Fail(cliCeilingError(prepared.ri.AgentName,
 				fmt.Sprintf("its %d-turn budget", prepared.ri.MaxTurns),
@@ -196,7 +189,7 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 		lastErr = attemptErr
 
 		markDelivered(state, sent, pending, attemptErr)
-		recordCLIMessageDelivery(prepared, plan, attemptErr, pendingAt)
+		recordCLIMessageDelivery(prepared, plan, attemptErr)
 
 		if attemptErr != nil {
 			slog.WarnContext(ctx, "agent.cli.attempt_failed",
@@ -238,7 +231,7 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 	// stream. Attached however the step ended, like the hosted path attaches
 	// its own — a step that died mid-task is the one whose trace is needed
 	// most.
-	return state.result(prepared.ri.ModelName, prepared.conv.recorder), runErr
+	return state.result(prepared.ri.ModelName), runErr
 }
 
 // runCLIMessages asks the step's messages in turn, each one resuming the same
@@ -375,16 +368,9 @@ func recordCLIOpening(prepared preparedAgentStep, plan cliAttempt) {
 // prompt is retried, and recording it before delivery succeeds would leave a
 // duplicate (or, for the eventually-abandoned case, a phantom) turn in the
 // transcript.
-//
-// Recorded at pendingAt — reserved by the caller BEFORE runCLIAttempt ran —
-// rather than appended now: by the time delivery is known to have succeeded,
-// runCLIAttempt has already streamed the child's whole reply into this same
-// recorder (parseCLIStream, clistream.go), so appending here would place the
-// prompt in the persisted transcript AFTER the answer it prompted. See
-// transcriptRecorder.insertUserAt.
-func recordCLIMessageDelivery(prepared preparedAgentStep, plan cliAttempt, attemptErr error, pendingAt int) {
+func recordCLIMessageDelivery(prepared preparedAgentStep, plan cliAttempt, attemptErr error) {
 	if plan.resume && attemptErr == nil {
-		prepared.conv.recorder.insertUserAt(pendingAt, plan.prompt)
+		prepared.conv.recorder.user(plan.prompt)
 	}
 }
 
@@ -661,7 +647,7 @@ func (s *cliStepState) carriedSatisfaction(maxCalls map[string]int) map[string]b
 }
 
 // result is what the step reports, however many attempts it took.
-func (s *cliStepState) result(modelName string, rec *transcriptRecorder) conversationResult {
+func (s *cliStepState) result(modelName string) conversationResult {
 	return conversationResult{
 		text:       s.text,
 		turns:      s.turns,
@@ -669,7 +655,6 @@ func (s *cliStepState) result(modelName string, rec *transcriptRecorder) convers
 		model:      modelName,
 		verdict:    s.verdict,
 		note:       s.note,
-		transcript: rec.recorded(),
 	}
 }
 

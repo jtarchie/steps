@@ -2,13 +2,6 @@ package sqlite
 
 import "time"
 
-// now is whole-second RFC3339, for columns nothing orders or subtracts finer
-// than a second (nodes, versions, approvals, usage, placements, the breaker).
-// A column that is ordered or subtracted takes nowNano instead, and so does resources.checked_at: a daemon polls faster than a second and a watcher tells two polls apart by it.
-func now() string {
-	return time.Now().UTC().Format(time.RFC3339)
-}
-
 // sortableNano is RFC3339 with a FIXED nine-digit fraction.
 //
 // time.RFC3339Nano is the obvious choice and is wrong for a stored column: its

@@ -407,8 +407,6 @@
  "nav.theme.title": "主题：自动跟随系统，或固定为浅色或深色",
  "node.content": "内容",
  "node.content.note": "——此哈希由什么构成",
- "node.conversation": "对话",
- "node.conversation.note": "——完整的往来，子智能体嵌套其中",
  "node.crumb": "节点 %[1]s",
  "node.error": "错误：",
  "node.executed": "%[1]s执行",

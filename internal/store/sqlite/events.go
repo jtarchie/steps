@@ -152,11 +152,13 @@ func scanRunEvent(rows *sql.Rows) (store.RunEventRow, error) {
 
 // AppendStepOutput stores one piece of a kept output; the EXISTS guard is AppendRunEvent's, so another pipeline's run reads as no run.
 func (s *Store) AppendStepOutput(ctx context.Context, runID string, stepID int64, n, seq int, chunk []byte) error {
+	chunk, zipped := store.ZipOutput(chunk)
+
 	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_step_outputs (run_id, step_id, n, seq, chunk)
-		SELECT ?, ?, ?, ?, ?
+		INSERT INTO run_step_outputs (run_id, step_id, n, seq, chunk, zipped)
+		SELECT ?, ?, ?, ?, ?, ?
 		WHERE EXISTS (SELECT 1 FROM runs WHERE id = ? AND pipeline_id = ?)
-	`, runID, stepID, n, seq, chunk, runID, s.pipelineID)
+	`, runID, stepID, n, seq, chunk, zipped, runID, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not append output %d of step %d in %q: %w", n, stepID, runID, err)
 	}
@@ -169,22 +171,30 @@ func (s *Store) StepOutput(ctx context.Context, runID string, stepID int64, n in
 	found := false
 
 	for seq := -1; ; {
-		var chunk []byte
+		var (
+			chunk  []byte
+			zipped bool
+		)
 
 		err := s.reads.QueryRowContext(ctx, `
-			SELECT o.seq, o.chunk
+			SELECT o.seq, o.chunk, o.zipped
 			FROM run_step_outputs o
 			JOIN runs r ON r.id = o.run_id
 			WHERE o.run_id = ? AND r.pipeline_id = ? AND o.step_id = ? AND o.n = ? AND o.seq > ?
 			ORDER BY o.seq
 			LIMIT 1
-		`, runID, s.pipelineID, stepID, n, seq).Scan(&seq, &chunk)
+		`, runID, s.pipelineID, stepID, n, seq).Scan(&seq, &chunk, &zipped)
 		if errors.Is(err, sql.ErrNoRows) {
 			return found, nil
 		}
 
 		if err != nil {
 			return found, fmt.Errorf("could not read output %d of step %d in %q: %w", n, stepID, runID, err)
+		}
+
+		chunk, err = store.UnzipOutput(chunk, zipped)
+		if err != nil {
+			return found, fmt.Errorf("output %d of step %d in %q: %w", n, stepID, runID, err)
 		}
 
 		found = true

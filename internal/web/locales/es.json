@@ -424,8 +424,6 @@
  "nav.theme.title": "tema: auto sigue al sistema, o fija claro u oscuro",
  "node.content": "Contenido",
  "node.content.note": "— de qué está hecho este hash",
- "node.conversation": "Conversación",
- "node.conversation.note": "— el intercambio completo, con los subagents anidados",
  "node.crumb": "nodo %[1]s",
  "node.error": "error:",
  "node.executed": "ejecutado %[1]s",

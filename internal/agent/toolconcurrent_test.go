@@ -57,8 +57,9 @@ func TestReadOnlyRunInOneTurnKeepsSerialOrderAndBudgets(t *testing.T) {
 	}
 
 	conv.tools = built
+	log := watched(t, &conv)
 
-	res, err := runAgentConversation(context.Background(), fake, conv)
+	_, err = runAgentConversation(context.Background(), fake, conv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestReadOnlyRunInOneTurnKeepsSerialOrderAndBudgets(t *testing.T) {
 	}
 
 	assertContains(t, bodies, "old-a", "old-b", "", "new-a", "call budget (3) exhausted")
-	assertTranscriptOrder(t, res.transcript)
+	assertTranscriptOrder(t, log.all())
 }
 
 func assertContains(t *testing.T, bodies []string, wants ...string) {
@@ -84,7 +85,7 @@ func assertContains(t *testing.T, bodies []string, wants ...string) {
 	}
 }
 
-func assertTranscriptOrder(t *testing.T, transcript []transcriptEvent) {
+func assertTranscriptOrder(t *testing.T, transcript []turn) {
 	t.Helper()
 
 	var calls []string

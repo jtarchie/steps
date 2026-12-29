@@ -21,13 +21,6 @@
 <pre class="contentmap json">{{.}}</pre>
 {{end}}
 
-{{if .Transcript}}
-<h2 class="eyebrow">{{t "node.conversation"}} <span class="unbold">{{t "node.conversation.note"}}</span></h2>
-<div class="transcript"><div class="step open"><div class="stepbody flush">
-  {{template "turns" .Transcript}}
-</div></div></div>
-{{end}}
-
 <h2 class="eyebrow">{{t "node.runs"}}</h2>
 <div class="tablewrap">
   <table>
@@ -48,25 +41,4 @@
 </div>
 
 {{if eq .Node.Status "succeeded"}}<p class="callout"><b>{{t "node.why"}}</b> {{runtext "node.why.body"}}</p>{{end}}
-{{end}}
-
-{{define "turns"}}
-{{range .}}
-  {{if eq .Type "system"}}
-  <div class="turn system"><span class="who">{{t "who.system"}}</span><div class="what">{{with speaker (t "who.system") (messageFold .Text)}}{{if .First}}{{template "msgvalue" .}}{{else}}<span class="say">{{.HTML}}</span>{{end}}{{end}}</div></div>
-  {{else if eq .Type "user"}}
-  <div class="turn user"><span class="who">{{t "who.user"}}</span><div class="what">{{with speaker (t "who.user") (messageFold .Text)}}{{if .First}}{{template "msgvalue" .}}{{else}}<span class="say">{{.HTML}}</span>{{end}}{{end}}</div></div>
-  {{else if eq .Type "text"}}
-  <div class="turn model"><span class="who">{{t "who.model"}}</span><div class="what"><div class="prose">{{template "prosebody" .Text}}</div></div></div>
-  {{else if eq .Type "call"}}
-  <div class="turn tool"><span class="who">{{t "who.tool"}}</span><div class="what"><code>{{.Name}}</code>{{template "jsonvalue" (jsonValue .ArgsJSON)}}</div></div>
-  {{else if eq .Type "result"}}
-  <div class="turn tool"><span class="who">{{t "who.result"}}</span><div class="what"><code>{{.Name}}</code>{{template "jsonvalue" (jsonValue .Content)}}</div></div>
-  {{else if eq .Type "compaction"}}
-  <div class="turn compaction"><span class="who">{{t "who.compacted"}}</span><div class="what"><details><summary>{{.Name}}</summary><div class="prose">{{template "prosebody" .Text}}</div></details></div></div>
-  {{else if eq .Type "subagent"}}
-  <div class="turn tool"><span class="who">{{t "who.delegate"}}</span><div class="what"><code>{{.Agent}}</code><span class="say">{{.Request}}</span></div></div>
-  <div class="subtrace">{{template "turns" .Events}}</div>
-  {{end}}
-{{end}}
 {{end}}
