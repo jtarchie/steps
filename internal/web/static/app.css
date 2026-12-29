@@ -425,6 +425,7 @@ main { width: 100%; max-width: 1000px; margin: 0 auto; padding: 26px 20px 48px; 
 /* inline-block: an atomic inline is a break opportunity, and a margin is not, so "3 jobs·/a/long/path.yml" was one word that a phone broke after the "3". */
 .metaline .sep { display: inline-block; margin: 0 8px; color: var(--line); }
 .metaline time[data-ago] { white-space: nowrap; }
+.metaline .typeimage { margin-top: 6px; }
 #run-progress > :last-child { white-space: nowrap; }
 .actor { color: var(--fg); }
 .actor.quiet { color: var(--dim); }

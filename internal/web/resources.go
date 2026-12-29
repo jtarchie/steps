@@ -167,6 +167,11 @@ func (s *Server) handleResource(c *echo.Context) error {
 		return fmt.Errorf("web: %w", err)
 	}
 
+	image, err := typeImage(ctx, pipeline.Store, cfg, res.Name)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
 	consumers := consumersOf(cfg, res.Name)
 
 	rows, err := versionRows(ctx, pipeline.Store, res.Name, lines, consumers)
@@ -183,6 +188,7 @@ func (s *Server) handleResource(c *echo.Context) error {
 
 	//nolint:wrapcheck // render errors surface through the shared error handler
 	return c.Render(http.StatusOK, "resource", map[string]any{
+		"TypeImage": image,
 		"Consumers": consumers,
 		"Rows":      rows,
 		"Span":      span,
