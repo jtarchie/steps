@@ -1568,61 +1568,6 @@ func TestEveryOutputEventSurvives(t *testing.T) {
 	}
 }
 
-// TestNodePageRendersSystemAndUserTurns pins the static transcript view's
-// "turns" template branches for the two newest event kinds: a node's
-// persisted transcript leads with the system prompt and the opening user
-// message, and both must render labeled rather than being silently dropped
-// by the if/else chain's lack of a fallback branch.
-func TestNodePageRendersSystemAndUserTurns(t *testing.T) {
-	t.Parallel()
-
-	server, pipeline := testPipeline(t)
-	ctx := context.Background()
-
-	record := store.NodeRecord{
-		Hash:      "bbbb222233334444",
-		Kind:      "agent",
-		StepIndex: 0,
-		Resource:  "review",
-		Content:   map[string]any{"agent": "reviewer"},
-	}
-
-	err := pipeline.Store.RecordNode(ctx, record, "build", "succeeded", nil, nil)
-	if err != nil {
-		t.Fatalf("RecordNode: %v", err)
-	}
-
-	transcript := `[
-		{"type":"system","text":"You are a careful reviewer."},
-		{"type":"user","text":"Review this diff for bugs."},
-		{"type":"text","text":"Looks fine."}
-	]`
-
-	err = pipeline.Store.SaveNodeTranscript(ctx, record.Hash, transcript)
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
-	code, body := get(t, server, "/p/demo/nodes/"+record.Hash)
-	if code != http.StatusOK {
-		t.Fatalf("GET node = %d: %s", code, body)
-	}
-
-	for _, want := range []string{"You are a careful reviewer.", "Review this diff for bugs.", "Looks fine."} {
-		if !strings.Contains(body, want) {
-			t.Errorf("node transcript missing %q", want)
-		}
-	}
-
-	if !strings.Contains(body, `class="turn system"`) {
-		t.Error("node transcript does not render the system turn")
-	}
-
-	if !strings.Contains(body, `class="turn user"`) {
-		t.Error("node transcript does not render the user turn")
-	}
-}
-
 // extractDiv returns the substring of body from a div opening tag carrying
 // class through its matching closing tag, counting nested <div>/</div> pairs
 // rather than stopping at the first close — the turn markup nests a .what
@@ -1665,25 +1610,8 @@ func extractDiv(t *testing.T, body, class string) string {
 	}
 }
 
-// normalizeMarkup collapses whitespace runs, then drops whitespace that sits
-// purely BETWEEN two tags — template indentation a browser also collapses —
-// so two templates that emit the same elements with different formatting
-// compare equal.
-func normalizeMarkup(s string) string {
-	collapsed := strings.Join(strings.Fields(s), " ")
-
-	for strings.Contains(collapsed, "> <") {
-		collapsed = strings.ReplaceAll(collapsed, "> <", "><")
-	}
-
-	return collapsed
-}
-
-// TestRunAndNodePagesDrawTheSameConversation closes the drift finding (4)
-// names: run.html printed a turn's text raw and unhighlighted while
-// node.html ran the same three turn types through renderProse. Both pages
-// must now draw a system, a user and a model turn identically.
-func TestRunAndNodePagesDrawTheSameConversation(t *testing.T) {
+// TestTheRunPageAloneDrawsAConversation: a cached agent step's page once drew a second stored copy of its turns (steps#446); it links to the runs that hold them instead, and the run page draws a hostile summary inert.
+func TestTheRunPageAloneDrawsAConversation(t *testing.T) {
 	t.Parallel()
 
 	server, pipeline := testPipeline(t)
@@ -1692,8 +1620,7 @@ func TestRunAndNodePagesDrawTheSameConversation(t *testing.T) {
 	systemText := "resources:\n  - name: repo\n    type: git\n"
 	userText := "Review this diff for bugs."
 	modelText := "## Verdict\n\nLooks fine."
-	// Model-authored and derived from tool output, so it is rendered as
-	// untrusted prose on both pages: inert however hostile it is.
+	// Model-authored and derived from tool output, so it is rendered as untrusted prose.
 	summaryText := "SUMMARY-MARKER <script>alert(1)</script> [x](javascript:alert(1)) ![](http://beacon.example/p.gif)"
 	compactLabel := "compacted: 3 older messages summarized, last 2 kept verbatim"
 
@@ -1702,8 +1629,6 @@ func TestRunAndNodePagesDrawTheSameConversation(t *testing.T) {
 		t.Fatalf("StartRun: %v", err)
 	}
 
-	// One instant for every event: node transcripts carry no timestamps, so
-	// the run page's request times are the one thing the two cannot share.
 	at := time.Now().UTC()
 
 	appendEvents(t, pipeline.Store, "run-1", []store.RunEventRow{
@@ -1734,34 +1659,24 @@ func TestRunAndNodePagesDrawTheSameConversation(t *testing.T) {
 		t.Fatalf("RecordNode: %v", err)
 	}
 
-	transcript, err := json.Marshal([]map[string]string{
-		{"type": "system", "text": systemText},
-		{"type": "user", "text": userText},
-		{"type": "compaction", "name": compactLabel, "text": summaryText},
-		{"type": "text", "text": modelText},
-	})
-	if err != nil {
-		t.Fatalf("marshal transcript: %v", err)
-	}
-
-	err = pipeline.Store.SaveNodeTranscript(ctx, record.Hash, string(transcript))
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
 	_, runBody := get(t, server, "/p/demo/runs/run-1")
 	_, nodeBody := get(t, server, "/p/demo/nodes/"+record.Hash)
 
 	for _, class := range []string{"turn system", "turn user", "turn compaction", "turn model"} {
-		runTurn := normalizeMarkup(extractDiv(t, runBody, class))
-		nodeTurn := normalizeMarkup(extractDiv(t, nodeBody, class))
+		if !strings.Contains(runBody, `<div class="`+class) {
+			t.Errorf("the run page draws no %s", class)
+		}
 
-		if runTurn != nodeTurn {
-			t.Errorf("%s turn drifted between pages:\n run:  %s\n node: %s", class, runTurn, nodeTurn)
+		if strings.Contains(nodeBody, `<div class="`+class) {
+			t.Errorf("the node page draws a %s of its own", class)
 		}
 	}
 
-	assertCompactionMarker(t, compactLabel, runBody, nodeBody)
+	if !strings.Contains(nodeBody, `href="/p/demo/runs/run-1"`) {
+		t.Error("the node page does not link to the run that holds the conversation")
+	}
+
+	assertCompactionMarker(t, compactLabel, runBody)
 }
 
 // assertCompactionMarker holds each page's compaction marker to carrying its

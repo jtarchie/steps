@@ -1,13 +1,11 @@
 package sqlite
 
-// nodes: the content-addressed record of what each step was and how it went,
-// plus the transcripts agent nodes hang off.
+// nodes: the content-addressed record of what each step was and how it went.
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/jtarchie/steps/internal/store"
@@ -70,7 +68,7 @@ func (s *Store) RecordNode(ctx context.Context, node store.NodeRecord, jobName s
 			created_at   = excluded.created_at
 	`,
 		s.pipelineID, node.Hash, nullable(node.ParentHash), node.Kind, jobName, node.Resource, node.StepIndex,
-		contentHash, nullableString(resultJSON), status, store.ErrText(execErr), now(),
+		contentHash, nullableString(resultJSON), status, store.ErrText(execErr), nowNano(),
 	)
 	if err != nil {
 		return fmt.Errorf("could not record node %q: %w", node.Hash, err)
@@ -183,51 +181,6 @@ func (s *Store) NodesByHash(ctx context.Context, hashes []string) (map[string]st
 	}
 
 	return found, nil
-}
-
-// SaveNodeTranscript stores (or replaces) an agent node's full conversation
-// transcript, a JSON array of events. Kept in its own table so nodes.result —
-// which rides along on every node listing — stays bounded; a transcript is
-// read on demand instead.
-//
-// Truncated at MaxTranscriptBytes, keeping the HEAD: the task, the first tool
-// calls and the early decisions are what explain what a step was doing, and a
-// conversation that ran long enough to hit the cap is one whose middle is
-// mostly repetition.
-func (s *Store) SaveNodeTranscript(ctx context.Context, hash, transcript string) error {
-	transcript = store.TruncateTranscript(transcript)
-
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO node_transcripts (pipeline_id, hash, transcript)
-		VALUES (?, ?, ?)
-		ON CONFLICT (pipeline_id, hash) DO UPDATE SET
-			transcript = excluded.transcript
-	`, s.pipelineID, hash, transcript)
-	if err != nil {
-		return fmt.Errorf("could not save transcript for node %q: %w", hash, err)
-	}
-
-	return nil
-}
-
-// NodeTranscript returns the stored transcript JSON for a node hash, with ok
-// reporting whether one exists — mirroring LastChecked's shape rather
-// than inventing a sentinel error for the common "never recorded" case.
-func (s *Store) NodeTranscript(ctx context.Context, hash string) (string, bool, error) {
-	var transcript string
-
-	err := s.reads.QueryRowContext(ctx,
-		`SELECT transcript FROM node_transcripts WHERE pipeline_id = ? AND hash = ?`,
-		s.pipelineID, hash).Scan(&transcript)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-
-	if err != nil {
-		return "", false, fmt.Errorf("could not read transcript for node %q: %w", hash, err)
-	}
-
-	return transcript, true, nil
 }
 
 // HasNodesSucceeded is HasNodeSucceeded for many hashes in one query.

@@ -86,7 +86,7 @@ func scanHeldJob(row rowScanner) (store.HeldJob, error) {
 
 	err := row.Scan(&job.Name, &job.Consecutive, &heldAt)
 	// Whole seconds, the resolution the sqlite driver stores it at.
-	job.HeldAt = utc(heldAt).Truncate(time.Second)
+	job.HeldAt = utc(heldAt)
 
 	return job, err //nolint:wrapcheck // collect wraps with the thing being read
 }

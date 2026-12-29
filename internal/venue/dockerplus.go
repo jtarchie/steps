@@ -698,6 +698,7 @@ func (s *plusSession) expireCache(ctx context.Context, key, volume string, ttl t
 	}
 
 	slog.InfoContext(ctx, "venue.docker.task_cache_expired", "worker", s.worker.Address(), "volume", volume, "ttl", ttl)
+	events.MeasureStep(ctx, events.IntMeasure("steps.task_cache.expired", 1))
 }
 
 // taskCacheStamp names the empty volume whose CreatedAt is a cache's last use on this worker, for a cache with a ttl.

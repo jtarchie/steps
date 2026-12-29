@@ -9,12 +9,13 @@ import (
 )
 
 // TestParseCLIStreamNestsAForkCutOffMidRun is the aborted review: the fork
-// never reports finishing, and what it did through the bridge must still land
-// in the step's transcript once the stream ends.
+// never reports finishing, and its delegation must still land in the step's
+// transcript once the stream ends.
 func TestParseCLIStreamNestsAForkCutOffMidRun(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	reader, writer := io.Pipe()
 	done := make(chan error, 1)
 
@@ -36,18 +37,17 @@ func TestParseCLIStreamNestsAForkCutOffMidRun(t *testing.T) {
 		t.Fatalf("parseCLIStream: %v", err)
 	}
 
-	recorded := rec.recorded()
-	if len(recorded) != 1 || recorded[0].Type != "subagent" {
-		t.Fatalf("want the fork nested as one delegation, got %+v", recorded)
+	if got := log.types(); got != "call,result,subagent" {
+		t.Fatalf("published %s, want the fork's call and result, then its delegation", got)
 	}
 
-	nested := recorded[0]
-	if nested.Agent != "/code-review" || nested.Request != "Review the diff." {
-		t.Errorf("delegation = %q / %q", nested.Agent, nested.Request)
+	turns := log.all()
+	if delegation := turns[2]; delegation.Name != "/code-review" || delegation.Text != "Review the diff." || delegation.Depth != "" {
+		t.Errorf("delegation = %+v", delegation)
 	}
 
-	if len(nested.Events) != 2 || nested.Events[0].Name != "run_shell" || nested.Events[1].Type != "result" {
-		t.Errorf("the fork's own call and result were not kept: %+v", nested.Events)
+	if turns[0].Name != "run_shell" || turns[0].Depth != "depth:1" || turns[1].Depth != "depth:1" {
+		t.Errorf("the fork's own call and result = %+v, want them one level under the step", turns[:2])
 	}
 
 	if rec.forkRecorder() != nil {

@@ -199,7 +199,7 @@ func (s *Store) MarkQuestionNotified(ctx context.Context, id int64) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE questions SET notified_at = ?
 		WHERE id = ? AND EXISTS (SELECT 1 FROM runs WHERE id = questions.run_id AND pipeline_id = ?)
-	`, now(), id, s.pipelineID)
+	`, nowNano(), id, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not mark question %d notified: %w", id, err)
 	}

@@ -866,8 +866,7 @@ svg.dag.tracing .dagedge.lit { stroke: var(--fg); }
 /* ---- depth ----
  *
  * A container step (get:, across:, in_parallel:, race:, try:, do:, ensemble:)
- * HOLDS the steps that ran inside it. The rail vocabulary is the one
- * .subtrace already uses for a sub-agent's turns: one hairline guide per
+ * HOLDS the steps that ran inside it, drawn as rails: one hairline guide per
  * ancestor, indented to the kind column.
  *
  * Rails are deliberately NOT colored by depth. Color on this page is ANSI-16
@@ -1093,7 +1092,6 @@ th .facts, td .facts { font-weight: normal; }
 .turn .toolclock:empty { display: none; }
 .turn.pending .who, .turn.pending .say { color: var(--faint); }
 
-.subtrace { margin: 4px 0 4px 84px; padding: 6px 12px; border-left: 1px solid var(--line); }
 
 /* ---- JSON, wherever it appears ----
  *
@@ -1380,6 +1378,11 @@ pre.json.contentmap { border-color: var(--line); padding: 12px 16px; margin: 0; 
   padding: 4px 10px;
 }
 .decide input[type="text"]::placeholder { color: var(--faint); }
+.checkfrom { margin: 8px 0 0; max-width: 640px; font-size: 12px; }
+.checkfrom summary { cursor: pointer; color: var(--dim); }
+.checkfrom .listhint { margin-top: 8px; }
+.checkfrom .decide { margin-top: 8px; }
+.checkfrom label { flex: 1; display: flex; gap: 8px; align-items: center; font-family: var(--mono); }
 
 /* ---- list pages ---- */
 /* The search box and the chip rows sit above the polled region, so they read as the page's own controls rather than as rows of it. A chip borrows the run strip's current-run underline: one way of saying "this is where you are". */
@@ -1460,7 +1463,6 @@ pre.json.contentmap { border-color: var(--line); padding: 12px 16px; margin: 0; 
   .mcp .mcp-meta, .mcp td.uses { max-width: none; }
 
   .stepbody { padding-left: 14px; }
-  .subtrace { margin-left: 12px; }
   .substeps { margin-left: 9px; }
 
   .stephead { flex-wrap: wrap; gap: 6px 9px; padding: 8px 10px 8px 9px; }

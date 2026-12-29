@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,4 +159,78 @@ jobs:
 	if err == nil || !strings.Contains(err.Error(), "no version matches pin") {
 		t.Errorf("a pin to a version that does not exist = %v, want it refused by name", err)
 	}
+}
+
+// TestEndToEndTheResourcePageChecksFromAnOlderVersion: the page's form reaches the same check steps resources check --from makes (#418), and the versions it files appear on the page to run a job with.
+func TestEndToEndTheResourcePageChecksFromAnOlderVersion(t *testing.T) {
+	t.Parallel()
+
+	path := writePipeline(t, t.TempDir(), `
+resource_types:
+- name: counted
+  config:
+    check: |
+      from={{ with .version }}{{ .ref | shellquote }}{{ end }}
+      if [ -z "$from" ]; then echo '[{"ref":"5"}]'; exit 0; fi
+      echo "[{\"ref\":\"$from\"},{\"ref\":\"5\"}]"
+    in: "true"
+resources:
+- name: feed
+  type: counted
+  source: {}
+jobs:
+- name: build
+  plan:
+  - get: feed
+`)
+
+	served := startWebFor(t, path)
+	defer served.stop(t)
+
+	page := "/p/" + cli.PipelineName(path) + "/resources/feed"
+
+	awaitOnPage := func(want string) string {
+		t.Helper()
+
+		var body string
+
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			_, body = served.get(t, page)
+			if strings.Contains(body, want) {
+				return body
+			}
+		}
+
+		t.Fatalf("%s never appeared on the page:\n%s", want, body)
+
+		return ""
+	}
+
+	served.trigger(t, cli.PipelineName(path), "build")
+
+	if body := awaitOnPage(`name="from.ref"`); strings.Contains(body, `name="pin.ref" value="3"`) {
+		t.Fatal("ref 3 is listed before anything checked from it")
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, served.target()+page+"/check", strings.NewReader("from.ref=3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the form answered %d, want the page again", resp.StatusCode)
+	}
+
+	awaitOnPage(`name="pin.ref" value="3"`)
 }

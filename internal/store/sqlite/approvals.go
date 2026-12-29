@@ -15,7 +15,7 @@ func (s *Store) RequestApproval(ctx context.Context, jobName, message string) (i
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO approvals (pipeline_id, job_name, message, status, requested_at)
 		VALUES (?, ?, ?, 'pending', ?)
-	`, s.pipelineID, jobName, message, now())
+	`, s.pipelineID, jobName, message, nowNano())
 	if err != nil {
 		return 0, fmt.Errorf("could not request approval for job %q: %w", jobName, err)
 	}
@@ -38,7 +38,7 @@ func (s *Store) RequestApprovalFor(ctx context.Context, runID, stepKey, jobName,
 		INSERT INTO approvals (pipeline_id, job_name, message, status, requested_at, run_id, step_key)
 		VALUES (?, ?, ?, 'pending', ?, ?, ?)
 		ON CONFLICT (run_id, step_key) WHERE run_id IS NOT NULL AND status IN ('pending', 'approved') DO NOTHING
-	`, s.pipelineID, jobName, message, now(), runID, stepKey)
+	`, s.pipelineID, jobName, message, nowNano(), runID, stepKey)
 	if err != nil {
 		return 0, fmt.Errorf("could not request approval for job %q: %w", jobName, err)
 	}
@@ -63,7 +63,7 @@ func (s *Store) DecideApproval(ctx context.Context, id int64, status store.Appro
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE approvals SET status = ?, decided_at = ?, decided_by = ?, reason = ?
 		WHERE id = ? AND pipeline_id = ? AND status = 'pending'
-	`, string(status), now(), by, reason, id, s.pipelineID)
+	`, string(status), nowNano(), by, reason, id, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not decide approval %d: %w", id, err)
 	}
@@ -82,7 +82,7 @@ func (s *Store) DecideApproval(ctx context.Context, id int64, status store.Appro
 
 // MarkApprovalNotified stamps when the approval's on_pending was attempted.
 func (s *Store) MarkApprovalNotified(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE approvals SET notified_at = ? WHERE id = ? AND pipeline_id = ?`, now(), id, s.pipelineID)
+	_, err := s.db.ExecContext(ctx, `UPDATE approvals SET notified_at = ? WHERE id = ? AND pipeline_id = ?`, nowNano(), id, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not mark approval %d notified: %w", id, err)
 	}

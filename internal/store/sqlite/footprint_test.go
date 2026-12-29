@@ -10,7 +10,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -19,14 +18,12 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/store"
-	"github.com/jtarchie/steps/internal/store/storetest"
 )
 
 // The synthetic build below reproduces the SHAPE and the BYTE SIZES of the
 // pipeline that motivated this work — six steps whose per-node content ranges
 // from a 218-byte shell task to a 2.7KB agent step carrying its whole prompt
-// and tool definitions, twelve run events, one agent-usage row and one
-// transcript. The numbers matter: the whole point of interning content is that
+// and tool definitions, twelve run events and one agent-usage row. The numbers matter: the whole point of interning content is that
 // the big fields are byte-identical across builds while a version field of a
 // few dozen bytes is not, and a generator with uniformly tiny content would
 // make an interning win look like a rounding error.
@@ -37,10 +34,6 @@ const (
 	// exprScriptBytes is the templated shell/expr body a get and a put each
 	// carry — also identical build to build.
 	exprScriptBytes = 400
-	// transcriptBytes is one agent conversation's persisted transcript. Small
-	// next to a real one on purpose: the test asserts the CAP, and a generator
-	// that already exceeded it could not tell a working cap from a broken one.
-	transcriptBytes = 8_000
 )
 
 // syntheticStep is one step of the modelled plan.
@@ -97,7 +90,7 @@ func syntheticStepRecords(
 }
 
 // syntheticBuild writes one build's worth of rows: a run, its steps, its
-// six-node chain, its events, its usage and its transcript. Deliberately
+// six-node chain, its events and its usage. Deliberately
 // written through the public Store methods rather than raw SQL — the footprint
 // being measured is the one production code actually produces, including every
 // column those methods fill in.
@@ -236,11 +229,6 @@ func syntheticBuild(ctx context.Context, t *testing.T, st *Store, jobName string
 
 	syntheticQuestion(ctx, t, st, runID, jobName)
 
-	err = st.SaveNodeTranscript(ctx, hashes[3], storetest.TranscriptJSON(transcriptBytes))
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
 	err = st.FinishRun(ctx, runID, "succeeded")
 	if err != nil {
 		t.Fatalf("FinishRun: %v", err)
@@ -279,9 +267,7 @@ var buildEpoch = time.Date(2026, time.August, 16, 0, 0, 0, 0, time.UTC)
 //
 // Written as direct UPDATEs rather than by making the st's clock injectable:
 // a package-level clock variable is shared state, and these tests run in
-// parallel. The columns are stamped in the same two formats production uses —
-// whole seconds for nodes, nanoseconds for runs — because the mismatch between
-// them is precisely what pruneNodes has to survive.
+// parallel.
 func backdateBuild(ctx context.Context, t *testing.T, st *Store, runID string, build int) {
 	t.Helper()
 
@@ -292,12 +278,12 @@ func backdateBuild(ctx context.Context, t *testing.T, st *Store, runID string, b
 		args  []any
 	}{
 		{`UPDATE runs SET started_at = ?, finished_at = ? WHERE id = ?`,
-			[]any{at.Format(time.RFC3339Nano), at.Add(time.Second).Format(time.RFC3339Nano), runID}},
+			[]any{at.Format(sortableNano), at.Add(time.Second).Format(sortableNano), runID}},
 		{`UPDATE run_events SET created_at = ? WHERE run_id = ?`,
-			[]any{at.Format(time.RFC3339Nano), runID}},
+			[]any{at.Format(sortableNano), runID}},
 		{`UPDATE nodes SET created_at = ?
 		    WHERE pipeline_id = ? AND hash IN (SELECT hash FROM run_events WHERE run_id = ?)`,
-			[]any{at.Format(time.RFC3339), st.pipelineID, runID}},
+			[]any{at.Format(sortableNano), st.pipelineID, runID}},
 	} {
 		_, err := st.db.ExecContext(ctx, update.query, update.args...)
 		if err != nil {
@@ -305,9 +291,6 @@ func backdateBuild(ctx context.Context, t *testing.T, st *Store, runID string, b
 		}
 	}
 }
-
-// transcriptJSON builds a transcript of roughly the requested size, in the
-// shape internal/agent persists (a JSON array of typed events).
 
 // tableBytes is what dbstat reports each table and index occupies, in bytes.
 //
@@ -485,7 +468,7 @@ func TestFootprintPerBuildIsBounded(t *testing.T) {
 		t.Errorf("runs = %d rows, want %d — the cap is not being applied", got, keep)
 	}
 
-	for _, table := range []string{"run_events", "run_steps", "agent_usage", "run_placements", "node_transcripts", "nodes"} {
+	for _, table := range []string{"run_events", "run_steps", "agent_usage", "run_placements", "nodes"} {
 		if countRows(ctx, t, st, table) == 0 {
 			t.Errorf("%s is empty; the prune took the retained builds with it", table)
 		}
@@ -533,8 +516,6 @@ func TestFootprintNoOrphansSurviveAPrune(t *testing.T) {
 			`SELECT COUNT(*) FROM run_placements p WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = p.run_id)`},
 		{"run_placements rows whose node is gone",
 			`SELECT COUNT(*) FROM run_placements p WHERE NOT EXISTS (SELECT 1 FROM nodes n WHERE n.hash = p.node_hash)`},
-		{"node_transcripts rows whose node is gone",
-			`SELECT COUNT(*) FROM node_transcripts t WHERE NOT EXISTS (SELECT 1 FROM nodes n WHERE n.hash = t.hash)`},
 		// Only universal because syntheticPlan is a LINEAR chain, where every
 		// parent is a step that recorded itself. A plan containing a do: block has
 		// children naming a hash no row ever held — the block records nothing of
@@ -603,88 +584,6 @@ func TestFootprintInternedContentDoesNotRepeat(t *testing.T) {
 	logFootprint(t, fmt.Sprintf("%d builds, interned content", builds), sizes)
 }
 
-// TestFootprintTranscriptIsCapped: a transcript is the largest single value the
-// schema stores, and until now the only bound on one was per tool RESULT. A
-// conversation has unboundedly many turns, so a long agent step could write
-// megabytes into one row.
-func TestFootprintTranscriptIsCapped(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	st := mustOpenStore(t, filepath.Join(t.TempDir(), "state.db"))
-
-	defer func() { _ = st.Close() }()
-
-	err := st.RecordNode(ctx, store.NodeRecord{
-		Hash: strings.Repeat("a", 64), Kind: "agent", Resource: "responder",
-		Content: map[string]any{"body": "x"},
-	}, "job", "succeeded", nil, nil)
-	if err != nil {
-		t.Fatalf("RecordNode: %v", err)
-	}
-
-	err = st.SaveNodeTranscript(ctx, strings.Repeat("a", 64),
-		storetest.TranscriptJSON(store.MaxTranscriptBytes*3))
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
-	var stored int
-
-	err = st.db.QueryRowContext(ctx,
-		`SELECT LENGTH(transcript) FROM node_transcripts`).Scan(&stored)
-	if err != nil {
-		t.Fatalf("read transcript length: %v", err)
-	}
-
-	if stored > store.MaxTranscriptBytes {
-		t.Errorf("stored transcript is %d bytes, want at most %d", stored, store.MaxTranscriptBytes)
-	}
-
-	// Truncated, not dropped: the head of a long conversation is where the task
-	// and the first decisions are, so a reader still gets the part that
-	// explains what the step was doing.
-	transcript, ok, err := st.NodeTranscript(ctx, strings.Repeat("a", 64))
-	if err != nil || !ok {
-		t.Fatalf("NodeTranscript: ok=%v err=%v", ok, err)
-	}
-
-	if transcript == "" {
-		t.Error("a transcript over the cap was stored as nothing at all")
-	}
-
-	assertRendersAsTranscript(t, transcript)
-}
-
-// assertRendersAsTranscript is the assertion the cap test was missing: a stored
-// transcript has to still PARSE.
-//
-// The first truncation sliced the JSON array at a byte offset and appended a
-// plain-text notice, so json.Unmarshal in the renderer failed and every over-cap
-// transcript displayed as nothing at all — while a non-empty check passed.
-// "Stored something" and "stored something readable" are different claims, and
-// only the second one is worth anything.
-func assertRendersAsTranscript(t *testing.T, transcript string) {
-	t.Helper()
-
-	var events []map[string]any
-
-	err := json.Unmarshal([]byte(transcript), &events)
-	if err != nil {
-		t.Fatalf("a truncated transcript does not parse as JSON, so nothing can render it: %v", err)
-	}
-
-	if len(events) == 0 {
-		t.Fatal("a truncated transcript parsed to no events")
-	}
-
-	// The last entry says the conversation continued, so a reader who reaches the
-	// end is not left thinking the step simply stopped there.
-	if last, _ := events[len(events)-1]["text"].(string); !strings.Contains(last, "truncated") {
-		t.Errorf("the final event is %q, want a truncation notice", last)
-	}
-}
-
 // TestFootprintForeignKeysAreDeclared holds the repo's own rule against the
 // schema: every column that references another table's key declares it, so a
 // delete cascades instead of leaving an orphan. Named columns rather than a
@@ -706,7 +605,6 @@ func TestFootprintForeignKeysAreDeclared(t *testing.T) {
 		{"agent_usage", "node_hash", "nodes", "CASCADE"},
 		{"run_placements", "run_id", "runs", "CASCADE"},
 		{"run_placements", "node_hash", "nodes", "CASCADE"},
-		{"node_transcripts", "hash", "nodes", "CASCADE"},
 		{"nodes", "content_hash", "node_content", "RESTRICT"},
 		{"runs", "parent_run_id", "runs", "SET NULL"},
 		// RESTRICT, and it is what makes Prune's reap order a rule the

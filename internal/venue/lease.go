@@ -172,7 +172,7 @@ func NewRegistryWith(acquirer Acquirer) *Registry {
 
 // Leases opens one job's scope over the registry: on an exclusive mapping it holds a machine of its own.
 func (r *Registry) Leases(workers map[string]Worker) *Leases {
-	return &Leases{registry: r, held: map[string]*entry{}, source: maps.Clone(workers), reuses: map[*entry]*reuse{}, resolved: map[string]resolution{}, claiming: map[string]chan struct{}{}}
+	return &Leases{registry: r, held: map[string]*entry{}, source: maps.Clone(workers), reuses: map[*entry]*reuse{}, resolved: map[string]resolution{}, claiming: map[string]chan struct{}{}, waitedOut: map[string]time.Time{}}
 }
 
 // CheckLeases opens a poll's scope, which rides along on any live machine of an exclusive pool, busy or not, as Concourse exempts check, get and put from limit-active-tasks.
@@ -485,6 +485,8 @@ type Leases struct {
 	claiming map[string]chan struct{}
 	// floorNoted are the tags this one-shot scope has already said ignore their ?min=.
 	floorNoted map[string]bool
+	// waitedOut is when each tag's worker stalled, for a stall this scope has waited out: see awaitInService.
+	waitedOut map[string]time.Time
 }
 
 // lease is a mutex rather than a sync.Once because a release has to WAIT for an acquisition in flight: a Once orders completion only against callers of Do, so a release reading its fields would race, and a live instance's release closure could be dropped while it bills.
@@ -603,7 +605,7 @@ func (l *Leases) Resolve(ctx context.Context, tag string) (Worker, error) {
 		return Worker{}, fmt.Errorf("%w: no worker is mapped to tag %q", ErrWorker, tag)
 	}
 
-	err := l.registry.awaitInService(ctx, tag, worker, l.own || l.rides)
+	err := l.awaitInService(ctx, tag, worker)
 	if err != nil {
 		return Worker{}, err
 	}
@@ -654,7 +656,7 @@ func (l *Leases) Claim(ctx context.Context, tag string) error {
 	}
 
 	// Here too, so a step waits for a stalled worker before its timeout: starts, as for a turn on a capped pool.
-	err := l.registry.awaitInService(ctx, tag, worker, l.own || l.rides)
+	err := l.awaitInService(ctx, tag, worker)
 	if err != nil || !worker.needsAcquisition() {
 		return err
 	}

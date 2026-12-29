@@ -74,7 +74,7 @@ func (s *Store) RecordAgentUsage(ctx context.Context, usage store.AgentUsage) er
 		usage.Prompt, usage.Completion, usage.Total,
 		usage.Cached, usage.Reasoning, usage.CostUSD,
 		usage.FinishReason, usage.DurationMS, usage.RawMeta,
-		now(), usage.RunID, s.pipelineID)
+		nowNano(), usage.RunID, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not record agent usage for run %q: %w", usage.RunID, err)
 	}

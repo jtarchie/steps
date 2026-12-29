@@ -270,6 +270,31 @@ func (s suite) TestStepOutputComesBackWholeInOrder(t *testing.T) {
 	}
 }
 
+// TestStepOutputSurvivesCompression: a piece is stored compressed or, when that would grow it, as it came, and either reads back byte for byte.
+func (s suite) TestStepOutputSurvivesCompression(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	seedRuns(t, st, "build", "run-1")
+
+	var want strings.Builder
+
+	for seq, piece := range []string{strings.Repeat("ok  	example.test/pkg	0.01s\n", 2_000), "\x00\xff", "last\n"} {
+		want.WriteString(piece)
+
+		err := st.AppendStepOutput(ctx, "run-1", 1, 0, seq, []byte(piece))
+		if err != nil {
+			t.Fatalf("AppendStepOutput: %v", err)
+		}
+	}
+
+	if got, _ := readOutput(ctx, t, st, "run-1", 1, 0); got != want.String() {
+		t.Errorf("read %d bytes back, want the %d written, unchanged", len(got), want.Len())
+	}
+}
+
 // TestStepOutputReadsWhatArrivesMidRead: a read is a query per piece, never one cursor held open for as long as its reader takes, so a piece appended during the read is in it.
 func (s suite) TestStepOutputReadsWhatArrivesMidRead(t *testing.T) {
 	t.Parallel()

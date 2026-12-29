@@ -250,14 +250,7 @@ func (s *Server) setPaused(c *echo.Context, pause bool) error {
 		return s.notServed(c, c.Param("pipeline"))
 	}
 
-	var err error
-
-	if pause {
-		err = target.Store.Pause(c.Request().Context())
-	} else {
-		err = target.Store.Unpause(c.Request().Context())
-	}
-
+	err := setPipelinePaused(c, target, pause)
 	if err != nil {
 		return echoError(err)
 	}

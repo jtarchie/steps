@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"html"
 	"html/template"
@@ -577,49 +576,6 @@ func sparkline(runs []store.RunRow) []sparkBar {
 	}
 
 	return bars
-}
-
-// transcriptEvent mirrors internal/agent's persisted transcript shape. It is
-// re-declared rather than imported because internal/agent is an execution
-// package the web layer must not depend on — and the shape is a stored JSON
-// contract, which is exactly the kind of thing two packages may each know.
-type transcriptEvent struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-	Name string `json:"name,omitempty"`
-	// Args stays raw rather than decoding to a map and marshaling it again.
-	// Not because that would restore an order — internal/agent already stored
-	// these as a map[string]any (transcript.go), so the model's own ordering
-	// was canonicalized away upstream and no consumer can get it back. It
-	// stays raw because a second reshape can only lose: a non-object args
-	// value would decode to nothing, and the run transcript reads the very
-	// same recorded bytes, so both pages show one string rather than two
-	// re-encodings of it.
-	Args    json.RawMessage   `json:"args,omitempty"`
-	Content string            `json:"content,omitempty"`
-	Agent   string            `json:"agent,omitempty"`
-	Request string            `json:"request,omitempty"`
-	Events  []transcriptEvent `json:"events,omitempty"`
-}
-
-// ArgsJSON is a call's arguments as they were recorded.
-func (e transcriptEvent) ArgsJSON() string { return string(e.Args) }
-
-// transcriptEvents decodes a stored transcript, yielding nil when there is
-// none or it will not parse.
-func transcriptEvents(raw string, ok bool) []transcriptEvent {
-	if !ok || strings.TrimSpace(raw) == "" {
-		return nil
-	}
-
-	var decoded []transcriptEvent
-
-	err := json.Unmarshal([]byte(raw), &decoded)
-	if err != nil {
-		return nil
-	}
-
-	return decoded
 }
 
 // statusMark is a run status as one glyph, the vocabulary every mark and

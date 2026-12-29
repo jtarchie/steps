@@ -17,8 +17,7 @@ type Pruning interface {
 	// last.
 	//
 	// The merkle caches are bounded here too, and by count alone — see Cache.
-	// A transcript hangs off the node cache, not the run, and goes with its
-	// node. Every call also sweeps the configuration revisions nothing refers
+	// Every call also sweeps the configuration revisions nothing refers
 	// to any more; a wholly zero Retention is that sweep alone.
 	//
 	// And every call finishes a retirement RetireAbsent had to put off.

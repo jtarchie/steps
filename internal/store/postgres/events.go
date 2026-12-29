@@ -152,11 +152,13 @@ func scanRunEvent(rows *sql.Rows) (store.RunEventRow, error) {
 
 // AppendStepOutput stores one piece of a kept output. One statement that reads nothing first, so it needs no write() lock.
 func (s *Store) AppendStepOutput(ctx context.Context, runID string, stepID int64, n, seq int, chunk []byte) error {
+	chunk, zipped := store.ZipOutput(chunk)
+
 	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_step_outputs (run_id, step_id, n, seq, chunk)
-		SELECT $1, $2, $3, $4, $5
-		WHERE EXISTS (SELECT 1 FROM runs WHERE id = $6 AND pipeline_id = $7)
-	`, runID, stepID, n, seq, chunk, runID, s.pipelineID)
+		INSERT INTO run_step_outputs (run_id, step_id, n, seq, chunk, zipped)
+		SELECT $1, $2, $3, $4, $5, $6::boolean
+		WHERE EXISTS (SELECT 1 FROM runs WHERE id = $7 AND pipeline_id = $8)
+	`, runID, stepID, n, seq, chunk, zipped, runID, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("could not append output %d of step %d in %q: %w", n, stepID, runID, describe(err))
 	}
@@ -169,22 +171,30 @@ func (s *Store) StepOutput(ctx context.Context, runID string, stepID int64, n in
 	found := false
 
 	for seq := -1; ; {
-		var chunk []byte
+		var (
+			chunk  []byte
+			zipped bool
+		)
 
 		err := s.db.QueryRowContext(ctx, `
-			SELECT o.seq, o.chunk
+			SELECT o.seq, o.chunk, o.zipped
 			FROM run_step_outputs o
 			JOIN runs r ON r.id = o.run_id
 			WHERE o.run_id = $1 AND r.pipeline_id = $2 AND o.step_id = $3 AND o.n = $4 AND o.seq > $5
 			ORDER BY o.seq
 			LIMIT 1
-		`, runID, s.pipelineID, stepID, n, seq).Scan(&seq, &chunk)
+		`, runID, s.pipelineID, stepID, n, seq).Scan(&seq, &chunk, &zipped)
 		if errors.Is(err, sql.ErrNoRows) {
 			return found, nil
 		}
 
 		if err != nil {
 			return found, fmt.Errorf("could not read output %d of step %d in %q: %w", n, stepID, runID, describe(err))
+		}
+
+		chunk, err = store.UnzipOutput(chunk, zipped)
+		if err != nil {
+			return found, fmt.Errorf("output %d of step %d in %q: %w", n, stepID, runID, err)
 		}
 
 		found = true

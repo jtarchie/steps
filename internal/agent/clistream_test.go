@@ -222,24 +222,26 @@ func TestParseCLIStreamRecordsTheConversation(t *testing.T) {
 	}, "\n")
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 
 	_, err := parseCLIStream(t.Context(), strings.NewReader(stream), rec, nil)
 	if err != nil {
 		t.Fatalf("parseCLIStream: %v", err)
 	}
 
-	want := []transcriptEvent{
+	want := []turn{
 		{Type: "text", Text: "looking"},
 		{Type: "call", Name: "Read"},
 		{Type: "result", Name: "Read", Content: "package main"},
 	}
 
-	if len(rec.events) != len(want) {
-		t.Fatalf("recorded %d events, want %d: %+v", len(rec.events), len(want), rec.events)
+	turns := log.all()
+	if len(turns) != len(want) {
+		t.Fatalf("recorded %d events, want %d: %+v", len(turns), len(want), turns)
 	}
 
 	for i, expected := range want {
-		got := rec.events[i]
+		got := turns[i]
 		if got.Type != expected.Type || got.Name != expected.Name {
 			t.Errorf("event %d = %s/%s, want %s/%s", i, got.Type, got.Name, expected.Type, expected.Name)
 		}
@@ -268,6 +270,7 @@ func TestParseCLIStreamRecordsABridgedCallOnce(t *testing.T) {
 	stream := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"v1","name":"mcp__steps__verdict","input":{"choice":"approve"}}]}}`
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 
 	result, err := parseCLIStream(t.Context(), strings.NewReader(stream), rec, nil)
 	if err != nil {
@@ -280,7 +283,7 @@ func TestParseCLIStreamRecordsABridgedCallOnce(t *testing.T) {
 
 	calls := 0
 
-	for _, event := range rec.events {
+	for _, event := range log.all() {
 		if event.Type == "call" {
 			calls++
 
@@ -291,7 +294,7 @@ func TestParseCLIStreamRecordsABridgedCallOnce(t *testing.T) {
 	}
 
 	if calls != 1 {
-		t.Errorf("recorded %d calls for one bridged tool_use, want 1: %+v", calls, rec.events)
+		t.Errorf("recorded %d calls for one bridged tool_use, want 1: %+v", calls, log.all())
 	}
 }
 
@@ -327,6 +330,7 @@ func TestParseCLIStreamRecordsBlockShapedResults(t *testing.T) {
 	}, "\n")
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 
 	_, err := parseCLIStream(t.Context(), strings.NewReader(stream), rec, nil)
 	if err != nil {
@@ -335,7 +339,7 @@ func TestParseCLIStreamRecordsBlockShapedResults(t *testing.T) {
 
 	found := ""
 
-	for _, event := range rec.events {
+	for _, event := range log.all() {
 		if event.Type == "result" {
 			found = event.Content
 		}

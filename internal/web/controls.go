@@ -60,7 +60,10 @@ func (s *Server) handleTrigger(c *echo.Context) error {
 const pinFromPrefix = "pin."
 
 // pinFrom is the version a page's trigger names, or nil for the job's ordinary trigger.
-func pinFrom(c *echo.Context) map[string]string {
+func pinFrom(c *echo.Context) map[string]string { return versionFrom(c, pinFromPrefix) }
+
+// versionFrom is the version a form spells one field at a time under prefix, or nil when it spells none.
+func versionFrom(c *echo.Context, prefix string) map[string]string {
 	form, err := c.FormValues()
 	if err != nil {
 		return nil
@@ -69,7 +72,7 @@ func pinFrom(c *echo.Context) map[string]string {
 	var pin map[string]string
 
 	for key, values := range form {
-		field, found := strings.CutPrefix(key, pinFromPrefix)
+		field, found := strings.CutPrefix(key, prefix)
 		if !found || len(values) == 0 {
 			continue
 		}
@@ -385,10 +388,21 @@ func refuseJobPaused(ctx context.Context, pipeline *Pipeline, job string) error 
 }
 
 // setJobPaused is both front ends' pause of one job. A name the configuration lacks is refused: the row would pause nothing, and say a job is paused that no page shows.
-func setJobPaused(ctx context.Context, pipeline *Pipeline, name string, pause bool) error {
+func setJobPaused(c *echo.Context, pipeline *Pipeline, name string, pause bool) error {
 	_, err := pipeline.Config().FindJob(name)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusNotFound, fmt.Sprintf("no job %q in this pipeline", name))
+	}
+
+	ctx := c.Request().Context()
+
+	before, err := pipeline.Store.PausedJobs(ctx)
+	if err != nil {
+		return fmt.Errorf("web: %w", err)
+	}
+
+	if _, was := before[name]; was == pause {
+		c.Set(noEffectKey, true)
 	}
 
 	if pause {
@@ -417,7 +431,7 @@ func (s *Server) setJobPausedFromPage(c *echo.Context, pause bool) error {
 	pipeline := pipelineOf(c)
 	name := c.Param("job")
 
-	err = setJobPaused(c.Request().Context(), pipeline, name, pause)
+	err = setJobPaused(c, pipeline, name, pause)
 	if err != nil {
 		return err
 	}
@@ -431,7 +445,7 @@ func (s *Server) handleAPIJobPause(c *echo.Context) error { return s.setJobPause
 func (s *Server) handleAPIJobUnpause(c *echo.Context) error { return s.setJobPausedFromAPI(c, false) }
 
 func (s *Server) setJobPausedFromAPI(c *echo.Context, pause bool) error {
-	err := setJobPaused(c.Request().Context(), pipelineOf(c), c.Param("job"), pause)
+	err := setJobPaused(c, pipelineOf(c), c.Param("job"), pause)
 	if err != nil {
 		return err
 	}
@@ -491,20 +505,34 @@ func (s *Server) setPausedFromPage(c *echo.Context, pause bool) error {
 	}
 
 	pipeline := pipelineOf(c)
-	ctx := c.Request().Context()
 
-	if pause {
-		err = pipeline.Store.Pause(ctx)
-	} else {
-		err = pipeline.Store.Unpause(ctx)
-	}
-
+	err = setPipelinePaused(c, pipeline, pause)
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
 
 	//nolint:wrapcheck // echo's redirect error is returned verbatim
 	return c.Redirect(http.StatusSeeOther, returnTo(c, "/p/"+pipeline.Slug))
+}
+
+// setPipelinePaused is both front ends' pause. One that finds the pipeline already so is no act, and stays out of the activity log: a script pausing on every pass was four fifths of it (steps#446).
+func setPipelinePaused(c *echo.Context, pipeline *Pipeline, pause bool) error {
+	ctx := c.Request().Context()
+
+	was, err := pipeline.Store.PipelinePaused(ctx)
+	if err != nil {
+		return err //nolint:wrapcheck // the caller says it is the web's
+	}
+
+	if was == pause {
+		c.Set(noEffectKey, true)
+	}
+
+	if pause {
+		return pipeline.Store.Pause(ctx) //nolint:wrapcheck // as above
+	}
+
+	return pipeline.Store.Unpause(ctx) //nolint:wrapcheck // as above
 }
 
 // Paths of the daemon-wide pause, which belongs to no pipeline.
@@ -525,8 +553,16 @@ func (s *Server) setAllPausedFromPage(c *echo.Context, pause bool) error {
 	}
 
 	ctx := c.Request().Context()
+	changed := false
 
 	for _, handle := range s.databases() {
+		was, err := handle.AllPaused(ctx)
+		if err != nil {
+			return fmt.Errorf("web: %w", err)
+		}
+
+		changed = changed || was != pause
+
 		if pause {
 			err = handle.PauseAll(ctx)
 		} else {
@@ -543,8 +579,10 @@ func (s *Server) setAllPausedFromPage(c *echo.Context, pause bool) error {
 		route.action = verb("pause all")
 	}
 
-	for _, pipeline := range s.Served() {
-		s.writeActivity(c, pipeline, route)
+	if changed {
+		for _, pipeline := range s.Served() {
+			s.writeActivity(c, pipeline, route)
+		}
 	}
 
 	//nolint:wrapcheck // echo's redirect error is returned verbatim

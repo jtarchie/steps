@@ -684,7 +684,7 @@ func TestCLIStepStateAccumulatesAcrossAttempts(t *testing.T) {
 	second := newFakeBridgeObservation(t, "", "", nil)
 	state.absorb(t.Context(), "sonnet", cliRunResult{text: "done", turns: 3, trajectory: []recordedToolCall{{name: "Write", ok: true}}}, second)
 
-	result := state.result("sonnet", nil)
+	result := state.result("sonnet")
 
 	if result.verdict != "approve" || result.note != "looks fine" {
 		t.Errorf("verdict/note = %q/%q, want the one emitted before the crash", result.verdict, result.note)
@@ -713,7 +713,7 @@ func TestCLIStepStateKeepsEarlierAnswer(t *testing.T) {
 	state.absorb(t.Context(), "sonnet", cliRunResult{text: "the real answer", turns: 2}, newFakeBridgeObservation(t, "reject", "", nil))
 	state.absorb(t.Context(), "sonnet", cliRunResult{}, newFakeBridgeObservation(t, "", "", nil))
 
-	result := state.result("sonnet", nil)
+	result := state.result("sonnet")
 	if result.text != "the real answer" || result.verdict != "reject" {
 		t.Errorf("result = {text: %q, verdict: %q}, want the earlier attempt's output preserved", result.text, result.verdict)
 	}
@@ -733,7 +733,7 @@ func TestCLIStepStateAbsorbSkipsTheAnswerOnAnErrorRun(t *testing.T) {
 		isError: true, errSubtype: "success", text: "You've hit your session limit",
 	}, newFakeBridgeObservation(t, "", "", nil))
 
-	if got := state.result("sonnet", nil).text; got != "real answer" {
+	if got := state.result("sonnet").text; got != "real answer" {
 		t.Errorf("text = %q, want the prior answer to survive the errored attempt", got)
 	}
 }
@@ -821,25 +821,24 @@ func TestRecordCLIOpeningFiresOnce(t *testing.T) {
 	t.Parallel()
 
 	prepared := cliPrepared(t, []string{"read_file"})
-	rec := &transcriptRecorder{}
-	prepared.conv.recorder = rec
+	log := watched(t, &prepared.conv)
 
 	plan := firstAttempt()
 	plan.resume = false
 
 	recordCLIOpening(prepared, plan)
 
-	want := []string{"system", "user"}
-	if got := eventTypes(rec.events); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("after the fresh invocation, transcript = %v, want %v", got, want)
+	const want = "system,user"
+	if got := log.types(); got != want {
+		t.Fatalf("after the fresh invocation, transcript = %s, want %s", got, want)
 	}
 
-	if rec.events[0].Text != prepared.conv.system {
-		t.Errorf("system event text = %q, want %q", rec.events[0].Text, prepared.conv.system)
+	if log.all()[0].Text != prepared.conv.system {
+		t.Errorf("system event text = %q, want %q", log.all()[0].Text, prepared.conv.system)
 	}
 
-	if rec.events[1].Text != plan.prompt {
-		t.Errorf("user event text = %q, want %q", rec.events[1].Text, plan.prompt)
+	if log.all()[1].Text != plan.prompt {
+		t.Errorf("user event text = %q, want %q", log.all()[1].Text, plan.prompt)
 	}
 
 	// A retry, a nudge round, or a later message all rejoin the session:
@@ -849,8 +848,8 @@ func TestRecordCLIOpeningFiresOnce(t *testing.T) {
 
 	recordCLIOpening(prepared, resumed)
 
-	if got := eventTypes(rec.events); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("after a resumed invocation, transcript = %v, want unchanged %v", got, want)
+	if got := log.types(); got != want {
+		t.Fatalf("after a resumed invocation, transcript = %s, want unchanged %s", got, want)
 	}
 }
 
@@ -865,8 +864,7 @@ func TestRecordCLIMessageDeliverySkipsUndeliveredRetries(t *testing.T) {
 	t.Parallel()
 
 	prepared := cliPrepared(t, []string{"read_file"})
-	rec := &transcriptRecorder{}
-	prepared.conv.recorder = rec
+	log := watched(t, &prepared.conv)
 
 	plan := firstAttempt()
 	plan.prompt = "second ask"
@@ -874,10 +872,10 @@ func TestRecordCLIMessageDeliverySkipsUndeliveredRetries(t *testing.T) {
 
 	// A failed attempt to deliver a resumed prompt: nothing recorded, so the
 	// eventual successful retry is the only copy in the transcript.
-	recordCLIMessageDelivery(prepared, plan, errors.New("boom"), rec.pendingIndex())
+	recordCLIMessageDelivery(prepared, plan, errors.New("boom"))
 
-	if len(rec.events) != 0 {
-		t.Fatalf("a failed delivery recorded %+v, want nothing", rec.events)
+	if len(log.all()) != 0 {
+		t.Fatalf("a failed delivery recorded %+v, want nothing", log.all())
 	}
 
 	// The opening invocation (plan.resume == false): never recorded here —
@@ -885,19 +883,17 @@ func TestRecordCLIMessageDeliverySkipsUndeliveredRetries(t *testing.T) {
 	opening := plan
 	opening.resume = false
 
-	recordCLIMessageDelivery(prepared, opening, nil, rec.pendingIndex())
+	recordCLIMessageDelivery(prepared, opening, nil)
 
-	if len(rec.events) != 0 {
-		t.Fatalf("a non-resumed invocation recorded %+v, want nothing", rec.events)
+	if len(log.all()) != 0 {
+		t.Fatalf("a non-resumed invocation recorded %+v, want nothing", log.all())
 	}
 
-	// The successful, resumed delivery: recorded exactly once, at the index
-	// reserved before the (simulated) attempt ran — 0, since nothing above
-	// actually recorded anything.
-	recordCLIMessageDelivery(prepared, plan, nil, rec.pendingIndex())
+	// The successful, resumed delivery: recorded exactly once.
+	recordCLIMessageDelivery(prepared, plan, nil)
 
-	if len(rec.events) != 1 || rec.events[0].Type != "user" || rec.events[0].Text != "second ask" {
-		t.Fatalf("delivered message = %+v, want one user event with text %q", rec.events, "second ask")
+	if len(log.all()) != 1 || log.all()[0].Type != "user" || log.all()[0].Text != "second ask" {
+		t.Fatalf("delivered message = %+v, want one user event with text %q", log.all(), "second ask")
 	}
 }
 
@@ -913,70 +909,25 @@ func TestRecordCLIMessageDeliveryRecordsContinuationAndNudgePrompts(t *testing.T
 	t.Parallel()
 
 	prepared := cliPrepared(t, []string{"read_file"})
-	rec := &transcriptRecorder{}
-	prepared.conv.recorder = rec
+	log := watched(t, &prepared.conv)
 
 	continuation := firstAttempt()
 	continuation.resume = true
 	continuation.prompt = "Your previous attempt did not finish. Continue."
 
-	// pendingIndex read fresh before each call, exactly as cli.go's attempts
-	// closure reserves it before its own runCLIAttempt — each recorded prompt
-	// lands where the transcript stood right before the (simulated) attempt
-	// that answered it ran, not wherever the slice happens to end afterward.
-	recordCLIMessageDelivery(prepared, continuation, nil, rec.pendingIndex())
+	recordCLIMessageDelivery(prepared, continuation, nil)
 
 	nudge := firstAttempt()
 	nudge.resume = true
 	nudge.prompt = "You declared assert.files: [out.txt], which is still missing."
 
-	recordCLIMessageDelivery(prepared, nudge, nil, rec.pendingIndex())
+	recordCLIMessageDelivery(prepared, nudge, nil)
 
-	if len(rec.events) != 2 {
-		t.Fatalf("got %d events, want 2 (continuation + nudge)", len(rec.events))
+	if len(log.all()) != 2 {
+		t.Fatalf("got %d events, want 2 (continuation + nudge)", len(log.all()))
 	}
 
-	if rec.events[0].Text != continuation.prompt || rec.events[1].Text != nudge.prompt {
-		t.Fatalf("recorded texts = %+v, want the continuation then the nudge prompt", rec.events)
-	}
-}
-
-// TestRecordCLIMessageDeliveryOrdersPromptBeforeItsReply pins the fix for a
-// real ordering bug: recordCLIMessageDelivery only learns delivery succeeded
-// AFTER runCLIAttempt has already streamed the child's whole reply into the
-// same recorder (parseCLIStream, clistream.go) — so appending the prompt at
-// that point, as user() would, landed a resumed message's "user" turn AFTER
-// the assistant text/call/result events answering it, for every multi-message
-// step, files-nudge, or attempt retry. pendingAt (reserved by the caller
-// before the simulated attempt below) is what lets the prompt be inserted
-// back where it belongs instead.
-func TestRecordCLIMessageDeliveryOrdersPromptBeforeItsReply(t *testing.T) {
-	t.Parallel()
-
-	prepared := cliPrepared(t, []string{"read_file"})
-	rec := &transcriptRecorder{}
-	prepared.conv.recorder = rec
-
-	plan := firstAttempt()
-	plan.prompt = "second ask"
-	plan.resume = true
-
-	// Mirrors cli.go's attempts closure: reserved BEFORE the attempt runs.
-	pendingAt := rec.pendingIndex()
-
-	// Simulates runCLIAttempt: the child's reply to "second ask" streams in
-	// and is recorded before delivery of the prompt is known to have
-	// succeeded.
-	rec.text("done with the second ask")
-
-	recordCLIMessageDelivery(prepared, plan, nil, pendingAt)
-
-	want := []string{"user", "text"}
-	if got := eventTypes(rec.events); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("event order = %v, want %v — the prompt must precede the reply it prompted", got, want)
-	}
-
-	if rec.events[0].Text != "second ask" {
-		t.Errorf("events[0].Text = %q, want the prompt %q", rec.events[0].Text, "second ask")
+	if log.all()[0].Text != continuation.prompt || log.all()[1].Text != nudge.prompt {
+		t.Fatalf("recorded texts = %+v, want the continuation then the nudge prompt", log.all())
 	}
 }

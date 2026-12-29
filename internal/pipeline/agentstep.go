@@ -135,10 +135,9 @@ func runAgentConversation(
 	ctx context.Context, r stepRunner, prepared *agent.PreparedStep, node merkle.Node, fail func(error) error,
 ) (agentOutcome, error) {
 	// The node is recorded BEFORE the conversation, as running, because the
-	// usage and transcript rows Run writes reference it: agent_usage.node_hash
-	// and node_transcripts.hash are foreign keys into nodes, which is what lets
-	// retention delete a node and have its spend record and its transcript go
-	// with it rather than survive as rows nothing can reach.
+	// usage row Run writes references it: agent_usage.node_hash is a foreign key
+	// into nodes, which is what lets retention delete a node and have its spend
+	// record go with it rather than survive as a row nothing can reach.
 	//
 	// Every path below re-records the node with its real status, since
 	// RecordNode upserts. What a placeholder therefore leaves behind is a node
@@ -148,18 +147,17 @@ func runAgentConversation(
 	// It cannot be a cache hit in that state: HasNodeSucceeded asks for
 	// succeeded, and job_runs — the chain-level index — is not written here.
 	//
-	// Best-effort, like the usage and transcript writes it exists to enable: a
-	// bookkeeping row must never be what fails a step that would otherwise run.
-	// A failure here is not silent — those two writes log their own warning when
-	// the reference they need is missing — and the success path below records the
+	// Best-effort, like the usage write it exists to enable: a bookkeeping row
+	// must never be what fails a step that would otherwise run. A failure here
+	// is not silent — that write logs its own warning when the reference it
+	// needs is missing — and the success path below records the
 	// node again with a returned error.
 	//
-	// On a DETACHED context, matching the two writes it enables. Written on the
+	// On a DETACHED context, matching the write it enables. Written on the
 	// ambient ctx it was useless in the one case that matters: a step killed by
 	// timeout: or Ctrl-C has a cancelled ctx, so the placeholder never landed,
-	// and both later writes then failed the foreign keys they had just gained —
-	// losing the tokens an aborted agent step spent and its transcript, on
-	// precisely the runs worth investigating.
+	// and the usage write then failed its foreign key — losing the tokens an
+	// aborted agent step spent, on precisely the runs worth investigating.
 	bestEffort(ctx, "RecordNode", r.st.RecordNode(context.WithoutCancel(ctx), nodeRecord(ctx, node), r.jobName, store.NodeRunning, nil, nil))
 
 	res, err := prepared.Run(ctx, agent.StepRun{JobName: r.jobName, Index: node.StepIndex, Name: node.Resource, NodeHash: node.Hash})

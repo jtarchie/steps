@@ -84,8 +84,6 @@ func (s *Store) DecideApproval(ctx context.Context, id int64, status store.Appro
 const approvalColumns = `id, COALESCE(run_id, ''), job_name, message, status, requested_at, decided_at,
 		       COALESCE(decided_by, ''), COALESCE(reason, ''), notified_at`
 
-// scanApproval keeps whole seconds, the resolution the sqlite driver stores
-// this table's timestamps at.
 func scanApproval(row rowScanner) (store.Approval, error) {
 	var (
 		approval  store.Approval
@@ -97,9 +95,9 @@ func scanApproval(row rowScanner) (store.Approval, error) {
 	err := row.Scan(&approval.ID, &approval.RunID, &approval.JobName, &approval.Message, &approval.Status,
 		&requested, &decided, &approval.DecidedBy, &approval.Reason, &notified)
 
-	approval.RequestedAt = requested.UTC().Truncate(time.Second)
-	approval.DecidedAt = utc(decided).Truncate(time.Second)
-	approval.NotifiedAt = utc(notified).Truncate(time.Second)
+	approval.RequestedAt = requested.UTC()
+	approval.DecidedAt = utc(decided)
+	approval.NotifiedAt = utc(notified)
 
 	return approval, err //nolint:wrapcheck // every caller names what it was reading
 }

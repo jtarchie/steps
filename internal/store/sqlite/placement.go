@@ -54,7 +54,7 @@ func (s *Store) RecordPlacement(ctx context.Context, placement store.Placement) 
 		placement.GOOS, placement.GOARCH, placement.Workdir,
 		placement.UID, placement.GID,
 		placement.Image, placement.ImageDigest, placement.BytesSent, placement.BytesReceived, placement.VolumeBytes,
-		s.pipelineID, now(), placement.RunID, s.pipelineID)
+		s.pipelineID, nowNano(), placement.RunID, s.pipelineID)
 	if err != nil {
 		return fmt.Errorf("recording a placement: %w", err)
 	}

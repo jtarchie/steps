@@ -2,8 +2,8 @@ package agent
 
 // cliFork is a subagent the CLI forked that its own stream does not narrate
 // (see recordCLIFork). Its calls are recorded by the bridge into rec, one
-// level deeper than the step, and nested into the step's transcript as a
-// delegation when it closes — the same shape a steps sub-agent leaves.
+// level deeper than the step, and closed with the delegation event a steps
+// sub-agent leaves.
 type cliFork struct {
 	id      string
 	name    string
@@ -28,7 +28,7 @@ func (r *transcriptRecorder) openFork(id, name, request string) {
 	r.mu.Unlock()
 }
 
-// closeFork nests the open fork into the transcript. An empty id closes
+// closeFork publishes the open fork's delegation. An empty id closes
 // whichever fork is open; any other id closes only that one.
 func (r *transcriptRecorder) closeFork(id string) {
 	if r == nil {
@@ -47,7 +47,7 @@ func (r *transcriptRecorder) closeFork(id string) {
 	r.fork = nil
 	r.mu.Unlock()
 
-	r.subagent(fork.name, fork.request, fork.rec.recorded())
+	r.subagent(fork.name, fork.request)
 }
 
 // forkRecorder is the open fork's recorder, or nil when none is open — which

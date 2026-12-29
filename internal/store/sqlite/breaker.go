@@ -37,7 +37,7 @@ func (s *Store) RecordJobOutcome(ctx context.Context, jobName string, succeeded 
 			held_at = CASE WHEN ? > 0 AND jobs.consecutive + 1 >= ?
 				THEN COALESCE(jobs.held_at, ?) ELSE jobs.held_at END
 		RETURNING consecutive
-	`, s.pipelineID, jobName, maxFailures, now(), maxFailures, maxFailures, now()).Scan(&consecutive)
+	`, s.pipelineID, jobName, maxFailures, nowNano(), maxFailures, maxFailures, nowNano()).Scan(&consecutive)
 	if err != nil {
 		return false, 0, fmt.Errorf("could not record failure for job %q: %w", jobName, err)
 	}

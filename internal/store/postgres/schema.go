@@ -8,6 +8,7 @@ package postgres
 // steps v0.1.0 shipped, it is a migration counter; below it, a detector whose
 // answer was DROP SCHEMA.
 //
+// 41 dropped node_transcripts and added run_step_outputs.zipped, as sqlite's 55 did.
 // 39 folded six one-row-per-job and one-row-per-resource tables into jobs and resources, as sqlite's 53 did.
 // 38 added job_pauses, as sqlite's 52 did.
 // 37 added cache_entry_trees.inline, as sqlite's 51 did.
@@ -51,7 +52,7 @@ package postgres
 // 7 added trigger_queue.run_id, the run a claimed row started, which a restart resumes.
 //
 // 6 added identity, which this driver creates only alongside the rest of the schema.
-const schemaVersion = 40
+const schemaVersion = 41
 
 // schema is the sqlite driver's schema in Postgres's own terms; the reason each
 // table and column exists is written there (internal/store/sqlite/schema.go)
@@ -424,6 +425,7 @@ CREATE TABLE IF NOT EXISTS run_step_outputs (
     n       INTEGER NOT NULL,
     seq     INTEGER NOT NULL,
     chunk   BYTEA NOT NULL,
+    zipped  BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (run_id, step_id, n, seq)
 );
 
@@ -558,14 +560,6 @@ CREATE TABLE IF NOT EXISTS activity (
     at          TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_activity_pipeline ON activity(pipeline_id);
-
-CREATE TABLE IF NOT EXISTS node_transcripts (
-    pipeline_id BIGINT NOT NULL,
-    hash       TEXT NOT NULL,
-    transcript TEXT NOT NULL,
-    PRIMARY KEY (pipeline_id, hash),
-    FOREIGN KEY (pipeline_id, hash) REFERENCES nodes(pipeline_id, hash) ON DELETE CASCADE
-);
 ` + ensureParents
 
 // ensureParents files a job or a resource in its parent table the first time a row names it, so no insert site has to. SET search_path FROM CURRENT pins each function to the schema it was created in: a session with another path (psql, a test's raw connection) writing a schema-qualified row would otherwise have the trigger look for jobs in its own. Migration 33 runs this text too (with ensureParentsFolded, the triggers of the tables 39 folded away), so it is frozen: a change is a new migration.

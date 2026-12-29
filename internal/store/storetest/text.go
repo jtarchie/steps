@@ -43,20 +43,6 @@ func (s suite) TestHostileTextIsRecorded(t *testing.T) {
 
 	assertReadable(t, "event text", events[0].Text)
 
-	mustRecordNode(t, st, "build", hashOf(1))
-
-	err = st.SaveNodeTranscript(ctx, hashOf(1), `[{"type":"text","text":"`+hostile+`"}]`)
-	if err != nil {
-		t.Fatalf("SaveNodeTranscript: %v", err)
-	}
-
-	transcript, found, err := st.NodeTranscript(ctx, hashOf(1))
-	if err != nil || !found {
-		t.Fatalf("NodeTranscript: found=%v err=%v", found, err)
-	}
-
-	assertReadable(t, "transcript", transcript)
-
 	mustEnqueueJob(t, st, "build", "r")
 	id, _ := mustClaimJob(t, st, "build")
 

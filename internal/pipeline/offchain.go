@@ -38,9 +38,6 @@ func (offChainStore) HasNodesSucceeded(context.Context, string, []string) (map[s
 	return map[string]bool{}, nil
 }
 
-// SaveNodeTranscript has no node to hang on: node_transcripts references nodes.
-func (offChainStore) SaveNodeTranscript(context.Context, string, string) error { return nil }
-
 func (s offChainStore) RecordPlacement(ctx context.Context, placement store.Placement) error {
 	placement.Slot = s.slot + " / " + placement.Slot
 	placement.NodeHash = ""

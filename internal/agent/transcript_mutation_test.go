@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -58,15 +57,7 @@ func TestRenderResultContentIsJSON(t *testing.T) {
 	}
 }
 
-type transcriptSaver struct{ saved string }
-
-func (s *transcriptSaver) SaveNodeTranscript(_ context.Context, _, transcript string) error {
-	s.saved = transcript
-
-	return nil
-}
-
-// TestTranscriptMasksTheRunsSecrets: a hidden load_var substituted into messages: is masked in step output, so the turn a viewer reads live and the transcript the store keeps must mask it too. Carried from the run's context through bindRun, which is where a recorder that never learned the run's secrets would go unnoticed.
+// TestTranscriptMasksTheRunsSecrets: a hidden load_var substituted into messages: is masked in step output, so the published turn, which is what a viewer reads and the store keeps, must mask it too. Carried from the run's context through bindRun, which is where a recorder that never learned the run's secrets would go unnoticed.
 func TestTranscriptMasksTheRunsSecrets(t *testing.T) {
 	t.Parallel()
 
@@ -105,24 +96,16 @@ func TestTranscriptMasksTheRunsSecrets(t *testing.T) {
 	rec.call("run_shell", map[string]any{"command": "echo " + secret, "env": []any{secret}})
 	rec.result("run_shell", `{"stdout":"`+secret+`"}`)
 	rec.compaction("summary", "earlier: "+secret)
-	rec.insertUserAt(0, "again "+secret)
 
 	child := rec.childRecorder()
 	child.user("child " + secret)
-	rec.subagent("helper", "ask "+secret, child.recorded())
-
-	store := &transcriptSaver{}
-	saveAgentTranscript(ctx, store, "hash", "job", conversationResult{transcript: rec.recorded()})
-
-	if strings.Contains(store.saved, secret) || strings.Count(store.saved, "***") != 10 {
-		t.Errorf("saved transcript = %s; want the secret masked in all ten places", store.saved)
-	}
+	rec.subagent("helper", "ask "+secret)
 
 	mu.Lock()
 	defer mu.Unlock()
 
-	if len(got) != 9 {
-		t.Fatalf("published %d events; want nine", len(got))
+	if len(got) != 8 {
+		t.Fatalf("published %d events; want eight", len(got))
 	}
 
 	for _, event := range got {

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/redact"
 
 	"google.golang.org/adk/v2/model"
@@ -41,38 +40,37 @@ func TestRunAgentConversationRecordsTranscript(t *testing.T) {
 		},
 	}
 
-	res, err := runAgentConversation(context.Background(), fake, newTestConversation(t, "do the thing", dir))
+	conv := newTestConversation(t, "do the thing", dir)
+	log := watched(t, &conv)
+
+	_, err := runAgentConversation(context.Background(), fake, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
-	types := make([]string, 0, len(res.transcript))
-	for _, ev := range res.transcript {
-		types = append(types, ev.Type)
+	if got, want := log.types(), "user,text,call,result,text"; got != want {
+		t.Fatalf("transcript event types = %s, want %s", got, want)
 	}
 
-	want := []string{"user", "text", "call", "result", "text"}
-	if strings.Join(types, ",") != strings.Join(want, ",") {
-		t.Fatalf("transcript event types = %v, want %v", types, want)
+	transcript := log.all()
+
+	assertTranscriptText(t, transcript, 0, "do the thing")
+	assertTranscriptText(t, transcript, 1, "let me check")
+	assertTranscriptText(t, transcript, 4, "done")
+
+	if transcript[2].Name != "run_shell" || transcript[2].Args["command"] != "echo hi" {
+		t.Errorf("call event = %+v, want run_shell echo hi", transcript[2])
 	}
 
-	assertTranscriptText(t, res.transcript, 0, "do the thing")
-	assertTranscriptText(t, res.transcript, 1, "let me check")
-	assertTranscriptText(t, res.transcript, 4, "done")
-
-	if res.transcript[2].Name != "run_shell" || res.transcript[2].Args["command"] != "echo hi" {
-		t.Errorf("call event = %+v, want run_shell echo hi", res.transcript[2])
-	}
-
-	if res.transcript[3].Name != "run_shell" || !strings.Contains(res.transcript[3].Content, "hi") {
-		t.Errorf("result event = %+v, want run_shell output containing %q", res.transcript[3], "hi")
+	if transcript[3].Name != "run_shell" || !strings.Contains(transcript[3].Content, "hi") {
+		t.Errorf("result event = %+v, want run_shell output containing %q", transcript[3], "hi")
 	}
 }
 
 // assertTranscriptText checks one recorded event's Text field, pulled out of
 // TestRunAgentConversationRecordsTranscript so that test's per-event checks
 // don't each cost it a branch.
-func assertTranscriptText(t *testing.T, transcript []transcriptEvent, i int, want string) {
+func assertTranscriptText(t *testing.T, transcript []turn, i int, want string) {
 	t.Helper()
 
 	if got := transcript[i].Text; got != want {
@@ -94,17 +92,21 @@ func TestRunAgentConversationRecordsSystemPrompt(t *testing.T) {
 	conv := newTestConversation(t, "do the thing", dir)
 	conv.system = "you are a careful reviewer"
 
-	res, err := runAgentConversation(context.Background(), fake, conv)
+	log := watched(t, &conv)
+
+	_, err := runAgentConversation(context.Background(), fake, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
-	if len(res.transcript) < 2 || res.transcript[0].Type != "system" || res.transcript[1].Type != "user" {
-		t.Fatalf("transcript = %+v, want it to lead with a system then a user event", res.transcript)
+	transcript := log.all()
+
+	if len(transcript) < 2 || transcript[0].Type != "system" || transcript[1].Type != "user" {
+		t.Fatalf("transcript = %+v, want it to lead with a system then a user event", transcript)
 	}
 
-	if res.transcript[0].Text != conv.system {
-		t.Errorf("system event text = %q, want %q", res.transcript[0].Text, conv.system)
+	if transcript[0].Text != conv.system {
+		t.Errorf("system event text = %q, want %q", transcript[0].Text, conv.system)
 	}
 }
 
@@ -123,35 +125,33 @@ func TestRunAgentConversationRecordsSyntheticExchanges(t *testing.T) {
 	conv.upstream = []contextBlock{{path: "build", content: "verdict: pass"}}
 	conv.contextBlocks = []contextBlock{{path: "notes.md", content: "read me"}}
 
-	res, err := runAgentConversation(context.Background(), fake, conv)
+	log := watched(t, &conv)
+
+	_, err := runAgentConversation(context.Background(), fake, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
-	types := make([]string, 0, len(res.transcript))
-	for _, ev := range res.transcript {
-		types = append(types, ev.Type)
+	transcript := log.all()
+
+	if got, want := log.types(), "user,call,result,call,result,text"; got != want {
+		t.Fatalf("transcript event types = %s, want %s", got, want)
 	}
 
-	want := []string{"user", "call", "result", "call", "result", "text"}
-	if strings.Join(types, ",") != strings.Join(want, ",") {
-		t.Fatalf("transcript event types = %v, want %v", types, want)
+	if transcript[1].Name != readStepToolName || transcript[1].Args["step"] != "build" {
+		t.Errorf("upstream call event = %+v, want read_step for build", transcript[1])
 	}
 
-	if res.transcript[1].Name != readStepToolName || res.transcript[1].Args["step"] != "build" {
-		t.Errorf("upstream call event = %+v, want read_step for build", res.transcript[1])
+	if transcript[2].Content != "verdict: pass" {
+		t.Errorf("upstream result event = %+v, want content %q", transcript[2], "verdict: pass")
 	}
 
-	if res.transcript[2].Content != "verdict: pass" {
-		t.Errorf("upstream result event = %+v, want content %q", res.transcript[2], "verdict: pass")
+	if transcript[3].Name != "read_file" || transcript[3].Args["path"] != "notes.md" {
+		t.Errorf("context call event = %+v, want read_file for notes.md", transcript[3])
 	}
 
-	if res.transcript[3].Name != "read_file" || res.transcript[3].Args["path"] != "notes.md" {
-		t.Errorf("context call event = %+v, want read_file for notes.md", res.transcript[3])
-	}
-
-	if res.transcript[4].Content != "read me" {
-		t.Errorf("context result event = %+v, want content %q", res.transcript[4], "read me")
+	if transcript[4].Content != "read me" {
+		t.Errorf("context result event = %+v, want content %q", transcript[4], "read me")
 	}
 }
 
@@ -171,21 +171,25 @@ func TestRunAgentConversationBoundsSyntheticExchangeContent(t *testing.T) {
 	conv := newTestConversation(t, "do the thing", dir)
 	conv.contextBlocks = []contextBlock{{path: "big.md", content: strings.Repeat("x", maxRecordedResultBytes*2)}}
 
-	res, err := runAgentConversation(context.Background(), fake, conv)
+	log := watched(t, &conv)
+
+	_, err := runAgentConversation(context.Background(), fake, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
-	var resultEvent *transcriptEvent
+	transcript := log.all()
 
-	for i := range res.transcript {
-		if res.transcript[i].Type == "result" {
-			resultEvent = &res.transcript[i]
+	var resultEvent *turn
+
+	for i := range transcript {
+		if transcript[i].Type == "result" {
+			resultEvent = &transcript[i]
 		}
 	}
 
 	if resultEvent == nil {
-		t.Fatalf("transcript = %+v, want a result event", res.transcript)
+		t.Fatalf("transcript = %+v, want a result event", transcript)
 	}
 
 	if len(resultEvent.Content) >= maxRecordedResultBytes*2 {
@@ -208,22 +212,23 @@ func TestRunAgentConversationRecordsLaterMessages(t *testing.T) {
 	conv := newTestConversation(t, "first ask", dir)
 	conv.messages = []string{"first ask", "second ask"}
 
-	res, err := runAgentConversation(context.Background(), fake, conv)
+	log := watched(t, &conv)
+
+	_, err := runAgentConversation(context.Background(), fake, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
-	types := make([]string, 0, len(res.transcript))
-	texts := make([]string, 0, len(res.transcript))
+	transcript := log.all()
 
-	for _, ev := range res.transcript {
-		types = append(types, ev.Type)
+	texts := make([]string, 0, len(transcript))
+
+	for _, ev := range transcript {
 		texts = append(texts, ev.Text)
 	}
 
-	wantTypes := []string{"user", "text", "user", "text"}
-	if strings.Join(types, ",") != strings.Join(wantTypes, ",") {
-		t.Fatalf("transcript event types = %v, want %v", types, wantTypes)
+	if got, want := log.types(), "user,text,user,text"; got != want {
+		t.Fatalf("transcript event types = %s, want %s", got, want)
 	}
 
 	wantTexts := []string{"first ask", "first done", "second ask", "second done"}
@@ -243,6 +248,7 @@ func TestBuildAgentRequestRecordsSystemAndUserOnceAcrossACascade(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	conv := agentConversation{
 		system:   "you are a writer",
 		messages: []string{"write it"},
@@ -253,9 +259,9 @@ func TestBuildAgentRequestRecordsSystemAndUserOnceAcrossACascade(t *testing.T) {
 
 	req := buildAgentRequest(conv)
 
-	want := []string{"system", "user"}
-	if got := eventTypes(rec.events); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("after the fresh branch, transcript = %v, want %v", got, want)
+	const want = "system,user"
+	if got := log.types(); got != want {
+		t.Fatalf("after the fresh branch, transcript = %s, want %s", got, want)
 	}
 
 	// A cascade swap sets conv.resume from the prior source's checkpoint and
@@ -264,20 +270,9 @@ func TestBuildAgentRequestRecordsSystemAndUserOnceAcrossACascade(t *testing.T) {
 	conv.resume = &resumeCheckpoint{contents: req.Contents}
 	buildAgentRequest(conv)
 
-	if got := eventTypes(rec.events); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("after the resumed branch, transcript = %v, want unchanged %v (no re-recording)", got, want)
+	if got := log.types(); got != want {
+		t.Fatalf("after the resumed branch, transcript = %s, want unchanged %s (no re-recording)", got, want)
 	}
-}
-
-// eventTypes projects a transcript's event Type field, for assertions that
-// only care about the shape of the sequence.
-func eventTypes(events []transcriptEvent) []string {
-	types := make([]string, 0, len(events))
-	for _, ev := range events {
-		types = append(types, ev.Type)
-	}
-
-	return types
 }
 
 // TestTranscriptRecorderNilSafe covers the contract toolEnv.transcript
@@ -291,30 +286,7 @@ func TestTranscriptRecorderNilSafe(t *testing.T) {
 	rec.text("x")
 	rec.call("y", nil)
 	rec.results([]*genai.Part{{FunctionResponse: &genai.FunctionResponse{Name: "z"}}})
-	rec.subagent("a", "b", nil)
-}
-
-// TestTranscriptSubagentNesting asserts a delegation lands in the parent
-// recorder as one nested event carrying the child's own events.
-func TestTranscriptSubagentNesting(t *testing.T) {
-	t.Parallel()
-
-	rec := &transcriptRecorder{}
-	rec.call("helper", map[string]any{"request": "check it"})
-	rec.subagent("helper", "check it", []transcriptEvent{{Type: "text", Text: "child says hi"}})
-
-	if len(rec.events) != 2 {
-		t.Fatalf("got %d events, want 2", len(rec.events))
-	}
-
-	sub := rec.events[1]
-	if sub.Type != "subagent" || sub.Agent != "helper" || sub.Request != "check it" {
-		t.Fatalf("subagent event = %+v", sub)
-	}
-
-	if len(sub.Events) != 1 || sub.Events[0].Text != "child says hi" {
-		t.Fatalf("nested events = %+v, want the child's text event", sub.Events)
-	}
+	rec.subagent("a", "b")
 }
 
 // TestTranscriptRecorderSystemAndUserTruncate pins the same persistence cap
@@ -322,21 +294,22 @@ func TestTranscriptSubagentNesting(t *testing.T) {
 // path's recordCLIOpening records the fully-rendered prompt here
 // (renderCLIPrompt folds in every upstream/context block with no cap of its
 // own), so without this an oversized system_file: or CLI prompt would be
-// persisted to node_transcripts raw.
+// persisted to run_events raw.
 func TestTranscriptRecorderSystemAndUserTruncate(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	big := strings.Repeat("x", maxRecordedResultBytes*2)
 
 	rec.system(big)
 	rec.user(big)
 
-	if len(rec.events) != 2 {
-		t.Fatalf("got %d events, want 2", len(rec.events))
+	if got := log.types(); got != "system,user" {
+		t.Fatalf("published %s, want system,user", got)
 	}
 
-	for _, ev := range rec.events {
+	for _, ev := range log.all() {
 		if len(ev.Text) >= maxRecordedResultBytes*2 {
 			t.Errorf("%s event text = %d bytes, want it capped near maxRecordedResultBytes (%d)", ev.Type, len(ev.Text), maxRecordedResultBytes)
 		}
@@ -344,44 +317,6 @@ func TestTranscriptRecorderSystemAndUserTruncate(t *testing.T) {
 		if !strings.Contains(ev.Text, "[truncated") {
 			t.Errorf("%s event text has no truncation marker", ev.Type)
 		}
-	}
-}
-
-// TestTranscriptRecorderInsertUserAt pins insertUserAt's contract: it lands
-// text at the reserved position, shifting whatever was already appended at
-// or after it, rather than at the end — the mechanism cli.go's
-// recordCLIMessageDelivery needs because it only learns a resumed prompt was
-// delivered after the child's reply to it has already been recorded (see
-// pendingIndex's own doc comment).
-func TestTranscriptRecorderInsertUserAt(t *testing.T) {
-	t.Parallel()
-
-	rec := &transcriptRecorder{}
-
-	at := rec.pendingIndex()
-	if at != 0 {
-		t.Fatalf("pendingIndex on an empty recorder = %d, want 0", at)
-	}
-
-	rec.text("a reply that arrived before delivery of the prompt was confirmed")
-	rec.insertUserAt(at, "the prompt")
-
-	want := []string{"user", "text"}
-	if got := eventTypes(rec.events); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("event order = %v, want %v", got, want)
-	}
-
-	if rec.events[0].Text != "the prompt" {
-		t.Errorf("events[0].Text = %q, want %q", rec.events[0].Text, "the prompt")
-	}
-
-	// A nil recorder stays a no-op, matching every other recorder method.
-	var nilRec *transcriptRecorder
-
-	nilRec.insertUserAt(0, "text")
-
-	if got := nilRec.pendingIndex(); got != 0 {
-		t.Errorf("pendingIndex on a nil recorder = %d, want 0", got)
 	}
 }
 
@@ -437,15 +372,16 @@ func TestRecorderResultDoesNotReTruncate(t *testing.T) {
 	t.Parallel()
 
 	rec := &transcriptRecorder{}
+	log := recorded(t, rec)
 	bounded := renderResultContent(map[string]any{"content": strings.Repeat("x", maxReadFileBytes)})
 
 	rec.result("read_file", bounded)
 
-	if len(rec.events) != 1 {
-		t.Fatalf("recorded %d events, want 1", len(rec.events))
+	if log.types() != "result" {
+		t.Fatalf("published %s, want one result", log.types())
 	}
 
-	got := rec.events[0].Content
+	got := log.all()[0].Content
 	if got != bounded {
 		t.Errorf("result re-bounded content it was handed: %d bytes in, %d out", len(bounded), len(got))
 	}
@@ -454,33 +390,6 @@ func TestRecorderResultDoesNotReTruncate(t *testing.T) {
 	// first one's and counted itself.
 	if n := strings.Count(got, "[truncated"); n != 1 {
 		t.Errorf("content carries %d truncation markers, want 1: tail %q", n, got[max(0, len(got)-60):])
-	}
-}
-
-// TestTranscriptRecorderInsertClampsOutOfRange pins what insert does with an
-// index outside the events it holds: it appends, rather than panicking on the
-// copy. Unreachable from insertUserAt today — pendingIndex returns a length of
-// a slice that only grows — which is exactly why it is worth a test: the
-// clamp is the contract the next caller of insert will rely on without
-// checking, and a panic here would take down a run mid-conversation.
-func TestTranscriptRecorderInsertClampsOutOfRange(t *testing.T) {
-	t.Parallel()
-
-	rec := &transcriptRecorder{}
-	rec.text("first")
-
-	rec.insertUserAt(99, "past the end")
-	rec.insertUserAt(-1, "before the start")
-
-	got := rec.recorded()
-	if len(got) != 3 {
-		t.Fatalf("recorded %d events, want 3: %+v", len(got), got)
-	}
-
-	for i, want := range []string{"first", "past the end", "before the start"} {
-		if got[i].Text != want {
-			t.Errorf("event %d text = %q, want %q", i, got[i].Text, want)
-		}
 	}
 }
 
@@ -493,12 +402,11 @@ func TestTranscriptMasksASecretStraddlingTheCut(t *testing.T) {
 	straddling := strings.Repeat("x", maxRecordedResultBytes-len(secret)/2) + secret + " tail"
 
 	for name, record := range map[string]func(rec *transcriptRecorder){
-		"system":      func(rec *transcriptRecorder) { rec.system(straddling) },
-		"user":        func(rec *transcriptRecorder) { rec.user(straddling) },
-		"compaction":  func(rec *transcriptRecorder) { rec.compaction("older turns", straddling) },
-		"insert user": func(rec *transcriptRecorder) { rec.insertUserAt(0, straddling) },
-		"call":        func(rec *transcriptRecorder) { rec.call("run_shell", map[string]any{"command": straddling}) },
-		"bounded":     func(rec *transcriptRecorder) { rec.result("read_file", rec.bounded(straddling)) },
+		"system":     func(rec *transcriptRecorder) { rec.system(straddling) },
+		"user":       func(rec *transcriptRecorder) { rec.user(straddling) },
+		"compaction": func(rec *transcriptRecorder) { rec.compaction("older turns", straddling) },
+		"call":       func(rec *transcriptRecorder) { rec.call("run_shell", map[string]any{"command": straddling}) },
+		"bounded":    func(rec *transcriptRecorder) { rec.result("read_file", rec.bounded(straddling)) },
 		"cli result": func(rec *transcriptRecorder) {
 			var event cliEvent
 
@@ -516,15 +424,12 @@ func TestTranscriptMasksASecretStraddlingTheCut(t *testing.T) {
 			secrets := &redact.Secrets{}
 			secrets.Add(secret)
 
-			bus := events.New(nil)
-			live, cancel := bus.Subscribe()
+			rec := &transcriptRecorder{live: liveContext{secrets: secrets}}
+			log := recorded(t, rec)
 
-			defer cancel()
-
-			rec := &transcriptRecorder{live: liveContext{bus: bus, secrets: secrets}}
 			record(rec)
 
-			stored, err := json.Marshal(rec.recorded())
+			stored, err := json.Marshal(log.all())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,13 +440,6 @@ func TestTranscriptMasksASecretStraddlingTheCut(t *testing.T) {
 
 			if strings.Contains(string(stored), secret[:8]) {
 				t.Errorf("the stored transcript holds the head of the secret")
-			}
-
-			for len(live) > 0 {
-				event := <-live
-				if strings.Contains(event.Text+event.Detail, secret[:8]) {
-					t.Errorf("the published %s event holds the head of the secret", event.Type)
-				}
 			}
 		})
 	}
@@ -605,14 +503,16 @@ func TestRunAgentConversationMasksInjectedContentBeforeTheCut(t *testing.T) {
 	conv.upstream = []contextBlock{{path: "review", content: straddling}}
 	conv.contextBlocks = []contextBlock{{path: "big.md", content: straddling}}
 
-	res, err := runAgentConversation(context.Background(), &fakeLLM{responses: []*model.LLMResponse{textResponse("done")}}, conv)
+	log := watched(t, &conv)
+
+	_, err := runAgentConversation(context.Background(), &fakeLLM{responses: []*model.LLMResponse{textResponse("done")}}, conv)
 	if err != nil {
 		t.Fatalf("runAgentConversation: %v", err)
 	}
 
 	var results int
 
-	for _, event := range res.transcript {
+	for _, event := range log.all() {
 		if event.Type != "result" {
 			continue
 		}

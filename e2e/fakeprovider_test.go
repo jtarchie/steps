@@ -701,30 +701,59 @@ func openStateDB(t *testing.T, pipelinePath string) *sql.DB {
 	return db
 }
 
-// storeTranscript returns the persisted conversation transcript JSON for the
-// node with this resource name, "" when none was recorded — the on-demand
-// record PreparedStep.Run saves alongside nodes.result (see docs/agents-internals.md,
-// "Transcript persistence").
+// storeTranscript is an agent step's conversation as run_events holds it, rendered as one JSON array so a test can look for a turn by its fields, "" when the step published none.
 func storeTranscript(t *testing.T, pipelinePath, resource string) string {
 	t.Helper()
 
-	db := openStateDB(t, pipelinePath)
-
-	var transcript string
-
-	err := db.QueryRowContext(t.Context(), `
-		SELECT nt.transcript FROM node_transcripts nt
-		JOIN nodes n ON n.hash = nt.hash
-		WHERE n.resource = ?`, resource).Scan(&transcript)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ""
-	}
-
+	rows, err := openStateDB(t, pipelinePath).QueryContext(t.Context(), `
+		SELECT substr(type, 7), COALESCE(text, ''), COALESCE(name, ''), COALESCE(detail, '') FROM run_events
+		WHERE step_name = ? AND type LIKE 'agent_%' ORDER BY seq`, resource)
 	if err != nil {
 		t.Fatalf("query transcript for %q: %v", resource, err)
 	}
 
-	return transcript
+	defer func() { _ = rows.Close() }()
+
+	type turn struct {
+		Type    string          `json:"type"`
+		Text    string          `json:"text,omitempty"`
+		Name    string          `json:"name,omitempty"`
+		Args    json.RawMessage `json:"args,omitempty"`
+		Content string          `json:"content,omitempty"`
+	}
+
+	var turns []turn
+
+	for rows.Next() {
+		var got turn
+
+		err = rows.Scan(&got.Type, &got.Text, &got.Name, &got.Content)
+		if err != nil {
+			t.Fatalf("scan transcript for %q: %v", resource, err)
+		}
+
+		if got.Type == "call" && json.Valid([]byte(got.Content)) {
+			got.Args, got.Content = json.RawMessage(got.Content), ""
+		}
+
+		turns = append(turns, got)
+	}
+
+	err = rows.Err()
+	if err != nil {
+		t.Fatalf("read transcript for %q: %v", resource, err)
+	}
+
+	if len(turns) == 0 {
+		return ""
+	}
+
+	encoded, err := json.Marshal(turns)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(encoded)
 }
 
 // storeNodeResult returns the most recent nodes.result JSON recorded for a
