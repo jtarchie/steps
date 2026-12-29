@@ -480,6 +480,8 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	state := DaemonStatePath(w.DB)
 
 	_, err := useLogins(state, false)
+
+	err = errors.Join(err, w.claimRoot(state))
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}

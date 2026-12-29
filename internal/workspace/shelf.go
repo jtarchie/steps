@@ -44,7 +44,7 @@ func (b *isolatingBuild) Shelve(ctx context.Context) error {
 
 	// Pinned before anything is filed, so filing one tree never evicts another the resume needs.
 	for _, held := range b.remote {
-		if held.Holder == "" {
+		if held.shelved() {
 			b.shelf.pin(held.Digest, owner)
 		}
 	}
@@ -145,7 +145,7 @@ func ShelvedGone(root string, holds []byte) (string, error) {
 	store := &treeStore{dir: filepath.Join(filepath.Dir(root), storeDirName)}
 
 	for name, record := range records {
-		if record.Holder != "" || shelvedRecordStale(root, name) {
+		if record.Holder != "" || record.Inline != "" || shelvedRecordStale(root, name) {
 			continue
 		}
 

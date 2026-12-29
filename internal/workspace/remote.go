@@ -35,8 +35,10 @@ type heldRecord struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"`
 	Holder string `json:"holder"`
-	// Inline is a cache entry's tree as a tar, in the index row itself; never part of a run's holds.
+	// Inline is the tree itself as a tar: a cache entry's, in the index row, or a held artifact's no worker holds.
 	Inline string `json:"-"`
+	// Tree is Inline as a run's record keeps it, compressed, since a tar of a few small files is mostly padding.
+	Tree []byte `json:"tree,omitempty"`
 }
 
 // RemoteArtifact is where an artifact's bytes are when they are not here.
@@ -52,6 +54,8 @@ type RemoteArtifact struct {
 	// the tree. Injected rather than imported: this package does not know
 	// how a worker is dialled, and must not.
 	Pull func(ctx context.Context, dst string) error
+	// inline is the tree itself, for one the run's record carries; Holder is then empty.
+	inline string
 }
 
 // HoldRemote: whatever this build held locally under
@@ -128,7 +132,7 @@ func (b *isolatingBuild) saveHeld(filed bool) error {
 
 	records := make(map[string]heldRecord, len(b.remote))
 	for name, remote := range b.remote {
-		records[name] = heldRecord{Name: remote.Name, Digest: remote.Digest, Holder: remote.Holder}
+		records[name] = heldRecord{Name: remote.Name, Digest: remote.Digest, Holder: remote.Holder, Tree: compressInline(remote.inline)}
 	}
 
 	data, err := json.Marshal(records)
@@ -165,6 +169,12 @@ func (b *isolatingBuild) RestoreHeld(ledger HoldLedger, pull func(holder, digest
 
 	for name, record := range records {
 		if b.staleHold(name, record) {
+			continue
+		}
+
+		if record.Inline != "" {
+			b.remote[name] = b.inlineArtifact(record)
+
 			continue
 		}
 
@@ -207,6 +217,16 @@ func decodeHolds(data []byte) (map[string]heldRecord, error) {
 	err := json.Unmarshal(data, &records)
 	if err != nil {
 		return nil, fmt.Errorf("%w", err)
+	}
+
+	for name, record := range records {
+		record.Inline, err = expandInline(record.Tree)
+		if err != nil {
+			return nil, fmt.Errorf("artifact %q: %w", name, err)
+		}
+
+		record.Tree = nil
+		records[name] = record
 	}
 
 	return records, nil
@@ -335,6 +355,10 @@ func (b *isolatingBuild) pull(ctx context.Context, name string, remote RemoteArt
 		return remote.Pull(ctx, staged)
 	})
 	if err != nil {
+		if remote.Inline() {
+			return fmt.Errorf("artifact %q could not be written out of the run's record: %w", name, err)
+		}
+
 		if remote.Holder == "" {
 			return fmt.Errorf("artifact %q was filed in the store and could not be restored: %w", name, err)
 		}

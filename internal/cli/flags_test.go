@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -176,6 +179,28 @@ func TestVersionFallsBackToTheModuleVersion(t *testing.T) {
 
 	if got := moduleVersion("dev", func() (*debug.BuildInfo, bool) { return nil, false }); got != "dev" {
 		t.Errorf("no build info = %q, want dev", got)
+	}
+}
+
+// A shared temp directory is anyone's to write, so the scratch root placed defaults to is refused when it is not this user's alone.
+func TestClaimScratchRefusesADirectoryOthersCanOpen(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	ours, open, link := filepath.Join(dir, "ours"), filepath.Join(dir, "open"), filepath.Join(dir, "link")
+
+	err := errors.Join(claimScratch(ours), claimScratch(ours))
+	if err != nil {
+		t.Errorf("our own directory was refused: %v", err)
+	}
+
+	err = errors.Join(os.Mkdir(open, 0o700), os.Chmod(open, 0o777), os.Symlink(ours, link)) //nolint:gosec // the mode under test
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if claimScratch(open) == nil || claimScratch(link) == nil {
+		t.Error("a directory others can open, or a link to one, was accepted")
 	}
 }
 

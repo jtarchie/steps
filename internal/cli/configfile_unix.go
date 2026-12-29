@@ -17,3 +17,9 @@ func checkOwnedByUs(path string, info os.FileInfo) error {
 
 	return nil
 }
+
+func foreignOwner(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+
+	return ok && int(stat.Uid) != os.Getuid()
+}

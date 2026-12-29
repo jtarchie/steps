@@ -329,8 +329,10 @@ func (s *plusSession) placeRemote(ctx context.Context, name string, input shell.
 		return s.overlay(ctx, data)
 	}
 
-	// Said, because the pipe runs before the step's first command and is otherwise a silent pause.
-	events.Note(ctx, events.NoteInfo, fmt.Sprintf("piping %q from worker %s to worker %s", name, holderAddress(input.Holder), s.worker.Address()))
+	if input.Fill == nil {
+		// Said, because the pipe runs before the step's first command and is otherwise a silent pause.
+		events.Note(ctx, events.NoteInfo, fmt.Sprintf("piping %q from worker %s to worker %s", name, holderAddress(input.Holder), s.worker.Address()))
+	}
 
 	// ponytail: staged on this machine's temp disk, not streamed holder-to-consumer; streaming needs a worker-side re-digest before publish, since the holder is not trusted.
 	staged, err := os.MkdirTemp("", "steps-pipe-")
@@ -339,15 +341,34 @@ func (s *plusSession) placeRemote(ctx context.Context, name string, input shell.
 	}
 	defer func() { _ = os.RemoveAll(staged) }()
 
-	pulled, err := Pull(ctx, input.Holder, input.Digest, staged)
+	pulled, err := stage(ctx, name, input, staged)
 	if err != nil {
-		return "", fmt.Errorf("input %q from %s: %w", name, holderAddress(input.Holder), err)
+		return "", err
 	}
 
 	// Counted as sent even when the worker turns out to hold it: the tree crossed to reach it, which is what a pipe costs.
 	s.sent.Add(pulled)
 
 	return s.placeLocal(ctx, "", staged)
+}
+
+// stage puts remote input name's tree in dst, an empty directory here, and counts what a worker sent for it.
+func stage(ctx context.Context, name string, input shell.RemoteInput, dst string) (int64, error) {
+	if input.Fill != nil {
+		err := input.Fill(ctx, dst)
+		if err != nil {
+			return 0, fmt.Errorf("input %q: %w", name, err)
+		}
+
+		return 0, nil
+	}
+
+	pulled, err := Pull(ctx, input.Holder, input.Digest, dst)
+	if err != nil {
+		return 0, fmt.Errorf("input %q from %s: %w", name, holderAddress(input.Holder), err)
+	}
+
+	return pulled, nil
 }
 
 // materialize has the space copy a lazy input here, for a miss that must walk and send it.

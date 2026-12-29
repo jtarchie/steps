@@ -47,7 +47,9 @@ type isolatingProvider struct {
 	// store holds the bytes both caches point at, nil under a provider-owned temp root.
 	store            *treeStore
 	resourceCacheMax int
-	builds           atomic.Int64
+	// placed is Settings.Placed.
+	placed bool
+	builds atomic.Int64
 }
 
 // legacyCacheDirs held whole trees per entry before the store and the index replaced them; nothing reads them, and they can be gigabytes. cache/ is a name an operator's own root may use, so it goes only when it looks like ours (isLegacyCache).
@@ -278,7 +280,7 @@ func (p *isolatingProvider) NewBuild(ctx context.Context, label string) (BuildWo
 		logs:    context.WithoutCancel(ctx),
 		backend: p.backend, root: root, artifacts: artifacts, stepsDir: steps,
 		keep: p.keep, keepFiles: p.keep, announce: p.keep && !p.ownsRoot, cache: p.cache, stepCache: p.stepCache, taskCaches: p.taskCaches,
-		workRoot: filepath.Join(p.root, workDirName), shelf: p.store,
+		workRoot: filepath.Join(p.root, workDirName), shelf: p.store, placed: p.placed,
 	}, nil
 }
 
@@ -309,6 +311,7 @@ func (p *isolatingProvider) reusedBuild(ctx context.Context, dir string) *isolat
 		taskCaches: p.taskCaches,
 		workRoot:   filepath.Join(p.root, workDirName),
 		shelf:      p.shelfFor(dir),
+		placed:     p.placed,
 	}
 }
 

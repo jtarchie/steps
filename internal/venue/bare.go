@@ -304,9 +304,9 @@ func (s *bareSession) uploadRemote(ctx context.Context, name string, input shell
 	}
 	defer func() { _ = os.RemoveAll(staged) }()
 
-	_, err = Pull(ctx, input.Holder, input.Digest, staged)
+	_, err = stage(ctx, name, input, staged)
 	if err != nil {
-		return fmt.Errorf("input %q from %s: %w", name, holderAddress(input.Holder), err)
+		return err
 	}
 
 	err = s.untar(ctx, s.dir, func(w io.Writer) error { return wire.PackTreeAs(w, staged, name) })

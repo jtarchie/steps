@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jtarchie/steps/internal/agent"
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	rsrc "github.com/jtarchie/steps/internal/resource"
@@ -296,7 +297,7 @@ func remoteInputs(remote map[string]workspace.RemoteArtifact) map[string]shell.R
 
 	inputs := make(map[string]shell.RemoteInput, len(remote))
 	for name, held := range remote {
-		inputs[name] = shell.RemoteInput{Digest: held.Digest, Holder: held.Holder}
+		inputs[name] = agent.RemoteInput(held)
 	}
 
 	return inputs

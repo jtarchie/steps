@@ -224,6 +224,8 @@ type Settings struct {
 	ResourceCacheMaxEntries int
 	// StoreMaxBytes bounds the store's trees by file bytes; 0 takes DefaultStoreMaxBytes.
 	StoreMaxBytes int64
+	// Placed is a daemon that keeps files on its workers (artifacts: placed): Root is throwaway, a small fetched tree rides in the run's record, and the resource cache's small trees are not tied to Root.
+	Placed bool
 }
 
 func (s *Settings) storeMaxBytes() int64 {

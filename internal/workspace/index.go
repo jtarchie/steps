@@ -23,7 +23,12 @@ func (p *isolatingProvider) AttachCacheIndex(index CacheIndex) bool {
 		return false
 	}
 
-	p.cache = &resourceCache{backend: p.backend, store: p.store, index: index, maxEntries: p.resourceCacheMax, inlineMax: inlineTreeMax, rootID: rootID(p.root)}
+	id := inlineRootID
+	if !p.placed {
+		id = rootID(p.root)
+	}
+
+	p.cache = &resourceCache{backend: p.backend, store: p.store, index: index, maxEntries: p.resourceCacheMax, inlineMax: inlineTreeMax, rootID: id}
 	p.stepCache = &stepCache{backend: p.backend, store: p.store, index: index, maxEntries: defaultStepCacheMaxEntries}
 
 	return true

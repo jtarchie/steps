@@ -49,7 +49,7 @@ func (b *isolatingBuild) leaveRemote(inputs []string, inputMapping map[string]st
 
 	for _, in := range inputs {
 		// A tree this machine's store holds has no worker to be offered from; it is brought home and sent like any local input.
-		if held, ok := b.remoteArtifact(mappedName(in, inputMapping)); ok && held.Holder != "" {
+		if held, ok := b.remoteArtifact(mappedName(in, inputMapping)); ok && (held.Holder != "" || held.Inline()) {
 			remote[in] = held
 		}
 	}

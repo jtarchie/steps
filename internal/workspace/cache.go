@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/jtarchie/steps/internal/wire"
 )
@@ -170,7 +169,6 @@ func packInline(src string, limit int) (CachedTree, bool) {
 	return CachedTree{Digest: digest, Inline: packed.String()}, true
 }
 
-// unpackInline writes a row's tree to dst and proves it is the bytes the row names, as the store does for its own (#119).
 func (c *resourceCache) unpackInline(ctx context.Context, record CachedTree, dst string) error {
 	if record.Name != c.rootID {
 		return fmt.Errorf("%w: another workspace root filed it", errStoreTreeGone)
@@ -181,17 +179,7 @@ func (c *resourceCache) unpackInline(ctx context.Context, record CachedTree, dst
 		return err
 	}
 
-	err = wire.UnpackTree(strings.NewReader(record.Inline), dst, wire.UnpackOptions{MaxBytes: inlineTreeMax, MaxEntries: inlineTreeMax})
-	if err != nil {
-		return fmt.Errorf("unpacking an inline tree: %w", err)
-	}
-
-	got, err := digestTree(dst)
-	if err != nil || got != record.Digest {
-		return fmt.Errorf("%w: the inline tree hashes %q, its row says %q (%w)", errStoreTreeGone, got, record.Digest, err)
-	}
-
-	return nil
+	return fillInline(record, dst)
 }
 
 // rootIDName is the file under a workspace root holding its id.

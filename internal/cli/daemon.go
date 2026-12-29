@@ -804,7 +804,7 @@ func (d *daemon) forgetPipeline(ctx context.Context, name, loginsOf string) erro
 func (d *daemon) reapTaskCaches(name string, cfg *config.Config) {
 	var trash string
 
-	if root := d.exec.workspace(daemonWorkspaceRoot(d.state)).Root; cfg != nil && root != "" {
+	if root := d.workspaceSettings().Root; cfg != nil && root != "" {
 		var err error
 
 		trash, err = workspace.TrashTaskCaches(root, pipeline.LiveTaskCacheKeys(cfg))

@@ -379,10 +379,20 @@ func agentSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.St
 			remote = map[string]shell.RemoteInput{}
 		}
 
-		remote[name] = shell.RemoteInput{Digest: artifact.Digest, Holder: artifact.Holder}
+		remote[name] = RemoteInput(artifact)
 	}
 
 	return space, remote, nil
+}
+
+// RemoteInput offers held to a worker: by the holder it can be piped from, or as the bytes this process carries.
+func RemoteInput(held workspace.RemoteArtifact) shell.RemoteInput {
+	input := shell.RemoteInput{Digest: held.Digest, Holder: held.Holder}
+	if held.Inline() {
+		input.Fill = held.Pull
+	}
+
+	return input
 }
 
 // filesReadHere are the files this process reads as the step prepares, as paths in the step's directory: each context_paths: file and each run-time message_files: file.

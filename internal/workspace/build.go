@@ -22,7 +22,9 @@ type isolatingBuild struct {
 	stepsDir  string
 	keep      bool
 	// keepFiles is --keep-workspace itself, which keep also is for a resumed tree that is merely not ours to remove.
-	keepFiles  bool
+	keepFiles bool
+	// placed is Settings.Placed.
+	placed     bool
 	announce   bool
 	cache      *resourceCache
 	stepCache  *stepCache
@@ -159,18 +161,28 @@ func (b *isolatingBuild) FetchResource(ctx context.Context, name, cacheKey strin
 	// memoized for an artifact could be the empty tree it was created as.
 	defer b.forgetDigests([]string{name})
 
+	err = b.fetchInto(ctx, name, dir, cacheKey, fetch)
+	if err == nil {
+		b.holdInline(ctx, name)
+	}
+
+	return dir, err
+}
+
+// fetchInto fills dir with name's tree, from the resource cache when it has it; a held tree leaves dir empty.
+func (b *isolatingBuild) fetchInto(ctx context.Context, name, dir, cacheKey string, fetch func(dir string) error) error {
 	if b.cache == nil || cacheKey == "" {
-		return dir, fetch(dir)
+		return fetch(dir)
 	}
 
 	if b.fetchHeld(ctx, cacheKey, name) {
-		return dir, nil
+		return nil
 	}
 
 	_, docker := holdsFrom(ctx)
 
 	// A tree an image: in: left in docker is filed there as a pointer, so it stays in docker; without a way to reach docker the cache is a reader on this disk, and the tree comes home to be filed.
-	return dir, b.cache.Fetch(ctx, cacheKey, dir, func() error {
+	return b.cache.Fetch(ctx, cacheKey, dir, func() error {
 		err := fetch(dir)
 		if err != nil {
 			return err

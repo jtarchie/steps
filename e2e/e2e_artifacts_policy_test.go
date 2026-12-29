@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,6 +66,91 @@ func mustSetPolicyPipeline(t *testing.T, served *webProcess, path, body string) 
 	_, err := setPolicyPipeline(t, served, path, body)
 	if err != nil {
 		t.Fatalf("the daemon refused a pipeline it should accept: %v", err)
+	}
+}
+
+// A daemon under placed needs only its database: a tick fetched here and an artifact made here both reach the worker, the edit stays there, and with every other file gone the failed run still resumes in a new process. The step fails until its cache on the worker remembers it, so the resume must bring it the tick again.
+func TestArtifactsPlacedNeedsOnlyTheDatabase(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+
+	worker, _ := dockerSSHWorker(t)
+	dir := t.TempDir()
+	state, path := filepath.Join(dir, "daemon.db"), filepath.Join(dir, "app.yml")
+	args := []string{"--db", state, "--worker", "box=" + worker, "--artifacts", "placed"}
+
+	served := startWeb(t, args...)
+
+	mustSetPolicyPipeline(t, served, path, `
+resources:
+- name: tick
+  type: cron
+  source: {expression: "0 0 29 2 *", fire_immediately: true}
+jobs:
+- name: build
+  plan:
+  - get: tick
+  - task: seed
+    outputs: [notes]
+    run: echo here > notes/a
+  - task: edit
+    tags: [box]
+    image: `+dockerE2EImage+`
+    inputs: [notes]
+    outputs: [notes]
+    run: echo there >> notes/a
+  - task: use
+    tags: [box]
+    image: `+dockerE2EImage+`
+    inputs: [tick, notes]
+    caches: [{path: seen}]
+    run: |
+      [ -n "$(ls tick)" ] || exit 3
+      [ -f seen/once ] || { touch seen/once; exit 1; }
+      echo got-$(cat notes/a | tr '\n' '-')
+`)
+
+	run, _ := buildUnderPolicy(t, served, state, 1)
+	if run.Status != store.RunFailed {
+		t.Fatalf("the first pass ended %s, want failed", run.Status)
+	}
+
+	scratch := filepath.Dir(run.Workspace)
+	t.Cleanup(func() { _ = os.RemoveAll(scratch) })
+
+	_, err := os.Stat(filepath.Join(dir, "workspace"))
+	if !os.IsNotExist(err) {
+		t.Errorf("placed made a workspace beside its database: %v", err)
+	}
+
+	served.stop(t)
+
+	err = os.RemoveAll(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	served = startWeb(t, args...)
+	defer served.stop(t)
+
+	status := postEmpty(t, "http://"+served.addr+"/p/app/runs/"+run.ID+"/resume")
+	if status != http.StatusOK {
+		t.Fatalf("the resume answered %d", status)
+	}
+
+	page := ""
+
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		run = listRuns(t, state, "app", "build")[0]
+		if run.Status == store.RunSucceeded {
+			_, page = served.get(t, "/p/app/runs/"+run.ID)
+
+			break
+		}
+	}
+
+	if !strings.Contains(page, "got-here-there-") {
+		t.Errorf("the resumed run ended %s, without the tick and the edited artifact", run.Status)
 	}
 }
 

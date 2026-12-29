@@ -20,7 +20,7 @@ func (d *daemon) workspaceFor(st store.Store, existing *servedPipeline) (workspa
 
 // provider is the workspace a pipeline's runs materialize in, refused when this machine cannot supply it.
 func (d *daemon) provider(st store.Store) (workspace.Provider, error) {
-	settings := d.exec.workspace(daemonWorkspaceRoot(d.state))
+	settings := d.workspaceSettings()
 
 	provider, err := workspace.NewProvider(d.base, settings, d.exec.KeepWorkspace)
 	if err != nil {

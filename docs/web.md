@@ -1328,20 +1328,32 @@ web:
   too. It cannot be combined with `--artifact-store`, which copies every cached
   output here to upload it.
 
-Four things copy a worker's files here, and each line says which:
+Three things copy a worker's files here, and each line says which:
 
 - a step that runs on this machine (no `tags:`, whether or not it has an
   `image:`) reads a worker's artifact, or a CLI agent with `settings: project` does;
 - a step on one worker reads what another holds, which is piped through this
   machine's disk;
-- a step on a bare `ssh://` worker has outputs, since that worker keeps nothing;
-- a placed step edits an artifact made on this machine, whose changes come back.
+- a step on a bare `ssh://` worker has outputs, since that worker keeps nothing.
 
 Files that never were on a worker are not counted: what a step on this machine
 makes, or a `get` that runs inside this process. Neither is a `local:` worker,
 whose docker is this machine's own. Single files steps itself needs (a
 `load_var:`, a `put:`'s `body_file:`) are read out of the worker's copy and
 are allowed.
+
+Under `placed` the state database is all the daemon needs to keep:
+
+- With no `--workspace-root`, build trees go in a scratch directory under the
+  system's temp directory instead of beside the database. It is the same one each
+  start and only the daemon's user can open it. Losing it costs what was kept in
+  it: larger trees fetched here, and an unfinished run that used one.
+- A small tree a `get` fetched inside this process (a `cron` tick, a webhook's
+  body, an issue; up to 64 KiB) is kept in the run's record and sent to the worker
+  that reads it. A failed run can still be resumed after the scratch directory is
+  gone.
+- The [resource cache](workspace.md)'s small trees, which are in the database
+  already, are found again after a restart with a new directory.
 
 Some copies cannot be seen in the file: the cells of a matrix that ran on
 different machines, or two machines behind one pooled tag. Under `placed` the run

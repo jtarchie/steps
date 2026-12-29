@@ -284,7 +284,7 @@ func (c *daemonClient) oneOffUpload(ctx context.Context, body io.Reader, content
 
 // uploadsRoot holds each one-off's folders as <one-off>/<get>/<digest>, beside its build trees, so a restart serves an interrupted one-off with what it was sent.
 func (d *daemon) uploadsRoot() string {
-	return filepath.Join(d.exec.workspace(daemonWorkspaceRoot(d.state)).Root, "one-off-inputs")
+	return filepath.Join(d.workspaceSettings().Root, "one-off-inputs")
 }
 
 // receiveUploads reads every folder a one-off carries before anything is recorded, refusing the lot past --one-off-input-max-bytes, so a refused upload starts no run.

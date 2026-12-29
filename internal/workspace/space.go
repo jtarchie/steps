@@ -251,7 +251,7 @@ func (b *isolatingBuild) materializeInput(ctx context.Context, dir, in, artifact
 // cloneShelved clones an input the store holds for this build straight into dst, proven against its digest, rather than bringing it into artifacts/ first; false for any other input.
 func (b *isolatingBuild) cloneShelved(ctx context.Context, artifact, dst string) (bool, error) {
 	held, ok := b.remoteArtifact(artifact)
-	if !ok || held.Holder != "" || b.shelf == nil {
+	if !ok || !held.shelved() || b.shelf == nil {
 		return false, nil
 	}
 

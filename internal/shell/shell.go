@@ -220,6 +220,8 @@ type RemoteInput struct {
 	Digest string
 	// Holder is the worker URL, as the mapping was written.
 	Holder string
+	// Fill writes the tree into an empty directory, for one this process carries rather than a worker holds; Holder is then empty.
+	Fill func(ctx context.Context, dst string) error
 }
 
 // NewRunner returns a DockerRunner scoped to spec, or a HostRunner when

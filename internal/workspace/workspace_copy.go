@@ -25,6 +25,7 @@ func newCopyProvider(ws *Settings, keep bool) (*isolatingProvider, error) {
 		root:     root,
 		ownsRoot: ownsRoot,
 		keep:     keep,
+		placed:   ws.Placed,
 		token:    newInvocationToken(),
 	}
 

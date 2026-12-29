@@ -123,7 +123,7 @@ func (b *isolatingBuild) heldOutputs(ctx context.Context, req StepCacheRequest) 
 
 	for _, out := range req.Outputs {
 		remote, kept := b.remoteArtifact(mappedName(out, req.OutputMapping))
-		if kept {
+		if kept && !remote.Inline() {
 			held[out] = heldRecord{Name: remote.Name, Digest: remote.Digest, Holder: remote.Holder}
 		}
 	}

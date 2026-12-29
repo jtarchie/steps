@@ -3,9 +3,12 @@ package cli
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -357,6 +360,71 @@ func daemonWorkspaceRoot(state State) string {
 	}
 
 	return filepath.Join(filepath.Dir(string(state)), "workspace")
+}
+
+// placedWorkspaceRoot is daemonWorkspaceRoot for artifacts: placed, whose state is its database alone: a scratch directory a reboot may empty, the same one each start so a restart still finds and sweeps what a crash left.
+func placedWorkspaceRoot(state State) string {
+	name := string(state)
+
+	if state.postgres() {
+		// Without its password, which a hash in a shared directory would let anyone test guesses against.
+		parsed, err := url.Parse(name)
+		if err == nil {
+			query := parsed.Query()
+			query.Del("password")
+			parsed.User, parsed.RawQuery = nil, query.Encode()
+			name = parsed.String()
+		}
+	} else {
+		name, _ = filepath.Abs(name)
+	}
+
+	sum := sha256.Sum256([]byte(name))
+
+	return filepath.Join(os.TempDir(), "steps-placed-"+hex.EncodeToString(sum[:8]))
+}
+
+// claimRoot claims the scratch directory this daemon will build in, when it uses one.
+func (w *WebCmd) claimRoot(state State) error {
+	if w.Artifacts != pipeline.ArtifactsPlaced || w.WorkspaceRoot != "" {
+		return nil
+	}
+
+	return claimScratch(placedWorkspaceRoot(state))
+}
+
+// claimScratch makes dir this user's alone. A predictable name in a shared temp directory is one another user can create first, so a directory that is not ours is refused.
+func claimScratch(dir string) error {
+	err := os.Mkdir(dir, 0o700)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("artifacts: placed keeps its scratch files in %s: %w; name another with --workspace-root", dir, err)
+	}
+
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	if !info.IsDir() || foreignOwner(info) || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("artifacts: placed keeps its scratch files in %s, which is not a directory only this user can open; remove it, or name another with --workspace-root", dir)
+	}
+
+	return nil
+}
+
+// workspaceSettings is where and how this daemon builds.
+func (d *daemon) workspaceSettings() *workspace.Settings {
+	root := daemonWorkspaceRoot(d.state)
+	placed := d.artifacts == pipeline.ArtifactsPlaced
+
+	if placed {
+		root = placedWorkspaceRoot(d.state)
+	}
+
+	settings := d.exec.workspace(root)
+	settings.Placed = placed
+
+	return settings
 }
 
 // DaemonStatePath is the state database `steps web` and the read commands use.
