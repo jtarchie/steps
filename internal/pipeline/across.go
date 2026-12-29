@@ -72,7 +72,7 @@ func runAcrossStep(ctx context.Context, r stepRunner, i int, step config.Step, p
 	// The block hash folds in every cell's content, so parenting cells under
 	// it would make one cell's edit change every cell's identity — which is
 	// precisely the whole-matrix re-run this feature exists to avoid.
-	cellErr := runAcrossCells(ctx, r, i, step, cells, parentHash)
+	cellErr := runAcrossCells(ctx, r, i, step, cells, config.AcrossWidths(step, fromFile), parentHash)
 
 	err = gatherCollectedArtifacts(ctx, label, step, r.bw)
 	if err != nil {
@@ -185,22 +185,23 @@ func emptyAxisSource(step config.Step) string {
 // fan-out over N independent agent cells has no ordering between them, and
 // serializing it costs N times one cell's wall clock for nothing.
 func runAcrossCells(
-	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, cellParent string,
+	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, widths []int, cellParent string,
 ) error {
 	plans := planCells(ctx, r, cells, cellParent)
+	inFlight := step.CellsInFlight(widths)
 
 	// Deferred so a matrix that stopped early (fail_fast, a budget, a deadline) still says how full it ran; average slots in use is cell time over the span's length.
 	clock := &cellClock{}
 	defer func() {
 		events.MeasureStep(ctx,
 			events.IntMeasure("steps.across.cells", int64(len(cells))),
-			events.IntMeasure("steps.across.max_in_flight", int64(max(1, step.MaxInFlight))),
+			events.IntMeasure("steps.across.max_in_flight", int64(inFlight)),
 			events.FloatMeasure("steps.across.cell_time_s", clock.total().Seconds()),
 		)
 	}()
 
-	if step.MaxInFlight > 1 {
-		return runAcrossCellsConcurrently(ctx, r, i, step, cells, plans, cellParent, clock)
+	if inFlight > 1 {
+		return runAcrossCellsConcurrently(ctx, r, i, step, cells, plans, widths, cellParent, clock)
 	}
 
 	var (
@@ -247,12 +248,12 @@ func runAcrossCells(
 
 // runAcrossCellsConcurrently runs up to max_in_flight cells at a time.
 //
-// It borrows in_parallel:'s machinery wholesale — the same limiter, the same
+// It borrows in_parallel:'s machinery wholesale — the same fan-out, the same
 // per-branch execution log merged in declaration order, the same fail_fast
 // cancellation — because a cell running beside its siblings has exactly the
 // hazards a branch does.
 func runAcrossCellsConcurrently(
-	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, plans []cellPlan, cellParent string, clock *cellClock,
+	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, plans []cellPlan, widths []int, cellParent string, clock *cellClock,
 ) error {
 	results := make([]branchResult, len(cells))
 
@@ -261,7 +262,7 @@ func runAcrossCellsConcurrently(
 	}
 
 	budgetCtx, spend := newBlockBudget(ctx, r.cfg, step, cells)
-	spend.warnIfUnbindable(ctx, r.jobName, step.MaxInFlight, len(cells))
+	spend.warnIfUnbindable(ctx, r.jobName, step.CellsInFlight(widths), len(cells))
 
 	cellCtx, cancelCause := context.WithCancelCause(budgetCtx)
 	defer cancelCause(nil)
@@ -275,7 +276,10 @@ func runAcrossCellsConcurrently(
 		}
 	}
 
-	fanOut(cellCtx, len(cells), step.MaxInFlight,
+	// Not an index: under per-variable limits the cells still to start are not all after the one being asked about.
+	started, ran := make([]bool, len(cells)), 0
+
+	fanOutThrough(cellCtx, cellGate(step, widths, len(cells)),
 		func(index int) bool {
 			if cellCtx.Err() != nil {
 				return false
@@ -283,13 +287,20 @@ func runAcrossCellsConcurrently(
 
 			// Checked in the PARENT, before the cell starts, so the block stops admitting new cells while the ones already in flight run to completion and keep what they recorded.
 			//
-			// fanOut acquires the slot BEFORE this ceiling check, not after. Acquiring blocks until a cell finishes and rolls its usage up, so the check reads spend that includes it. Checked first instead, every admission until the limit saturates sees a total of ~0 — the cells it is deciding against are still running — so a matrix could launch max_in_flight cells before the ceiling meant anything at all.
-			if !stopAdmitting(ctx, r.jobName, spend, index, len(cells)) {
+			// The gate gives the slot BEFORE this ceiling check, not after. Acquiring blocks until a cell finishes and rolls its usage up, so the check reads spend that includes it. Checked first instead, every admission until the limit saturates sees a total of ~0 — the cells it is deciding against are still running — so a matrix could launch max_in_flight cells before the ceiling meant anything at all.
+			if !stopAdmitting(ctx, r.jobName, spend, ran, len(cells)) {
+				started[index] = true
+				ran++
+
 				return true
 			}
 
 			if jobDeadlinePassed(ctx, r.jobName) != nil {
-				stampNotAdmitted(ctx, r.jobName, results[index:])
+				for unrun := range results {
+					if !started[unrun] {
+						stampNotAdmitted(ctx, r.jobName, results[unrun:unrun+1])
+					}
+				}
 			}
 
 			return false
@@ -308,6 +319,21 @@ func runAcrossCellsConcurrently(
 	)
 
 	return joinCells(ctx, results)
+}
+
+// cellGate is the step's own max_in_flight: over the whole matrix, and each axis's over its values.
+func cellGate(step config.Step, widths []int, cells int) *gate {
+	limits := step.AcrossLimits()
+	if limits == nil {
+		return newGate(step.MaxInFlight, axisSlots{width: cells})
+	}
+
+	axes := make([]axisSlots, len(widths))
+	for i, width := range widths {
+		axes[i] = axisSlots{width: width, limit: limits[i]}
+	}
+
+	return newGate(step.MaxInFlight, axes...)
 }
 
 // cellClock sums how long a matrix's cells ran, panicking ones included.

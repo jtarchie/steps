@@ -284,8 +284,8 @@ func (b *blockBudget) warnIfUnbindable(ctx context.Context, jobName string, maxI
 
 // unbindable reports whether this block's own ceiling can stop nothing: it
 // has one, nothing is reserved on admission, and the width covers every cell,
-// so no admission ever reads a nonzero total. Mirrors newLimiter's own
-// "limit >= branches means no limiter at all".
+// so no admission ever reads a nonzero total. Mirrors the gate,
+// which a limit that wide never closes.
 //
 // Any positive reservation binds at any width, because admit WAITS once the
 // reservations fill rather than truncating: the block pauses, cells finish,

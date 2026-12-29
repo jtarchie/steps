@@ -935,6 +935,37 @@ jobs:
 - **A failing cell does not cancel its siblings** unless the step says `fail_fast: true` (below); every cell runs and every failure is reported, exactly as in the serial walk.
 - **`max_in_flight:` is not hashed**, unlike `in_parallel:`'s `limit:`/`fail_fast:` and the matrix's own `fail_fast:`. Those change which steps run at all; this changes only how many run at once — so widening a matrix whose cells are all cached re-runs nothing.
 
+#### One variable at a time
+
+`max_in_flight:` also goes on a single variable, as in Concourse, and says how many values of *that one* run at once: a number, or `all`. Every Go version together, but one operating system after the other:
+
+```yaml
+jobs:
+  - name: per-variable
+    plan:
+      - task: build
+        across:
+          - var: os                 # unset: one at a time
+            values: [linux, darwin]
+          - var: go
+            values: ["1.25", "1.26"]
+            max_in_flight: all
+        run: echo building {{ .vars.os }} with {{ .vars.go }}
+    assert:
+      execution:
+        - build [go=1.25 os=linux]
+        - build [go=1.26 os=linux]
+        - build [go=1.25 os=darwin]
+        - build [go=1.26 os=darwin]
+      outcome: succeeded
+```
+
+- **The limits multiply.** Three regions under `all` and two versions under `max_in_flight: 2` is six cells at once.
+- **Once one variable sets it, the others default to `1`.** With none set, only the step's own `max_in_flight:` applies.
+- **A value keeps its place until every combination under it is done.** `darwin` does not start while any `linux` cell is still to finish. So put the variable you want to walk slowly first.
+- **The step's own `max_in_flight:` still caps the whole matrix**, which Concourse has no way to say: `all` on two variables with `max_in_flight: 5` beside `across:` is never more than five cells.
+- **Not hashed**, like the step's own.
+
 ### Stopping early: `fail_fast:`
 
 Sometimes the matrix is not asking which combinations work but whether all of them do, and once one is red the rest are wasted work. `fail_fast: true`, beside `across:` as in Concourse, stops the matrix at its first failing cell:

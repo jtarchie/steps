@@ -206,31 +206,6 @@ func joinWorst(failures []error, errored bool) error {
 	return outcome.Fail(joined) //nolint:wrapcheck // Fail only marks the classification; the joined error is already this package's
 }
 
-// limiter bounds how many branches are in flight. A zero or oversized limit
-// means unbounded — the plan author asked for parallelism, so making them also
-// choose a width would be a second decision for the common case.
-type limiter struct{ slots chan struct{} }
-
-func newLimiter(limit, branches int) *limiter {
-	if limit <= 0 || limit >= branches {
-		return &limiter{}
-	}
-
-	return &limiter{slots: make(chan struct{}, limit)}
-}
-
-func (l *limiter) acquire() {
-	if l.slots != nil {
-		l.slots <- struct{}{}
-	}
-}
-
-func (l *limiter) release() {
-	if l.slots != nil {
-		<-l.slots
-	}
-}
-
 // runRaceStep runs a race: block's branches concurrently and keeps whichever
 // completes successfully first, cancelling the rest.
 //
@@ -272,7 +247,7 @@ func raceBranches(ctx context.Context, r stepRunner, i int, branches []config.St
 
 	gate := newRaceGate(results, cancel)
 
-	logs := fanOutLogged(raceCtx, len(branches), 0,
+	logs := fanOutLogged(raceCtx, newGate(0, axisSlots{width: len(branches)}),
 		func(int) bool { return true },
 		func(runCtx context.Context, index int) {
 			_, err := runNonGetStep(shell.WithCommandKey(withRaceSeat(runCtx, gate, index), "race"+strconv.Itoa(index)), r, i, branches[index], nil, blockHash)

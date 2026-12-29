@@ -12,6 +12,8 @@ import (
 	"strings"
 	"text/template"
 	"text/template/parse"
+
+	"go.yaml.in/yaml/v4"
 )
 
 // AcrossVar is one axis of a matrix: a variable name and the values it takes.
@@ -34,6 +36,90 @@ type AcrossVar struct {
 	// piece of inter-step data does, and there is nothing extra to opt into on
 	// the writing side. Mutually exclusive with Values.
 	FromFile string `yaml:"from_file,omitempty"`
+	// MaxInFlight is how many of this variable's values run at once, as Concourse's: a value holds its place until every combination under it has finished. Never hashed: like the step's own, it changes how many cells run at once and not which.
+	MaxInFlight InFlight `yaml:"max_in_flight,omitempty"`
+}
+
+// InFlight is a variable's max_in_flight:, zero when unset.
+type InFlight int
+
+// InFlightAll is `max_in_flight: all`.
+const InFlightAll InFlight = -1
+
+// UnmarshalYAML refuses a written 0, which would otherwise read as unset.
+func (f *InFlight) UnmarshalYAML(node *yaml.Node) error {
+	if node.Value == "all" {
+		*f = InFlightAll
+
+		return nil
+	}
+
+	var limit int
+
+	err := node.Decode(&limit)
+	if err != nil || limit < 1 {
+		return fmt.Errorf("line %d: across max_in_flight is %q; it must be all, or how many of the variable's values run at once (1 or more)", node.Line, node.Value)
+	}
+
+	*f = InFlight(limit)
+
+	return nil
+}
+
+// AcrossWidths is how many values each axis takes, with the from_file: ones read this run in runtime.
+func AcrossWidths(step Step, runtime map[string][]string) []int {
+	widths := make([]int, len(step.Across))
+
+	for i, axis := range step.Across {
+		widths[i] = len(axis.Values)
+		if axis.Runtime() {
+			widths[i] = len(runtime[axis.Var])
+		}
+	}
+
+	return widths
+}
+
+// AcrossLimits is each axis's max_in_flight:, 0 for no limit, or nil when no axis sets one and only the step's own applies. Once any axis is limited the others run one value at a time, Concourse's default.
+func (s Step) AcrossLimits() []int {
+	if !slices.ContainsFunc(s.Across, func(axis AcrossVar) bool { return axis.MaxInFlight != 0 }) {
+		return nil
+	}
+
+	limits := make([]int, len(s.Across))
+	for i, axis := range s.Across {
+		limits[i] = max(1, int(axis.MaxInFlight))
+		if axis.MaxInFlight == InFlightAll {
+			limits[i] = 0
+		}
+	}
+
+	return limits
+}
+
+// CellsInFlight is the most cells this matrix can run at once when its axes are widths wide: the axes' limits multiplied, as Concourse documents, and never above the step's own max_in_flight:.
+func (s Step) CellsInFlight(widths []int) int {
+	limits := s.AcrossLimits()
+	if limits == nil {
+		return max(1, s.MaxInFlight)
+	}
+
+	cells := 1
+
+	for i, limit := range limits {
+		width := widths[i]
+		if limit > 0 {
+			width = min(width, limit)
+		}
+
+		cells = min(cells*max(1, width), MaxAcrossCells)
+	}
+
+	if s.MaxInFlight > 0 {
+		cells = min(cells, s.MaxInFlight)
+	}
+
+	return cells
 }
 
 // Runtime reports whether this axis takes its values from a file an earlier

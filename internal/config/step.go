@@ -224,6 +224,8 @@ type Step struct {
 	// Cells are one step's clones — same output names, same paths — and each
 	// materializes its own directory, so concurrent cells never collide.
 	//
+	// Beside a max_in_flight: on an axis (AcrossVar) it caps the whole matrix, and unset it caps nothing.
+	//
 	// NOT hashed, unlike in_parallel:'s limit:/fail_fast:. Those change which
 	// steps run at all; this only changes how many run at once, and the cell
 	// set is identical at any width — so raising it must not re-run a matrix

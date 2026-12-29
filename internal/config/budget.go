@@ -151,12 +151,24 @@ func validateStepBudgets(job Job) error {
 		// Rejected rather than ignored for the same reason the field is
 		// rejected on an agent and a job: config that reads like a spending
 		// control and binds nothing is the failure mode worth failing loudly.
-		if step.Budget.ReservePerCell > 0 && step.MaxInFlight <= 1 {
+		if step.Budget.ReservePerCell > 0 && step.CellsInFlight(widestAcross(*step)) <= 1 {
 			return fmt.Errorf("%s: budget.reserve_per_cell needs max_in_flight: above 1 — cells run one at a time here, so each one's real spend is known before the next is admitted and a reservation would decide nothing", label)
 		}
 
 		return nil
 	})
+}
+
+// widestAcross is a matrix's widths before it runs, taking an axis nobody has read yet at its widest.
+func widestAcross(step Step) []int {
+	widths := AcrossWidths(step, nil)
+	for i, axis := range step.Across {
+		if axis.Runtime() {
+			widths[i] = MaxAcrossItems
+		}
+	}
+
+	return widths
 }
 
 // rejectReservePerCell refuses reserve_per_cell: anywhere but an across:

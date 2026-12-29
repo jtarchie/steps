@@ -1022,6 +1022,7 @@ func TestOTelMeasuresAnAcrossWidth(t *testing.T) {
 	}{
 		{name: "concurrent", extra: "\n    max_in_flight: 2", limit: 2},
 		{name: "serial", limit: 1},
+		{name: "per variable", extra: "\n      max_in_flight: 2", limit: 2},
 		{name: "fail_fast", extra: "\n    max_in_flight: 2\n    fail_fast: true", failing: true, limit: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

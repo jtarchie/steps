@@ -2255,6 +2255,18 @@
               "from_file": {
                 "type": "string",
                 "description": "Workspace-relative path to a JSON array of strings written by an earlier step, e.g. findings/items.json. The first path component names the artifact holding it. Mutually exclusive with values."
+              },
+              "max_in_flight": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "const": "all"
+                  }
+                ],
+                "description": "How many of this variable's values run at once, or all. Once any variable sets it, the others default to 1 and the limits multiply, as in Concourse; the step's own max_in_flight: still caps the whole matrix. Not hashed."
               }
             }
           }

@@ -21,7 +21,17 @@ func fanOut(
 	run func(ctx context.Context, index int),
 	onPanic func(index int, err error),
 ) {
-	for _, itemLog := range fanOutLogged(ctx, count, limit, admit, run, onPanic) {
+	fanOutThrough(ctx, newGate(limit, axisSlots{width: count}), admit, run, onPanic)
+}
+
+// fanOutThrough is fanOut under a gate of the caller's own, whose items need not start in declaration order.
+func fanOutThrough(
+	ctx context.Context, slots *gate,
+	admit func(index int) bool,
+	run func(ctx context.Context, index int),
+	onPanic func(index int, err error),
+) {
+	for _, itemLog := range fanOutLogged(ctx, slots, admit, run, onPanic) {
 		if itemLog != nil {
 			mergeExecLog(ctx, itemLog)
 		}
@@ -30,23 +40,19 @@ func fanOut(
 
 // fanOutLogged is fanOut leaving each item's execution log to the caller, for a race: that keeps only its winner's.
 func fanOutLogged(
-	ctx context.Context, count, limit int,
+	ctx context.Context, slots *gate,
 	admit func(index int) bool,
 	run func(ctx context.Context, index int),
 	onPanic func(index int, err error),
 ) []*execLog {
 	var (
 		wg   sync.WaitGroup
-		slot = newLimiter(limit, count)
-		logs = make([]*execLog, count)
+		logs = make([]*execLog, len(slots.started))
 	)
 
-	for index := range count {
-		slot.acquire()
-
-		if !admit(index) {
-			slot.release()
-
+	for {
+		index, ok := slots.next()
+		if !ok || !admit(index) {
 			break
 		}
 
@@ -61,7 +67,7 @@ func fanOutLogged(
 
 		go func() {
 			defer wg.Done()
-			defer slot.release()
+			defer slots.done(index)
 			defer recoverBranch(ctx, "fanout.panic", index, onPanic)
 
 			run(runCtx, index)
