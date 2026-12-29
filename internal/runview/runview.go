@@ -144,6 +144,8 @@ type Step struct {
 	routedSeq int64
 	// tolerated is set by a try:'s note; see Tolerated.
 	tolerated bool
+	// expected is how many cells a matrix said it expanded to, and cached how many of those it passed over as unchanged, which never open a row; see Rollup.
+	expected, cached int
 	// attempts marks where each attempt after the first began; see Attempts.
 	attempts []attemptMark
 	// synthetic is the key and anchor of a row GroupLoops made, which no event names.
@@ -584,6 +586,9 @@ type Tally struct {
 	Skipped    int
 	Superseded int
 	Unreported int
+	// Waiting is a running matrix's cells that have not started, and NotRun the ones it ended without starting: a fail_fast:, a budget or a deadline stopped it.
+	Waiting int
+	NotRun  int
 }
 
 // Empty reports a Tally with nothing to say, which is not rendered.
@@ -594,7 +599,8 @@ type Tally struct {
 // wrong: a failure has to survive the fold, however few steps it took.
 func (r Tally) Empty() bool { return r.Cells == 0 || (r.Cells == 1 && r.Failed == 0) }
 
-// Rollup summarises the step's DIRECT children — the unit a reader counts.
+// Rollup summarises the step's DIRECT children — the unit a reader counts —
+// and, for a matrix, the cells it has yet to start.
 // A matrix reports its cells, not the tasks and agents inside them, which is
 // the number the pipeline itself printed when it fanned out.
 func (s Step) Rollup() Tally {
@@ -607,6 +613,19 @@ func (s Step) Rollup() Tally {
 
 		out.Cells++
 		*bucket(&out, child)++
+	}
+
+	out.Cells += s.cached
+	out.Skipped += s.cached
+
+	// Never negative: a run recorded before a matrix said its width has none, and counts what started.
+	unstarted := max(s.expected-out.Cells, 0)
+	out.Cells += unstarted
+
+	if s.Running() {
+		out.Waiting = unstarted
+	} else {
+		out.NotRun = unstarted
 	}
 
 	return out
@@ -1131,6 +1150,9 @@ func attachStepNote(step *Step, row store.RunEventRow, note Note) Change {
 		step.tolerated = true
 
 		return Change{Closed: true}
+	case row.Name == events.NoteCells, row.Name == events.NoteCellCached:
+		step.Notes = append(step.Notes, note)
+		countCells(step, row)
 	case row.Name == events.NoteAttempt:
 		markAttempt(step, row.Detail)
 
@@ -1147,6 +1169,20 @@ func attachStepNote(step *Step, row store.RunEventRow, note Note) Change {
 	}
 
 	return Change{Other: true}
+}
+
+// countCells folds what a matrix says about cells no row stands for: how many there are, and each one it passed over.
+func countCells(step *Step, row store.RunEventRow) {
+	if row.Name == events.NoteCellCached {
+		step.cached++
+
+		return
+	}
+
+	cells, err := strconv.Atoi(row.Detail)
+	if err == nil {
+		step.expected = cells
+	}
 }
 
 // isUsageReport is the job's usage note, by name — or, for a run recorded before the note had one, by the words reportJobUsage has always opened it with.

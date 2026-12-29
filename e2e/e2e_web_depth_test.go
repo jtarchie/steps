@@ -248,3 +248,49 @@ func closingDiv(t *testing.T, markup string) int {
 
 	return 0
 }
+
+// TestWebUICountsTheCellsAMatrixNeverStarted: a matrix knows its width before its first cell runs, so the row counts every cell — the ones a fail_fast: left unstarted, and the ones passed over as unchanged, which open no row of their own.
+func TestWebUICountsTheCellsAMatrixNeverStarted(t *testing.T) {
+	t.Parallel()
+
+	for name, inFlight := range map[string]string{"serial": "", "concurrent": "\n    max_in_flight: 2"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path := t.TempDir() + "/matrix.yml"
+			matrix := func(values, run, extra string) string {
+				return "jobs:\n- name: build\n  plan:\n  - across:\n    - var: dim\n      values: [" + values + "]" + inFlight + extra +
+					"\n    task: check\n    run: " + run + "\n"
+			}
+
+			writeE2EPipeline(t, path, matrix("a, b", `"true"`, ""))
+			mustRun(t, "run", path, "--job", "build")
+
+			writeE2EPipeline(t, path, matrix("a, b, c", `"true"`, ""))
+			mustRun(t, "run", path, "--job", "build")
+
+			assertRollup(t, path, "3 steps", "1 passed", "2 skipped")
+
+			writeE2EPipeline(t, path, matrix("a, b, c, d, e", `"exit 1"`, "\n    fail_fast: true"))
+
+			err := stepsRun(t, []string{"run", path, "--job", "build"})
+			if err == nil {
+				t.Fatal("a matrix of failing cells succeeded")
+			}
+
+			assertRollup(t, path, "5 steps", "not run")
+		})
+	}
+}
+
+// assertRollup checks what the newest run's matrix row counts.
+func assertRollup(t *testing.T, path string, want ...string) {
+	t.Helper()
+
+	head := headOf(t, latestRunPage(t, path), "across")
+	for _, count := range want {
+		if !strings.Contains(head, count) {
+			t.Errorf("the matrix row does not say %q: %s", count, head)
+		}
+	}
+}

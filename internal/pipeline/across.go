@@ -140,7 +140,7 @@ func reportCellCount(ctx context.Context, jobName string, i int, step config.Ste
 	kind := cellBlockKind(step)
 
 	if cells > 0 {
-		notef(ctx, "%s: %d cells", kind, cells)
+		events.CellsNote(ctx, fmt.Sprintf("%s: %d cells", kind, cells), cells)
 		slog.DebugContext(ctx, "job.step", "job", jobName, "index", i, "kind", kind, "cells", cells)
 
 		return
@@ -223,12 +223,9 @@ func runAcrossCells(
 			break
 		}
 
-		var (
-			skipped bool
-			err     error
-		)
+		var err error
 
-		clock.time(func() { skipped, err = runAcrossCell(cellCtx, r, i, cell, plans[index], cellParent) })
+		clock.time(func() { err = runAcrossCell(cellCtx, r, i, cell, plans[index], cellParent) })
 
 		// Settled here rather than deferred: the serial walk holds one cell at
 		// a time, and its spend is in the accumulator the moment this returns.
@@ -242,12 +239,6 @@ func runAcrossCells(
 			if step.AcrossFailsFast() {
 				break
 			}
-
-			continue
-		}
-
-		if skipped {
-			notef(ctx, "skip: %s (unchanged)", executedStepName(cell))
 		}
 	}
 
@@ -263,10 +254,7 @@ func runAcrossCells(
 func runAcrossCellsConcurrently(
 	ctx context.Context, r stepRunner, i int, step config.Step, cells []config.Step, plans []cellPlan, cellParent string, clock *cellClock,
 ) error {
-	var (
-		results = make([]branchResult, len(cells))
-		skips   = make([]bool, len(cells))
-	)
+	results := make([]branchResult, len(cells))
 
 	for index := range cells {
 		results[index] = branchResult{index: index, name: executedStepName(cells[index])}
@@ -312,14 +300,14 @@ func runAcrossCellsConcurrently(
 
 			var err error
 
-			clock.time(func() { skips[index], err = runAcrossCell(runCtx, r, i, cells[index], plans[index], cellParent) })
+			clock.time(func() { err = runAcrossCell(runCtx, r, i, cells[index], plans[index], cellParent) })
 
 			settle(index, err)
 		},
 		settle,
 	)
 
-	return joinCells(ctx, results, skips)
+	return joinCells(ctx, results)
 }
 
 // cellClock sums how long a matrix's cells ran, panicking ones included.
@@ -337,19 +325,16 @@ func (c *cellClock) time(run func()) {
 func (c *cellClock) total() time.Duration { return time.Duration(c.nanos.Load()) }
 
 // joinCells is a concurrent matrix's error from its cells', in declaration order; a cell fail_fast cancelled reports but never escalates the matrix, as in combineBranchErrors.
-func joinCells(ctx context.Context, results []branchResult, skips []bool) error {
+func joinCells(ctx context.Context, results []branchResult) error {
 	var (
 		failures []error
 		errored  bool
 	)
 
 	for _, result := range results {
-		switch {
-		case result.err != nil:
+		if result.err != nil {
 			failures = append(failures, fmt.Errorf("cell %q: %w", result.name, result.err))
 			errored = errored || (outcome.Classify(ctx, result.err) != outcome.Failed && !errors.As(result.err, new(siblingCancelled)))
-		case skips[result.index]:
-			notef(ctx, "skip: %s (unchanged)", result.name)
 		}
 	}
 
@@ -419,9 +404,9 @@ func hashCells(r stepRunner, cells []config.Step, cellParent string) ([]cellPlan
 }
 
 // runAcrossCell runs one cell unless its exact content already succeeded.
-func runAcrossCell(ctx context.Context, r stepRunner, i int, cell config.Step, plan cellPlan, cellParent string) (bool, error) {
+func runAcrossCell(ctx context.Context, r stepRunner, i int, cell config.Step, plan cellPlan, cellParent string) error {
 	if plan.err != nil {
-		return false, plan.err
+		return plan.err
 	}
 
 	if plan.cacheable && cellReuse(ctx) {
@@ -432,19 +417,22 @@ func runAcrossCell(ctx context.Context, r stepRunner, i int, cell config.Step, p
 
 			done, lookupErr = r.st.HasNodeSucceeded(ctx, r.jobName, plan.hash)
 			if lookupErr != nil {
-				return false, fmt.Errorf("cell cache: %w", lookupErr)
+				return fmt.Errorf("cell cache: %w", lookupErr)
 			}
 		}
 
 		if done {
-			return true, nil
+			// Said as it is passed over, not when the block ends: a reader counting what is left would otherwise wait on cells that will never start.
+			events.CellCachedNote(ctx, fmt.Sprintf("skip: %s (unchanged)", executedStepName(cell)))
+
+			return nil
 		}
 	}
 
 	// Each cell's captures are its own, as in Concourse.
 	_, err := runNonGetStep(shell.WithCommandKey(withCellVars(ctx), "cell"+plan.hash), r, i, cell, nil, cellParent)
 
-	return false, err
+	return err
 }
 
 type cellReuseKey struct{}
