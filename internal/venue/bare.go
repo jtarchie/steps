@@ -347,6 +347,11 @@ func (s *bareSession) fetch(ctx context.Context) error {
 	s.fetchMu.Lock()
 	defer s.fetchMu.Unlock()
 
+	err := mayLand(ctx, s.worker, "the step's outputs")
+	if err != nil {
+		return err
+	}
+
 	staging, err := os.MkdirTemp(filepath.Dir(s.spec.Cwd), ".steps-fetch-")
 	if err != nil {
 		return fmt.Errorf("fetching outputs: %w", err)

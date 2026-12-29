@@ -75,6 +75,8 @@ type WebCmd struct {
 	ExternalURL string `help:"the URL steps publish to every step as STEPS_URL (default http://<listen>)" name:"external-url"`
 	// Not an enum tag: a mistyped word is refused naming all three (checkFence).
 	Fence string `default:"off" help:"what to do about a pipeline that runs a command unfenced (no image:, sandbox: where this machine has one, or privileged: true): off; warn to accept it and list each one on set and on its page; or enforce to refuse it, with no exceptions" name:"fence" placeholder:"POLICY"`
+	// Not an enum tag, as fence is not (checkArtifacts).
+	Artifacts string `default:"any" help:"whether a worker's files may be copied to this machine: any; warn to accept a pipeline that would and list each step on set; or placed to refuse it, and to fail a step that would do it in a run" name:"artifacts" placeholder:"POLICY"`
 	// The daemon's alone: a pipeline cannot loosen it, and the same file still runs untagged under `steps run`.
 	DefaultTag string `help:"the tag every step and resource that names none runs under, so nothing runs on this machine unless it cannot be placed (steps that run no command, in-process resource types); a pipeline that cannot comply is refused at set. Must be mapped by --worker" name:"default-tag" placeholder:"TAG"`
 	// sep:"none" because a command holds commas. The daemon's alone: a pipeline cannot turn them off, and `steps run` does not read them.
@@ -404,7 +406,7 @@ func (w *WebCmd) Run(streams Streams) error {
 		return err
 	}
 
-	err = checkFence(w.Fence)
+	err = errors.Join(checkFence(w.Fence), checkArtifacts(w.Artifacts, w.ArtifactStore))
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
@@ -504,9 +506,10 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	// Before the daemon, which starts drains: a worker parks only when this watch exists to wake it. Deferred before the daemon's Close, so it stops after the drains it wakes are gone.
 	defer watchQueues(ctx, local, state)()
 
-	held := newDaemon(pipeline.WithWorkerWait(ctx, w.WorkerWait), server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
+	held := newDaemon(pipeline.WithArtifacts(pipeline.WithWorkerWait(ctx, w.WorkerWait), w.Artifacts), server, local, state, w.ExecFlags, w.HistoryFlags, w.Interval)
 	held.secretCache = w.SecretCache
 	held.fence = fencePolicy{mode: w.Fence}
+	held.artifacts = w.Artifacts
 	held.defaultTag = w.DefaultTag
 	held.operator = w.OperatorFlags
 	held.oneOffHistory = w.OneOffHistory

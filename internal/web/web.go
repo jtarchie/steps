@@ -351,6 +351,8 @@ type SetResult struct {
 	Repaired bool `json:"repaired,omitempty"`
 	// Unfenced lists each command the daemon's fence: policy found running unfenced, one line per place.
 	Unfenced []string `json:"unfenced,omitempty"`
+	// BringsHome lists each step the daemon's artifacts: policy found copying a worker's files to its machine.
+	BringsHome []string `json:"brings_home,omitempty"`
 }
 
 // ErrRevisionMoved is a compare-and-set the daemon refused: the configuration moved between the sender's diff and its set.

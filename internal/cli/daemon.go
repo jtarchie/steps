@@ -41,6 +41,8 @@ type daemon struct {
 	secretCache time.Duration
 	// fence is the --fence policy every pipeline this daemon accepts is judged by; see fence.go.
 	fence fencePolicy
+	// artifacts is the --artifacts policy every pipeline this daemon accepts is judged by; see artifacts.go.
+	artifacts string
 	// defaultTag is --default-tag, the placement every pipeline this daemon accepts is loaded under.
 	defaultTag string
 
@@ -243,7 +245,7 @@ func (d *daemon) SetWorkerFloor(_ context.Context, tag string, floor int) error 
 
 // restoreHint says who can repair a pipeline restore refused: a set, unless what refused it is this machine or this daemon's own policy.
 func restoreHint(name string, err error) string {
-	if errors.Is(err, errCannotRunHere) || errors.Is(err, errUnfenced) {
+	if errors.Is(err, errCannotRunHere) || errors.Is(err, errUnfenced) || errors.Is(err, errBringsHome) {
 		return "restart the daemon with this fixed, or set a configuration that does not need it"
 	}
 
@@ -392,6 +394,7 @@ func (d *daemon) Set(ctx context.Context, name string, req web.SetRequest) (web.
 
 	result.Repaired = repairing
 	result.Unfenced = d.unfenced(name, cfg)
+	result.BringsHome = d.bringsHome(name, cfg)
 
 	return result, nil
 }
@@ -497,7 +500,10 @@ func (d *daemon) accept(name, source string, includes map[string]string) (*confi
 	}
 
 	// A fact about this machine (is the sandbox here) and this daemon's --fence, so a restart under a stricter policy leaves the pipeline shown broken, as a --worker change does.
-	_, err = d.fence.judge(name, cfg)
+	_, fenceErr := d.fence.judge(name, cfg)
+	_, artifactsErr := judgeArtifacts(d.base, d.artifacts, name, cfg)
+
+	err = errors.Join(fenceErr, artifactsErr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
 	}

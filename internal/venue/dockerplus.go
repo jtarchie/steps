@@ -1014,11 +1014,20 @@ func (s *plusSession) fetch(ctx context.Context) error {
 	}
 
 	if s.spec.FetchAll {
-		// A tree with inputs mounted into it is several volumes, not one to hold.
-		return s.fetchInto(ctx, s.workdir()+"/.", s.spec.Cwd, "")
+		return s.fetchTree(ctx)
 	}
 
 	return s.fetchDeclared(ctx, s.spec.Fetch...)
+}
+
+// fetchTree brings the whole tree home: with inputs mounted into it, it is several volumes, not one to hold.
+func (s *plusSession) fetchTree(ctx context.Context) error {
+	err := mayLand(ctx, s.worker, "the step's tree")
+	if err != nil {
+		return err
+	}
+
+	return s.fetchInto(ctx, s.workdir()+"/.", s.spec.Cwd, "")
 }
 
 func (s *plusSession) fetchDeclared(ctx context.Context, names ...string) error {
@@ -1079,6 +1088,11 @@ func (s *plusSession) heldVolume(name string) (string, bool) {
 
 // fetchOne brings one declared output home: an input from this machine as the step's changes to it, anything else whole.
 func (s *plusSession) fetchOne(ctx context.Context, name string) error {
+	err := mayLand(ctx, s.worker, fmt.Sprintf("output %q", name))
+	if err != nil {
+		return err
+	}
+
 	if overlay, ok := s.layered[name]; ok {
 		return s.fetchChanges(ctx, name, s.uppers[overlay])
 	}

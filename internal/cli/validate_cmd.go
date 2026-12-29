@@ -73,7 +73,7 @@ func (v *ValidateCmd) Run(streams Streams) error {
 		say(streams.Err, "warning: "+warning)
 	}
 
-	err = errors.Join(pipeline.FileProblems(cfg), v.hostProblems(cfg), v.fenceReport(streams.Err, resolvePipelineName(v.Pipeline, v.Name), cfg))
+	err = errors.Join(pipeline.FileProblems(cfg), v.hostProblems(cfg), v.fenceReport(streams.Err, resolvePipelineName(v.Pipeline, v.Name), cfg), v.artifactsReport(streams, resolvePipelineName(v.Pipeline, v.Name), cfg))
 	if err != nil {
 		return err
 	}
@@ -169,6 +169,27 @@ func (v *ValidateCmd) fenceReport(out io.Writer, name string, cfg *config.Config
 	}
 
 	sayUnfenced(out, lines)
+
+	return nil
+}
+
+// artifactsReport is fenceReport for the daemon's artifacts: policy, judged against the workers the same file maps.
+func (v *ValidateCmd) artifactsReport(streams Streams, name string, cfg *config.Config) error {
+	if v.Config == "" {
+		return nil
+	}
+
+	ctx, mode, err := artifactsFromConfigFile(streams.context(), v.Config)
+	if err != nil {
+		return err
+	}
+
+	lines, err := judgeArtifacts(ctx, mode, name, cfg)
+	if err != nil {
+		return err
+	}
+
+	sayBringsHome(streams.Err, lines)
 
 	return nil
 }

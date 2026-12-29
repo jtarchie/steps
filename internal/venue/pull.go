@@ -22,6 +22,11 @@ func Pull(ctx context.Context, holder, digest, dst string) (int64, error) {
 		return 0, fmt.Errorf("worker %s: %w", worker.Address(), errHoldsNothing)
 	}
 
+	err = mayLand(ctx, worker, "an artifact")
+	if err != nil {
+		return 0, err
+	}
+
 	received, err := pullPlus(ctx, worker, digest, dst)
 	if err != nil {
 		return 0, fmt.Errorf("worker %s: %w", worker.Address(), err)

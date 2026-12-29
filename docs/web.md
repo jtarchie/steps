@@ -1248,7 +1248,7 @@ included: a daemon nobody signs in to treats every request as admin, and every
 step is handed `STEPS_URL`, so any step could set a pipeline that reads another
 pipeline's secrets.
 
-`steps web` reads all of it. `steps validate` reads only `fence:` and `default-tag:` (below) and,
+`steps web` reads all of it. `steps validate` reads only `fence:`, `default-tag:` and `artifacts:` with `worker:` (below) and,
 with `--live`, `secret:`. `steps run` and `steps test` take `--config` too (and
 never `STEPS_CONFIG`) but read only `secret:`,
 so a pipeline with secrets can be run without a daemon; see
@@ -1302,6 +1302,54 @@ web:
   `steps validate --config` loads the pipeline under it, so a refusal shows
   before a set. A stored pipeline the default refuses is shown broken after a
   restart, until a set repairs it.
+
+## Keeping files off this machine (`artifacts:`)
+
+`default-tag:` keeps the work on the workers. Files can still come back: a step's
+outputs stay [on the docker worker that made them](workspace.md) until something on
+this machine reads them, and then the whole artifact is copied here. `artifacts:`
+(or `--artifacts`) says whether that may happen:
+
+```yaml config
+web:
+  artifacts: warn
+  default-tag: build
+  worker:
+    build: docker+ssh://ci@build-box
+```
+
+- **`any`** (the default) changes nothing.
+- **`warn`** accepts every pipeline. A `steps pipeline set` that sends a change
+  lists each step that would copy a worker's files here, under a `warning:` line,
+  and a run says so in its transcript each time one is copied.
+- **`placed`** refuses such a pipeline at `steps pipeline set`, naming every step.
+  A pipeline restored at startup is judged the same way and shown **broken** until
+  it complies, so roll out `warn` first. A `steps run --target` one-off is judged
+  too. It cannot be combined with `--artifact-store`, which copies every cached
+  output here to upload it.
+
+Four things copy a worker's files here, and each line says which:
+
+- a step that runs on this machine (no `tags:`, whether or not it has an
+  `image:`) reads a worker's artifact, or a CLI agent with `settings: project` does;
+- a step on one worker reads what another holds, which is piped through this
+  machine's disk;
+- a step on a bare `ssh://` worker has outputs, since that worker keeps nothing;
+- a placed step edits an artifact made on this machine, whose changes come back.
+
+Files that never were on a worker are not counted: what a step on this machine
+makes, or a `get` that runs inside this process. Neither is a `local:` worker,
+whose docker is this machine's own. Single files steps itself needs (a
+`load_var:`, a `put:`'s `body_file:`) are read out of the worker's copy and
+are allowed.
+
+Some copies cannot be seen in the file: the cells of a matrix that ran on
+different machines, or two machines behind one pooled tag. Under `placed` the run
+refuses the copy when it comes to it, and the step that needed it fails with that
+reason.
+
+`steps validate --config /etc/steps/steps.yml pipeline.yml` reports the same, judged
+against the `worker:` map in that file.
 
 ## Fencing commands (`fence:`)
 
@@ -1376,7 +1424,7 @@ the rule that judges it. To see the list before a set, give `steps validate`
 the same file: `steps validate --config /etc/steps/steps.yml pipeline.yml`
 prints it as warnings and still passes under `warn`, and fails as the set
 would under `enforce`. It judges the pipeline under the name it would be set
-as (the file's name, or `--name app=pipeline.yml`). It reads only `fence:`
+as (the file's name, or `--name app=pipeline.yml`). For this it reads only `fence:`
 and, with `--live`, `secret:`, and judges `sandbox: true` by
 the machine it runs on, so validate on the daemon's machine (a darwin laptop
 does not see what a linux daemon without Landlock lists).
@@ -1503,6 +1551,9 @@ web:
 --fence          off (default); warn to list every command a pipeline would
                  run unfenced, on set and on its page; or enforce to refuse it,
                  with no exceptions (see Fencing commands)
+--artifacts      any (default); warn to list every step a pipeline would copy
+                 a worker's files to this machine for; or placed to refuse it
+                 (see Keeping files off this machine)
 --tool-hook-pre / --tool-hook-post
                  a command run on this machine before / after every agent
                  tool call in every pipeline, given the call as JSON on stdin;
