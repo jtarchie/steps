@@ -90,7 +90,7 @@ func TestStreamAppliedToThePageIsTheReloadedPage(t *testing.T) {
 			// something a plain reload would not have drawn already.
 			opened := openBodies(t, server, watched)
 
-			for _, want := range []string{"the sub-agent said this", "second attempt", "1eaf1eaf1eaf", "unchanged — replayed", `id="step-22-inner"`, "paged the on-call", `class="step routed`, "pass 1 of 2, routed to editor", `aria-label="pass 2 of 2, passed"`, `aria-label="attempt 1 of 3, failed"`, "second try worked", `class="step tolerated`} {
+			for _, want := range []string{"the sub-agent said this", "second attempt", "1eaf1eaf1eaf", "unchanged — replayed", `id="step-22-inner"`, "paged the on-call", `class="step routed`, "pass 1 of 2, routed to editor", `aria-label="pass 2 of 2, passed"`, `aria-label="attempt 1 of 3, failed"`, "second try worked", `class="step tolerated`, "2 not run"} {
 				if !strings.Contains(opened, want) {
 					t.Errorf("the watched page never shows %q", want)
 				}
@@ -159,6 +159,9 @@ func eventsAfterThePage() []store.RunEventRow {
 		{Type: events.TypeAgentCompaction, StepIndex: 0, StepName: "review", StepID: 1, Name: "compacted: 4 messages summarized", Text: "## Summary\n\nRead **main.go**."},
 		{Type: events.TypeAgentText, StepIndex: 0, StepName: "helper", Status: "depth:1", Text: "the sub-agent said this"},
 		{Type: events.TypeStepStarted, StepIndex: 1, StepName: "matrix", StepKind: "across", StepID: 2},
+		// The matrix's width and a cell it passed over: both move only the count on a row already drawn.
+		{Type: events.TypeStepNote, StepIndex: -1, StepID: 2, Status: events.NoteInfo, Name: events.NoteCells, Detail: "6", Text: "across: 6 cells"},
+		{Type: events.TypeStepNote, StepIndex: -1, StepID: 2, Status: events.NoteInfo, Name: events.NoteCellCached, Text: "skip: cell-z (unchanged)"},
 		{Type: events.TypeStepStarted, StepIndex: 2, StepName: "cell-a", StepKind: "task", StepID: 3, ParentStepID: 2},
 		// A bare CR inside: the parser folds it to a newline on reload, and
 		// the stream has to hand the reader the same lines.

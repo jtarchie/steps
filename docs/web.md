@@ -310,7 +310,10 @@ what it spent and where it ran on its own row.
   what is inside it — `3 steps · 2 passed · 1 failed` — because the rows that
   would otherwise answer are folded away with it. A block wrapping a single
   step carries no count unless that step failed: one child says nothing its own
-  row does not.
+  row does not. An `across:` matrix counts every cell from the moment it starts,
+  so a running one says how much is left — `8 steps · 3 passed · 1 running · 4 to
+  go` — and one that `fail_fast:`, a budget or a deadline stopped early says how
+  many cells were `not run`. Cells passed over as unchanged count as `skipped`.
 - **Only the path to a failure or to live work opens by default.** A reader
   opening a finished run came for what broke, so a failed, errored or
   aborted step opens, and so does every block holding one; while a run is

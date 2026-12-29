@@ -342,6 +342,8 @@ document.addEventListener('htmx:after:swap', function () {
         {{if .Skipped}}<span class="r-sep">·</span><b class="r-skip">{{t "step.r.skipped" .Skipped}}</b>{{end}}
         {{if .Superseded}}<span class="r-sep">·</span><b class="r-skip">{{t "step.r.superseded" .Superseded}}</b>{{end}}
         {{if .Unreported}}<span class="r-sep">·</span><b class="r-skip">{{t "step.r.unreported" .Unreported}}</b>{{end}}
+        {{if .Waiting}}<span class="r-sep">·</span><b class="r-skip">{{t "step.r.waiting" .Waiting}}</b>{{end}}
+        {{if .NotRun}}<span class="r-sep">·</span><b class="r-skip">{{t "step.r.notrun" .NotRun}}</b>{{end}}
       </span>{{end}}{{end}}{{end}}
       {{$image := ""}}{{$ref := ""}}{{range $run.StepPlacements $step}}{{if .Image}}{{$image = .ShortImage}}{{$ref = .ImageRef}}{{end}}{{end}}
       {{with $step.ImageSource}}{{if $ref}}{{$ref = printf "%s → %s" . $ref}}{{end}}{{end}}
