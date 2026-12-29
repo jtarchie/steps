@@ -293,8 +293,8 @@ jobs:
 		t.Error("built-in slack-reaction is missing an out expression")
 	}
 
-	if resourceType.Config.Expr.Check == "" || resourceType.Config.Expr.In == "" {
-		t.Errorf("built-in slack-reaction is missing expr.check/in: its get watches for reactions")
+	if !resourceType.Config.Reactions || resourceType.Config.Expr.In == "" {
+		t.Errorf("built-in slack-reaction is missing its check or expr.in: its get watches for reactions")
 	}
 
 	found := false

@@ -14,11 +14,15 @@ var readKeyPattern = regexp.MustCompile(`\b(source|params)(?:\.([a-z_]+)| "([a-z
 func TestNativeYAMLTypesReadExactlyTheirShape(t *testing.T) {
 	t.Parallel()
 
-	shapes := map[string]struct{ source, params any }{
+	shapes := map[string]struct {
+		source, params any
+		// native are the source: keys the type's Go check reads, where it has one.
+		native []string
+	}{
 		gitType:           {source: GitSource{}, params: GitPutParams{}},
 		slackMentionsType: {source: SlackMentionsSource{}},
 		slackReplyType:    {source: SlackReplySource{}, params: SlackReplyParams{}},
-		slackReactionType: {source: SlackReactionSource{}, params: SlackReactionParams{}},
+		slackReactionType: {source: SlackReactionSource{}, params: SlackReactionParams{}, native: []string{"done", "emoji", "limit", "pages"}},
 	}
 
 	names, err := ListBuiltinResourceTypeNames()
@@ -40,6 +44,7 @@ func TestNativeYAMLTypesReadExactlyTheirShape(t *testing.T) {
 		}
 
 		read := keysRead(string(data))
+		read["source"] = slices.Sorted(slices.Values(append(read["source"], shape.native...)))
 
 		for section, declared := range map[string]any{"source": shape.source, "params": shape.params} {
 			var want []string

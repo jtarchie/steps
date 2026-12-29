@@ -87,6 +87,10 @@ func (mcpBackend) out(ctx context.Context, c Call) (map[string]any, error) {
 type exprBackend struct{}
 
 func (exprBackend) check(ctx context.Context, c Call) ([]map[string]any, error) {
+	if c.Type.Config.Reactions {
+		return slackReactionCheck(ctx, c)
+	}
+
 	return exprCheckVersions(ctx, c.Type, c.Resource.Env, c.Resource.Source, c.Version)
 }
 

@@ -89,6 +89,8 @@ type ResourceTypeConfig struct {
 	GitHub string `yaml:"-"`
 	// Linear names which built-in linear-* type this is (see linear.go), which no YAML can declare: steps calls Linear's GraphQL API itself. Keyed as GitHub is, because the types share a client and do different things with it.
 	Linear string `yaml:"-"`
+	// Reactions marks the built-in slack-reaction type, whose check steps runs itself, beside an expr: in and out, so that every resource on one token can share a list. Never hashed: a node is keyed by the version a check found, and in and out are keyed as text.
+	Reactions bool `yaml:"-"`
 	// Registry marks the built-in registry-image type, which no YAML can declare: steps speaks the registry protocol itself (registryimage.go).
 	Registry bool `yaml:"-"`
 	// S3 marks the built-in s3 type, which no YAML can declare: steps signs each request itself and hands the transfer a link (s3.go).
@@ -281,7 +283,7 @@ func validateResourceGet(label, get string, resourceType *ResourceType) error {
 				label, get, resourceType.Name)
 		}
 	case BackendExpr:
-		if strings.TrimSpace(resourceType.Config.Expr.Check) == "" {
+		if strings.TrimSpace(resourceType.Config.Expr.Check) == "" && !resourceType.Config.Reactions {
 			return fmt.Errorf(
 				"%s: get %q targets expr-backed resource type %q, which sets no expr.check; that type can only be published to (put:), so either add a check expression or fetch this from a type that has one",
 				label, get, resourceType.Name)

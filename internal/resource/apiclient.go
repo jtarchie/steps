@@ -23,7 +23,7 @@ const (
 	apiMaxWait = 60 * time.Second
 )
 
-// apiHTTP is the GitHub and Linear clients' transport; their paths name repositories and endpoints, never a token.
+// apiHTTP is the GitHub, Linear and Slack clients' transport; their paths name repositories and endpoints, never a token.
 var apiHTTP = &http.Client{Transport: httpspan.Transport(nil, httpspan.Path)} //nolint:gochecknoglobals // shared, as http.DefaultClient was, for its connection pool
 
 type apiReply struct {

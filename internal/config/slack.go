@@ -3,6 +3,7 @@ package config
 // The built-in slack-* types (resource_types/slack-*.yml): the shape of each one's source: and put params:, and the load-time rules that need no network.
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,6 +41,31 @@ type SlackReactionSource struct {
 	Done     string `yaml:"done,omitempty"`
 	Limit    int    `yaml:"limit,omitempty"`
 	Pages    int    `yaml:"pages,omitempty"`
+}
+
+// The defaults of a slack-* source:, for the check steps runs itself; the expr: stages write their own.
+const (
+	defaultSlackURL      = "https://slack.com"
+	defaultSlackTokenEnv = "SLACK_BOT_TOKEN" //nolint:gosec // the variable's name, not a credential
+	defaultReactionLimit = 100
+	defaultReactionPages = 5
+)
+
+// ParseSlackReactionSource decodes a slack-reaction source: and fills in what it leaves out.
+func ParseSlackReactionSource(raw map[string]any) (SlackReactionSource, error) {
+	var source SlackReactionSource
+
+	err := decodeSource(raw, &source)
+	if err != nil {
+		return source, err
+	}
+
+	source.BaseURL = cmp.Or(source.BaseURL, defaultSlackURL)
+	source.TokenEnv = cmp.Or(source.TokenEnv, defaultSlackTokenEnv)
+	source.Limit = cmp.Or(source.Limit, defaultReactionLimit)
+	source.Pages = cmp.Or(source.Pages, defaultReactionPages)
+
+	return source, nil
 }
 
 // SlackReplyParams is a slack-reply put's params:.

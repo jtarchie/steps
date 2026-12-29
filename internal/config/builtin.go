@@ -234,6 +234,8 @@ func ReadBuiltinResourceType(name string) (ResourceType, error) {
 		return ResourceType{}, fmt.Errorf("built-in resource type %q: %w", name, err)
 	}
 
+	resourceType.Config.Reactions = name == slackReactionType
+
 	return resourceType, nil
 }
 
