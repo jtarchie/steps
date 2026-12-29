@@ -1,124 +1,69 @@
 package config
 
-// assert.shape: the structural type an agent or task step's JSON output must
-// have. It is the one part of assert.files' sibling contract that files alone
-// cannot express: a file can exist, be non-empty, and still be the wrong
-// SHAPE — the replanner that wrote {intents:[...]} where a bare [ids] was
-// owed, and sailed past assert.files because the file was there. Shape is
-// STRUCTURAL ONLY (it pins a value's JSON kind, and an array's element kind,
-// never a value), which is what keeps it a nudgeable obligation rather than a
-// smuggled conclusion: told the shape is wrong, a model cannot read the answer
-// off the telling.
+// assert.shape: the JSON Schema a task or agent step's JSON output must match. A file can exist, be non-empty, and still be the wrong document — the replanner that wrote {intents:[...]} where a bare [ids] was owed, and sailed past assert.files because the file was there.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// shapeScalars are the JSON kinds a shape expr can name, each a predicate over
-// a value decoded by encoding/json (a number is float64, an object a
-// map[string]any, an array a []any).
-var shapeScalars = map[string]func(any) bool{
-	"string":  func(v any) bool { _, ok := v.(string); return ok },
-	"number":  func(v any) bool { _, ok := v.(float64); return ok },
-	"boolean": func(v any) bool { _, ok := v.(bool); return ok },
-	"object":  func(v any) bool { _, ok := v.(map[string]any); return ok },
-	"array":   func(v any) bool { _, ok := v.([]any); return ok },
-}
+// shapeURL names an inline schema to the compiler; a $ref inside it resolves against this and so reaches only the schema itself.
+const shapeURL = "shape:///schema"
 
-// arrayElem splits array<KIND> into KIND; the bool says whether expr had that
-// form at all.
-func arrayElem(expr string) (string, bool) {
-	if strings.HasPrefix(expr, "array<") && strings.HasSuffix(expr, ">") {
-		return expr[len("array<") : len(expr)-1], true
+// maxShapeProblems bounds how many of a document's faults one message lists: a wrong element type repeats once per element, and the reader is often a model paying for each line.
+const maxShapeProblems = 10
+
+// compileShape builds the schema one assert.shape entry declares, refusing what is not one.
+func compileShape(shape any) (*jsonschema.Schema, error) {
+	if _, ok := shape.(map[string]any); !ok {
+		return nil, fmt.Errorf("%v is not a JSON Schema: write a mapping, such as {type: array, items: {type: string}}", shape)
 	}
 
-	return "", false
-}
-
-// shapeKindList is the scalar kinds in sorted order, for an error message.
-func shapeKindList() string {
-	kinds := make([]string, 0, len(shapeScalars))
-	for k := range shapeScalars {
-		kinds = append(kinds, k)
+	// Through JSON, because the compiler reads what a JSON decoder yields and YAML yields Go ints.
+	encoded, err := json.Marshal(shape)
+	if err != nil {
+		return nil, fmt.Errorf("not a JSON Schema: %w", err)
 	}
 
-	sort.Strings(kinds)
-
-	return strings.Join(kinds, ", ")
-}
-
-// ValidShapeExpr accepts a scalar kind or array<KIND> for one of them, and
-// rejects everything else at load — one level of nesting, because a deeper
-// grammar buys little over the downstream step's own gate and a value matcher
-// would turn the obligation into a conclusion.
-func ValidShapeExpr(expr string) error {
-	if _, ok := shapeScalars[expr]; ok {
-		return nil
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("not a JSON Schema: %w", err)
 	}
 
-	if elem, ok := arrayElem(expr); ok {
-		if _, ok := shapeScalars[elem]; ok {
-			return nil
-		}
+	compiler := jsonschema.NewCompiler()
+	// The default loader opens file:// — and a daemon compiles schemas other people upload.
+	compiler.UseLoader(jsonschema.SchemeURLLoader{})
 
-		return fmt.Errorf("shape %q: array element kind %q is not one of %s", expr, elem, shapeKindList())
+	err = compiler.AddResource(shapeURL, doc)
+	if err != nil {
+		return nil, fmt.Errorf("not a JSON Schema: %w", err)
 	}
 
-	return fmt.Errorf("shape %q is not a known kind; use one of %s, or array<KIND>", expr, shapeKindList())
-}
+	schema, err := compiler.Compile(shapeURL)
 
-// shapeMatches reports whether v (decoded by encoding/json) has the structure
-// expr names. expr is assumed already accepted by ValidShapeExpr.
-func shapeMatches(expr string, v any) bool {
-	if pred, ok := shapeScalars[expr]; ok {
-		return pred(v)
+	var refused *jsonschema.SchemaValidationError
+	if errors.As(err, &refused) {
+		return nil, fmt.Errorf("not a JSON Schema: %s", shapeProblems(refused.Err))
 	}
 
-	elem, _ := arrayElem(expr)
-
-	arr, ok := v.([]any)
-	if !ok {
-		return false
+	if err != nil {
+		return nil, fmt.Errorf("not a JSON Schema: %w", err)
 	}
 
-	pred := shapeScalars[elem]
-	for _, e := range arr {
-		if !pred(e) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// jsonKind names a decoded value's kind for a mismatch message.
-func jsonKind(v any) string {
-	switch v.(type) {
-	case nil:
-		return "null"
-	case bool:
-		return "boolean"
-	case float64:
-		return "number"
-	case string:
-		return "string"
-	case []any:
-		return "array"
-	case map[string]any:
-		return "object"
-	default:
-		return "unknown"
-	}
+	return schema, nil
 }
 
 // AssertShapeMismatch reports the first assert.shape entry not satisfied under
 // dir, or nil when every one checks out.
-func AssertShapeMismatch(shape map[string]string, dir string) error {
+func AssertShapeMismatch(shape map[string]any, dir string) error {
 	unmet := AssertShapeMismatches(shape, dir)
 	if len(unmet) == 0 {
 		return nil
@@ -128,17 +73,17 @@ func AssertShapeMismatch(shape map[string]string, dir string) error {
 }
 
 // AssertShapeMismatches reports EVERY unmet assert.shape entry — missing,
-// empty, a directory, not valid JSON, or not the declared shape — each phrased
+// empty, a directory, not valid JSON, or not matching its schema — each phrased
 // as the reason alone so the agent path can hand them to the model one message
 // at a time and the task path can join them. Keys are checked in sorted order
 // so the reasons, and any nudge built from them, are deterministic.
-func AssertShapeMismatches(shape map[string]string, dir string) []string {
+func AssertShapeMismatches(shape map[string]any, dir string) []string {
 	paths := make([]string, 0, len(shape))
 	for rel := range shape {
 		paths = append(paths, rel)
 	}
 
-	sort.Strings(paths)
+	slices.Sort(paths)
 
 	var unmet []string
 
@@ -154,7 +99,7 @@ func AssertShapeMismatches(shape map[string]string, dir string) []string {
 
 // shapeMismatch is the per-entry check: the reason one file fails its shape,
 // or "" when it passes.
-func shapeMismatch(rel, expr, dir string) string {
+func shapeMismatch(rel string, shape any, dir string) string {
 	info, err := os.Stat(filepath.Join(dir, rel))
 
 	switch {
@@ -171,16 +116,47 @@ func shapeMismatch(rel, expr, dir string) string {
 		return rel + " could not be read"
 	}
 
-	var v any
-
-	err = json.Unmarshal(data, &v)
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
 		return rel + " is not valid JSON"
 	}
 
-	if !shapeMatches(expr, v) {
-		return fmt.Sprintf("%s is not %s (got %s)", rel, expr, jsonKind(v))
+	schema, err := compileShape(shape)
+	if err != nil {
+		return fmt.Sprintf("%s: its shape is %v", rel, err)
+	}
+
+	err = schema.Validate(doc)
+	if err != nil {
+		return rel + " does not match its schema: " + shapeProblems(err)
 	}
 
 	return ""
+}
+
+// shapeProblems is a validation failure on one line: where in the document, and what was wrong there.
+func shapeProblems(err error) string {
+	var invalid *jsonschema.ValidationError
+	if !errors.As(err, &invalid) {
+		return err.Error()
+	}
+
+	// The first line names the schema by shapeURL, which means nothing to a reader.
+	said := strings.Split(invalid.Error(), "\n")[1:]
+	lines := make([]string, 0, len(said))
+
+	for _, line := range said {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "- ")
+
+		// allOf only introduces the problems on the lines after it.
+		if !strings.HasSuffix(line, ": 'allOf' failed") {
+			lines = append(lines, strings.Replace(line, "at '':", "at the top level:", 1))
+		}
+	}
+
+	if extra := len(lines) - maxShapeProblems; extra > 0 {
+		lines = append(lines[:maxShapeProblems], fmt.Sprintf("and %d more", extra))
+	}
+
+	return strings.Join(lines, "; ")
 }

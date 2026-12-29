@@ -86,10 +86,10 @@ func TestAssertMismatchChecksShape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assert := config.Assert{Shape: map[string]string{"units/index.json": "array<string>"}}
+	assert := config.Assert{Shape: map[string]any{"units/index.json": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}}
 
 	err = assertMismatch(&assert, "", 0, dir)
-	if err == nil || !strings.Contains(err.Error(), "is not array<string>") {
+	if err == nil || !strings.Contains(err.Error(), "does not match its schema") {
 		t.Errorf("wrong-shape output passed: %v", err)
 	}
 }

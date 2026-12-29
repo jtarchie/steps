@@ -2673,9 +2673,9 @@
         "shape": {
           "type": "object",
           "additionalProperties": {
-            "type": "string"
+            "type": "object"
           },
-          "description": "Task/agent steps only. Map from an artifact-relative path (same rule as files:) to the STRUCTURE its JSON must have -- a scalar kind (string/number/boolean/object/array) or array<KIND> for one of them. Catches a file that exists but is the wrong shape, which files: waves through. Structural only, so it stays a nudgeable obligation."
+          "description": "Task/agent steps only. Map from an artifact-relative path (same rule as files:) to the JSON Schema its content must match, written inline (draft 2020-12 unless $schema says otherwise). A $ref may point only inside the schema itself. Catches a file that exists but is the wrong document, which files: waves through."
         },
         "nudge": {
           "type": "boolean",

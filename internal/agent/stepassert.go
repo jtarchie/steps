@@ -371,7 +371,7 @@ func assertToolCallsNudge(remaining []string, alsoFiles bool) string {
 type assertFilesExpectation struct {
 	files []string
 	// shape is assert.shape: checked on the same files, in the same dir, so it rides the same expectation rather than duplicating dir/home/agentDir.
-	shape    map[string]string
+	shape    map[string]any
 	dir      string
 	agentDir string
 	// home brings a container's deferred writes here before dir is read; shared by every copy, since the verdict tool holds one made before the container existed.

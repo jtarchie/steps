@@ -59,15 +59,8 @@ type Assert struct {
 	// path is artifact-relative (ValidateArtifactPath), and its first
 	// component must name one of the step's declared outputs:.
 	Files []string `yaml:"files,omitempty"`
-	// Shape, on a task or agent step, asserts the STRUCTURE of a JSON output:
-	// a map from an artifact-relative path (same rule as Files) to a shape
-	// expr — a scalar kind (string/number/boolean/object/array) or array<KIND>
-	// for one of them. It is what Files cannot say: a file can exist, be
-	// non-empty, and still be the wrong shape (an object where a bare array of
-	// ids was owed), which sails past files: and only a downstream consumer
-	// catches. Structural only, never a value, so under nudge: it stays an
-	// obligation a model is told about rather than a conclusion it is handed.
-	Shape map[string]string `yaml:"shape,omitempty"`
+	// Shape, on a task or agent step, asserts what a JSON output holds: a map from an artifact-relative path (same rule as Files) to an inline JSON Schema. It is what Files cannot say: a file can exist, be non-empty, and still be the wrong document, which only a downstream consumer would catch.
+	Shape map[string]any `yaml:"shape,omitempty"`
 	// Nudge, on an agent step, opts the step into being TOLD about an unmet
 	// files:/tool_calls: entry while the model can still act on it — a
 	// message at the moment it tries to stop, up to a fixed allowance — and
@@ -561,9 +554,9 @@ func requireOutputCapturingKind(label string, step *Step) error {
 
 // validateAssertShape rejects an assert.shape entry whose path is not a file
 // under the step's own outputs: — the same rule as assert.files, since a shape
-// is asserted on the same written file — or whose value is not a shape
-// ValidShapeExpr understands. Both are load errors: a misnamed path or an
-// unknown kind could never match on any run, against any output.
+// is asserted on the same written file — or whose value is not a JSON
+// Schema. Both are load errors: neither could match on any run, against any
+// output.
 func (c *Config) validateAssertShape(label string, step *Step) error {
 	if step.Assert == nil || len(step.Assert.Shape) == 0 {
 		return nil
@@ -597,7 +590,7 @@ func (c *Config) validateAssertShape(label string, step *Step) error {
 			return err
 		}
 
-		err = ValidShapeExpr(step.Assert.Shape[path])
+		_, err = compileShape(step.Assert.Shape[path])
 		if err != nil {
 			return fmt.Errorf("%s: assert.shape[%q]: %w", label, path, err)
 		}

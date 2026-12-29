@@ -294,7 +294,7 @@ func shapedProducer(write string) string {
       %s
     assert:
       shape:
-        src/index.json: array<string>
+        src/index.json: {type: array, items: {type: string}}
 `, dockerE2EImage, untaggedPayload, write)
 }
 
@@ -304,7 +304,7 @@ func TestATasksShapedOutputStaysInDocker(t *testing.T) {
 
 	cases := map[string]struct{ write, want string }{
 		"matches":   {`echo '["a","b"]' > src/index.json`, ""},
-		"other":     {`echo '{"a":1}' > src/index.json`, "assert.shape: src/index.json is not array<string> (got object)"},
+		"other":     {`echo '{"a":1}' > src/index.json`, "assert.shape: src/index.json does not match its schema: at the top level: got object, want array"},
 		"not json":  {"echo nope > src/index.json", "assert.shape: src/index.json is not valid JSON"},
 		"missing":   {"true", "assert.shape: src/index.json does not exist"},
 		"empty":     {"touch src/index.json", "assert.shape: src/index.json is empty"},

@@ -403,17 +403,17 @@ func splitAssert(assert config.Assert, held map[string]string) (here, there conf
 		}
 	}
 
-	for file, expr := range assert.Shape {
+	for file, schema := range assert.Shape {
 		side := &here
 		if _, kept := held[topSegment(file)]; kept {
 			side = &there
 		}
 
 		if side.Shape == nil {
-			side.Shape = map[string]string{}
+			side.Shape = map[string]any{}
 		}
 
-		side.Shape[file] = expr
+		side.Shape[file] = schema
 	}
 
 	return here, there

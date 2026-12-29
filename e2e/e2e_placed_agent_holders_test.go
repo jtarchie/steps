@@ -159,7 +159,7 @@ jobs:
     assert:
       files: [src/index.json]
       shape:
-        src/index.json: array<string>
+        src/index.json: {type: array, items: {type: string}}
       nudge: true
     messages:
       - Write the payload.

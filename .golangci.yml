@@ -593,6 +593,8 @@ linters:
             - "go.yaml.in/yaml/v4"
             # github-releases' semver_constraint, parsed at load so a bad one is a validate error; the library Concourse's resource uses. Pure Go, no dependencies.
             - "github.com/Masterminds/semver/v3"
+            # assert.shape is a JSON Schema: compiled at load so a bad one is a validate error, and judged here for both the task and the agent path.
+            - "github.com/santhosh-tekuri/jsonschema/v6"
             # test-only (ConfigShellquoteTestOnly): shellquote_test.go holds
             # across:'s ported shellquote to the one internal/template calls.
             - "github.com/frioux/leatherman/pkg/shellquote"

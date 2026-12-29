@@ -1163,7 +1163,7 @@ jobs:
           nudge: true
           files: [plan/architecture.md, plan/coverage-ledger.json, plan/units/index.json]
           shape:
-            plan/units/index.json: array<string>
+            plan/units/index.json: {type: array, items: {type: string}}
 
       # Gate: validate the coverage ledger before planner r1 sees it.
       - &validate-plan
@@ -1604,7 +1604,7 @@ jobs:
           nudge: true
           files: [round/exploration.json, round/todolist.json, round/intents/index.json]
           shape:
-            round/intents/index.json: array<string>
+            round/intents/index.json: {type: array, items: {type: string}}
 
       - task: validate-round
         tags: [((audit_worker))]
@@ -1852,7 +1852,7 @@ jobs:
           nudge: true
           files: [queue/index.json]
           shape:
-            queue/index.json: array<string>
+            queue/index.json: {type: array, items: {type: string}}
 
       - &validate-queue
         task: validate-queue
@@ -1992,7 +1992,7 @@ jobs:
           nudge: true
           files: [findings/findings.json]
           shape:
-            findings/findings.json: array<object>
+            findings/findings.json: {type: array, items: {type: object}}
 
       # The validator demands fingerprint order, and in a trace of two or more steps it fixes each step's kind by position (entrypoint, propagation..., sink); code does both, because one middle step a recorder called a sink failed the gate after a seven-hour run and no report was written (steps#361). A one-step trace may be either end, so it is left alone.
       - &sort-findings

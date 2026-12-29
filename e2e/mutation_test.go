@@ -383,7 +383,7 @@ func mutateField(assert map[string]any, step map[string]any, field string) bool 
 	}
 }
 
-// mutateShape swaps the first declared path's kind for one its JSON cannot be, still a valid expression so the mutant loads.
+// mutateShape swaps the first declared path's schema for one its JSON cannot match, still a schema so the mutant loads.
 func mutateShape(assert map[string]any) bool {
 	shape, ok := assert["shape"].(map[string]any)
 	if !ok || len(shape) == 0 {
@@ -397,11 +397,7 @@ func mutateShape(assert map[string]any) bool {
 
 	sort.Strings(paths)
 
-	if shape[paths[0]] == "object" {
-		shape[paths[0]] = "array"
-	} else {
-		shape[paths[0]] = "object"
-	}
+	shape[paths[0]] = map[string]any{"type": "null"}
 
 	return true
 }

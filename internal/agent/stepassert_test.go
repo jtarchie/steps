@@ -328,14 +328,14 @@ func TestOwedShapeIsNudged(t *testing.T) {
 
 	dir := t.TempDir()
 	expect := newStepExpectation(&config.Assert{
-		Shape: map[string]string{"units/index.json": "array<string>"},
+		Shape: map[string]any{"units/index.json": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
 		Nudge: true,
 	}, dir, dir)
 
 	writeShapeFile(t, dir, `{"intents":["a"]}`)
 
 	unmet, message := expect.owed(nil)
-	if len(unmet) != 1 || !strings.Contains(message, "SHAPE") || !strings.Contains(message, "is not array<string>") {
+	if len(unmet) != 1 || !strings.Contains(message, "SHAPE") || !strings.Contains(message, "does not match its schema: at the top level: got object, want array") {
 		t.Errorf("wrong-shape file not nudged: unmet=%v message=%q", unmet, message)
 	}
 
@@ -351,12 +351,12 @@ func TestShapeFailsThePostHocCheck(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	assert := &config.Assert{Shape: map[string]string{"units/index.json": "array<string>"}}
+	assert := &config.Assert{Shape: map[string]any{"units/index.json": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}}
 
 	writeShapeFile(t, dir, `{"intents":["a"]}`)
 
 	err := assertAgentResponse(assert, conversationResult{}, dir)
-	if err == nil || !strings.Contains(err.Error(), "units/index.json is not array<string>") {
+	if err == nil || !strings.Contains(err.Error(), "units/index.json does not match its schema") {
 		t.Errorf("wrong-shape file passed the post-hoc check: %v", err)
 	}
 
@@ -374,14 +374,14 @@ func TestShapeMismatchRefusesTheVerdict(t *testing.T) {
 
 	dir := t.TempDir()
 	expect := newStepExpectation(&config.Assert{
-		Shape: map[string]string{"units/index.json": "array<string>"},
+		Shape: map[string]any{"units/index.json": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
 		Nudge: true,
 	}, dir, dir)
 
 	writeShapeFile(t, dir, `{"intents":["a"]}`)
 
 	err := expect.mismatch(nil)
-	if err == nil || !strings.Contains(err.Error(), "is not array<string>") {
+	if err == nil || !strings.Contains(err.Error(), "does not match its schema: at the top level: got object, want array") {
 		t.Errorf("wrong shape did not refuse the verdict: %v", err)
 	}
 }
@@ -394,7 +394,7 @@ func TestShapeNudgeSpeaksTheModelsOwnPaths(t *testing.T) {
 	agentDir := filepath.Join(space, "units")
 
 	expect := newStepExpectation(&config.Assert{
-		Shape: map[string]string{"units/index.json": "array<string>"},
+		Shape: map[string]any{"units/index.json": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}},
 		Nudge: true,
 	}, space, agentDir)
 
