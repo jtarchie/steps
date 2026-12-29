@@ -1,6 +1,6 @@
 package llmclient
 
-// Ported from adk-utils-go's genai/openai/completions adapter, Copyright 2026 Alby Hernández <hola@achetronic.com>, Apache-2.0: the request and response conversions are its, the wire is net/http instead of openai-go, which was ~6MB of the binary because its package init registers every API union type it defines. Retries, backoff and Retry-After stay requestRetryTransport's (requests.go) and the response-header bound agentBaseTransport's, as they were while openai-go's own retries were switched off.
+// Ported from adk-utils-go's genai/openai/completions adapter, Copyright 2026 Alby Hernández <hola@achetronic.com>, Apache-2.0: the request and response conversions are its, the wire is net/http instead of openai-go, which was ~6MB of the binary because its package init registers every API union type it defines. Retries, backoff and Retry-After stay requestRetryTransport's (requests.go), as they were while openai-go's own retries were switched off.
 
 import (
 	"bytes"

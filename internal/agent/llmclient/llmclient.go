@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -43,8 +42,8 @@ func New(ri config.ResolvedInvocation, apiKey string) model.LLM {
 }
 
 // agentHTTPClient returns the *http.Client an invocation's LLM uses. Its
-// transport stack is, innermost out: the shared base transport (one
-// process-wide connection pool, see agentBaseTransport), the request-retry
+// transport stack is, innermost out: http.DefaultTransport (one process-wide
+// connection pool), the request-retry
 // transport that implements attempts: (see requests.go — innermost, because an
 // individual request is the operation it retries), the tool-call argument
 // repair transport (all providers — see repair.go), and, only for an
@@ -54,10 +53,11 @@ func New(ri config.ResolvedInvocation, apiKey string) model.LLM {
 func agentHTTPClient(ri config.ResolvedInvocation) *http.Client {
 	retrying := &requestRetryTransport{
 		// Under the retries, so each attempt is its own HTTP span inside the turn's chat span.
-		base:     otelhttp.NewTransport(agentBaseTransport()),
+		base:     otelhttp.NewTransport(http.DefaultTransport),
 		agent:    ri.AgentName,
 		model:    ri.ModelName,
 		attempts: ri.Attempts,
+		limit:    requestTimeout,
 	}
 
 	var transport http.RoundTripper = &repairTransport{base: retrying}
@@ -97,34 +97,6 @@ func LookupAPIKey(envVar string, required bool) (string, error) {
 
 	return val, nil
 }
-
-// agentResponseHeaderTimeout is the bound openai-go's defaultHTTPClient
-// applied, kept when the client went: no other timeout covers a provider that
-// accepts the connection and then never answers.
-const agentResponseHeaderTimeout = 10 * time.Minute
-
-// agentBaseTransport is the transport every agent LLM client shares, built
-// once. It is what openai-go's defaultHTTPClient was (clone
-// http.DefaultTransport, bound the wait for response headers) and is
-// process-wide rather than per-client: only the thin per-agent wrappers
-// (repair, and for OpenRouter the session/cache transport) differ per
-// agent, so every agent step and sub-agent reuses one
-// connection pool instead of paying a fresh TLS handshake each.
-//
-// Cloning once (rather than using http.DefaultTransport directly) keeps the
-// response-header bound off every other HTTP user in the process
-// (internal/mcp, resource types shelling out, ...).
-var agentBaseTransport = sync.OnceValue(func() http.RoundTripper { //nolint:gochecknoglobals // process-wide connection pool, built lazily on first agent
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return http.DefaultTransport
-	}
-
-	transport = transport.Clone()
-	transport.ResponseHeaderTimeout = agentResponseHeaderTimeout
-
-	return transport
-})
 
 // llmFuncs is the model with tracing around each call.
 type llmFuncs struct {

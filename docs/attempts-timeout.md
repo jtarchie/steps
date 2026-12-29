@@ -192,7 +192,9 @@ WRN agent.request_retry       agent=coder model=deepseek-v4-pro attempt=2 attemp
 WRN agent.conversation_failed agent=coder provider_requests=3 error="... 500 ..."
 ```
 
-Retryable failures are connection errors and HTTP 408, 409, 429, and 5xx. A 400 or a 401 is taken at its word — retrying a request the server rejected on its merits just pays to be told the same thing again.
+**One request may take ten minutes, answer included.** A provider can accept a request, or even send the start of a reply, and then go quiet. Past ten minutes steps drops that request and counts it as a failed attempt, so `attempts:` sends it again and `fallback:` moves on once they are spent. The run says so: `coder: no complete answer from the model in 10m0s; asking again (attempt 2 of 3)`. There is no setting for it. A provider that was still working on the dropped request may bill for it.
+
+Retryable failures are connection errors, that ten-minute limit, and HTTP 408, 409, 429, and 5xx. A 400 or a 401 is taken at its word — retrying a request the server rejected on its merits just pays to be told the same thing again.
 
 **There is no hidden multiplier**: steps switches the provider SDK's own retries off, so `attempts: 6` means at most six requests for a failing turn. **And a retry never restarts the conversation** — a restart would keep the agent's workspace but drop its memory, handing it its own half-finished edits with no recollection of making them. The retry that works for a bad *answer* is routing back with `max_visits:` — a `verdicts:` entry like `revise: <step>`, or `to:` on a verdict-less agent ([control-flow.md](control-flow.md#step-transitions-tomax_visitsverdicts)) — which re-enters the agent in a fresh conversation, with the critique carried in as an artifact or through `context: { from: }`.
 
