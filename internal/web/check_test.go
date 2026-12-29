@@ -147,3 +147,49 @@ func TestAVersionsRunButtonIsAnActionNotAStatus(t *testing.T) {
 		t.Error("a run button still sits inside a job's status cell")
 	}
 }
+
+// TestAResourceIsCheckedFromTheVersionThePageNames: the form asks for the fields the resource's versions have, reaches the poller with the one filled in, and a blank one is refused rather than sent as an ordinary check.
+func TestAResourceIsCheckedFromTheVersionThePageNames(t *testing.T) {
+	t.Parallel()
+
+	_, pipeline := testPipeline(t)
+
+	var from []map[string]any
+
+	pipeline.CheckNow = func(string) bool { t.Error("an ordinary check was asked for"); return true }
+	pipeline.CheckFrom = func(_ string, version map[string]any) bool { from = append(from, version); return true }
+
+	server, err := New([]*Pipeline{pipeline}, stubRunner{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	const field = `name="from.ref"`
+
+	_, body := get(t, server, "/p/demo/resources/repo")
+	if strings.Contains(body, field) {
+		t.Error("a resource with no version yet asks which older one to check from")
+	}
+
+	_, err = pipeline.Store.RecordVersions(context.Background(), "repo", []map[string]any{{"ref": "v2"}}, 0)
+	if err != nil {
+		t.Fatalf("RecordVersions: %v", err)
+	}
+
+	_, body = get(t, server, "/p/demo/resources/repo")
+	if !strings.Contains(body, field) {
+		t.Fatal("the resource page offers no version to check from")
+	}
+
+	if code := post(t, server, "/p/demo/resources/repo/check", map[string]string{"from.ref": " v1 ", "from.tag": ""}); code != http.StatusSeeOther {
+		t.Errorf("checking from v1 = %d, want 303", code)
+	}
+
+	if code := post(t, server, "/p/demo/resources/repo/check", map[string]string{"from.ref": " "}); code != http.StatusBadRequest {
+		t.Errorf("checking from a blank version = %d, want 400", code)
+	}
+
+	if len(from) != 1 || len(from[0]) != 1 || from[0]["ref"] != "v1" {
+		t.Errorf("the poller was asked from %v, want ref v1 alone, once", from)
+	}
+}

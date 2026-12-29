@@ -463,6 +463,8 @@
  "queue.abort.title": "開始前にこの待機中の実行を中止します",
  "resource.check": "チェック",
  "resource.check.title": "次のポーリングを待たずに今すぐこのリソースをチェック",
+ "resource.checkfrom": "以前のバージョンからチェック",
+ "resource.checkfrom.hint": "このバージョン以降を一覧に加え、ジョブをそのいずれかで実行または固定できるようにします。実行は開始しません。",
  "resource.failingcheck": "このリソースのチェックが失敗しています",
  "resource.lastchecked": "最終チェック %[1]s",
  "resource.lasttried": "最終試行 %[1]s",
