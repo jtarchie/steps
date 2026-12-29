@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jtarchie/steps/internal/cli"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/store"
 )
@@ -109,12 +111,8 @@ func assertRefusedRunRecord(t *testing.T, st store.Store, runID string) {
 	}
 }
 
-// TestRetryOfARefusedRunResolvesFreshAndTakes: a refused run recorded no
-// input versions, so a rerun had nothing to rebuild against and was refused
-// ("recorded no input versions") — on exactly the run a person retries after
-// fixing the configuration. It now resolves afresh and takes what it builds,
-// as the refused run would have, still linked to the run it retries.
-func TestRetryOfARefusedRunResolvesFreshAndTakes(t *testing.T) {
+// TestRetryOfARefusedRunBuildsWhatItTook: the run a person retries after fixing the configuration rebuilds the version the refused run was created with, linked to it, and that version is not built a third time.
+func TestRetryOfARefusedRunBuildsWhatItTook(t *testing.T) {
 	isolatePreflightPins(t)
 
 	dir := t.TempDir()
@@ -175,7 +173,7 @@ jobs:
 	mustRun(t, "run", path, "--rerun", refused)
 
 	if got := strings.TrimSpace(readFileString(t, ran)); got != "one" {
-		t.Fatalf("the retry built %q, want %q: it should resolve the version the refused run never reached", got, "one")
+		t.Fatalf("the retry built %q, want %q: it should build the version the refused run took", got, "one")
 	}
 
 	st := openStoreFor(t, path)
@@ -189,14 +187,63 @@ jobs:
 		t.Errorf("the retry records rerun of %q, want the refused run %q", retry.RerunOf, refused)
 	}
 
-	// The retry TOOK "one": a newer version arriving is the only thing the
-	// next ordinary run builds, where a rerun's usual take-nothing would
-	// have left "one" to be built a second time.
+	// "one" is taken, so a newer version arriving is all the next ordinary run builds.
 	writePipelineFile(t, versions, `[{"n":"one"},{"n":"two"}]`)
 
 	mustRun(t, "run", path, "--job", "build")
 
 	if got := strings.Fields(readFileString(t, ran)); strings.Join(got, " ") != "one two" {
-		t.Errorf("builds read %v, want [one two]: the retry did not take the version it built", got)
+		t.Errorf("builds read %v, want [one two]: the refused run did not take its version", got)
+	}
+}
+
+// TestARefusedJobIsNotReleasedAgain: a job gated on passed: is released while its version looks unbuilt, and one missing login made such a job fail 71 times in two and a half hours, once a poll (#446).
+func TestARefusedJobIsNotReleasedAgain(t *testing.T) {
+	isolatePreflightPins(t)
+
+	dir := t.TempDir()
+	checks := filepath.Join(dir, "checks.log")
+
+	path := writePipeline(t, dir, fmt.Sprintf(`
+resource_types:
+- name: counter
+  config:
+    check: echo >> %[1]s; echo '[{"n":"one"}]'
+    in: echo one > n.txt
+resources:
+- {name: ticks, type: counter, source: {}}
+agents:
+- name: writer
+  source:
+    endpoint: http://127.0.0.1:1/v1/
+    model: test-model
+    api_key_env: STEPS_TEST_AGENT_API_KEY
+jobs:
+- name: test
+  plan:
+  - {get: ticks, trigger: true}
+- name: site
+  plan:
+  - {get: ticks, trigger: true, passed: [test]}
+  - agent: writer
+    messages: [Say done.]
+`, checks))
+
+	served := startWebFor(t, path, "--interval", "50ms")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	waitForRunStatus(t, served.state, name, startedRun(t, served, name, "site"), "errored")
+
+	polled := strings.Count(readFileString(t, checks), "\n")
+
+	for deadline := time.Now().Add(time.Minute); strings.Count(readFileString(t, checks), "\n") < polled+10; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon stopped polling")
+		}
+	}
+
+	if runs := listRuns(t, served.state, name, "site"); len(runs) != 1 {
+		t.Errorf("site ran %d times for one version, want 1: a refusal is a build of it", len(runs))
 	}
 }

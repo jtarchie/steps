@@ -206,10 +206,7 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 	// no on_error, no Retry — and a refusal is the one outcome nobody is
 	// watching for. An unmarked error classifies as errored, which is right:
 	// the machinery said no before any step could.
-	runErr := preflight(ctx, cfg, job)
-	if runErr == nil {
-		runErr = runJobPlan(withPendingHook(ctx, runner.scope(fmt.Sprintf("job %q", job.Name)), job.Hooks.OnPending), runner, job, opts, skipCache)
-	}
+	runErr := runJobPlan(withPendingHook(ctx, runner.scope(fmt.Sprintf("job %q", job.Name)), job.Hooks.OnPending), runner, job, opts, skipCache, preflight(ctx, cfg, job))
 
 	finalErr := runHooks(ctx, runner.scope(fmt.Sprintf("job %q", job.Name)), job.Hooks, runErr)
 
@@ -356,7 +353,27 @@ func imagesToPrepare(cfg *config.Config) []string {
 // aggregate outcome that job-level hooks dispatch on. A planning failure
 // classifies as errored (job on_error); a step failure carries whatever
 // classification its producing site marked it with.
-func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, skipCache bool) error {
+//
+// refused is preflight's answer, returned only once the run's inputs are taken: a refused run that recorded none left its version looking unbuilt, and a passed: job was released again on every poll (steps#446).
+func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, skipCache bool, refused error) error {
+	walk, err := takeInputs(ctx, r, job, opts, skipCache)
+
+	switch {
+	case refused != nil:
+		if err != nil {
+			slog.WarnContext(ctx, "job.refused_inputs_untaken", "job", job.Name, "error", err)
+		}
+
+		return refused
+	case err != nil:
+		return err
+	}
+
+	return runSteps(withPutRecords(ctx, job), walk, job.Plan)
+}
+
+// takeInputs chooses the versions this run builds, plans it over them and records them as taken.
+func takeInputs(ctx context.Context, r stepRunner, job *config.Job, opts Run, skipCache bool) (planWalk, error) {
 	pinned := opts.Pinned
 
 	// Whatever triggered this run, its resources are re-checked first — see
@@ -378,7 +395,7 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 
 	inputs, err := resolveJobInputs(ctx, r.cfg, r.st, job, pinned, opts.ReopenTaken)
 	if err != nil {
-		return err
+		return planWalk{}, err
 	}
 
 	cursor, history, cache := inputs.cursor, inputs.history, inputs.cache
@@ -395,12 +412,12 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 	// it never re-opens a taken version.
 	resolution, err = resumeInputSets(ctx, r.st, job, resolution, history)
 	if err != nil {
-		return fmt.Errorf("job %q: %w", job.Name, err)
+		return planWalk{}, fmt.Errorf("job %q: %w", job.Name, err)
 	}
 
 	resolution, err = rerunInputSets(ctx, r.st, job, resolution, history)
 	if err != nil {
-		return fmt.Errorf("job %q: %w", job.Name, err)
+		return planWalk{}, fmt.Errorf("job %q: %w", job.Name, err)
 	}
 
 	runBuild := ""
@@ -414,7 +431,7 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 	// A replay is asked for to run its step again, and a get it restores hashes as the source's did, so a green source's chain would skip the whole build.
 	skippable, replay, err := planJob(ctx, r.cfg, r.st, job, pinned, cache, resolution, skipCache || replaying)
 	if err != nil {
-		return err
+		return planWalk{}, err
 	}
 
 	takeBuild(ctx, r.st, job.Name, cursor, resolution, len(pinned) > 0, waiting, opts.Backlog)
@@ -427,9 +444,7 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 	unlock()
 	locked = false
 
-	ctx = withPutRecords(ctx, job)
-
-	return runSteps(ctx, planWalk{
+	return planWalk{
 		stepRunner:      r,
 		pinned:          pinned,
 		provider:        opts.Provider,
@@ -440,7 +455,7 @@ func runJobPlan(ctx context.Context, r stepRunner, job *config.Job, opts Run, sk
 		resolution:      resolution,
 		allowGetTrigger: true,
 		build:           runBuild,
-	}, job.Plan)
+	}, nil
 }
 
 // planJob plans the chains the build could resolve to and reports which

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/cli"
+	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/store/sqlite"
 	"github.com/jtarchie/steps/internal/testsshd"
 )
@@ -213,6 +214,65 @@ jobs:
 
 	if strings.Contains(err.Error(), "stalled") {
 		t.Errorf("steps run = %v: a worker that answered every handshake was stalled", err)
+	}
+}
+
+// TestEndToEndAMatrixWaitsOnceForAStalledWorker: the job that visited 16 hosts through one dead worker took 10.9 hours to fail, a full --worker-wait a cell (#446).
+func TestEndToEndAMatrixWaitsOnceForAStalledWorker(t *testing.T) {
+	t.Parallel()
+
+	worker := testsshd.New(t)
+	worker.DropFor(time.Hour)
+
+	path := writePipeline(t, t.TempDir(), `
+jobs:
+- name: build
+  plan:
+  - try: {task: one, tags: [box], run: echo one}
+  - try: {task: two, tags: [box], run: echo two}
+  - try: {task: three, tags: [box], run: echo three}
+  - across:
+    - {var: host, values: [a, b, c, d]}
+    task: visit
+    tags: [box]
+    run: echo visiting
+`)
+
+	served := startWebFor(t, path, "--worker", "box="+worker.URL, "--worker-wait", "1s")
+	defer served.stop(t)
+
+	name := cli.PipelineName(path)
+	served.trigger(t, name, "build")
+
+	runID := startedRun(t, served, name, "build")
+	waitForRunStatus(t, served.state, name, runID, "errored")
+
+	st, err := sqlite.OpenExisting(served.state, name)
+	if err != nil {
+		t.Fatalf("open state store: %v", err)
+	}
+
+	defer func() { _ = st.Close() }()
+
+	rows, err := st.RunEvents(t.Context(), runID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waits, refusals := 0, 0
+
+	for _, row := range rows {
+		if strings.Contains(row.Text, "waiting for worker box") {
+			waits++
+		}
+
+		if row.Type == events.TypeStepFinished && strings.Contains(row.Text, "this run already waited for it") {
+			refusals++
+		}
+	}
+
+	if waits != 1 || refusals == 0 {
+		t.Errorf("the run waited %d times and %d steps were refused at once; want one wait and the rest refused", waits, refusals)
 	}
 }
 

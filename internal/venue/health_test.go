@@ -148,6 +148,48 @@ func TestAStepWaitsForItsStalledWorkerThenErrors(t *testing.T) {
 	}
 }
 
+// One stall is waited out once per run, and a worker that came back and stalled again gets a wait of its own.
+func TestAScopeWaitsOutAStallOnce(t *testing.T) {
+	t.Parallel()
+
+	registry, _ := stallRegistry(t, errors.New("down"))
+	registry.SetStalledWait(200 * time.Millisecond)
+
+	leases := registry.Leases(boxWorker(t, "ssh://box"))
+	stall(leases)
+
+	claim := func(leases *Leases) (time.Duration, error) {
+		started := time.Now()
+		err := leases.Claim(context.Background(), "box")
+
+		return time.Since(started), err
+	}
+
+	_, err := claim(leases)
+	if !errors.Is(err, ErrStalled) {
+		t.Fatalf("the first Claim = %v, want ErrStalled", err)
+	}
+
+	took, err := claim(leases)
+	if !errors.Is(err, ErrStalled) || took >= 200*time.Millisecond {
+		t.Errorf("the second Claim = %v after %s, want ErrStalled at once", err, took)
+	}
+
+	took, _ = claim(registry.Leases(boxWorker(t, "ssh://box")))
+	if took < 200*time.Millisecond {
+		t.Errorf("another run's Claim answered after %s: it did not wait", took)
+	}
+
+	registry.mu.Lock()
+	registry.health["box"].since = time.Now()
+	registry.mu.Unlock()
+
+	took, _ = claim(leases)
+	if took < 200*time.Millisecond {
+		t.Errorf("a Claim on a new stall answered after %s: it did not wait", took)
+	}
+}
+
 // The ping's deadline cuts a machine that accepts the connection and never speaks, which is what an overloaded one does.
 func TestThePingGivesUpOnAWorkerThatNeverSpeaks(t *testing.T) {
 	t.Parallel()

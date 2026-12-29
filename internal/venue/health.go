@@ -232,13 +232,36 @@ func WithJobDeadline(ctx context.Context, at time.Time) context.Context {
 	return context.WithValue(ctx, jobDeadlineKey{}, at)
 }
 
-// awaitInService holds work for a stalled worker until it returns, for up to the registry's wait; refuse answers at once instead, for a poll (whose check is simply not attempted) and a one-shot command (with nothing to probe the worker back).
-func (r *Registry) awaitInService(ctx context.Context, tag string, worker Worker, refuse bool) error {
+// awaitInService is the registry's, waited out once per stall in this scope: a job of many steps on one dead worker would otherwise wait at each (steps#446). A worker that returned and stalled again is a new stall, and waited for again.
+func (l *Leases) awaitInService(ctx context.Context, tag string, worker Worker) error {
 	// Before the registry's lock, which a worker that can never stall has no reason to take.
 	if !tracked(worker) {
 		return nil
 	}
 
+	since, stalled := l.registry.Stalled(tag)
+
+	l.mu.Lock()
+	gaveUp := stalled && since.Equal(l.waitedOut[tag])
+	l.mu.Unlock()
+
+	err := l.registry.awaitInService(ctx, tag, l.own || l.rides || gaveUp)
+
+	switch {
+	case !errors.Is(err, ErrStalled):
+	case gaveUp:
+		return fmt.Errorf("%w; this run already waited for it", err)
+	case !l.own && !l.rides:
+		l.mu.Lock()
+		l.waitedOut[tag] = since
+		l.mu.Unlock()
+	}
+
+	return err
+}
+
+// awaitInService holds work for a stalled worker until it returns, for up to the registry's wait; refuse answers at once instead, for a poll (whose check is simply not attempted) and a one-shot command (with nothing to probe the worker back).
+func (r *Registry) awaitInService(ctx context.Context, tag string, refuse bool) error {
 	since, back, wait, stalled := r.stall(tag)
 	if !stalled {
 		return nil

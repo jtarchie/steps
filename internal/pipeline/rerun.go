@@ -59,8 +59,8 @@ func rerunOf(ctx context.Context) string {
 // A version history no longer holds refuses the rerun before anything runs,
 // in Concourse's words.
 //
-// A run that recorded nothing never resolved: preflight refused it before
-// planning. Its retry is the fresh resolution it never reached — and it TAKES
+// A run that recorded nothing never resolved: a check or its plan failed
+// first. Its retry is the fresh resolution it never reached — and it TAKES
 // what it builds, as the refused run would have, because a rerun's usual
 // take-nothing would leave the version looking unbuilt and the next ordinary
 // run would build it a second time. What survives of the rerun is the link
