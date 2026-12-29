@@ -512,18 +512,18 @@ func warningCount(req *model.LLMRequest) int {
 
 // A cascade attempt is a different model: the slowest request the previous
 // attempt saw must not pull the next one's nudge forward. B enters with
-// ~550ms left — its own fifth is ~110ms, while A's 400ms carried over would
-// make the bar 800ms and warn.
+// ~3s left — its own fifth is ~600ms, while A's 2s carried over would
+// make the bar 4s and warn.
 func TestTheSlowestRequestIsPerAttempt(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	slow := &fakeLLM{
 		responses: timeoutWarningTestResponses()[:1],
 		errs:      []error{nil, errors.New("boom")},
-		delays:    []time.Duration{400 * time.Millisecond, 0},
+		delays:    []time.Duration{2 * time.Second, 0},
 	}
 
 	resA, err := runAgentConversation(ctx, slow, newTestConversation(t, "do the thing", t.TempDir()))
@@ -532,7 +532,7 @@ func TestTheSlowestRequestIsPerAttempt(t *testing.T) {
 	}
 
 	if !warningTextIn(slow.requests[1:]) {
-		t.Fatal("attempt A: expected the warning before its second request, after a 400ms one")
+		t.Fatal("attempt A: expected the warning before its second request, after a 2s one")
 	}
 
 	fast := &fakeLLM{responses: []*model.LLMResponse{
