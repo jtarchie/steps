@@ -86,7 +86,7 @@ func (l *landings) step(label string, step config.Step) {
 	}
 
 	for _, name := range moved.writes {
-		l.write(label, name, tag, slices.Contains(moved.reads, name))
+		l.write(label, name, tag)
 	}
 }
 
@@ -102,16 +102,13 @@ func (l *landings) read(label, name, tag string, here bool) {
 	}
 }
 
-func (l *landings) write(label, name, tag string, edits bool) {
-	holder := l.at[name]
+func (l *landings) write(label, name, tag string) {
 	delete(l.at, name)
 
 	switch {
 	case tag == "":
 	case l.workers[tag].Scheme == venue.SchemeSSH:
 		l.add("%s leaves %q on worker %q, and an ssh:// worker keeps nothing between steps", label, name, tag)
-	case edits && holder == "":
-		l.add("%s edits %q on worker %q, and it was made on this machine, which its changes come back to", label, name, tag)
 	default:
 		l.at[name] = tag
 	}

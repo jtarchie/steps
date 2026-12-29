@@ -45,7 +45,7 @@ func TestLandingsNamesEachWayAWorkersFilesReachThisMachine(t *testing.T) {
 		"read by a local worker":               {made + landingTask("use", "here", "inputs: [src]"), `reads "src" on this machine`},
 		"another worker":                       {made + landingTask("use", "other", "inputs: [src]"), `reads "src" on worker "other"`},
 		"an ssh worker's output":               {landingTask("make", "bare", "outputs: [src]"), "keeps nothing between steps"},
-		"edits what is here":                   {landingTask("make", "", "outputs: [src]") + landingTask("edit", "box", "inputs: [src]\n    outputs: [src]"), `edits "src" on worker "box"`},
+		"edits what is here":                   {landingTask("make", "", "outputs: [src]") + landingTask("edit", "box", "inputs: [src]\n    outputs: [src]") + landingTask("use", "box", "inputs: [src]"), ""},
 		"a put that takes all":                 {made + "  - put: sink\n    inputs: all\n", `reads "src" on this machine`},
 		"an untagged step's hook":              {made + "  - task: quiet\n    run: \"true\"\n    on_success:\n      task: use\n      inputs: [src]\n      run: \"true\"\n", `reads "src" on this machine`},
 		"a cli agent with the repo's settings": {made + "  - agent: coder\n    tags: [box]\n    inputs: [src]\n", `reads "src" on this machine`},

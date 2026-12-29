@@ -102,9 +102,9 @@ type plusSession struct {
 	volumes   []string
 	// outputs are the declared outputs that got a plain volume of their own: only those can be held, since an overlay's data is visible only while something mounts it.
 	outputs map[string]string
-	// layered are declared outputs that are inputs from this machine, by their overlay: home already holds the lower, so only the upper has to travel.
+	// layered are declared outputs that are inputs from this machine, by their overlay, when the outputs are fetched: home already holds the lower, so only the upper has to travel.
 	layered map[string]string
-	// edited are declared outputs that are inputs a worker held, by their overlay: home has no copy for changes to land on, so the merged tree is held instead (steps#412).
+	// edited are declared outputs that are inputs too, by their overlay, when the step's outputs stay on the worker: the merged tree is held rather than its changes sent home (steps#412).
 	edited map[string]string
 	// flats are the edited outputs' trees as last copied out of their overlays, which is what gets filed.
 	flats map[string]flatCopy
@@ -734,7 +734,10 @@ func (s *plusSession) mountFor(ctx context.Context, name, local string, output b
 		return dockerapi.Bind{}, fmt.Errorf("input %q: %w", name, err)
 	}
 
-	if output {
+	switch {
+	case output && s.spec.DeferFetch:
+		s.edited[name] = volume
+	case output:
 		s.layered[name] = volume
 	}
 
