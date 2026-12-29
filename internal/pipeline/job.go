@@ -224,6 +224,7 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 		if !interruptedByShutdown(ctx, opts, finalErr) {
 			failedBuilds.shelve(ctx, bw)
 			bestEffort(ctx, "FinishRun", st.FinishRun(context.WithoutCancel(ctx), resume.id, failedStatus(ctx, finalErr)))
+			releasePreviousFailure(ctx, st, job.Name, resume.id)
 		}
 
 		publishJobFinished(ctx, job.Name, jobStarted, finalErr)
@@ -242,6 +243,7 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 	publishJobFinished(ctx, job.Name, jobStarted, nil)
 
 	recordPassedVersions(ctx, st, job.Name, fetched.runBuildID(resume.id), fetched)
+	releasePreviousFailure(ctx, st, job.Name, resume.id)
 
 	slog.InfoContext(ctx, "job.done")
 

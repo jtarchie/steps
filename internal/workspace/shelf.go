@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -113,6 +115,24 @@ func (p *isolatingProvider) shelfFor(tree string) *treeStore {
 	}
 
 	return &treeStore{backend: p.backend, dir: dir, grace: defaultStoreGrace, maxBytes: maxBytes}
+}
+
+// HoldersIn are the workers a tree's record says hold something for it.
+func HoldersIn(holds []byte) ([]string, error) {
+	records, err := decodeHolds(holds)
+	if err != nil {
+		return nil, fmt.Errorf("reading what workers hold: %w", err)
+	}
+
+	holders := map[string]bool{}
+
+	for _, record := range records {
+		if record.Holder != "" {
+			holders[record.Holder] = true
+		}
+	}
+
+	return slices.Sorted(maps.Keys(holders)), nil
 }
 
 // ShelvedGone names an artifact a failed run filed in the store beside root that the store no longer has, or "" when it has every one: what a resume checks before it puts the run back in flight. holds is the tree's record in its run's ledger.

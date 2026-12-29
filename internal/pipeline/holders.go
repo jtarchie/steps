@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/jtarchie/steps/internal/events"
 	rsrc "github.com/jtarchie/steps/internal/resource"
 	"github.com/jtarchie/steps/internal/shell"
+	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/venue"
 	"github.com/jtarchie/steps/internal/workspace"
 )
@@ -154,6 +156,59 @@ func (h *runHolders) unpin(ctx context.Context, run string) {
 
 	wg.Wait()
 }
+
+// releasePreviousFailure gives back what the job's previous finished run held if it failed, once run has finished too, however it ended: Concourse keeps a failed build's volumes until the job's next build completes. Only that one, since every run before it was released as the next one finished; pinLifetime is still the bound when nothing ever finishes after it, or runs overlap.
+func releasePreviousFailure(ctx context.Context, st store.Runs, job, run string) {
+	ctx = context.WithoutCancel(ctx)
+
+	previous, err := previousFinished(ctx, st, job, run)
+	if err == nil && previous.ID != "" && previous.Status != store.RunSucceeded {
+		err = releaseRun(ctx, st, previous)
+	}
+
+	if err != nil {
+		slog.WarnContext(ctx, "venue.previous_failure_unread", "job", job, "error", err)
+	}
+}
+
+// previousFinished is the job's run that finished last before run did, zero when none has.
+func previousFinished(ctx context.Context, st store.Runs, job, run string) (store.RunRow, error) {
+	rows, err := st.ListRuns(ctx, job, overlappingRuns)
+
+	var previous store.RunRow
+
+	for _, row := range rows {
+		if row.ID != run && row.Status != store.RunRunning && row.FinishedAt.After(previous.FinishedAt) {
+			previous = row
+		}
+	}
+
+	return previous, err //nolint:wrapcheck // ListRuns names the job
+}
+
+func releaseRun(ctx context.Context, st store.Runs, run store.RunRow) error {
+	tree, _, err := st.RunTree(ctx, run.ID, filepath.Base(run.Workspace))
+	if err != nil {
+		return err //nolint:wrapcheck // RunTree names the run and the tree
+	}
+
+	holders, err := workspace.HoldersIn([]byte(tree.Holds))
+	if err != nil {
+		return fmt.Errorf("run %q: %w", run.ID, err)
+	}
+
+	held := &runHolders{holders: map[string]bool{}}
+	for _, holder := range holders {
+		held.holders[holder] = true
+	}
+
+	held.unpin(ctx, run.ID)
+
+	return nil
+}
+
+// overlappingRuns is how far back the previous finished run is looked for: runs of one job overlap, so the last to finish need not be the last to start.
+const overlappingRuns = 20
 
 // onWorker reports whether a step with image runs on a docker worker, tagged or the implicit local: one, and so can be handed inputs a worker holds; the rest run here and read every input from this disk.
 func onWorker(step config.Step, image string) bool {
