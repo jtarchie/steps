@@ -47,11 +47,21 @@ func ReadHeld(ctx context.Context, holder, digest, rel string, limit int64) ([]b
 	}
 
 	body, err := readPlus(ctx, worker, digest, rel, limit)
+	if err != nil && ctx.Err() == nil && !answered(err) {
+		// A tunnel that dropped mid-read is dialed again: a load_var: has no copy here to fall back on.
+		body, err = readPlus(ctx, worker, digest, rel, limit)
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("worker %s: %w", worker.Address(), err)
 	}
 
 	return body, nil
+}
+
+// answered reports whether a failed read is the holder's own answer, which asking again cannot change.
+func answered(err error) bool {
+	return errors.Is(err, ErrNotAFile) || errors.Is(err, ErrTooLarge) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNotHeld)
 }
 
 // fetchLimits bounds every tree a worker sends home; a var so a test can make one too large without writing 64GB.

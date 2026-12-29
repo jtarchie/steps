@@ -19,35 +19,6 @@ import (
 	"github.com/jtarchie/steps/internal/workspace"
 )
 
-// TestDeferrableRefusesOnlyACollectingCell: a cell captures under its coordinates (findings/alpha) and the collection is composed HERE, while an assert reads out of the step's container and needs nothing local.
-func TestDeferrableRefusesOnlyACollectingCell(t *testing.T) {
-	t.Parallel()
-
-	for kind, base := range map[string]config.Step{"task": {Task: "unit"}, "agent": {Agent: "a"}} {
-		with := func(modify func(*config.Step)) config.Step {
-			step := base
-			modify(&step)
-
-			return step
-		}
-
-		for _, tc := range []struct {
-			name string
-			step config.Step
-			want bool
-		}{
-			{name: "an ordinary step", step: base, want: true},
-			{name: "an assert on files", step: with(func(s *config.Step) { s.Assert = &config.Assert{Files: []string{"out/f"}} }), want: true},
-			{name: "an assert on a shape", step: with(func(s *config.Step) { s.Assert = &config.Assert{Shape: map[string]string{"out/f.json": "object"}} }), want: true},
-			{name: "a collecting cell", step: with(func(s *config.Step) { s.OutputSubdir = "alpha" }), want: false},
-		} {
-			if got := deferrable(tc.step); got != tc.want {
-				t.Errorf("%s, %s: deferrable = %v, want %v", kind, tc.name, got, tc.want)
-			}
-		}
-	}
-}
-
 type recordingHolder struct {
 	workspace.BuildWorkspace
 	held    map[string]workspace.RemoteArtifact

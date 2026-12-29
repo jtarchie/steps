@@ -10,11 +10,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -76,6 +74,8 @@ type preparedAgentStep struct {
 	dir string
 	// runner is the same one conv.env holds, kept because openTree probes through it before the conversation starts.
 	runner shell.Runner
+	// cliDir is the empty directory a CLI process runs in when its tools reach the tree in a container; "" runs it in dir.
+	cliDir string
 	// lost is the conversation's record of an unreachable tree, shared with the tree openTree builds.
 	lost *tree.Lost
 	// detachCaches files the step's caches: back, after its runner lets go of the directory and before the directory goes.
@@ -351,8 +351,8 @@ func agentSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.St
 		return space, nil, err //nolint:wrapcheck // the caller names the workspace
 	}
 
-	// A CLI process always runs here, in this copy of the tree, and loads whatever it finds there; which files that is the CLI decides, so every input comes home.
-	if ri.CLI != "" {
+	// The repository's own settings load, and its hooks run, in the CLI's directory; which files they touch only they know, so every input comes home.
+	if ri.CLI != "" && ri.CLISettings != "" {
 		space, err := bw.TaskSpace(ctx, step.Agent, step.InputNames(), step.Outputs, nil, outputMapping)
 
 		return space, nil, err //nolint:wrapcheck // the caller names the workspace
@@ -365,11 +365,11 @@ func agentSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.St
 		return nil, nil, err //nolint:wrapcheck // the caller names the workspace
 	}
 
-	err = writeHeldFiles(heldBeside(space.Dir()), files)
+	err = workspace.WriteHeldFiles(heldBeside(space.Dir()), files)
 	if err != nil {
 		workspace.CloseSpace(space, step.Agent)
 
-		return nil, nil, err
+		return nil, nil, err //nolint:wrapcheck // names the file
 	}
 
 	var remote map[string]shell.RemoteInput
@@ -384,9 +384,6 @@ func agentSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.St
 
 	return space, remote, nil
 }
-
-// maxHeldFileBytes caps one file read from the worker holding its tree (steps#412); a larger one brings the tree home, where its reader's own limit applies.
-const maxHeldFileBytes = 16 << 20
 
 // filesReadHere are the files this process reads as the step prepares, as paths in the step's directory: each context_paths: file and each run-time message_files: file.
 func filesReadHere(step config.Step, ri config.ResolvedInvocation) []string {
@@ -405,36 +402,15 @@ func filesReadHere(step config.Step, ri config.ResolvedInvocation) []string {
 	return files
 }
 
-// readWhereHeld reads each file this process needs from the worker holding its input, and reports the inputs that must still come home whole: the one dir: works in, and any whose file its holder could not hand over (a link, a missing or oversized file), so the reader here answers for it as it always has.
+// readWhereHeld is workspace.ReadHeldFiles for an agent, whose dir: comes home whole.
 func readWhereHeld(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, ri config.ResolvedInvocation) ([]string, map[string][]byte) {
 	var here []string
 
-	if name := topInput(step.Dir); name != "" {
+	if name := workspace.TopInput(step.Dir); name != "" {
 		here = append(here, name)
 	}
 
-	files := map[string][]byte{}
-
-	for _, file := range filesReadHere(step, ri) {
-		input := topInput(file)
-		if input == "" || slices.Contains(here, input) {
-			continue
-		}
-
-		body, held, err := bw.ReadHeld(ctx, input, strings.TrimPrefix(path.Clean(file), input+"/"), maxHeldFileBytes)
-		if !held || err != nil {
-			here = append(here, input)
-
-			continue
-		}
-
-		files[path.Clean(file)] = body
-	}
-
-	// A file read before a later one sent its input home is in that copy already.
-	maps.DeleteFunc(files, func(file string, _ []byte) bool { return slices.Contains(here, topInput(file)) })
-
-	return here, files
+	return workspace.ReadHeldFiles(ctx, bw, here, filesReadHere(step, ri))
 }
 
 // heldBeside is where the files read from a holder are kept for the step in spaceDir: beside it and laid out like it, never in it, where the venue would take a directory holding one file for the input its worker mounts.
@@ -449,36 +425,6 @@ func readFrom(spaceDir, rel string) string {
 	}
 
 	return spaceDir
-}
-
-// writeHeldFiles lays each file read from a holder out under dir as the step's directory would have it.
-func writeHeldFiles(dir string, files map[string][]byte) error {
-	for file, body := range files {
-		dst := filepath.Join(dir, filepath.FromSlash(file))
-
-		err := os.MkdirAll(filepath.Dir(dst), 0o750)
-		if err == nil {
-			err = os.WriteFile(dst, body, 0o600)
-		}
-
-		if err != nil {
-			return fmt.Errorf("placing %s, read from its worker: %w", file, err)
-		}
-	}
-
-	return nil
-}
-
-// topInput is the first element of rel, the step directory entry it lies under, or "" for a path naming no entry.
-func topInput(rel string) string {
-	clean := path.Clean(rel)
-	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) {
-		return ""
-	}
-
-	first, _, _ := strings.Cut(clean, "/")
-
-	return first
 }
 
 // attachAgentCaches puts the step's caches: in its directory, unless the step is placed or has an image: its worker (the implicit local: one for an untagged image) holds them, and one attached here would be packed into the tree sent over. resolveTags stamped the effective placement onto step.Tags at load.

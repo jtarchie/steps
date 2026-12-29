@@ -17,6 +17,8 @@ type Holds struct {
 	Claim func(ctx context.Context, holder, digest string) error
 	// Read is one file of holder's tree under digest, at most limit bytes; there is false for what only a copy here can answer (a link, a directory). Nil brings the tree home.
 	Read func(ctx context.Context, holder, digest, rel string, limit int) (body []byte, there bool, err error)
+	// Compose files on holder the tree made of those it holds under parts' digests, each at its directory. Nil brings them home.
+	Compose func(ctx context.Context, holder string, parts map[string]string) (digest string, err error)
 }
 
 type holdsKey struct{}

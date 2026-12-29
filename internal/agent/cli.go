@@ -104,6 +104,13 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 	// The CLI is always a host subprocess (see cliexec.go), so its transcript lands under the host's ~/.claude.
 	defer cleanupCLISession(ctx, session)
 
+	prepared.cliDir, err = emptyCLIDir(prepared.ri)
+	if err != nil {
+		return conversationResult{}, fmt.Errorf("agent %q: %w", prepared.ri.AgentName, err)
+	}
+
+	defer func() { _ = os.RemoveAll(prepared.cliDir) }()
+
 	// One state for the whole step, not one per attempt: the attempts share a
 	// conversation now, so what an attempt observed stays true for the ones
 	// after it. See cliStepState.
@@ -919,4 +926,18 @@ func mergeCLITrajectory(streamed, bridged []recordedToolCall) []recordedToolCall
 	}
 
 	return append(append(merged, pending...), unnamed...)
+}
+
+// emptyCLIDir is where a CLI runs whose tools reach the tree in a container, "" for one that runs in the tree itself. One for the step, since --resume finds a session by the directory it began in. The step's own directory lacks whatever a worker holds, and a CLI that loaded some of a tree would differ by where its inputs lay.
+func emptyCLIDir(ri config.ResolvedInvocation) (string, error) {
+	if ri.Image == "" || ri.CLISettings != "" {
+		return "", nil
+	}
+
+	dir, err := os.MkdirTemp("", "steps-cli-")
+	if err != nil {
+		return "", fmt.Errorf("a directory for the CLI: %w", err)
+	}
+
+	return dir, nil
 }

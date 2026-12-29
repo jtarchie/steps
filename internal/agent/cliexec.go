@@ -17,6 +17,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,13 +63,13 @@ func execCLI(
 	args := cliArgs(prepared, mcpConfig, plan)
 
 	slog.DebugContext(ctx, "agent.cli.exec", "agent", prepared.ri.AgentName, "binary", binary, "args", args,
-		"dir", prepared.conv.env.dir)
+		"dir", cmp.Or(prepared.cliDir, prepared.conv.env.dir))
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, binary, args...) //nolint:gosec // binary comes from the static cliProviders table
-	cmd.Dir = prepared.conv.env.dir
+	cmd.Dir = cmp.Or(prepared.cliDir, prepared.conv.env.dir)
 	cmd.Env = cliEnv(ctx, prepared.ri)
 	cmd.Stdin = strings.NewReader(plan.prompt)
 	cmd.Stderr = &cliStderrLogger{ctx: ctx, agent: prepared.ri.AgentName}

@@ -19,11 +19,11 @@ func (b *isolatingBuild) TaskSpace(ctx context.Context, label string, inputs, ou
 	return b.newSpace(ctx, label, inputs, outputs, inputMapping, outputMapping)
 }
 
-func (b *isolatingBuild) GuardSpace(ctx context.Context, label string, inputs []string, inputMapping map[string]string, all bool) (StepSpace, error) {
+func (b *isolatingBuild) GuardSpace(ctx context.Context, label string, inputs []string, inputMapping map[string]string, all, placed bool) (StepSpace, map[string]RemoteArtifact, error) {
 	if all {
 		names, err := b.allArtifacts()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		inputs, inputMapping = names, nil
@@ -59,7 +59,14 @@ func (b *isolatingBuild) GuardSpace(ctx context.Context, label string, inputs []
 		present = append(present, in)
 	}
 
-	return b.newSpace(ctx, label, present, nil, inputMapping, nil)
+	var remote map[string]RemoteArtifact
+	if placed {
+		remote = b.leaveRemote(present, inputMapping)
+	}
+
+	space, err := b.newSpaceLeaving(ctx, label, present, nil, inputMapping, nil, remote, false)
+
+	return space, remote, err
 }
 
 func (b *isolatingBuild) PutSpace(ctx context.Context, label string, inputs []string, all bool) (StepSpace, error) {

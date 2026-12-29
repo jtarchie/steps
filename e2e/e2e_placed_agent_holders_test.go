@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -435,23 +436,9 @@ jobs:
 	}
 }
 
-// TestAPlacedCLIAgentsProcessReadsEveryInputHere: the CLI runs in this machine's copy of the tree and reads whatever it finds there, so a held input still comes home for it.
-func TestAPlacedCLIAgentsProcessReadsEveryInputHere(t *testing.T) {
-	t.Parallel()
-	dockerSlot(t)
-	requireDockerE2E(t)
-
-	dir := t.TempDir()
-	captured := filepath.Join(t.TempDir(), "sum")
-
-	writeFakeClaude(t, strings.Join([]string{
-		"echo '" + cliInitEvent("mcp__steps__run_shell") + "'",
-		"cat src/sum > " + captured,
-		captureBridgeScript(filepath.Join(t.TempDir(), "shell.json"), "run_shell", fmt.Sprintf(`{"command":"head -c %d /dev/urandom > made/blob.bin"}`, untaggedPayload)),
-		"echo '" + cliResultEvent("read it", 1) + "'",
-	}, "\n"))
-
-	path := writePipeline(t, dir, fmt.Sprintf(`
+// placedCLIAgent is a CLI agent whose tools run on box, reading an input box already holds; extra is one more line of the agent's entry.
+func placedCLIAgent(extra string) string {
+	return fmt.Sprintf(`
 defaults:
   preflight:
     disabled: true
@@ -462,26 +449,80 @@ agents:
   source:
     model: "@claude/sonnet"
   tools: [run_shell]
-
+%s
 jobs:
 - name: build
   plan:
-`, dockerE2EImage)+placedProducer()+`  - agent: builder
+`, dockerE2EImage, extra) + placedProducer() + `  - agent: builder
     tags: [box]
     inputs: [src]
     outputs: [made]
     messages:
       - Read the sum.
-`)
+`
+}
+
+// TestAPlacedCLIAgentLeavesItsInputsOnTheWorker: its tools reach the tree over the bridge and its process loads nothing, so no input comes here for it and it runs in an empty directory.
+func TestAPlacedCLIAgentLeavesItsInputsOnTheWorker(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+	requireDockerE2E(t)
+
+	seen, answered := filepath.Join(t.TempDir(), "ls"), filepath.Join(t.TempDir(), "shell.json")
+
+	writeFakeClaude(t, strings.Join([]string{
+		"echo '" + cliInitEvent("mcp__steps__run_shell") + "'",
+		"{ pwd; ls -A; } > " + seen,
+		captureBridgeScript(answered, "run_shell", fmt.Sprintf(`{"command":"wc -c < src/sum && head -c %d /dev/urandom > made/blob.bin"}`, untaggedPayload)),
+		"echo '" + cliResultEvent("read it", 1) + "'",
+	}, "\n"))
+
+	path := writePipeline(t, t.TempDir(), placedCLIAgent(""))
+	logs := captureStderr(t)
 
 	mustRun(t, path, "--worker", "box=local:")
 
-	if got := strings.TrimSpace(readFileString(t, captured)); len(got) != 64 {
-		t.Errorf("the CLI read %q from its working directory, want the producer's sha256", got)
+	if strings.Contains(logs(), "workspace.brought_home") {
+		t.Errorf("an input came home for a CLI that reads none:\n%s", logs())
+	}
+
+	cwd, listing, _ := strings.Cut(readFileString(t, seen), "\n")
+	if listing != "" {
+		t.Errorf("the CLI ran in %s holding %q, want an empty directory", cwd, listing)
+	}
+
+	_, err := os.Stat(cwd)
+	if !os.IsNotExist(err) {
+		t.Errorf("the CLI's directory %s outlived its step: %v", cwd, err)
+	}
+
+	if got := readFileString(t, answered); !strings.Contains(got, "65") {
+		t.Errorf("the agent's shell answered %q, want the size of the sum the worker holds", got)
 	}
 
 	if builder := placementNamed(t, runPlacements(t, path), "builder"); builder.BytesReceived > movedNothing {
 		t.Errorf("builder received %d bytes home, want at most %d: a CLI agent's outputs stay on the worker", builder.BytesReceived, movedNothing)
+	}
+}
+
+// TestAPlacedCLIAgentWithProjectSettingsRunsInItsTree: the repository's own settings and hooks load from the directory the CLI runs in, so opting in is what brings the inputs here.
+func TestAPlacedCLIAgentWithProjectSettingsRunsInItsTree(t *testing.T) {
+	t.Parallel()
+	dockerSlot(t)
+	requireDockerE2E(t)
+
+	captured := filepath.Join(t.TempDir(), "sum")
+
+	writeFakeClaude(t, strings.Join([]string{
+		"echo '" + cliInitEvent("mcp__steps__run_shell") + "'",
+		"cat src/sum > " + captured,
+		"echo '" + cliResultEvent("read it", 1) + "'",
+	}, "\n"))
+
+	mustRun(t, writePipeline(t, t.TempDir(), placedCLIAgent("  settings: project\n")), "--worker", "box=local:")
+
+	if got := strings.TrimSpace(readFileString(t, captured)); len(got) != 64 {
+		t.Errorf("the CLI read %q from its working directory, want the producer's sha256", got)
 	}
 }
 

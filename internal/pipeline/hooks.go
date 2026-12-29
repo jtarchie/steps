@@ -250,7 +250,7 @@ func runHookPut(ctx context.Context, scope hookScope, step config.Step) error {
 func runHookAgent(ctx context.Context, scope hookScope, step config.Step) error {
 	ctx, placed := withPlacementSink(ctx)
 
-	err := agent.RunHook(ctx, scope.cfg, scope.jobName, step, scope.bw, scope.st, placedAgentRunner(step, deferrable(step)))
+	err := agent.RunHook(ctx, scope.cfg, scope.jobName, step, scope.bw, scope.st, placedAgentRunner(step))
 	if err == nil {
 		err = holdWatchedOutputs(ctx, scope.bw, step.Outputs)
 	}

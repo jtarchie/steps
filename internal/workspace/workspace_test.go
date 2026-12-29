@@ -409,8 +409,8 @@ func testProviderGuardSpaceDropsOnlyUnproducedInputs(t *testing.T, newProvider f
 	writeFile(t, filepath.Join(repoDir, "file.txt"), "original")
 
 	// "built" is never produced in this build; declaring it must not error.
-	space, err := bw.GuardSpace(ctxT(), "01-when", []string{"source", "built"},
-		map[string]string{"source": "repo"}, false)
+	space, _, err := bw.GuardSpace(ctxT(), "01-when", []string{"source", "built"},
+		map[string]string{"source": "repo"}, false, false)
 	if err != nil {
 		t.Fatalf("GuardSpace with an unproduced input should not error: %v", err)
 	}
@@ -428,7 +428,7 @@ func testProviderGuardSpaceDropsOnlyUnproducedInputs(t *testing.T, newProvider f
 	}
 
 	// inputs: all draws the same set a put step's PutSpace would.
-	all, err := bw.GuardSpace(ctxT(), "02-when", nil, nil, true)
+	all, _, err := bw.GuardSpace(ctxT(), "02-when", nil, nil, true, false)
 	if err != nil {
 		t.Fatalf("GuardSpace(all): %v", err)
 	}

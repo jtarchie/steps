@@ -74,6 +74,11 @@ func runAcrossStep(ctx context.Context, r stepRunner, i int, step config.Step, p
 	// precisely the whole-matrix re-run this feature exists to avoid.
 	cellErr := runAcrossCells(ctx, r, i, step, cells, parentHash)
 
+	err = gatherCollectedArtifacts(ctx, label, step, r.bw)
+	if err != nil {
+		return stepResult{}, errors.Join(cellErr, err)
+	}
+
 	node := merkle.Node{
 		Hash: hash, ParentHash: parentHash, Kind: merkle.NodeKindAcross,
 		StepIndex: i, Resource: executedStepName(step), Content: content,
@@ -99,6 +104,22 @@ func resetCollectedArtifacts(ctx context.Context, label string, step config.Step
 
 	for _, name := range artifacts {
 		err := bw.ResetArtifact(ctx, name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+	}
+
+	return nil
+}
+
+// gatherCollectedArtifacts makes each collected artifact one tree for the steps after the block. Not once the run is ending: a resume runs the block, and so the reset, again.
+func gatherCollectedArtifacts(ctx context.Context, label string, step config.Step, bw workspace.BuildWorkspace) error {
+	if ctx.Err() != nil {
+		return nil //nolint:nilerr // the cells' own error says why the run is ending
+	}
+
+	for _, name := range config.CollectedArtifacts(step) {
+		err := bw.GatherHeld(ctx, name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}

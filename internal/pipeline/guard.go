@@ -48,13 +48,13 @@ func evaluateStepGuard(ctx context.Context, cfg *config.Config, step config.Step
 
 	label := executedStepName(step) + "-when"
 
-	space, err := bw.GuardSpace(ctx, label, view.inputs, view.mapping, view.all)
+	space, remote, err := bw.GuardSpace(ctx, label, view.inputs, view.mapping, view.all, onWorker(step, spec.Image))
 	if err != nil {
 		return false, "", fmt.Errorf("workspace: %w", err)
 	}
 	defer workspace.CloseSpace(space, label)
 
-	spec.Cwd = space.Dir()
+	spec.Cwd, spec.RemoteInputs = space.Dir(), remoteInputs(remote)
 	// The guard goes wherever the step goes. resolveStepRuntime's own contract
 	// is that a guard runs "in the same view the step itself gets", and a
 	// guard evaluated here about a step that runs elsewhere would be reading a

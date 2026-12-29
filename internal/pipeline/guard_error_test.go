@@ -39,8 +39,8 @@ type guardSpaceFailsBuild struct {
 	err error
 }
 
-func (b guardSpaceFailsBuild) GuardSpace(context.Context, string, []string, map[string]string, bool) (workspace.StepSpace, error) {
-	return nil, b.err
+func (b guardSpaceFailsBuild) GuardSpace(context.Context, string, []string, map[string]string, bool, bool) (workspace.StepSpace, map[string]workspace.RemoteArtifact, error) {
+	return nil, nil, b.err
 }
 
 // TestAGuardThatCouldNotRunSaysWhyInTheLog: a when: that errors fails its step, and `steps test` passing an outcome: failed assertion printed only status=errored — the release gate lost a flake's cause that way (#371). Both a plan step's guard and a hook's must name it.

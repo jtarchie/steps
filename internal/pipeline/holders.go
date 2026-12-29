@@ -8,20 +8,17 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
+	rsrc "github.com/jtarchie/steps/internal/resource"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/venue"
 	"github.com/jtarchie/steps/internal/workspace"
 )
-
-// deferrable reports whether a task's or an agent's outputs can stay on its worker, which is unless it is a collecting cell: those are composed here under their coordinates (findings/alpha), and a consumer of findings never resolves a tree held under that path. An assert: reads its files out of the step's container (shell.CopyOut).
-func deferrable(step config.Step) bool {
-	return step.OutputSubdir == ""
-}
 
 // holdRemoteOutputs records each output the worker kept as an artifact held
 // there, with the pull that brings it home. Outputs the worker did not keep
@@ -76,6 +73,11 @@ func readHeld(ctx context.Context, holder, digest, rel string, limit int) ([]byt
 	default:
 		return body, true, err //nolint:wrapcheck // the workspace names the artifact and the holder around it
 	}
+}
+
+// composeHeld is venue.Compose for the run under ctx, whose holder is already noted by the cells that left the parts there.
+func composeHeld(ctx context.Context, holder string, parts map[string]string) (string, error) {
+	return venue.Compose(ctx, holder, events.RunID(ctx), parts) //nolint:wrapcheck // the workspace names the artifact around it
 }
 
 // claimTimeout bounds asking a holder to keep a cached tree: a holder that is gone must cost a cache miss, not the run.
@@ -172,7 +174,7 @@ func placedTaskSpace(ctx context.Context, bw workspace.BuildWorkspace, step conf
 	}
 
 	// Only an image: task reads its inputs through volumes alone: a tagged host command reads this machine's copy.
-	lazy := rt.Image != "" && deferrable(step)
+	lazy := rt.Image != ""
 
 	space, remote, err := bw.PlacedTaskSpace(ctx, rt.Name, rt.Inputs, rt.Outputs, rt.InputMapping, outputMapping, lazy, nil)
 
@@ -190,15 +192,44 @@ func runnerImage(rt config.ResourceType) string {
 	return ""
 }
 
+// readPutSpace is a put's space when its type reads files in this process: an input a worker holds stays there, and only the files the put names are copied in.
+func readPutSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, files []string) (workspace.StepSpace, error) {
+	// A file of an artifact this put never declared stays missing, as it is in the space.
+	files = slices.DeleteFunc(files, func(file string) bool {
+		return !step.InputsAll() && !slices.Contains(step.InputNames(), workspace.TopInput(file))
+	})
+	here, read := workspace.ReadHeldFiles(ctx, bw, nil, files)
+
+	space, _, err := bw.PlacedPutSpace(ctx, step.Put, step.InputNames(), step.InputsAll(), here)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller names the put
+	}
+
+	err = workspace.WriteHeldFiles(space.Dir(), read)
+	if err != nil {
+		workspace.CloseSpace(space, step.Put)
+
+		return nil, err //nolint:wrapcheck // the caller names the put
+	}
+
+	return space, nil
+}
+
 // placedPutSpace is placedTaskSpace for a put.
 func placedPutSpace(ctx context.Context, bw workspace.BuildWorkspace, step config.Step, resourceType config.ResourceType) (workspace.StepSpace, map[string]shell.RemoteInput, error) {
+	if files, known := rsrc.PutFiles(resourceType, step.Params); known {
+		space, err := readPutSpace(ctx, bw, step, files)
+
+		return space, nil, err
+	}
+
 	if !onWorker(step, runnerImage(resourceType)) {
 		space, err := bw.PutSpace(ctx, step.Put, step.InputNames(), step.InputsAll())
 
 		return space, nil, err //nolint:wrapcheck // the caller names the put
 	}
 
-	space, remote, err := bw.PlacedPutSpace(ctx, step.Put, step.InputNames(), step.InputsAll())
+	space, remote, err := bw.PlacedPutSpace(ctx, step.Put, step.InputNames(), step.InputsAll(), nil)
 
 	return space, remoteInputs(remote), err
 }

@@ -133,7 +133,7 @@ func TestAHeldArtifactCountsAsPresentWithoutBeingPulled(t *testing.T) {
 		t.Errorf("listing the store pulled %d times, want never", *pulls)
 	}
 
-	space, err := bw.GuardSpace(context.Background(), "guard", []string{"src"}, nil, false)
+	space, _, err := bw.GuardSpace(context.Background(), "guard", []string{"src"}, nil, false, false)
 	if err != nil {
 		t.Fatalf("GuardSpace: %v", err)
 	}
@@ -262,36 +262,6 @@ func TestAPlacedSpacePullsAnInputReadHere(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(space.Dir(), "src", "f.txt"))
 	if err != nil || string(content) != "held\n" {
 		t.Errorf("the input reads %q, %v", content, err)
-	}
-}
-
-// TestAPlacedSpacePullsAMappedInput: a renamed input hashes under the wrong
-// name for the holder's entry, so it comes here and is materialized under
-// its declared name as always.
-func TestAPlacedSpacePullsAMappedInput(t *testing.T) {
-	t.Parallel()
-
-	bw := newBuild(t)
-	pulls := heldTree(t, bw)
-
-	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"code"}, nil, map[string]string{"code": "src"}, nil, false, nil)
-	if err != nil {
-		t.Fatalf("PlacedTaskSpace: %v", err)
-	}
-
-	defer func() { _ = space.Close() }()
-
-	if len(remote) != 0 {
-		t.Errorf("remote = %v, want a mapped input pulled rather than left", remote)
-	}
-
-	if *pulls != 1 {
-		t.Errorf("pulled %d times, want once", *pulls)
-	}
-
-	content, err := os.ReadFile(filepath.Join(space.Dir(), "code", "f.txt"))
-	if err != nil || string(content) != "held\n" {
-		t.Errorf("the mapped input reads %q, %v", content, err)
 	}
 }
 
@@ -431,48 +401,38 @@ func TestAPlacedSpaceCapturesAnOutputItsWorkerKept(t *testing.T) {
 	}
 }
 
-// TestAPlacedSpacePullsAnInputTheHolderFiledUnderAnotherName: a producer's
-// output_mapping files the tree as `out` and captures it as `x`; the digest
-// binds the filed name, so x cannot be offered by digest and comes here.
-func TestAPlacedSpacePullsAnInputTheHolderFiledUnderAnotherName(t *testing.T) {
+// TestAPlacedSpaceLeavesARenamedInputOnItsHolder: whichever side did the renaming (the producer's output_mapping, the consumer's input_mapping), the digest names the tree and the step mounts it under the name it declared.
+func TestAPlacedSpaceLeavesARenamedInputOnItsHolder(t *testing.T) {
 	t.Parallel()
 
 	bw := newBuild(t)
-
-	pulls := 0
-
-	err := bw.HoldRemote("x", RemoteArtifact{
+	held := RemoteArtifact{
 		Name:   "out",
 		Digest: strings.Repeat("ab", 32),
 		Holder: "local:/somewhere",
-		Pull: func(_ context.Context, dst string) error {
-			pulls++
+		Pull: func(context.Context, string) error {
+			t.Error("the tree was brought home")
 
-			return os.WriteFile(filepath.Join(dst, "f.txt"), []byte("held\n"), 0o600)
+			return nil
 		},
-	})
+	}
+
+	err := bw.HoldRemote("x", held)
 	if err != nil {
 		t.Fatalf("HoldRemote: %v", err)
 	}
 
-	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"x"}, nil, nil, nil, false, nil)
+	space, remote, err := bw.PlacedTaskSpace(context.Background(), "consumer", []string{"x", "y"}, nil, map[string]string{"y": "x"}, nil, false, nil)
 	if err != nil {
 		t.Fatalf("PlacedTaskSpace: %v", err)
 	}
 
 	defer func() { _ = space.Close() }()
 
-	if len(remote) != 0 {
-		t.Errorf("remote = %v, want an input filed under another name pulled rather than left", remote)
-	}
-
-	if pulls != 1 {
-		t.Errorf("pulled %d times, want once", pulls)
-	}
-
-	content, err := os.ReadFile(filepath.Join(space.Dir(), "x", "f.txt"))
-	if err != nil || string(content) != "held\n" {
-		t.Errorf("the input reads %q, %v", content, err)
+	for _, name := range []string{"x", "y"} {
+		if remote[name].Digest != held.Digest {
+			t.Errorf("remote[%q] = %+v, want the held tree under the declared name", name, remote[name])
+		}
 	}
 }
 

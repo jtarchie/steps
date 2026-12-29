@@ -13,8 +13,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -39,11 +41,7 @@ type heldRecord struct {
 
 // RemoteArtifact is where an artifact's bytes are when they are not here.
 type RemoteArtifact struct {
-	// Name is what the holder filed the tree under, which the digest binds:
-	// PackPaths over `name/` is what it hashed. Empty means the artifact's
-	// own name. A tree captured as x through an output_mapping was filed as
-	// the step's declared output, and can only be offered by digest under
-	// THAT name.
+	// Name is the output the producing step declared, before any output_mapping; empty means the artifact's own name. The digest does not depend on it.
 	Name string
 	// Digest names the tree as the holder filed it: treedigest's, the name a local copy of it has too, which the holder proves before handing it back.
 	Digest string
@@ -84,6 +82,8 @@ func (b *isolatingBuild) HoldRemote(name string, remote RemoteArtifact) error {
 	if b.remote == nil {
 		b.remote = map[string]RemoteArtifact{}
 	}
+
+	maps.DeleteFunc(b.remote, func(held string, _ RemoteArtifact) bool { return isPart(held, []string{name}) })
 
 	b.remote[name] = remote
 	err = b.saveHeld(false)
@@ -237,9 +237,9 @@ func (b *isolatingBuild) forgetRemote(names []string) {
 	b.remoteMu.Lock()
 	defer b.remoteMu.Unlock()
 
-	for _, name := range names {
-		delete(b.remote, name)
-	}
+	maps.DeleteFunc(b.remote, func(held string, _ RemoteArtifact) bool {
+		return slices.Contains(names, held) || isPart(held, names)
+	})
 }
 
 // remoteNames lists every artifact held elsewhere, for a listing that must
@@ -250,7 +250,10 @@ func (b *isolatingBuild) remoteNames() []string {
 
 	names := make([]string, 0, len(b.remote))
 	for name := range b.remote {
-		names = append(names, name)
+		// A part of a collection is no artifact of its own, and its parent's directory is here.
+		if !strings.Contains(name, "/") {
+			names = append(names, name)
+		}
 	}
 
 	return names
@@ -258,6 +261,11 @@ func (b *isolatingBuild) remoteNames() []string {
 
 // ensureLocal brings an artifact home if a worker holds it; a holder that lost the tree fails by name, since running the reader against nothing is worse. Concurrent readers (in_parallel: branches sharing an input) pull once and the rest wait, since a second pull fetches the same tree again; a waiter whose pull failed tries again rather than inherit what may be the first reader's own cancellation.
 func (b *isolatingBuild) ensureLocal(ctx context.Context, name, why string) error {
+	err := b.partsHome(ctx, name, why)
+	if err != nil {
+		return err
+	}
+
 	for {
 		remote, pending, ok := b.claimPull(name)
 		if !ok {
@@ -311,8 +319,14 @@ func (b *isolatingBuild) pull(ctx context.Context, name string, remote RemoteArt
 
 	dst := filepath.Join(b.artifacts, name)
 
+	// A part of a collection whose cell came from the cache was never captured, so nothing made the directories above it.
+	err := os.MkdirAll(filepath.Dir(dst), 0o750)
+	if err != nil {
+		return fmt.Errorf("artifact %q: %w", name, err)
+	}
+
 	// Staged: staleHold takes an artifact on disk as landed, so one filled in place and cut short would be a truncated input a resume accepts.
-	err := replaceTree(dst, b.backend.remove, func(staged string) error {
+	err = replaceTree(dst, b.backend.remove, func(staged string) error {
 		createErr := b.backend.createEmpty(ctx, staged)
 		if createErr != nil {
 			return createErr

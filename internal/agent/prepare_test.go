@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/workspace"
 )
 
 type dirSpace string
@@ -51,7 +52,7 @@ func TestFilesReadHereStartInTheInputsThisProcessReads(t *testing.T) {
 
 	got := make([]string, 0, 4)
 	for _, file := range filesReadHere(step, ri) {
-		got = append(got, topInput(file))
+		got = append(got, workspace.TopInput(file))
 	}
 
 	want := []string{"repo", "plans", "", "brief"}
