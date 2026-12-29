@@ -431,3 +431,35 @@ func TestTrajectoryIsTheRecordOnlyWithoutTurns(t *testing.T) {
 		t.Errorf("Trajectory = %+v with no result, want nil", got)
 	}
 }
+
+// TestRollupCountsTheCellsAMatrixHasYetToStart: the width a matrix announces is its total from the first event on; what has not started is to go while it runs and not run once it ended, and a cached cell, which opens no row, is neither.
+func TestRollupCountsTheCellsAMatrixHasYetToStart(t *testing.T) {
+	t.Parallel()
+
+	note := func(name, detail string) store.RunEventRow {
+		return store.RunEventRow{Type: events.TypeStepNote, StepIndex: -1, StepID: 1, Status: events.NoteInfo, Name: name, Detail: detail, Text: name}
+	}
+
+	folder := NewFolder()
+	check := func(when string, want Tally, rows ...store.RunEventRow) {
+		t.Helper()
+
+		folder.Add(rows, nil)
+
+		if got := folder.View(store.RunRow{Status: store.RunRunning}).Roots[0].Rollup(); got != want {
+			t.Errorf("%s: rollup = %+v, want %+v", when, got, want)
+		}
+	}
+
+	matrix := store.RunEventRow{Type: events.TypeStepStarted, StepName: "check", StepKind: "across", StepID: 1}
+	cell := store.RunEventRow{Type: events.TypeStepStarted, StepName: "check [n=1]", StepKind: "task", StepID: 2, ParentStepID: 1}
+
+	check("before any cell", Tally{Cells: 4, Waiting: 4}, matrix, note(events.NoteCells, "4"))
+	check("one cached", Tally{Cells: 4, Skipped: 1, Waiting: 3}, note(events.NoteCellCached, ""))
+	check("one running", Tally{Cells: 4, Skipped: 1, Running: 1, Waiting: 2}, cell)
+
+	cell.Type, cell.Status = events.TypeStepFinished, events.StatusFailed
+	matrix.Type, matrix.Status = events.TypeStepFinished, events.StatusFailed
+
+	check("stopped early", Tally{Cells: 4, Skipped: 1, Failed: 1, NotRun: 2}, cell, matrix)
+}

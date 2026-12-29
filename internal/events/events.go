@@ -27,6 +27,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -419,6 +420,22 @@ const NoteAttempt = "attempt"
 // AttemptNote is an attempt's note, said as Note would and named NoteAttempt.
 func AttemptNote(ctx context.Context, text string, attempt, total int) {
 	note(ctx, Event{Status: NoteInfo, Text: text, Name: NoteAttempt, Detail: fmt.Sprintf("%d/%d", attempt, total)})
+}
+
+// NoteCells names the note a matrix says before its first cell runs; its Detail is how many cells it expanded to. A cell reports nothing until it starts, so this is the only word on how much work is left.
+const NoteCells = "cells"
+
+// CellsNote is a matrix's width, said as Note would and named NoteCells.
+func CellsNote(ctx context.Context, text string, cells int) {
+	note(ctx, Event{Status: NoteInfo, Text: text, Name: NoteCells, Detail: strconv.Itoa(cells)})
+}
+
+// NoteCellCached names the note a matrix says, under its own id, for a cell it passed over as unchanged: that cell never starts, so nothing else counts it.
+const NoteCellCached = "cell_cached"
+
+// CellCachedNote is a passed-over cell's note, said as Note would and named NoteCellCached.
+func CellCachedNote(ctx context.Context, text string) {
+	note(ctx, Event{Status: NoteInfo, Text: text, Name: NoteCellCached})
 }
 
 // NoteTolerated names the note a try: says when it ate its step's failure, under the try's own id.

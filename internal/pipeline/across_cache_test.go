@@ -190,3 +190,68 @@ func TestACellAfterAVolatileStepRunsAgain(t *testing.T) {
 		})
 	}
 }
+
+// TestACachedCellIsSaidWhileItsSiblingsRun: a concurrent matrix says a cell is unchanged as it passes it over, not once the block ends — here the running cell waits to hear it.
+func TestACachedCellIsSaidWhileItsSiblingsRun(t *testing.T) {
+	t.Parallel()
+
+	m := newMatrixFixture(t)
+	gate := filepath.Join(m.dir, "gate")
+
+	build := func(values string, sink func(events.Event)) error {
+		path := filepath.Join(m.dir, "gated.yml")
+
+		err := os.WriteFile(path, []byte(`
+jobs:
+- name: build
+  plan:
+  - across:
+    - var: shard
+      values: [`+values+`]
+    max_in_flight: 2
+    task: unit
+    run: for i in $(seq 500); do [ -e `+gate+` ] && exit 0; sleep 0.02; done; exit 1
+`), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cfg, err := config.LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		bus := events.New(sink)
+		defer bus.Close()
+
+		return RunJob(events.WithBus(context.Background(), bus), cfg, &cfg.Jobs[0], m.inner, Run{Provider: m.provider})
+	}
+
+	open := func() {
+		err := os.WriteFile(gate, nil, 0o600)
+		if err != nil {
+			t.Error(err)
+		}
+	}
+
+	open()
+
+	err := build(`"a"`, nil)
+	if err != nil {
+		t.Fatalf("the first run: %v", err)
+	}
+
+	err = os.Remove(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = build(`"a", "b"`, func(e events.Event) {
+		if e.Name == events.NoteCellCached {
+			open()
+		}
+	})
+	if err != nil {
+		t.Errorf("the running cell never heard its sibling was unchanged: %v", err)
+	}
+}
