@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -256,6 +257,45 @@ func (c *Config) DefaultAgentTimeout(timeout time.Duration) {
 			c.Agents[i].Timeout = timeout.String()
 		}
 	}
+}
+
+// DefaultApprovalTimeout bounds an approval: and an ask: step that name no timeout:, in place of the package's day. Zero keeps the day.
+func (c *Config) DefaultApprovalTimeout(timeout time.Duration) {
+	if timeout <= 0 {
+		return
+	}
+
+	for _, job := range c.Jobs {
+		_ = job.visitSteps(func(_ string, step *Step) error {
+			if step.Approval != nil && step.Approval.Timeout == "" {
+				step.Approval.Timeout = timeout.String()
+			}
+
+			if step.Ask != "" && step.Timeout == "" {
+				step.Timeout = timeout.String()
+			}
+
+			return nil
+		})
+	}
+}
+
+// DefaultAskUserWait bounds an ask_user question whose grant names no timeout:. Kept for ResolveAgentInvocation to fill in, because an agent's grant and a step's are merged there and one filled in early would beat the other's own.
+func (c *Config) DefaultAskUserWait(wait time.Duration) { c.askUserWait = wait }
+
+func (c *Config) withAskUserWait(specs []ToolSpec) []ToolSpec {
+	if c.askUserWait <= 0 {
+		return specs
+	}
+
+	specs = slices.Clone(specs)
+	for i := range specs {
+		if specs[i].Builtin == AskUserBuiltinName && specs[i].Timeout == "" {
+			specs[i].Timeout = c.askUserWait.String()
+		}
+	}
+
+	return specs
 }
 
 // ParseTimeout parses a timeout string into a time.Duration. Empty string

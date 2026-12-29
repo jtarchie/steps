@@ -3,6 +3,7 @@ package config
 // The pipeline-level defaults: block.
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 )
@@ -269,7 +270,7 @@ func (c *Config) validateAgentModels() error {
 // applyDefaults fills in each agent's unset source.model from $STEPS_MODEL or
 // the pipeline's defaults: block.
 //
-// Resolution order is agent → $STEPS_MODEL → defaults:.
+// Resolution order is agent → $STEPS_MODEL → defaults: → the daemon's default-model.
 //
 // An agent naming its own model always wins: that is a deliberate per-agent
 // decision ("this one needs the big model"), and nothing should override it.
@@ -286,6 +287,8 @@ func (c *Config) applyDefaults() {
 	if model == "" && c.Defaults != nil {
 		model = c.Defaults.Model
 	}
+
+	model = cmp.Or(model, c.defaultModel)
 
 	if model == "" {
 		return

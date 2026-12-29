@@ -310,7 +310,16 @@ type OperatorFlags struct {
 	DefaultPutTimeout   time.Duration `help:"timeout for a put step that names none (default none)"                                                     name:"default-put-timeout"`
 	DefaultAgentTimeout time.Duration `help:"timeout for an agent step that names none, nor does its agents: entry (default 30m)"                       name:"default-agent-timeout"`
 	MaxAgentTokens      int           `help:"the most tokens one hosted agent invocation may spend, whatever its budget: asks; 0 for no ceiling"        name:"max-agent-tokens"`
-	MaxAgentUSD         float64       `help:"the most dollars one cli agent invocation may spend, whatever its budget: asks; 0 for no ceiling"          name:"max-agent-usd"`
+	// DefaultModel and the type defaults are not Apply's: a pipeline that leans on either does not validate without it, so accept loads the file under them.
+	DefaultModel        string        `help:"the model an agent takes when neither the pipeline nor $STEPS_MODEL names one"                                name:"default-model"`
+	TypeDefaultsFile    string        `help:"a YAML file of source: defaults keyed by built-in resource type (the pipeline's own fields win)"              name:"base-resource-type-defaults" placeholder:"PATH" type:"existingfile"`
+	DefaultApprovalWait time.Duration `help:"how long an approval: or ask: step that names no timeout waits for a person (default 24h)"                    name:"default-approval-timeout"`
+	DefaultAskUserWait  time.Duration `help:"how long an agent's ask_user question waits for a person when its grant names no timeout (default 30m)"       name:"default-ask-user-wait"`
+	MaxWebhookBody      int64         `help:"the most bytes one webhook delivery may hold, whatever its max_body: asks; 0 for no ceiling"                  name:"max-webhook-body"`
+	MemoryEntries       int           `help:"how many entries each agent memory: scope keeps when defaults.memory_entries is unset (default 100)"          name:"memory-entries"`
+	PreflightTimeout    time.Duration `help:"how long one model or MCP check before a run may take when defaults.preflight.timeout is unset (default 30s)" name:"preflight-timeout"`
+	PreflightCache      time.Duration `help:"how long a passed check is trusted when defaults.preflight.cache is unset (default 5m, at most 15m)"          name:"preflight-cache-duration"`
+	MaxAgentUSD         float64       `help:"the most dollars one cli agent invocation may spend, whatever its budget: asks; 0 for no ceiling"             name:"max-agent-usd"`
 }
 
 // A negative value would read as a limit and be none: docker takes a negative limit as no limit, and a negative duration expires at once.
@@ -328,10 +337,21 @@ func (o OperatorFlags) check() error {
 		{"default-agent-timeout", o.DefaultAgentTimeout < 0},
 		{"max-agent-tokens", o.MaxAgentTokens < 0},
 		{"max-agent-usd", o.MaxAgentUSD < 0},
+		{"default-approval-timeout", o.DefaultApprovalWait < 0},
+		{"default-ask-user-wait", o.DefaultAskUserWait < 0},
+		{"max-webhook-body", o.MaxWebhookBody < 0},
+		{"memory-entries", o.MemoryEntries < 0},
+		{"preflight-timeout", o.PreflightTimeout < 0},
+		{"preflight-cache-duration", o.PreflightCache < 0},
 	} {
 		if flag.negative {
 			return fmt.Errorf("web: --%s must not be negative (0, or leaving it out, sets nothing)", flag.name)
 		}
+	}
+
+	// The bound validatePreflight holds the pipeline's own cache: to, and for its reason.
+	if o.PreflightCache > config.PinLifetime {
+		return fmt.Errorf("web: --preflight-cache-duration %s is longer than the %s failover pin lifetime, which would keep an agent on a fallback past its own expiry", o.PreflightCache, config.PinLifetime)
 	}
 
 	return nil
@@ -343,6 +363,45 @@ func (o OperatorFlags) Apply(cfg *config.Config) {
 	cfg.DefaultStepTimeouts(o.DefaultTaskTimeout, o.DefaultGetTimeout, o.DefaultPutTimeout)
 	cfg.DefaultAgentTimeout(o.DefaultAgentTimeout)
 	cfg.CapAgentBudgets(o.MaxAgentTokens, o.MaxAgentUSD)
+	cfg.DefaultApprovalTimeout(o.DefaultApprovalWait)
+	cfg.DefaultAskUserWait(o.DefaultAskUserWait)
+	cfg.CapWebhookBodies(o.MaxWebhookBody)
+	cfg.DefaultMemoryEntriesTo(o.MemoryEntries)
+	cfg.DefaultPreflight(o.PreflightTimeout, o.PreflightCache)
+}
+
+// parseOptions is what a pipeline is loaded under, for the settings its own rules are judged with.
+func (o OperatorFlags) parseOptions() ([]config.ParseOption, error) {
+	defaults, err := loadTypeDefaults(o.TypeDefaultsFile)
+	if err != nil {
+		return nil, err
+	}
+
+	return []config.ParseOption{config.WithDefaultModel(o.DefaultModel), config.WithTypeDefaults(defaults)}, nil
+}
+
+func loadTypeDefaults(path string) (config.TypeDefaults, error) {
+	if path == "" {
+		return nil, nil //nolint:nilnil // no file is no defaults
+	}
+
+	body, err := os.ReadFile(path) //nolint:gosec // the operator names this file; reading it is the point
+	if err != nil {
+		return nil, fmt.Errorf("--base-resource-type-defaults: %w", err)
+	}
+
+	var defaults config.TypeDefaults
+
+	err = yaml.Unmarshal(body, &defaults)
+	if err == nil {
+		err = defaults.Validate()
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("--base-resource-type-defaults %s: %w", path, err)
+	}
+
+	return defaults, nil
 }
 
 // DefaultDaemonState is where a daemon and the commands that read its

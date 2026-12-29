@@ -9,8 +9,11 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alecthomas/kong"
+
+	"github.com/jtarchie/steps/internal/config"
 )
 
 // helpOf is what `steps <command> --help` prints.
@@ -220,5 +223,19 @@ func TestADaemonsWorkspaceRootIsDurableByDefault(t *testing.T) {
 
 	if got := (ExecFlags{WorkspaceRoot: "/srv/trees"}).workspace(daemonWorkspaceRoot("/var/lib/steps/state.db")).Root; got != "/srv/trees" {
 		t.Errorf("--workspace-root /srv/trees gave root %q, want the flag to win over the default", got)
+	}
+}
+
+// Every value differs, so a flag handed to the wrong default shows.
+func TestOperatorFlagsReachThePipeline(t *testing.T) {
+	t.Parallel()
+
+	var cfg config.Config
+
+	OperatorFlags{MemoryEntries: 7, PreflightTimeout: 9 * time.Second, PreflightCache: 11 * time.Minute, MaxWebhookBody: 13}.Apply(&cfg)
+
+	settings := cfg.PreflightSettings()
+	if cfg.MemoryEntriesLimit() != 7 || settings.ProbeTimeout() != 9*time.Second || settings.CacheWindow() != 11*time.Minute || cfg.WebhookBodyCeiling() != 13 {
+		t.Errorf("entries %d, preflight %s/%s, body %d; want 7, 9s/11m0s, 13", cfg.MemoryEntriesLimit(), settings.ProbeTimeout(), settings.CacheWindow(), cfg.WebhookBodyCeiling())
 	}
 }

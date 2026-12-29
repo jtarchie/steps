@@ -80,7 +80,7 @@ func (r *RunCmd) runOnDaemon(streams Streams, kctx *kong.Context) error {
 		return err
 	}
 
-	cfg, err := r.Load(r.Path, resolvePipelineName(r.Path, r.Name))
+	cfg, err := r.Load(r.Path, resolvePipelineName(r.Path, r.Name), config.WithRulesLeftToTheDaemon())
 	if err != nil {
 		return err
 	}

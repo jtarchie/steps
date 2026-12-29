@@ -11,6 +11,7 @@ import (
 	"github.com/alecthomas/kong"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/secret"
 )
 
@@ -203,26 +204,38 @@ func fenceFromConfigFile(path string) (fencePolicy, error) {
 	return policy, nil
 }
 
-// defaultTagFromConfigFile reads only web.default-tag, for `steps validate --config` to load a pipeline under the placement the daemon would.
-func defaultTagFromConfigFile(path string) (string, error) {
+// loadOptionsFromConfigFile reads the settings a pipeline is loaded under, for `steps validate --config` to judge it as a set on that daemon would.
+func loadOptionsFromConfigFile(path string) ([]config.ParseOption, error) {
 	top, err := readConfigFile(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	web, _ := top["web"].(map[string]any)
 
-	raw, ok := web["default-tag"]
-	if !ok {
-		return "", nil
+	var (
+		tag      string
+		operator OperatorFlags
+	)
+
+	for key, into := range map[string]*string{"default-tag": &tag, "default-model": &operator.DefaultModel, "base-resource-type-defaults": &operator.TypeDefaultsFile} {
+		raw, ok := web[key]
+		if !ok {
+			continue
+		}
+
+		*into, ok = raw.(string)
+		if !ok {
+			return nil, fmt.Errorf("--config %s: web.%s must be a string", path, key)
+		}
 	}
 
-	tag, ok := raw.(string)
-	if !ok {
-		return "", fmt.Errorf("--config %s: web.default-tag must be one tag", path)
+	options, err := operator.parseOptions()
+	if err != nil {
+		return nil, fmt.Errorf("--config %s: %w", path, err)
 	}
 
-	return tag, nil
+	return append(options, config.WithDefaultTag(tag)), nil
 }
 
 // secretsFromConfigFile reads only the secret: section, for `steps validate --live` to resolve references as the daemon would; nil when the file has none, since --config also carries the fence: policy alone. The file is held to the same ownership and mode rules, since it names commands this user then runs.

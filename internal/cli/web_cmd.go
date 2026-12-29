@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/pipeline"
 	"github.com/jtarchie/steps/internal/scheduler"
@@ -93,6 +94,9 @@ type WebCmd struct {
 
 	// published is the external URL Run resolved, which every OAuth address the daemon publishes is built from.
 	published string
+
+	// parse is what Run resolved the operator's model and type defaults to, for the daemon to load every pipeline under.
+	parse []config.ParseOption
 }
 
 // needsSignIn refuses what a daemon nobody signs in to cannot keep: it answers every request as admin, and every step is handed STEPS_URL.
@@ -406,12 +410,12 @@ func (w *WebCmd) Run(streams Streams) error {
 		return err
 	}
 
-	err = errors.Join(checkFence(w.Fence), checkArtifacts(w.Artifacts, w.ArtifactStore))
+	err = errors.Join(checkFence(w.Fence), checkArtifacts(w.Artifacts, w.ArtifactStore), checkDefaultTag(w.DefaultTag, w.Worker))
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
 
-	err = checkDefaultTag(w.DefaultTag, w.Worker)
+	w.parse, err = w.parseOptions()
 	if err != nil {
 		return fmt.Errorf("web: %w", err)
 	}
@@ -514,6 +518,7 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	held.artifacts = w.Artifacts
 	held.defaultTag = w.DefaultTag
 	held.operator = w.OperatorFlags
+	held.parse = w.parse
 	held.oneOffHistory = w.OneOffHistory
 	held.oneOffInputMax = w.OneOffInputMax
 	defer held.Close()

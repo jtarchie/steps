@@ -440,8 +440,14 @@ func TestTheConfirmationNamesWhatASetForgets(t *testing.T) {
 		t.Errorf("the confirmation does not name the job and resource the set forgets:\n%s", out.String())
 	}
 
-	if got := forgottenBySet("app", current, both, nil); got != "" {
+	if got := forgottenBySet(current, both); got != "" {
 		t.Errorf("a set that declares everything it did before warned %q", got)
+	}
+
+	// Only the daemon has the model this agent takes, so the file does not validate here; the warning must not go quiet for it.
+	leaning := keep + "- name: ask\n  plan:\n  - agent: a\n    messages: [hi]\nagents:\n- name: a\n  source: {}\n"
+	if got := forgottenBySet(current, leaning); !strings.Contains(got, "job drop, resource repo") {
+		t.Errorf("a file that only validates on the daemon lost the warning: %q", got)
 	}
 }
 

@@ -1253,7 +1253,8 @@ included: a daemon nobody signs in to treats every request as admin, and every
 step is handed `STEPS_URL`, so any step could set a pipeline that reads another
 pipeline's secrets.
 
-`steps web` reads all of it. `steps validate` reads only `fence:`, `default-tag:` and `artifacts:` with `worker:` (below) and,
+`steps web` reads all of it. `steps validate` reads only `fence:`, `default-tag:`,
+`default-model:`, `base-resource-type-defaults:` and `artifacts:` with `worker:` (below) and,
 with `--live`, `secret:`. `steps run` and `steps test` take `--config` too (and
 never `STEPS_CONFIG`) but read only `secret:`,
 so a pipeline with secrets can be run without a daemon; see
@@ -1500,6 +1501,13 @@ web:
   default-agent-timeout: 20m
   max-agent-tokens: 2000000
   max-agent-usd: 5
+  default-model: openrouter/qwen/qwen3.7-flash
+  default-approval-timeout: 8h
+  default-ask-user-wait: 10m
+  memory-entries: 200
+  preflight-timeout: 60s
+  preflight-cache-duration: 10m
+  max-webhook-body: 5242880
 ```
 
 - **A default is what a pipeline gets when it says nothing; the pipeline's own
@@ -1520,6 +1528,17 @@ web:
   - `default-agent-timeout` replaces the 30-minute fallback of an agent
     step whose step and `agents:` entry name no `timeout:`; `timeout: "0"` on
     either still means none ([attempts-timeout.md](attempts-timeout.md#zero-means-no-limit)).
+  - `default-model` is the model an agent takes when its own `source.model`,
+    `$STEPS_MODEL` and the pipeline's `defaults.model` all name none. A model is
+    part of an agent's cache key, so changing it re-runs the agents that take it.
+  - `default-approval-timeout` replaces the 24-hour wait of an
+    [`approval:` or `ask:` step](control-flow.md), and `default-ask-user-wait` the
+    30-minute wait of an agent's [`ask_user`](agents.md#ask_user) question.
+  - `memory-entries` replaces the 100 entries an agent's [`memory:`](agents.md)
+    scope keeps.
+  - `preflight-timeout` and `preflight-cache-duration` replace the 30s one
+    check of a model or MCP server may take before a run, and the 5m a passed
+    one is trusted. The second is at most 15m, as in a pipeline.
 - **A ceiling is a cap the pipeline cannot pass.** `max-agent-tokens` holds
   every hosted agent, and `max-agent-usd` every CLI agent, to at most that
   much per invocation, in the unit its [`budget:`](agents.md) takes. A lower
@@ -1527,7 +1546,9 @@ web:
   step's transcript says so (`budget: held to the daemon's max-agent-tokens
   ceiling of ...`). A job's or an `across:` block's `budget:` is untouched,
   and an `across:` block does not reserve the ceiling per cell for an agent
-  whose own `budget:` set none.
+  whose own `budget:` set none. `max-webhook-body` (bytes) holds every
+  [webhook](webhooks.md) delivery: a lower `max_body:` stands, a higher or
+  absent one becomes the ceiling, and a bigger delivery is answered 413.
 - **A limit re-runs the cached steps it reaches, a timeout or a budget
   re-runs nothing.** Container limits are part of a step's cache key, as a
   pipeline's own are, so turning a limit default on runs each containerized
@@ -1536,6 +1557,43 @@ web:
 - **The web UI shows what is in force**: an agent's timeout and budget there
   are the daemon's where it filled them in.
 - **The daemon's alone.** `steps run` and `steps test` do not read them.
+
+### Defaults for a resource type's source
+
+A company on GitHub Enterprise, or behind a registry signed by its own CA, would
+otherwise repeat the same `source:` fields in every pipeline.
+`base-resource-type-defaults` names one file that holds them, keyed by built-in
+resource type, as Concourse's `CONCOURSE_BASE_RESOURCE_TYPE_DEFAULTS` is:
+
+```yaml fragment
+github-prs: &ghe
+  endpoint: https://ghe.example.com/api/v3
+  token_env: GHE_TOKEN
+github-pr-comment: *ghe
+registry-image:
+  ca_certs:
+    - |
+      -----BEGIN CERTIFICATE-----
+      ...
+```
+
+- **A resource's own field wins**, one field at a time. A field that only the
+  file supplies counts as set, so a pipeline may leave out a required one.
+- **A changed default is a changed `source:`**: the resources that take it start
+  a new version history, as in Concourse.
+- **Built-in types only.** A type the pipeline declares in `resource_types:`,
+  under a built-in's name or its own, takes none.
+- **`registry-image` also reaches `image:`.** Looking up the tag of an
+  [`image:`](infra.md) trusts the file's `ca_certs` and `insecure`, but never
+  uses its login, which belongs to one registry.
+- **A login set here goes wherever a resource points.** `username` and
+  `password_env` are for a daemon whose `registry-image` resources share one registry.
+- **A slip stops the daemon.** A type steps does not ship, or a field its
+  `source:` does not have, is refused at start. The file is read then only, so
+  an edit needs a restart.
+- **It names variables, never values**, as a pipeline does: `token_env: GHE_TOKEN`
+  is a name the daemon's environment holds. A Slack type still reads only the
+  names [its `env:` lists](resources.md).
 
 ## Flags
 
@@ -1631,6 +1689,19 @@ web:
 --max-agent-tokens / --max-agent-usd
                  the most one hosted / CLI agent invocation may spend, whatever
                  its budget: asks (default 0, no ceiling)
+--default-model  the model an agent takes when nothing else names one
+--base-resource-type-defaults
+                 a YAML file of source: fields by built-in resource type
+--default-approval-timeout / --default-ask-user-wait
+                 how long an approval: or ask: step (default 24h) and an
+                 agent's ask_user question (default 30m) wait for a person
+--max-webhook-body
+                 the most bytes one webhook delivery may hold, whatever its
+                 max_body: asks (default 0, no ceiling)
+--memory-entries how many entries an agent memory scope keeps (default 100)
+--preflight-timeout / --preflight-cache-duration
+                 how long one check before a run may take (default 30s) and
+                 how long a passed one is trusted (default 5m)
 --artifact-store mirror cached step outputs to a content-addressed store,
                  e.g. s3://bucket/prefix
 --keep-workspace leave build workspaces on disk ($STEPS_KEEP_WORKSPACE)

@@ -124,7 +124,7 @@ func (c *Config) declareImage(image string) (string, bool) {
 
 	if !slices.ContainsFunc(c.imageResources, func(r Resource) bool { return r.Name == name }) {
 		c.imageResources = append(c.imageResources, Resource{
-			Name: name, Type: RegistryImageType, Source: map[string]any{"repository": repository, "tag": tag}, CheckTimeout: imageResourceCheckTimeout,
+			Name: name, Type: RegistryImageType, Source: withDefaults(c.imageDefaults(), map[string]any{"repository": repository, "tag": tag}), CheckTimeout: imageResourceCheckTimeout,
 		})
 	}
 

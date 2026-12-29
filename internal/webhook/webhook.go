@@ -133,6 +133,18 @@ type Result struct {
 	Filtered  bool
 }
 
+// CapBody lowers the cap to ceiling where it is higher, the unset one included; 0 is no ceiling.
+func (r *Receiver) CapBody(ceiling int64) {
+	limit := r.MaxBody
+	if limit <= 0 {
+		limit = DefaultMaxBody
+	}
+
+	if ceiling > 0 && ceiling < limit {
+		r.MaxBody = ceiling
+	}
+}
+
 // ReadBody reads a delivery's body under the cap, answering ErrTooLarge rather than a truncated body.
 func (r *Receiver) ReadBody(w http.ResponseWriter, req *http.Request) ([]byte, error) {
 	limit := r.MaxBody

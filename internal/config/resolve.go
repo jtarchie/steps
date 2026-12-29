@@ -313,7 +313,7 @@ func (c *Config) ResolveAgentInvocation(step Step) (ResolvedInvocation, error) {
 		BudgetUSD:            budgetUSD(agent.Budget),
 		BudgetCapped:         agent.budgetCapped,
 		BudgetImposed:        agent.budgetImposed,
-		ToolSpecs:            toolSpecs,
+		ToolSpecs:            c.withAskUserWait(toolSpecs),
 		StringOnlyToolChoice: target.StringOnlyToolChoice,
 		Image:                runtime.Image,
 		Env:                  runtime.Env,

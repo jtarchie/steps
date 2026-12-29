@@ -205,3 +205,18 @@ func (c *Config) delegatedAgents() []delegatedAgent {
 
 	return roles
 }
+
+// DefaultMemoryEntriesTo is how many entries each scope keeps where the pipeline names no memory_entries:. Zero keeps DefaultMemoryEntries.
+func (c *Config) DefaultMemoryEntriesTo(entries int) {
+	if entries <= 0 {
+		return
+	}
+
+	if c.Defaults == nil {
+		c.Defaults = &Defaults{}
+	}
+
+	if c.Defaults.MemoryEntries == nil {
+		c.Defaults.MemoryEntries = &entries
+	}
+}

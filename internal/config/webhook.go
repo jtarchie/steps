@@ -57,6 +57,12 @@ func (r Resource) WebhookSource() (WebhookSource, error) {
 	return source, source.Signature.validate(r.Name, source.Provider)
 }
 
+// CapWebhookBodies holds every webhook resource to the daemon's ceiling, whatever its max_body:. Zero is none.
+func (c *Config) CapWebhookBodies(limit int64) { c.webhookMaxBody = limit }
+
+// WebhookBodyCeiling is CapWebhookBodies' limit, 0 for none.
+func (c *Config) WebhookBodyCeiling() int64 { return c.webhookMaxBody }
+
 func (s *WebhookSignature) validate(resource, provider string) error {
 	switch {
 	case provider == WebhookCustom && s == nil:

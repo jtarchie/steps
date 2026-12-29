@@ -476,3 +476,27 @@ func (c *Config) validatePreflight() error {
 
 	return nil
 }
+
+// DefaultPreflight fills in the preflight timeout and cache a pipeline leaves out; zero leaves the package's.
+func (c *Config) DefaultPreflight(timeout, cache time.Duration) {
+	if timeout <= 0 && cache <= 0 {
+		return
+	}
+
+	if c.Defaults == nil {
+		c.Defaults = &Defaults{}
+	}
+
+	if c.Defaults.Preflight == nil {
+		c.Defaults.Preflight = &Preflight{}
+	}
+
+	settings := c.Defaults.Preflight
+	if settings.Timeout == "" && timeout > 0 {
+		settings.Timeout = timeout.String()
+	}
+
+	if settings.Cache == "" && cache > 0 {
+		settings.Cache = cache.String()
+	}
+}

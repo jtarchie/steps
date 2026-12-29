@@ -151,6 +151,10 @@ func (c *receivers) of(cfg *config.Config) map[string]compiledReceiver {
 		for _, res := range cfg.Resources {
 			if res.Type == config.WebhookType {
 				receiver, err := c.compile(res)
+				if receiver != nil {
+					receiver.CapBody(cfg.WebhookBodyCeiling())
+				}
+
 				c.byName[res.Name] = compiledReceiver{receiver: receiver, err: err, unset: &sync.Once{}, vault: c.vaultFor(res, receiver)}
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,6 +37,8 @@ type daemon struct {
 	history HistoryFlags
 	// operator is the defaults and ceilings every pipeline this daemon accepts takes; see OperatorFlags.
 	operator OperatorFlags
+	// parse is operator's half that a pipeline is loaded under rather than handed afterwards, read once at boot.
+	parse    []config.ParseOption
 	interval time.Duration
 	// secretCache is how long a poll's looked-up secret answers. Its own duration, not the interval: an answer stamped when its lookup returned is just short of one interval old at the next poll and past it at the one after, so tied to the interval the source ran every other poll.
 	secretCache time.Duration
@@ -457,7 +460,7 @@ var errCannotRunHere = errors.New("cannot run here")
 
 // accept is everything `steps validate` checks except the network, run HERE because every one of those answers is about this machine — and it is the bar `steps run` enforces, so a set that passes cannot produce a run that dies at preflight.
 func (d *daemon) accept(name, source string, includes map[string]string) (*config.Config, error) {
-	cfg, err := config.Parse([]byte(source), name, config.Bundle(includes), config.WithDefaultTag(d.defaultTag))
+	cfg, err := config.Parse([]byte(source), name, config.Bundle(includes), append(slices.Clone(d.parse), config.WithDefaultTag(d.defaultTag))...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", web.ErrRefused, err)
 	}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // Config is the top-level shape of a Concourse-style pipeline YAML file.
@@ -44,6 +45,16 @@ type Config struct {
 
 	// defaultTag is the daemon's default-tag (WithDefaultTag): the lowest rung of visitPlacements, below the job's tags:. Never hashed, as no tag is.
 	defaultTag string
+	// defaultModel is the daemon's default-model (WithDefaultModel): the last model applyDefaults falls back to.
+	defaultModel string
+	// typeDefaults is the daemon's base-resource-type-defaults (WithTypeDefaults), by native type name.
+	typeDefaults TypeDefaults
+	// unjudged is WithRulesLeftToTheDaemon.
+	unjudged bool
+	// askUserWait is the daemon's default-ask-user-wait (DefaultAskUserWait). Never hashed, as no wait is.
+	askUserWait time.Duration
+	// webhookMaxBody is the daemon's max-webhook-body (CapWebhookBodies): beside the resource, not in its source:, which would start its version history over.
+	webhookMaxBody int64
 	// structuredVars names the vars a vars file gave as a YAML list or map (WithStructuredVars), read by Load before the parse: each lands as that structure where its ((name)) is a whole plain value.
 	structuredVars map[string]bool
 
@@ -60,6 +71,21 @@ type ParseOption func(*Config)
 // WithDefaultTag places every step and resource that would otherwise run on this machine as if it named tag; see visitPlacements.
 func WithDefaultTag(tag string) ParseOption {
 	return func(c *Config) { c.defaultTag = tag }
+}
+
+// WithDefaultModel gives an agent the daemon's model where the pipeline and $STEPS_MODEL name none.
+func WithDefaultModel(model string) ParseOption {
+	return func(c *Config) { c.defaultModel = model }
+}
+
+// WithRulesLeftToTheDaemon stops a load once the file decodes and its includes are read: all an upload needs, since only the daemon has the defaults that may complete the pipeline. What comes back is a Revision to send and the jobs as written, not a Config to run.
+func WithRulesLeftToTheDaemon() ParseOption {
+	return func(c *Config) { c.unjudged = true }
+}
+
+// WithTypeDefaults lays the daemon's defaults under the source: of every resource of the types they name.
+func WithTypeDefaults(defaults TypeDefaults) ParseOption {
+	return func(c *Config) { c.typeDefaults = defaults }
 }
 
 // WithStructuredVars names the vars whose value a vars file wrote as a YAML list or map, already rendered as one line of JSON: each lands as that list or map where its ((name)) is a whole plain value, which the text check (landAsText) would refuse. Structure the operator wrote as structure is meant; a string that reads as structure is the accident the check is for.
@@ -157,9 +183,17 @@ func parseQuietly(source []byte, name string, label string, fsys Files, logged b
 		return nil, fmt.Errorf("pipeline YAML %q: %w", label, err)
 	}
 
+	revision := Revision{Source: string(source)}.withIncludes(includes)
+	if cfg.unjudged {
+		cfg.Name, cfg.Revision = name, revision
+
+		return &cfg, nil
+	}
+
 	cfg.registerBuiltinAgents()
 	cfg.registerBuiltinTasks()
 	cfg.registerBuiltinResourceTypes()
+	cfg.applyTypeDefaults()
 
 	// After built-in registration, so a bare @builtin/<name> reference picks up the default model without an agents: entry.
 	cfg.applyDefaults()
@@ -183,7 +217,7 @@ func parseQuietly(source []byte, name string, label string, fsys Files, logged b
 
 	cfg.Name = name
 	// The revision covers the includes, not just the YAML: a run_file: decides what a step executes, so a hash over the file alone said "unchanged" for the edit that changed everything.
-	cfg.Revision = Revision{Source: string(source)}.withIncludes(includes)
+	cfg.Revision = revision
 	cfg.images = &imageAnswers{images: sync.OnceValue(cfg.localImages), uses: sync.OnceValue(cfg.usesImages)}
 
 	return &cfg, nil

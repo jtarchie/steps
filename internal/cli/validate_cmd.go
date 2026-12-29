@@ -136,20 +136,20 @@ func (v *ValidateCmd) hostProblems(cfg *config.Config) error {
 	return nil
 }
 
-// loadAsSet loads the pipeline under the daemon file's default-tag:, as a set would.
+// loadAsSet loads the pipeline under what the daemon's file loads every one under, as a set would.
 func (v *ValidateCmd) loadAsSet() (*config.Config, error) {
-	defaultTag := ""
+	var options []config.ParseOption
 
 	if v.Config != "" {
 		var err error
 
-		defaultTag, err = defaultTagFromConfigFile(v.Config)
+		options, err = loadOptionsFromConfigFile(v.Config)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	return v.Load(v.Pipeline, resolvePipelineName(v.Pipeline, v.Name), config.WithDefaultTag(defaultTag))
+	return v.Load(v.Pipeline, resolvePipelineName(v.Pipeline, v.Name), options...)
 }
 
 // fenceReport is what the daemon's fence: policy would do on a set under name: list as warnings what it accepts, and refuse what enforce would.
