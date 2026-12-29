@@ -327,6 +327,12 @@ func (r *Registry) giveBack(ctx context.Context, held *entry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	var left *leftoverError
+	// A registry with no owner is a one-shot command's, over before a second try; a closing daemon's next start sweeps.
+	if errors.As(err, &left) && r.owner != "" && !r.closed {
+		r.keeping.Go(func() { r.clearLeftover(held.source.URL, left) })
+	}
+
 	r.forget(held)
 	delete(r.live, held)
 	close(held.gone)
@@ -337,6 +343,37 @@ func (r *Registry) giveBack(ctx context.Context, held *entry) error {
 	}
 
 	return err
+}
+
+// leftoverError is a give-back that failed with something still billing which no later user can want, so removing it again is safe at any time; a machine is not one, since a sibling may have taken it up since.
+type leftoverError struct {
+	error
+
+	what   string
+	every  time.Duration
+	remove func(context.Context) error
+}
+
+func (e *leftoverError) Unwrap() error { return e.error }
+
+// clearLeftover tries until it is gone or the registry closes: a daemon that launches nothing more has no other sweep before its next start.
+func (r *Registry) clearLeftover(url string, left *leftoverError) {
+	tick := time.NewTicker(left.every)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-r.keepCtx.Done():
+			return
+		case <-tick.C:
+		}
+
+		if giveBack(r.keepCtx, left.remove) == nil {
+			slog.Info("worker.swept", "leftover", left.what, "worker", url, "action", "removed", "why", "its give-back failed earlier")
+
+			return
+		}
+	}
 }
 
 // forget stops handing this entry out, so the next user acquires fresh.

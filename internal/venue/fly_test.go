@@ -146,6 +146,7 @@ func newFakeFly(t *testing.T) *fakeFly {
 
 	previousBase, previousGraphQL, previousOpen := flyBaseURL, flyGraphQLURL, flyOpenTunnel
 	previousTimeout, previousPoll, previousDial := flyReadyTimeout, flyReadyPoll, flyDialTimeout
+	previousWait, previousRetry := flyVolumeWait, flyVolumeRetry
 	flyBaseURL, flyGraphQLURL = server.URL+"/", server.URL+"/graphql"
 	flyReadyTimeout, flyReadyPoll, flyDialTimeout = 5*time.Second, 20*time.Millisecond, 2*time.Second
 	flyOpenTunnel = func(_ context.Context, opts flydial.Options) (flyTunnel, error) {
@@ -160,6 +161,7 @@ func newFakeFly(t *testing.T) *fakeFly {
 	t.Cleanup(func() {
 		flyBaseURL, flyGraphQLURL, flyOpenTunnel = previousBase, previousGraphQL, previousOpen
 		flyReadyTimeout, flyReadyPoll, flyDialTimeout = previousTimeout, previousPoll, previousDial
+		flyVolumeWait, flyVolumeRetry = previousWait, previousRetry
 	})
 
 	return fake
@@ -1014,6 +1016,51 @@ func TestFlyRunsAStepInASharedAppAndGivesBackOnlyItsOwn(t *testing.T) {
 	err := leases.ReleaseAll(context.Background())
 	if err != nil {
 		t.Fatalf("ReleaseAll: %v", err)
+	}
+
+	fake.assertGaveBack(t, []string{"mach1"}, []string{"vol_1"})
+}
+
+// TestFlyADaemonRetriesAVolumeFlyWouldNotLetGo: past flyVolumeWait the job is told, and the daemon goes on trying, because one that launches nothing more would otherwise pay for the volume until its next start (steps#435).
+func TestFlyADaemonRetriesAVolumeFlyWouldNotLetGo(t *testing.T) {
+	fake := newFakeFly(t)
+	flyVolumeWait, flyVolumeRetry = 50*time.Millisecond, 20*time.Millisecond
+	fake.holdVolume = 1 << 30
+
+	sharedFlyApp(fake)
+
+	registry := NewRegistry("ownerid")
+	t.Cleanup(func() { _ = registry.Close(context.Background()) })
+
+	leases := registry.Leases(map[string]Worker{"box": mustParse(t, "fly://launch/?app=workers&idle=0s")})
+
+	_, err := leases.Resolve(context.Background(), "box")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = leases.ReleaseAll(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "deleting volume vol_1 in workers, which bills until it is gone") || !strings.Contains(err.Error(), "currently in use") {
+		t.Fatalf("ReleaseAll = %v, want the volume left billing and why", err)
+	}
+
+	fake.assertGaveBack(t, []string{"mach1"}, nil)
+
+	fake.mu.Lock()
+	fake.holdVolume = 2
+	fake.mu.Unlock()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		fake.mu.Lock()
+		gone := len(fake.volumeDeletes) > 0
+		fake.mu.Unlock()
+
+		if gone {
+			break
+		}
+
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	fake.assertGaveBack(t, []string{"mach1"}, []string{"vol_1"})

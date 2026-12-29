@@ -75,6 +75,8 @@ var (
 	// flyDialTimeout is short because a dial into a dead tunnel never answers, and waiting it out is what delays opening a new one.
 	flyDialTimeout = 10 * time.Second
 	flyVolumeWait  = time.Minute
+	// flyVolumeRetry spaces a daemon's later tries at a volume Fly held past flyVolumeWait.
+	flyVolumeRetry = 5 * time.Minute
 )
 
 // flyOrphanAge is how long a volume may sit with no Machine before it is a leftover: a launch attaches its volume seconds after creating it, and gives up inside acquireTimeout.
@@ -610,7 +612,19 @@ func (c *flyClient) deleteMachine(app, id, volume string) func(context.Context) 
 			return refused == nil || flyGone(refused), nil
 		})
 		if err != nil {
-			return fmt.Errorf("deleting volume %s in %s, which bills until it is gone: %w", volume, app, errors.Join(err, refused))
+			return &leftoverError{
+				error: fmt.Errorf("deleting volume %s in %s, which bills until it is gone: %w", volume, app, errors.Join(err, refused)),
+				what:  "volume " + volume,
+				every: flyVolumeRetry,
+				remove: func(ctx context.Context) error {
+					err := c.deleteVolume(ctx, app, volume)
+					if flyGone(err) {
+						return nil
+					}
+
+					return err
+				},
+			}
 		}
 
 		return nil

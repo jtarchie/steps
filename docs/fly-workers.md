@@ -200,7 +200,7 @@ fly volumes list -a ci-workers
 
 **`the token sees no app named …`** — `?app=` names an app that does not exist, or one the token is not for. The message carries the command that creates it.
 
-**`deleting volume … which bills until it is gone`** — under `?app=`, Fly kept refusing to delete a volume for a minute after its Machine was destroyed. Delete it by hand with `fly volumes destroy`; the next `steps web` start would also find it.
+**`deleting volume … which bills until it is gone`** — under `?app=`, Fly kept refusing to delete a volume for a minute after its Machine was destroyed. A daemon tries again every five minutes until it is gone, logs `worker.swept` when it is, and sweeps at its next start if it stops first. After a one-shot `steps run`, delete it by hand with `fly volumes destroy`, or leave it to the next launch into the app.
 
 **`creating a Fly app for …`** — the token cannot create apps: a deploy token, or a read-only one.
 
