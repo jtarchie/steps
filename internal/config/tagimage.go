@@ -52,43 +52,74 @@ func splitTag(image string) (string, string, bool) {
 	return repository, tag, err == nil && !strings.HasSuffix(image, ":")
 }
 
-// desugarTagImages turns each tag a task or agent step in a job's plan runs (after its tasks:/agents: entry) into a hidden registry-image resource, and points the step's image: at it, so the run checks the tag, gets its digest and runs that. A job-level hook keeps its tag: it is no build's step and has no get to name. Skipped when the pipeline replaces the built-in registry-image type, whose source the hidden resource would no longer mean.
+// desugarTagImages turns each tag a task or agent step in a job's plan runs (after its tasks:/agents: entry) into a hidden registry-image resource, and points the step's image: at it, so the run checks the tag, gets its digest and runs that. Skipped when the pipeline replaces the built-in registry-image type, whose source the hidden resource would no longer mean.
 func (c *Config) desugarTagImages() {
 	if c.nativeType(RegistryImageType) != RegistryImageType {
 		return
 	}
 
-	seen := map[string]bool{}
+	// A type, a server and an export keep their tag as written, which names what a resource's history belongs to; a run, poll or call swaps in the digest.
+	for _, image := range c.keptImages() {
+		c.declareImage(image)
+	}
 
 	for j := range c.Jobs {
-		isArtifact := c.lazyImageArtifacts(c.Jobs[j])
+		point := c.pointAtHiddenImage(c.lazyImageArtifacts(c.Jobs[j]))
 
 		for i := range c.Jobs[j].Plan {
-			_ = visitStepTree("", &c.Jobs[j].Plan[i], func(_ string, step *Step) error {
-				image := c.SourceImage(*step)
-				if !LooksUpTag(image) || isArtifact(image) {
-					return nil
-				}
-
-				repository, tag, ok := splitTag(image)
-				if !ok {
-					return nil
-				}
-
-				name := ImageResourceName(image)
-				step.Image = name
-
-				if !seen[name] {
-					seen[name] = true
-					c.imageResources = append(c.imageResources, Resource{
-						Name: name, Type: RegistryImageType, Source: map[string]any{"repository": repository, "tag": tag}, CheckTimeout: imageResourceCheckTimeout,
-					})
-				}
-
-				return nil
-			})
+			_ = visitStepTree("", &c.Jobs[j].Plan[i], point)
 		}
+
+		_ = c.Jobs[j].Hooks.Each(func(_ string, hook *Step) error { return visitStepTree("", hook, point) })
 	}
+}
+
+func (c *Config) pointAtHiddenImage(isArtifact func(string) bool) func(string, *Step) error {
+	return func(_ string, step *Step) error {
+		if image := c.SourceImage(*step); !isArtifact(image) {
+			if name, ok := c.declareImage(image); ok {
+				step.Image = name
+			}
+		}
+
+		return nil
+	}
+}
+
+func (c *Config) keptImages() []string {
+	images := make([]string, 0, len(c.ResourceTypes)+len(c.MCPServers)+len(c.MCPExports))
+
+	for _, resourceType := range c.ResourceTypes {
+		images = append(images, resourceType.Image)
+	}
+
+	for _, server := range c.MCPServers {
+		images = append(images, server.Image)
+	}
+
+	for _, export := range c.MCPExports {
+		images = append(images, export.Image)
+	}
+
+	return images
+}
+
+// declareImage makes image's hidden resource, once, and answers its name; ok is false for an image no check looks up.
+func (c *Config) declareImage(image string) (string, bool) {
+	repository, tag, ok := splitTag(image)
+	if !ok || !LooksUpTag(image) {
+		return "", false
+	}
+
+	name := ImageResourceName(image)
+
+	if !slices.ContainsFunc(c.imageResources, func(r Resource) bool { return r.Name == name }) {
+		c.imageResources = append(c.imageResources, Resource{
+			Name: name, Type: RegistryImageType, Source: map[string]any{"repository": repository, "tag": tag}, CheckTimeout: imageResourceCheckTimeout,
+		})
+	}
+
+	return name, true
 }
 
 // SourceImage is the image step runs in as the pipeline wrote it: its own image:, else its tasks:/agents: entry's. "" for a step that runs none, or is no task or agent.
@@ -153,12 +184,110 @@ func (c *Config) ImageUses(jobName string) []ImageUse {
 		return nil
 	})
 
+	var resources []string
+
+	_ = job.visitSteps(func(_ string, step *Step) error {
+		resources = append(resources, step.GetResourceName(), step.PutResourceName())
+
+		return nil
+	})
+
+	for _, use := range c.TypeImageUses(resources) {
+		local[use.Resource] = true
+	}
+
+	for _, server := range c.MCPServers {
+		if reached, _ := c.jobReachesMCPServer(*job, server.Name); reached && c.keptImage(server.Image) != "" {
+			local[c.keptImage(server.Image)] = true
+		}
+	}
+
 	uses := make([]ImageUse, 0, len(local))
 	for _, name := range slices.Sorted(maps.Keys(local)) {
 		uses = append(uses, ImageUse{Resource: name, Image: c.WrittenImage(name), Local: local[name]})
 	}
 
 	return uses
+}
+
+// TypeImageUses are the hidden image resources the types of the named resources run from, sorted by name; a name that is no resource, or whose type runs no looked-up tag, adds none.
+func (c *Config) TypeImageUses(resources []string) []ImageUse {
+	names := map[string]bool{}
+
+	for _, name := range resources {
+		resource, err := c.FindResource(name)
+		if name == "" || err != nil {
+			continue
+		}
+
+		resourceType, err := c.FindResourceType(resource.Type)
+		if err != nil {
+			continue
+		}
+
+		if hidden := c.keptImage(resourceType.Image); hidden != "" {
+			names[hidden] = true
+		}
+
+		if resourceType.Config.MCP == nil {
+			continue
+		}
+
+		server, err := c.FindMCPServer(resourceType.Config.MCP.Server)
+		if err == nil && c.keptImage(server.Image) != "" {
+			names[c.keptImage(server.Image)] = true
+		}
+	}
+
+	uses := make([]ImageUse, 0, len(names))
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		uses = append(uses, ImageUse{Resource: name, Image: c.WrittenImage(name), Local: true})
+	}
+
+	return uses
+}
+
+// keptImage is the hidden resource of a tag whose owner keeps it as written (a resource type, an mcp_servers: entry, an MCP export), or "" for an image no run looks up.
+func (c *Config) keptImage(image string) string {
+	hidden := ImageResourceName(image)
+	if image == "" || !slices.ContainsFunc(c.imageResources, func(r Resource) bool { return r.Name == hidden }) {
+		return ""
+	}
+
+	return hidden
+}
+
+// ExportImageUse is the hidden image resource an MCP export's commands run from, if its image: is a tag a check looks up.
+func (c *Config) ExportImageUse(image string) (ImageUse, bool) {
+	hidden := c.keptImage(image)
+
+	return ImageUse{Resource: hidden, Image: image, Local: true}, hidden != ""
+}
+
+// WithTypeImages is c with each resource type and mcp_servers: entry whose image: tag is a key of references running that reference instead, a type's tag kept as what its resources' history belongs to; c itself when none is.
+func (c *Config) WithTypeImages(references map[string]string) *Config {
+	if !slices.ContainsFunc(c.ResourceTypes, func(rt ResourceType) bool { return references[rt.Image] != "" }) &&
+		!slices.ContainsFunc(c.MCPServers, func(server MCPServer) bool { return references[server.Image] != "" }) {
+		return c
+	}
+
+	pinned := *c
+	pinned.ResourceTypes = slices.Clone(c.ResourceTypes)
+	pinned.MCPServers = slices.Clone(c.MCPServers)
+
+	for i, resourceType := range pinned.ResourceTypes {
+		if reference := references[resourceType.Image]; reference != "" {
+			pinned.ResourceTypes[i].ImageTag, pinned.ResourceTypes[i].Image = resourceType.Image, reference
+		}
+	}
+
+	for i, server := range pinned.MCPServers {
+		if reference := references[server.Image]; reference != "" {
+			pinned.MCPServers[i].Image = reference
+		}
+	}
+
+	return &pinned
 }
 
 // validateImageResourceNames keeps the hidden resources' prefix out of every name a pipeline writes, so no resource or get of its own can be mistaken for one.

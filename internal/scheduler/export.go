@@ -24,5 +24,5 @@ var ErrRateLimited = pipeline.ErrRateLimited //nolint:gochecknoglobals // a re-e
 
 // ServeExport builds one of target's exports under its current configuration. The caller owns the result and closes it when the configuration moves on.
 func (r *LocalRunner) ServeExport(ctx context.Context, target *Pipeline, export config.MCPExport, hooks ExportHooks) (*ExportServer, error) {
-	return pipeline.NewExportServer(ctx, target.Config(), export, hooks) //nolint:wrapcheck // the export names itself
+	return pipeline.NewExportServer(ctx, target.Config(), target.Store, export, hooks) //nolint:wrapcheck // the export names itself
 }

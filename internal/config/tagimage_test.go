@@ -66,6 +66,7 @@ func TestATagAStepRunsBecomesAHiddenImageResourceItGets(t *testing.T) {
 		{Resource: ImageResourceName("busybox"), Image: "busybox", Local: false},
 		{Resource: ImageResourceName("golang:1.23"), Image: "golang:1.23", Local: true},
 		{Resource: ImageResourceName("localhost:5000/tools/alpine:3"), Image: "localhost:5000/tools/alpine:3", Local: true},
+		{Resource: ImageResourceName("ubuntu:24.04"), Image: "ubuntu:24.04", Local: true},
 	}
 
 	slices.SortFunc(want, func(a, b ImageUse) int { return strings.Compare(a.Resource, b.Resource) })
@@ -105,8 +106,8 @@ func TestOnlyAPlanStepsOwnTagIsPointedAtItsHiddenResource(t *testing.T) {
 		}
 	}
 
-	if cfg.Jobs[0].Hooks.Ensure.Image != "ubuntu:24.04" {
-		t.Errorf("the job-level hook's image = %q, want its tag kept: it is no build's step", cfg.Jobs[0].Hooks.Ensure.Image)
+	if want := ImageResourceName("ubuntu:24.04"); cfg.Jobs[0].Hooks.Ensure.Image != want {
+		t.Errorf("the job-level hook's image = %q, want it pointed at %q as a plan step's is (#404)", cfg.Jobs[0].Hooks.Ensure.Image, want)
 	}
 }
 
@@ -202,5 +203,67 @@ func TestImageResourceNamesStayApartAndArtifactSafe(t *testing.T) {
 		if err != nil {
 			t.Errorf("%q: %v; the get's directory is named after it", name, err)
 		}
+	}
+}
+
+// TestATypesTagIsCheckedByWhatUsesItAndKeepsItsResourcesHistory: a type's tag becomes a hidden resource its users check, and running the digest moves no resource's history, which belongs to the tag as written (#404).
+func TestATypesTagIsCheckedByWhatUsesItAndKeepsItsResourcesHistory(t *testing.T) {
+	t.Parallel()
+
+	cfg := loadOK(t, `
+resource_types:
+- name: marked
+  image: example.com/marked:1
+  config: {check: "echo '[]'"}
+- name: pinned
+  image: example.com/pinned:1@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  config: {check: "echo '[]'"}
+resources:
+- {name: src, type: marked, source: {}}
+- {name: fixed, type: pinned, source: {}}
+- {name: unused, type: marked, source: {}}
+jobs:
+- name: build
+  plan:
+  - get: src
+  - get: fixed
+  - task: noop
+    run: "true"
+`)
+
+	hidden := ImageResourceName("example.com/marked:1")
+	want := []ImageUse{{Resource: hidden, Image: "example.com/marked:1", Local: true}}
+
+	if got := cfg.ImageUses("build"); !slices.Equal(got, want) {
+		t.Errorf("ImageUses(build) = %v, want only the tag its get's type runs: %v", got, want)
+	}
+
+	if got := cfg.TypeImageUses([]string{"fixed", "nope", ""}); len(got) != 0 {
+		t.Errorf("TypeImageUses(a pinned type, no resource) = %v, want none to check", got)
+	}
+
+	before, err := cfg.ResourceConfigHashes()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pinned := cfg.WithTypeImages(map[string]string{"example.com/marked:1": "example.com/marked@sha256:1111"})
+
+	resourceType, err := pinned.FindResourceType("marked")
+	if err != nil || resourceType.Image != "example.com/marked@sha256:1111" {
+		t.Fatalf("the pinned type runs %v (%v), want the digest", resourceType, err)
+	}
+
+	if original, _ := cfg.FindResourceType("marked"); original.Image != "example.com/marked:1" {
+		t.Errorf("pinning changed the loaded config's type to %q", original.Image)
+	}
+
+	after, err := pinned.ResourceConfigHashes()
+	if err != nil || !maps.Equal(before, after) {
+		t.Errorf("resource config hashes moved with the digest (%v): %v -> %v; want each history kept", err, before, after)
+	}
+
+	if cfg.WithTypeImages(map[string]string{"other:1": "other@sha256:2"}) != cfg {
+		t.Error("a config no reference applies to was copied")
 	}
 }

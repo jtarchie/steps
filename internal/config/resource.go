@@ -4,6 +4,7 @@ package config
 // referenced resource exists, and lookup by name.
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +24,8 @@ type ResourceType struct {
 	Image string `yaml:"image,omitempty"`
 	// ContainerImage is a built-in's image for a worker that only runs containers, used when Image is empty; no YAML can set it, and it is outside the version history's hash, so placing a resource on such a worker keeps its history.
 	ContainerImage string `json:"-" yaml:"-"`
+	// ImageTag is the tag Image was written as, once a run or poll swapped in the digest it names (WithTypeImages); no YAML can set it. Never hashed: Image is what runs and is keyed.
+	ImageTag string `json:"-" yaml:"-"`
 	// Env names host environment variables check/in/out are allowed to see,
 	// on top of the always-allowed baseline (see shell.HostEnv). Names only —
 	// see validateEnvValues. This is how a resource type reaches a registry
@@ -699,7 +702,7 @@ func (c *Config) ResourceConfigHashes() (map[string]string, error) {
 
 		resourceType, err := c.FindResourceType(resource.Type)
 		if err == nil {
-			identity["image"] = resourceType.Image
+			identity["image"] = cmp.Or(resourceType.ImageTag, resourceType.Image)
 		}
 
 		encoded, err := json.Marshal(identity)

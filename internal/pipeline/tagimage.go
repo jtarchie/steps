@@ -100,7 +100,10 @@ func tagImagesFrom(ctx context.Context) map[string]tagImage {
 
 // checkTagImages checks every hidden image resource jobName runs, once for the whole run, and files what the check found. A check that fails never fails the run here: the step's own get row reports it. pull is false for a plan, which may ask but never fetches.
 func checkTagImages(ctx context.Context, cfg *config.Config, st store.Versions, jobName string, daemon localDaemon, pull bool) context.Context {
-	uses := cfg.ImageUses(jobName)
+	return checkImageUses(ctx, cfg, st, cfg.ImageUses(jobName), daemon, pull)
+}
+
+func checkImageUses(ctx context.Context, cfg *config.Config, st store.Versions, uses []config.ImageUse, daemon localDaemon, pull bool) context.Context {
 	if len(uses) == 0 {
 		return ctx
 	}
@@ -240,6 +243,24 @@ func withReference(image tagImage) tagImage {
 	}
 
 	return image
+}
+
+// PinTypeImages checks the image: tag the type of each named resource runs from, as Concourse checks a type each time one of its resources is used, and answers cfg with those types running the digest found (steps#404).
+func PinTypeImages(ctx context.Context, cfg *config.Config, st store.Versions, resources []string) *config.Config {
+	return pinTypeImages(checkImageUses(ctx, cfg, st, cfg.TypeImageUses(resources), shellDaemon{}, true), cfg)
+}
+
+// pinTypeImages is cfg with its resource types running what ctx's checks resolved their tags to.
+func pinTypeImages(ctx context.Context, cfg *config.Config) *config.Config {
+	references := map[string]string{}
+
+	for name, image := range tagImagesFrom(ctx) {
+		if image.err == nil {
+			references[cfg.WrittenImage(name)] = image.reference
+		}
+	}
+
+	return cfg.WithTypeImages(references)
 }
 
 // recordedTagImages is what a plan knows of jobName's hidden image resources without checking: the digest each last named.

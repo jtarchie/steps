@@ -31,7 +31,7 @@ jobs:
 `)
 
 	err := stepsRun(t, []string{"run", path, "--job", "build"})
-	if err == nil || !strings.Contains(err.Error(), `ls-remote`) || !strings.Contains(err.Error(), `failed in image "alpine:3"`) || !strings.Contains(err.Error(), "status 127") {
+	if err == nil || !strings.Contains(err.Error(), `ls-remote`) || !strings.Contains(err.Error(), `failed in image "alpine`) || !strings.Contains(err.Error(), "status 127") {
 		t.Fatalf("run = %v, want the built-in's check to fail inside alpine:3, which has no git", err)
 	}
 }
@@ -51,7 +51,7 @@ func TestGitHubCheckoutGitRunsInTheImageItIsGiven(t *testing.T) {
 	pipeline := "resource_types:\n- name: github-prs\n  image: alpine:3\n" + gitPRPipeline(fake, repo, marker)
 
 	err := stepsRun(t, []string{"run", writePipeline(t, dir, pipeline), "--job", "look"})
-	if err == nil || !strings.Contains(err.Error(), `git binary in image "alpine:3"`) {
+	if err == nil || !strings.Contains(err.Error(), `git binary in image "alpine`) {
 		t.Fatalf("run = %v, want the clone to fail inside alpine:3, which has no git", err)
 	}
 }

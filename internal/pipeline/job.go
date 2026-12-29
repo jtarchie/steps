@@ -127,6 +127,7 @@ func RunJob(ctx context.Context, cfg *config.Config, job *config.Job, st store.S
 
 	// Once per run, before preflight and planning, so every step, build and worker of it runs the one digest each tag named.
 	ctx = checkTagImages(ctx, cfg, st, job.Name, shellDaemon{}, true)
+	cfg = pinTypeImages(ctx, cfg)
 
 	bw, err := provider.NewBuild(ctx, job.Name)
 	if err != nil {

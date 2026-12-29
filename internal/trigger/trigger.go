@@ -318,6 +318,8 @@ func checkRequested(ctx context.Context, cfg *config.Config, st PollStore, ask c
 
 // backfillFrom checks a resource from a version a person named and files what the check reports ahead of history (store.Versions.BackfillVersions). It moves no cursor, records no check error and enqueues nothing: the ask was to make older versions reachable, and a mistyped version is not a failing resource.
 func backfillFrom(ctx context.Context, cfg *config.Config, st PollStore, name string, from map[string]any) (added int, err error) {
+	cfg = pipeline.PinTypeImages(ctx, cfg, st, []string{name})
+
 	call, err := checkCall(ctx, cfg, st, name)
 	if err != nil {
 		return 0, fmt.Errorf("trigger resource %q: %w", name, err)
@@ -548,6 +550,7 @@ func pollOnce(ctx context.Context, cfg *config.Config, st PollStore) ([]string, 
 // that first check — this keeps a fresh (or freshly lost) state db from
 // mass-triggering every job on daemon startup.
 func pollResources(ctx context.Context, cfg *config.Config, st PollStore, names []string) ([]string, error) {
+	cfg = pipeline.PinTypeImages(ctx, cfg, st, names)
 	observed := map[string]observedResource{}
 
 	var failures []error

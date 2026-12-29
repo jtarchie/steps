@@ -42,6 +42,7 @@ func Explain(ctx context.Context, cfg *config.Config, job *config.Job, pinned ma
 
 	// Read, never checked: a plan reports from what is recorded.
 	ctx = recordedTagImages(ctx, cfg, st, job.Name)
+	cfg = pinTypeImages(ctx, cfg)
 
 	// RunJob's sequence minus what a run does with it: no refresh (a plan
 	// reports from what is recorded), no cursor lock and no take (a plan takes

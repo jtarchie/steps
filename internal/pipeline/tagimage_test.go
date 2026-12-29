@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
@@ -232,5 +233,62 @@ func TestATagThatCouldNotBeHadFailsTheStepItServes(t *testing.T) {
 	_, err := tagImageRow(t, map[string]tagImage{"golang:1.23": {err: errors.New("both failed")}})
 	if err == nil || !strings.Contains(err.Error(), "both failed") {
 		t.Errorf("fetchTagImage = %v, want the lookup's failure to fail the step", err)
+	}
+}
+
+type movingResolver struct {
+	digest *string
+	asked  *int
+}
+
+func (m movingResolver) ImageDigest(context.Context, string) (string, error) {
+	*m.asked++
+
+	return *m.digest, nil
+}
+
+// TestAnExportsCallRunsTheDigestItsTagNamesCheckedAtMostOncePerInterval: the runner spec a call is handed carries the digest, a call inside the interval asks no registry, and one after it runs what the tag moved to (#404).
+func TestAnExportsCallRunsTheDigestItsTagNamesCheckedAtMostOncePerInterval(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Parse([]byte(`
+mcp_exports:
+- name: shell
+  access: "true"
+  image: example.com/tools:1
+  tools:
+  - {name: where, description: Say where this runs, run: pwd}
+jobs:
+- name: build
+  plan:
+  - task: noop
+    run: "true"
+`), "p", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digest, asked, now := onlineDigest, 0, time.Unix(0, 0)
+	ctx := WithImageResolver(t.Context(), movingResolver{digest: &digest, asked: &asked})
+	pins := &exportPins{cfg: cfg, every: time.Minute, now: func() time.Time { return now }, checked: map[string]exportPin{}}
+
+	if got := pins.pinned(ctx, "example.com/tools:1"); got != "example.com/tools@"+onlineDigest {
+		t.Fatalf("the call runs %q, want the tag's digest", got)
+	}
+
+	digest = localID
+
+	if got := pins.pinned(ctx, "example.com/tools:1"); got != "example.com/tools@"+onlineDigest || asked != 1 {
+		t.Errorf("a call inside the interval runs %q after %d checks, want the digest held and one check", got, asked)
+	}
+
+	now = now.Add(time.Minute)
+
+	if got := pins.pinned(ctx, "example.com/tools:1"); got != "example.com/tools@"+localID {
+		t.Errorf("a call after the interval runs %q, want the digest the tag moved to", got)
+	}
+
+	if got := pins.pinned(ctx, "example.com/other:1"); got != "example.com/other:1" || asked != 2 {
+		t.Errorf("an image the export does not name runs %q after %d checks, want it untouched and unasked", got, asked)
 	}
 }
