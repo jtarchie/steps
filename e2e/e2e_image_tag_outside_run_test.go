@@ -219,6 +219,22 @@ jobs:
 		t.Errorf("src's row = %q, want its type, state, version and the image@digest its type runs", got)
 	}
 
+	page := func(resource string) string {
+		_, body := httpGet(t, "http://"+served.addr+"/p/"+name+"/resources/"+resource)
+		_, meta, _ := strings.Cut(body, `id="resource-meta"`)
+		meta, _, _ = strings.Cut(meta, "</div>")
+
+		return meta
+	}
+
+	if got := page("src"); !strings.Contains(got, "runs in <code>"+image+"@"+digest+"</code>") {
+		t.Errorf("src's page says %q, want the image@digest its type runs", got)
+	}
+
+	if got := page("host"); strings.Contains(got, "runs in") {
+		t.Errorf("host's page says %q, want no image for a type that runs on none", got)
+	}
+
 	if got := rows["host"]; len(got) == 0 || got[len(got)-1] != "-" {
 		t.Errorf("host's row = %q, want no image for a type that runs on none", got)
 	}
