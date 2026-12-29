@@ -243,7 +243,7 @@ func (m *MCPToolsCmd) Run(streams Streams) error {
 		return err
 	}
 
-	tools, err := stepsmcp.ListServerTools(ctx, cfg.Name, *srv)
+	tools, err := stepsmcp.ListServerTools(ctx, cfg.Name, pipeline.PinServerImage(ctx, cfg, nil, *srv))
 	if err != nil {
 		return fmt.Errorf("could not list tools: %w", err)
 	}

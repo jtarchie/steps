@@ -25,6 +25,8 @@ type ImageUse struct {
 	Resource string
 	Image    string
 	Local    bool
+	// Username and PasswordEnv are the login of the resource type running the tag, for the check: a private type's tag asked for anonymously is never found.
+	Username, PasswordEnv string
 }
 
 // LooksUpTag reports whether image is a tag a run looks up: not empty, not pinned with @, not a template or a ((.:name)) a load_var: fills in.
@@ -99,6 +101,13 @@ func (c *Config) keptImages() []string {
 
 	for _, export := range c.MCPExports {
 		images = append(images, export.Image)
+
+		for _, spec := range export.Tools {
+			agent, err := c.FindAgent(spec.Agent)
+			if err == nil && agent != nil {
+				images = append(images, agent.Image)
+			}
+		}
 	}
 
 	return images
@@ -192,8 +201,11 @@ func (c *Config) ImageUses(jobName string) []ImageUse {
 		return nil
 	})
 
+	logins := map[string]ImageUse{}
+
 	for _, use := range c.TypeImageUses(resources) {
 		local[use.Resource] = true
+		logins[use.Resource] = use
 	}
 
 	for _, server := range c.MCPServers {
@@ -204,7 +216,8 @@ func (c *Config) ImageUses(jobName string) []ImageUse {
 
 	uses := make([]ImageUse, 0, len(local))
 	for _, name := range slices.Sorted(maps.Keys(local)) {
-		uses = append(uses, ImageUse{Resource: name, Image: c.WrittenImage(name), Local: local[name]})
+		login := logins[name]
+		uses = append(uses, ImageUse{Resource: name, Image: c.WrittenImage(name), Local: local[name], Username: login.Username, PasswordEnv: login.PasswordEnv})
 	}
 
 	return uses
@@ -212,7 +225,7 @@ func (c *Config) ImageUses(jobName string) []ImageUse {
 
 // TypeImageUses are the hidden image resources the types of the named resources run from, sorted by name; a name that is no resource, or whose type runs no looked-up tag, adds none.
 func (c *Config) TypeImageUses(resources []string) []ImageUse {
-	names := map[string]bool{}
+	names := map[string]ImageUse{}
 
 	for _, name := range resources {
 		resource, err := c.FindResource(name)
@@ -225,26 +238,44 @@ func (c *Config) TypeImageUses(resources []string) []ImageUse {
 			continue
 		}
 
-		if hidden := c.keptImage(resourceType.Image); hidden != "" {
-			names[hidden] = true
-		}
-
-		if resourceType.Config.MCP == nil {
-			continue
-		}
-
-		server, err := c.FindMCPServer(resourceType.Config.MCP.Server)
-		if err == nil && c.keptImage(server.Image) != "" {
-			names[c.keptImage(server.Image)] = true
-		}
+		c.addTypeImages(names, *resourceType)
 	}
 
 	uses := make([]ImageUse, 0, len(names))
+
 	for _, name := range slices.Sorted(maps.Keys(names)) {
-		uses = append(uses, ImageUse{Resource: name, Image: c.WrittenImage(name), Local: true})
+		use := names[name]
+		use.Resource, use.Image, use.Local = name, c.WrittenImage(name), true
+		uses = append(uses, use)
 	}
 
 	return uses
+}
+
+// addTypeImages adds the looked-up tags one type runs from to uses, keeping the first login a shared tag came with.
+func (c *Config) addTypeImages(uses map[string]ImageUse, resourceType ResourceType) {
+	if hidden := c.keptImage(resourceType.Image); hidden != "" {
+		use := uses[hidden]
+		if use.Username == "" {
+			use.Username, use.PasswordEnv = resourceType.PullLogin()
+		}
+
+		uses[hidden] = use
+	}
+
+	if resourceType.Config.MCP == nil {
+		return
+	}
+
+	server, err := c.FindMCPServer(resourceType.Config.MCP.Server)
+	if err != nil {
+		return
+	}
+
+	if hidden := c.keptImage(server.Image); hidden != "" {
+		use := uses[hidden]
+		uses[hidden] = use
+	}
 }
 
 // keptImage is the hidden resource of a tag whose owner keeps it as written (a resource type, an mcp_servers: entry, an MCP export), or "" for an image no run looks up.
@@ -255,6 +286,48 @@ func (c *Config) keptImage(image string) string {
 	}
 
 	return hidden
+}
+
+// ServerImageUse is the hidden image resource an mcp_servers: entry's command runs in, if its image: is a tag a check looks up.
+func (c *Config) ServerImageUse(server MCPServer) (ImageUse, bool) {
+	return c.ExportImageUse(server.Image)
+}
+
+// ExportServers are the mcp_servers: entries an export's tools reach, itself or through the agents it hands work to.
+func (c *Config) ExportServers(export MCPExport) []MCPServer {
+	var agents []string
+
+	for _, spec := range export.Tools {
+		if spec.Agent != "" {
+			agents = append(agents, spec.Agent)
+		}
+	}
+
+	granted := slices.Clone(export.Tools)
+
+	for _, name := range c.withSubAgents(agents) {
+		agent, err := c.FindAgent(name)
+		if err == nil && agent != nil {
+			granted = append(granted, agent.Tools...)
+		}
+	}
+
+	return slices.DeleteFunc(slices.Clone(c.MCPServers), func(server MCPServer) bool { return !grantsMCPServer(granted, server.Name) })
+}
+
+// ResourceTypeImage is the image: the named resource's type runs from as the pipeline wrote it, and the hidden resource filing the digests its tag has named; both empty for a type on no image, hidden alone for one nothing looks up.
+func (c *Config) ResourceTypeImage(resource string) (image, hidden string) {
+	found, err := c.FindResource(resource)
+	if err != nil {
+		return "", ""
+	}
+
+	resourceType, err := c.FindResourceType(found.Type)
+	if err != nil {
+		return "", ""
+	}
+
+	return resourceType.Image, c.keptImage(resourceType.Image)
 }
 
 // ExportImageUse is the hidden image resource an MCP export's commands run from, if its image: is a tag a check looks up.

@@ -84,6 +84,7 @@ steps pipeline pause -p app              # stop polling, admitting and triggerin
 steps pipeline unpause -p app
 steps jobs pause build -p app            # stop one job; the others go on
 steps jobs unpause build -p app
+steps resources -p app                   # each resource's state, newest version and type image
 steps resources check repo -p app        # check one resource now, polled or not
 steps resources check repo -p app --from ref=abc123   # file the versions from an older one on
 steps pipeline rename -p app --to legacy # keeps the history and its mcp logins

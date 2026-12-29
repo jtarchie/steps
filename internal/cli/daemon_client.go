@@ -205,6 +205,26 @@ func (c *daemonClient) list() ([]web.PipelineSummary, error) {
 	return rows, nil
 }
 
+func (c *daemonClient) resources(name pipelineName) ([]web.ResourceJSON, error) {
+	status, body, err := c.do(http.MethodGet, pipelinePath(name, "resources"), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if status != http.StatusOK {
+		return nil, daemonError(c.target, status, body)
+	}
+
+	var rows []web.ResourceJSON
+
+	err = json.Unmarshal(body, &rows)
+	if err != nil {
+		return nil, fmt.Errorf("could not read the daemon's answer: %w", err)
+	}
+
+	return rows, nil
+}
+
 func (c *daemonClient) set(name pipelineName, req web.SetRequest) (web.SetResult, error) {
 	var result web.SetResult
 

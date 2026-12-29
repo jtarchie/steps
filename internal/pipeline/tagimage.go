@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -121,7 +123,7 @@ func checkImageUses(ctx context.Context, cfg *config.Config, st store.Versions, 
 
 		image := checkTag(ctx, cfg, st, resolver, *resource, use)
 		if image.err != nil {
-			image = fallBack(ctx, st, daemon, *resource, use, image.err, pull)
+			image = fallBack(ctx, cfg, st, daemon, *resource, use, image.err, pull)
 		}
 
 		images[use.Resource] = withReference(image)
@@ -134,6 +136,9 @@ func checkImageUses(ctx context.Context, cfg *config.Config, st store.Versions, 
 func checkTag(ctx context.Context, cfg *config.Config, st store.Versions, resolver ImageResolver, resource config.Resource, use config.ImageUse) tagImage {
 	checkCtx, cancel := context.WithTimeout(ctx, resource.CheckLimit())
 	defer cancel()
+
+	declared := resource.Source
+	resource = withUseLogin(resource, use)
 
 	checkCtx = context.WithValue(checkCtx, imageCheckKey{}, func(ctx context.Context) (string, error) {
 		return registryCheck(ctx, cfg, resource)
@@ -153,7 +158,19 @@ func checkTag(ctx context.Context, cfg *config.Config, st store.Versions, resolv
 		}
 	}
 
-	return tagImage{fetched: config.Fetched{Source: resource.Source, Version: version}, shown: use.Image + "@" + digest}
+	return tagImage{fetched: config.Fetched{Source: declared, Version: version}, shown: use.Image + "@" + digest}
+}
+
+// withUseLogin is resource asked for with the login of the type running it; the filed version keeps the source as declared, so a login moves no cache key.
+func withUseLogin(resource config.Resource, use config.ImageUse) config.Resource {
+	if use.Username == "" {
+		return resource
+	}
+
+	resource.Source = maps.Clone(resource.Source)
+	resource.Source["username"], resource.Source["password_env"] = use.Username, use.PasswordEnv
+
+	return resource
 }
 
 func registryCheck(ctx context.Context, cfg *config.Config, resource config.Resource) (string, error) {
@@ -177,7 +194,7 @@ func registryCheck(ctx context.Context, cfg *config.Config, resource config.Reso
 }
 
 // fallBack is a check that failed: the digest last filed, as a get builds from recorded history when its refresh fails; else the daemon's own copy, or what it pulls by tag, hashed by the registry digest an online run would use where the copy has one.
-func fallBack(ctx context.Context, st store.Versions, daemon localDaemon, resource config.Resource, use config.ImageUse, checkErr error, pull bool) tagImage {
+func fallBack(ctx context.Context, cfg *config.Config, st store.Versions, daemon localDaemon, resource config.Resource, use config.ImageUse, checkErr error, pull bool) tagImage {
 	slog.WarnContext(ctx, "job.image.check_failed", "image", use.Image, "error", checkErr)
 
 	failed := fmt.Sprintf("the registry could not say what %s names (%v)", use.Image, checkErr)
@@ -195,6 +212,11 @@ func fallBack(ctx context.Context, st store.Versions, daemon localDaemon, resour
 	// A worker's daemon cannot be asked before the step reaches it, so a placed-only image runs the tag as that daemon finds it.
 	if !use.Local {
 		return tagImage{fetched: config.Fetched{Source: resource.Source, Reference: use.Image}, shown: use.Image, notes: []string{failed + "; the worker's daemon pulls the tag"}}
+	}
+
+	username, password, err := rsrc.RegistryLogin(ctx, cfg, withUseLogin(resource, use))
+	if err == nil && username != "" {
+		ctx = shell.WithPullLogin(ctx, use.Image, username, password)
 	}
 
 	return localTag(ctx, daemon, resource, use.Image, failed, checkErr, pull)
@@ -248,6 +270,29 @@ func withReference(image tagImage) tagImage {
 // PinTypeImages checks the image: tag the type of each named resource runs from, as Concourse checks a type each time one of its resources is used, and answers cfg with those types running the digest found (steps#404).
 func PinTypeImages(ctx context.Context, cfg *config.Config, st store.Versions, resources []string) *config.Config {
 	return pinTypeImages(checkImageUses(ctx, cfg, st, cfg.TypeImageUses(resources), shellDaemon{}, true), cfg)
+}
+
+// PinServerImages checks the image: tag of each named mcp_servers: entry for a connection made outside a run (a probe, an export), and answers cfg with them running the digest found. It pulls nothing: starting the server does, inside the caller's own timeout.
+func PinServerImages(ctx context.Context, cfg *config.Config, st store.Versions, servers ...config.MCPServer) *config.Config {
+	var uses []config.ImageUse
+
+	for _, server := range servers {
+		if use, ok := cfg.ServerImageUse(server); ok && !slices.Contains(uses, use) {
+			uses = append(uses, use)
+		}
+	}
+
+	return pinTypeImages(checkImageUses(ctx, cfg, st, uses, shellDaemon{}, false), cfg)
+}
+
+// PinServerImage is PinServerImages for one server, answered as that server.
+func PinServerImage(ctx context.Context, cfg *config.Config, st store.Versions, server config.MCPServer) config.MCPServer {
+	pinned, err := PinServerImages(ctx, cfg, st, server).FindMCPServer(server.Name)
+	if err != nil {
+		return server
+	}
+
+	return *pinned
 }
 
 // pinTypeImages is cfg with its resource types running what ctx's checks resolved their tags to.

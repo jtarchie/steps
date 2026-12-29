@@ -32,6 +32,12 @@ import (
 func pushMarked(t *testing.T, ref, marker string) string {
 	t.Helper()
 
+	return pushMarkedAs(t, ref, marker, authn.Anonymous)
+}
+
+func pushMarkedAs(t *testing.T, ref, marker string, auth authn.Authenticator) string {
+	t.Helper()
+
 	rootfs, os, arch := testdocker.RootFS(t, pullTestImage)
 
 	base, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(rootfs)), nil })
@@ -58,7 +64,7 @@ func pushMarked(t *testing.T, ref, marker string) string {
 	transport = transport.Clone()
 	t.Cleanup(transport.CloseIdleConnections)
 
-	err = remote.Write(tag, image, remote.WithContext(t.Context()), remote.WithTransport(transport), remote.WithAuth(authn.Anonymous))
+	err = remote.Write(tag, image, remote.WithContext(t.Context()), remote.WithTransport(transport), remote.WithAuth(auth))
 	if err != nil {
 		t.Fatalf("pushing %s: %v", ref, err)
 	}

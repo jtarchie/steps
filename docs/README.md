@@ -88,6 +88,8 @@ steps jobs -p <name>        list jobs the circuit breaker is holding, and
                             (steps jobs release <job> -p <name> clears one;
                             steps jobs pause|unpause <job> -p <name> stops
                             and restarts one job on a daemon)
+steps resources -p <name>   list a daemon's resources: state, newest version
+                            and the image each type runs from
 steps resources check <resource> -p <name>
                             ask a daemon to check one resource now, whether
                             or not anything polls it (--from key=value

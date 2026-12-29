@@ -110,7 +110,7 @@ jobs:
 - **One container per connection**, removed when the step (or the `check`/`in`/`out` call) ends. It is created over this machine's docker daemon, whatever `tags:` the agent has.
 - **The container sees the image's own environment**, not the host allowlist above.
 - **No step directory is mounted.** An absolute `cwd:` is a directory in the container; a relative one is refused at load.
-- `steps mcp list --offline` cannot say whether the command exists in an image it has not pulled, so the row reads `runs in image …` until a probe connects.
+- `steps mcp list` and the web's mcp tab do not start such a server: whether the command exists in the image takes a pull to know, so the row reads `runs in image …`. `steps mcp tools <pipeline.yml> <server>` starts it and lists what it offers.
 
 ## Taking inventory: `steps mcp list`
 

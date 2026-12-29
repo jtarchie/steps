@@ -87,5 +87,7 @@ func NewExportServer(ctx context.Context, cfg *config.Config, st store.Versions,
 		return newRunner(venue.Worker{}, spec)
 	}
 
+	cfg = PinServerImages(ctx, cfg, st, cfg.ExportServers(export)...)
+
 	return agent.NewExportServer(ctx, cfg, export, hooks) //nolint:wrapcheck // the export names itself
 }

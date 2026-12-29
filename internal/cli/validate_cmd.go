@@ -253,6 +253,8 @@ func (v *ValidateCmd) liveProblems(streams Streams, cfg *config.Config) ([]confi
 
 	ctx = pipeline.WithProbeSecrets(pipeline.WithSecrets(ctx, resolver), resolvePipelineName(v.Pipeline, v.Name))
 
+	cfg = pipeline.PinServerImages(ctx, cfg, nil, cfg.MCPServers...)
+
 	var problems []config.Problem
 
 	if v.Job != "" {

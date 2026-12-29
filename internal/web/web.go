@@ -600,6 +600,7 @@ func (s *Server) routes() error {
 	api.GET("/pipelines/:pipeline/runs/:run/events", s.handleAPIRunEvents, s.resolvePipeline)
 	api.GET("/pipelines/:pipeline/queued/:id", s.handleAPIQueued, s.resolvePipeline)
 	api.GET("/pipelines/:pipeline/chain", s.handleAPIChain, s.resolvePipeline)
+	api.GET("/pipelines/:pipeline/resources", s.handleAPIResources, s.resolvePipeline)
 	api.PUT("/pipelines/:pipeline", s.handleAPISet)
 	api.DELETE("/pipelines/:pipeline", s.handleAPIDestroy)
 	api.POST("/pipelines/:pipeline/pause", s.handleAPIPause)
