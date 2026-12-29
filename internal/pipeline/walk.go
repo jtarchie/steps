@@ -70,6 +70,8 @@ type planWalk struct {
 	// (and each version under get: version: every) gets its own max_visits
 	// budget.
 	visits map[int]int
+	// lastJump marks a step that routed back with its last visit spent, for a loop that may still end without it: the plan reaching it again is what exceeds max_visits.
+	lastJump map[int]bool
 }
 
 // runSteps executes steps in order. A `get` step triggers the build of the
@@ -79,7 +81,7 @@ type planWalk struct {
 // looked up in skippable; whether its chain could be skipped at all is
 // merkle.UncacheableReason's call.
 func runSteps(ctx context.Context, w planWalk, steps []config.Step) error {
-	w.index, w.visits, w.passes = 0, map[int]int{}, map[int]int{}
+	w.index, w.visits, w.passes, w.lastJump = 0, map[int]int{}, map[int]int{}, map[int]bool{}
 
 	// A manual index loop (not range) so a to: transition can set the next
 	// index — forward to skip ahead, or backward to loop.
@@ -202,7 +204,7 @@ func (w *planWalk) runStep(ctx context.Context, step config.Step, steps []config
 	outcome := recordableOutcome(ctx, res, err)
 
 	// Under the step's own id, so the route note hangs on the row that made the decision rather than above the transcript.
-	nextIndex, _, err, exhaustedErr := applyRouting(events.WithStepID(ctx, res.stepID), steps, w.index, step, res.disposition, res.verdict, err, w.visits)
+	nextIndex, _, err, exhaustedErr := applyRouting(events.WithStepID(ctx, res.stepID), steps, w.index, step, res.disposition, res.verdict, err, w.visits, w.lastJump)
 	if exhaustedErr != nil {
 		return true, exhaustedErr
 	}
@@ -212,6 +214,11 @@ func (w *planWalk) runStep(ctx context.Context, step config.Step, steps []config
 	err = tolerateTryFailure(ctx, w.jobName, step, res.stepID, err)
 	if err != nil {
 		return true, err
+	}
+
+	// The plan carried on into it in declaration order; a route there was already refused.
+	if w.lastJump[nextIndex] {
+		return true, exhausted(steps[nextIndex], nil)
 	}
 
 	// After routing and toleration, which are what decide whether a failure was the end of this run or a pass the plan carried on from: recorded earlier, a to: failure route's step was re-run on resume.

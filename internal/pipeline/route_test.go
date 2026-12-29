@@ -59,7 +59,7 @@ func TestResolveTransitionSuccessRoutesForward(t *testing.T) {
 	steps := routeSteps()
 	step := config.Step{Task: "a", To: map[string]string{"success": "c"}}
 
-	next, routed, key, exhausted := resolveTransition(context.Background(), steps, 0, step, nil, "", map[int]int{0: 1})
+	next, routed, key, exhausted := resolveTransition(context.Background(), steps, 0, step, nil, "", map[int]int{0: 1}, map[int]bool{})
 	if exhausted != nil {
 		t.Fatalf("unexpected exhaustion: %v", exhausted)
 	}
@@ -80,7 +80,7 @@ func TestResolveTransitionNoMatchingKey(t *testing.T) {
 	// success outcome but only a failure edge → no route, fall through.
 	step := config.Step{Task: "a", To: map[string]string{"failure": "a"}, MaxVisits: 3}
 
-	_, routed, key, exhausted := resolveTransition(context.Background(), steps, 0, step, nil, "", map[int]int{0: 1})
+	_, routed, key, exhausted := resolveTransition(context.Background(), steps, 0, step, nil, "", map[int]int{0: 1}, map[int]bool{})
 	if exhausted != nil || routed {
 		t.Errorf("a success with no success edge should not route: routed=%v exhausted=%v", routed, exhausted)
 	}
@@ -98,7 +98,7 @@ func TestResolveTransitionFailureRoutesBackwardAndExhausts(t *testing.T) {
 	failErr := outcome.Fail(errors.New("nonzero exit"))
 
 	// visits[1] == 1 (< max_visits 2): routes backward to a.
-	next, routed, key, exhausted := resolveTransition(context.Background(), steps, 1, step, failErr, "", map[int]int{1: 1})
+	next, routed, key, exhausted := resolveTransition(context.Background(), steps, 1, step, failErr, "", map[int]int{1: 1}, map[int]bool{})
 	if exhausted != nil {
 		t.Fatalf("should route, not exhaust yet: %v", exhausted)
 	}
@@ -112,7 +112,7 @@ func TestResolveTransitionFailureRoutesBackwardAndExhausts(t *testing.T) {
 	}
 
 	// visits[1] == 2 (>= max_visits 2): exhausts.
-	_, routed, key, exhausted = resolveTransition(context.Background(), steps, 1, step, failErr, "", map[int]int{1: 2})
+	_, routed, key, exhausted = resolveTransition(context.Background(), steps, 1, step, failErr, "", map[int]int{1: 2}, map[int]bool{})
 	if exhausted == nil {
 		t.Fatal("expected exhaustion at the visit cap")
 	}
@@ -142,7 +142,7 @@ func TestResolveTransitionOutcomeClass(t *testing.T) {
 	t.Run("Failed routes", func(t *testing.T) {
 		t.Parallel()
 
-		_, routed, _, _ := resolveTransition(context.Background(), steps, 1, step, outcome.Fail(errors.New("x")), "", map[int]int{1: 1})
+		_, routed, _, _ := resolveTransition(context.Background(), steps, 1, step, outcome.Fail(errors.New("x")), "", map[int]int{1: 1}, map[int]bool{})
 		if !routed {
 			t.Error("a Failed step should route on to.failure")
 		}
@@ -151,7 +151,7 @@ func TestResolveTransitionOutcomeClass(t *testing.T) {
 	t.Run("Errored propagates", func(t *testing.T) {
 		t.Parallel()
 
-		_, routed, _, _ := resolveTransition(context.Background(), steps, 1, step, errors.New("docker down"), "", map[int]int{1: 1})
+		_, routed, _, _ := resolveTransition(context.Background(), steps, 1, step, errors.New("docker down"), "", map[int]int{1: 1}, map[int]bool{})
 		if routed {
 			t.Error("an errored (non-Fail) step must NOT route — it propagates")
 		}
@@ -163,7 +163,7 @@ func TestResolveTransitionOutcomeClass(t *testing.T) {
 		canceled, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		_, routed, _, _ := resolveTransition(canceled, steps, 1, step, outcome.Fail(errors.New("x")), "", map[int]int{1: 1})
+		_, routed, _, _ := resolveTransition(canceled, steps, 1, step, outcome.Fail(errors.New("x")), "", map[int]int{1: 1}, map[int]bool{})
 		if routed {
 			t.Error("an aborted step (canceled ctx) must NOT route — it stays aborted")
 		}
@@ -183,7 +183,7 @@ func TestResolveTransitionVerdictRoutes(t *testing.T) {
 	t.Run("approve routes forward", func(t *testing.T) {
 		t.Parallel()
 
-		next, routed, key, _ := resolveTransition(context.Background(), steps, 1, step, nil, "approve", map[int]int{1: 1})
+		next, routed, key, _ := resolveTransition(context.Background(), steps, 1, step, nil, "approve", map[int]int{1: 1}, map[int]bool{})
 		if !routed || next != 2 {
 			t.Errorf("got next=%d routed=%v, want 2,true (publish)", next, routed)
 		}
@@ -196,7 +196,7 @@ func TestResolveTransitionVerdictRoutes(t *testing.T) {
 	t.Run("revise routes backward", func(t *testing.T) {
 		t.Parallel()
 
-		next, routed, key, _ := resolveTransition(context.Background(), steps, 1, step, nil, "revise", map[int]int{1: 1})
+		next, routed, key, _ := resolveTransition(context.Background(), steps, 1, step, nil, "revise", map[int]int{1: 1}, map[int]bool{})
 		if !routed || next != 0 {
 			t.Errorf("got next=%d routed=%v, want 0,true (writer)", next, routed)
 		}
@@ -212,7 +212,7 @@ func TestResolveTransitionVerdictRoutes(t *testing.T) {
 		withFailure := step
 		withFailure.To = map[string]string{"approve": "publish", "revise": "writer", "failure": "publish"}
 
-		next, routed, key, _ := resolveTransition(context.Background(), steps, 1, withFailure, outcome.Fail(errors.New("no verdict")), "", map[int]int{1: 1})
+		next, routed, key, _ := resolveTransition(context.Background(), steps, 1, withFailure, outcome.Fail(errors.New("no verdict")), "", map[int]int{1: 1}, map[int]bool{})
 		if !routed || next != 2 {
 			t.Errorf("a failed verdict agent should route on to.failure: next=%d routed=%v", next, routed)
 		}
@@ -228,7 +228,7 @@ func TestResolveTransitionNoTo(t *testing.T) {
 
 	steps := routeSteps()
 
-	_, routed, key, exhausted := resolveTransition(context.Background(), steps, 0, config.Step{Task: "a"}, nil, "", map[int]int{})
+	_, routed, key, exhausted := resolveTransition(context.Background(), steps, 0, config.Step{Task: "a"}, nil, "", map[int]int{}, map[int]bool{})
 	if routed || exhausted != nil {
 		t.Error("a step with no to: never routes")
 	}
@@ -251,7 +251,7 @@ func TestResolveTransitionNextIsPositional(t *testing.T) {
 	}
 
 	next, routed, key, exhausted := resolveTransition(
-		context.Background(), steps, 0, steps[0], nil, "approve", map[int]int{0: 1})
+		context.Background(), steps, 0, steps[0], nil, "approve", map[int]int{0: 1}, map[int]bool{})
 	if exhausted != nil {
 		t.Fatalf("unexpected exhaustion: %v", exhausted)
 	}
@@ -279,7 +279,7 @@ func TestApplyRoutingNextConsumesAFailure(t *testing.T) {
 	stepErr := outcome.Fail(errors.New("flaky failed"))
 
 	next, key, consumed, exhausted := applyRouting(
-		context.Background(), steps, 0, steps[0], stepRan, "", stepErr, map[int]int{0: 1})
+		context.Background(), steps, 0, steps[0], stepRan, "", stepErr, map[int]int{0: 1}, map[int]bool{})
 	if exhausted != nil {
 		t.Fatalf("unexpected exhaustion: %v", exhausted)
 	}
@@ -307,7 +307,7 @@ func TestApplyRoutingNextOffTheEndOfASegment(t *testing.T) {
 	stepErr := outcome.Fail(errors.New("last failed"))
 
 	next, _, consumed, exhausted := applyRouting(
-		context.Background(), steps, 0, steps[0], stepRan, "", stepErr, map[int]int{0: 1})
+		context.Background(), steps, 0, steps[0], stepRan, "", stepErr, map[int]int{0: 1}, map[int]bool{})
 	if exhausted != nil {
 		t.Fatalf("unexpected exhaustion: %v", exhausted)
 	}
@@ -358,7 +358,7 @@ func TestResolveTransitionSelfRouteExhausts(t *testing.T) {
 	steps := routeSteps()
 	step := config.Step{Task: "a", To: map[string]string{"failure": "a"}, MaxVisits: 2}
 
-	_, routed, _, exhausted := resolveTransition(context.Background(), steps, 0, step, outcome.Fail(errors.New("no")), "", map[int]int{0: 2})
+	_, routed, _, exhausted := resolveTransition(context.Background(), steps, 0, step, outcome.Fail(errors.New("no")), "", map[int]int{0: 2}, map[int]bool{})
 	if exhausted == nil || routed {
 		t.Errorf("a self-route at its visit cap: routed=%v exhausted=%v, want exhaustion", routed, exhausted)
 	}
@@ -376,6 +376,31 @@ func TestReportRouteShowsTheVisitCapOnlyWhenSet(t *testing.T) {
 		})
 		if !strings.Contains(out, "route: a --success--> c "+want) {
 			t.Errorf("max_visits %d: route line %q, want it to end %q", maxVisits, out, want)
+		}
+	}
+}
+
+// The limit falls on the step that jumps back. A loop whose worker does (fixer -> unit) gets its last work judged; one whose judge does has nothing left to check, so it still ends on the spot.
+func TestTheLastJumpBackIsTakenOnlyWhenTheLoopCanStillEnd(t *testing.T) {
+	t.Parallel()
+
+	fixer := config.Step{Agent: "fixer", To: map[string]string{"success": "unit"}, MaxVisits: 2}
+	guarded := fixer
+	guarded.When = &config.WhenSpec{}
+
+	for name, tc := range map[string]struct {
+		steps []config.Step
+		taken bool
+	}{
+		"the judge has a way out": {[]config.Step{{Task: "unit", To: map[string]string{"success": "ship", "failure": "fixer"}}, fixer, {Task: "ship"}}, true},
+		"straight back in":        {[]config.Step{{Task: "unit"}, fixer, {Task: "ship"}}, false},
+		"a guarded step":          {[]config.Step{{Task: "unit", To: map[string]string{"success": "ship", "failure": "fixer"}}, guarded, {Task: "ship"}}, false},
+	} {
+		lastJump := map[int]bool{}
+
+		next, routed, _, exhausted := resolveTransition(t.Context(), tc.steps, 1, tc.steps[1], nil, "", map[int]int{1: 2}, lastJump)
+		if routed != tc.taken || (exhausted == nil) != tc.taken || lastJump[1] != tc.taken || (tc.taken && next != 0) {
+			t.Errorf("%s: routed=%v to %d, exhausted=%v, lastJump=%v; want taken=%v", name, routed, next, exhausted, lastJump, tc.taken)
 		}
 	}
 }

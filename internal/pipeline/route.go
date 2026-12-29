@@ -41,7 +41,8 @@ func outcomeKey(ctx context.Context, stepErr error, verdict string) (key string,
 // steps produced stepErr (and, for an agent, verdict). visits[i] is how many
 // times step i has ALREADY executed this run — the caller increments it on a
 // stepRan disposition before calling this, so a backward route that would push
-// executions past step.MaxVisits exhausts instead.
+// executions past step.MaxVisits exhausts instead, unless the plan can still
+// finish without step i: that jump is step i's last, and lastJump remembers it.
 //
 // It returns routed=false (nextIndex/key unused) when the step has no to:, or
 // its outcome isn't routable, or no to: key matches — in every such case the
@@ -51,7 +52,7 @@ func outcomeKey(ctx context.Context, stepErr error, verdict string) (key string,
 // outcome key the transition actually matched (a verdict, or "success"/
 // "failure"); runSteps surfaces it into the routed-to step's Handoff (see
 // internal/agent's Handoff.RouteKey) rather than discarding it as before.
-func resolveTransition(ctx context.Context, steps []config.Step, i int, step config.Step, stepErr error, verdict string, visits map[int]int) (nextIndex int, routed bool, key string, exhaustedErr error) {
+func resolveTransition(ctx context.Context, steps []config.Step, i int, step config.Step, stepErr error, verdict string, visits map[int]int, lastJump map[int]bool) (nextIndex int, routed bool, key string, exhaustedErr error) {
 	if !step.Routes() {
 		return 0, false, "", nil
 	}
@@ -74,6 +75,10 @@ func resolveTransition(ctx context.Context, steps []config.Step, i int, step con
 	// anyway", which only works if the caller consumes the error the way it
 	// does for any other route.
 	if target == config.RouteTargetNext {
+		if lastJump[i+1] {
+			return 0, false, "", exhausted(steps[i+1], stepErr)
+		}
+
 		return i + 1, true, matchedKey, nil
 	}
 
@@ -85,12 +90,40 @@ func resolveTransition(ctx context.Context, steps []config.Step, i int, step con
 		return 0, false, "", nil
 	}
 
-	if targetIndex <= i && visits[i] >= step.MaxVisits {
-		//nolint:wrapcheck // outcome.Fail is the intended failure marker, not an opaque external error
-		return 0, false, "", outcome.Fail(fmt.Errorf("step %q exceeded max_visits %d", executedStepName(step), step.MaxVisits))
+	exhaustedErr = spendJump(steps, i, step, targetIndex, stepErr, visits, lastJump)
+	if exhaustedErr != nil {
+		return 0, false, "", exhaustedErr
 	}
 
 	return targetIndex, true, matchedKey, nil
+}
+
+// spendJump charges the jump from step i to target against max_visits, and is the job's failure when there is none left to take.
+func spendJump(steps []config.Step, i int, step config.Step, target int, stepErr error, visits map[int]int, lastJump map[int]bool) error {
+	if target <= i && visits[i] >= step.MaxVisits {
+		// A when: guard may skip the step on the way back in, so its loop has no last pass to name.
+		if step.When != nil || !config.CanFinishWithout(steps, target, i) {
+			return exhausted(step, nil)
+		}
+
+		lastJump[i] = true
+	}
+
+	if lastJump[target] {
+		return exhausted(steps[target], stepErr)
+	}
+
+	return nil
+}
+
+// exhausted is the job failure of a loop out of visits. The failure that sent the plan back is quoted, not wrapped: it is why the loop did not end, but the job's own failure is the limit.
+func exhausted(step config.Step, cause error) error {
+	err := fmt.Errorf("step %q exceeded max_visits %d", executedStepName(step), step.MaxVisits)
+	if cause != nil {
+		err = fmt.Errorf("%w: %v", err, cause) //nolint:errorlint // quoted on purpose
+	}
+
+	return outcome.Fail(err) //nolint:wrapcheck // the intended failure marker, not an opaque external error
 }
 
 // applyRouting computes the index of the next step after step i executed with
@@ -100,15 +133,15 @@ func resolveTransition(ctx context.Context, steps []config.Step, i int, step con
 // line. A backward route past max_visits yields exhaustedErr (a job-level
 // failure) instead of routing. routedKey is non-empty only when the step
 // actually routed; the walk discards it, and only tests read it.
-func applyRouting(ctx context.Context, steps []config.Step, i int, step config.Step, disposition stepDisposition, verdict string, stepErr error, visits map[int]int) (nextIndex int, routedKey string, consumedErr, exhaustedErr error) {
+func applyRouting(ctx context.Context, steps []config.Step, i int, step config.Step, disposition stepDisposition, verdict string, stepErr error, visits map[int]int, lastJump map[int]bool) (nextIndex int, routedKey string, consumedErr, exhaustedErr error) {
 	replayed := disposition == stepResumed && verdict != ""
 	if !step.Routes() || (disposition != stepRan && !replayed) {
 		return i + 1, "", stepErr, nil
 	}
 
-	target, routed, key, exhausted := resolveTransition(ctx, steps, i, step, stepErr, verdict, visits)
-	if exhausted != nil {
-		return 0, "", stepErr, exhausted
+	target, routed, key, exhaustedErr := resolveTransition(ctx, steps, i, step, stepErr, verdict, visits, lastJump)
+	if exhaustedErr != nil {
+		return 0, "", stepErr, exhaustedErr
 	}
 
 	if routed {

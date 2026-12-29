@@ -45,6 +45,26 @@ func routeEdges(step Step, segPos int, pos map[string]int) []int {
 	return edges
 }
 
+// CanFinishWithout reports whether a walk standing at from can reach the end of steps without running without again. By the graph, as the load check is: whether a command will exit 0 is not known here.
+func CanFinishWithout(steps []Step, from, without int) bool {
+	pos := make(map[string]int, len(steps))
+
+	for i := range steps {
+		name := stepName(steps[i])
+		if _, taken := pos[name]; !taken && name != "" {
+			pos[name] = i
+		}
+	}
+
+	return reachableFrom(from, len(steps)+1, func(at int) []int {
+		if at == len(steps) || at == without {
+			return nil
+		}
+
+		return routeEdges(steps[at], at, pos)
+	})[len(steps)]
+}
+
 // validateSegmentReachability refuses the two routing shapes the YAML alone proves are mistakes: a step no walk can arrive at, and a step from which no walk leaves the segment — a loop max_visits: can only end by failing the job (steps#346). Graph only: it never guesses whether a command exits 0, so a step whose only way out is a success it will never produce is not this check's business.
 func validateSegmentReachability(job Job, segment []int, pos map[string]int) error {
 	end := len(segment)
