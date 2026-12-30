@@ -52,6 +52,43 @@ type isolatingBuild struct {
 	remoteMu sync.Mutex
 	remote   map[string]RemoteArtifact
 	pulling  map[string]chan struct{}
+
+	// skipped is the guarded step that would have produced each artifact (NoteSkipped).
+	skippedMu sync.Mutex
+	skipped   map[string]string
+}
+
+func (b *isolatingBuild) NoteSkipped(artifact, step string) {
+	b.skippedMu.Lock()
+	defer b.skippedMu.Unlock()
+
+	if b.skipped == nil {
+		b.skipped = map[string]string{}
+	}
+
+	b.skipped[artifact] = step
+}
+
+// unproducedError is an input nothing in the build made. It matches fs.ErrNotExist, but never prints the daemon's own path, which reads as though the step ran on this machine.
+type unproducedError struct {
+	artifact, skippedStep string
+}
+
+func (e *unproducedError) Error() string {
+	if e.skippedStep == "" {
+		return fmt.Sprintf("artifact %q was never produced in this build: the step that outputs it did not run or did not finish", e.artifact)
+	}
+
+	return fmt.Sprintf("artifact %q was never produced: step %q, which outputs it, was skipped (when: guard was false)", e.artifact, e.skippedStep)
+}
+
+func (e *unproducedError) Is(target error) bool { return target == fs.ErrNotExist }
+
+func (b *isolatingBuild) unproduced(artifact string) error {
+	b.skippedMu.Lock()
+	defer b.skippedMu.Unlock()
+
+	return &unproducedError{artifact: artifact, skippedStep: b.skipped[artifact]}
 }
 
 // artifactDigest is the content hash of one artifact in the build store, for

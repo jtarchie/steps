@@ -126,6 +126,46 @@ func defaultGuardFence(step config.Step, spec shell.RunnerSpec) bool {
 	return step.GuardSandbox && spec.Image == "" && spec.ContainerImage == "" && placementTag(step) == "" && shell.SandboxAvailable() == nil
 }
 
+// noteSkippedOutputs tells the build which artifacts a false guard left unmade, each under the step that would have made it: a block's are its children's.
+func noteSkippedOutputs(cfg *config.Config, step config.Step, bw workspace.BuildWorkspace) {
+	for _, child := range nestedSteps(step) {
+		noteSkippedOutputs(cfg, child, bw)
+	}
+
+	if step.Ask != "" {
+		bw.NoteSkipped(step.Ask, step.Ask)
+	}
+
+	name := executedStepName(step)
+	if step.Get != "" {
+		name = step.Get
+	}
+
+	for _, artifact := range (&landings{cfg: cfg}).carried(step).writes {
+		bw.NoteSkipped(artifact, name)
+	}
+}
+
+// nestedSteps is what a block or a try: wraps, hooks aside; nil for a step that runs itself.
+func nestedSteps(step config.Step) []config.Step {
+	switch kind, _ := step.Kind(); kind {
+	case config.StepKindTry:
+		return []config.Step{*step.Try}
+	case config.StepKindDo:
+		return step.Do
+	case config.StepKindInParallel:
+		return step.InParallel.Steps
+	case config.StepKindRace:
+		return step.Race.Steps
+	case config.StepKindEnsemble:
+		return step.Ensemble.Agents
+	case config.StepKindGet, config.StepKindTask, config.StepKindPut, config.StepKindAgent,
+		config.StepKindLoadVar, config.StepKindApproval, config.StepKindAsk:
+	}
+
+	return nil
+}
+
 // guardPrintedMax bounds what a skipped row quotes: one line, enough for an error.
 const guardPrintedMax = 160
 
