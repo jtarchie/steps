@@ -31,7 +31,7 @@ var execCases = []execCase{
 	{
 		name:     "exit as error still hands back what was captured",
 		cmd:      Command{Script: "echo out; echo err >&2; exit 4", Stream: StreamStderr, Capture: true},
-		want:     Result{Stdout: "out\n", Stderr: "err\n", Code: 4},
+		want:     Result{Stdout: "out\n", Stderr: "err\n", Code: 4, Tail: "err"},
 		exitErr:  true,
 		streamed: [2]string{"", "[lbl] err\n"},
 	},
@@ -103,6 +103,10 @@ func assertExecCase(t *testing.T, runner Runner, c execCase) {
 		}
 	} else if err != nil {
 		t.Fatalf("Exec: %v", err)
+	}
+
+	if c.exitErr && (err == nil || !strings.HasSuffix(err.Error(), "\n"+c.want.Tail)) {
+		t.Errorf("err = %v, want it to end on what the command said, %q", err, c.want.Tail)
 	}
 
 	if res != c.want {

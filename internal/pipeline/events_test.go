@@ -291,7 +291,7 @@ jobs:
 
 // TestFailedTaskPublishesItsOutput is the case the feature exists for: the
 // step someone opens a run page to investigate. Nothing else carries a
-// failing command's output — the error names the exit status and no more —
+// failing command's whole output — the error repeats only its last lines —
 // so suppressing it here would leave the transcript answering "what did it
 // print" only for the steps nobody needs to ask about.
 func TestFailedTaskPublishesItsOutput(t *testing.T) {
@@ -305,7 +305,7 @@ jobs:
   - name: build
     plan:
       - task: boom
-        run: seq 3; exit 2
+        run: seq 9; exit 2
 `, true)
 
 	var published string
@@ -316,15 +316,16 @@ jobs:
 		}
 	}
 
-	if published != "1\n2\n3" {
-		t.Errorf("failed task output = %q, want %q", published, "1\n2\n3")
+	const want = "1\n2\n3\n4\n5\n6\n7\n8\n9"
+	if published != want {
+		t.Errorf("failed task output = %q, want %q", published, want)
 	}
 
 	// The error is genuinely separate text, so showing both is not the same
 	// thing twice — which is what the suppression this replaced assumed.
 	for _, event := range collected {
 		if event.Type == events.TypeStepFinished && strings.Contains(event.Text, published) {
-			t.Errorf("the error already carried the output, so suppressing it would have been right: %q", event.Text)
+			t.Errorf("the error already carried the whole output, so suppressing it would have been right: %q", event.Text)
 		}
 	}
 }

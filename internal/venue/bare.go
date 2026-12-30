@@ -86,11 +86,11 @@ func (r bareRunner) Exec(ctx context.Context, cmd shell.Command) (shell.Result, 
 	}
 
 	if err != nil {
-		return res, fmt.Errorf("command %q failed: %w", redact.Command(cmd.Script), shell.WrapIfCanceled(ctx, err))
+		return res, shell.CommandFailed(ctx, cmd, res, "", err) //nolint:wrapcheck // it is the wrap
 	}
 
 	if res.Code != 0 {
-		return res, fmt.Errorf("command %q failed: %w", redact.Command(cmd.Script), &shell.ExitError{Command: cmd.Script, Venue: r.s.worker.String(), Code: res.Code})
+		return res, shell.CommandFailed(ctx, cmd, res, "", &shell.ExitError{Venue: r.s.worker.String(), Code: res.Code}) //nolint:wrapcheck // it is the wrap
 	}
 
 	return res, nil

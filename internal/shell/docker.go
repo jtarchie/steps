@@ -625,9 +625,9 @@ func (d DockerRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 		return res, nil
 	}
 
-	failure := commandFailure(cmd.Script, res.Code, runErr)
+	failure := commandFailure(res.Code, runErr)
 	if failure != nil {
-		return res, fmt.Errorf("command %q failed in image %q: %w", redact.Command(cmd.Script), d.Image, wrapIfCanceled(ctx, failure))
+		return res, CommandFailed(ctx, cmd, res, fmt.Sprintf(" in image %q", d.Image), failure)
 	}
 
 	return res, nil
@@ -639,7 +639,7 @@ func (d DockerRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 func (d DockerRunner) dockerExec(ctx context.Context, cmd Command) (Result, error) {
 	client, id, startStderr, startErr := d.session.ensure(ctx)
 	if startErr != nil {
-		return Result{Stderr: startStderr, Code: exitCodeOf(startErr)}, startErr
+		return Result{Stderr: startStderr, Code: exitCodeOf(startErr), Tail: lastLines(redact.Command(startStderr))}, startErr
 	}
 
 	out := cmd.Output(ctx, d.label)
@@ -708,7 +708,7 @@ func (d DockerRunner) execIn(ctx context.Context, client *dockerapi.Client, id s
 // stopped answering — is passed through as it came, so it stays infrastructure
 // and fires on_error rather than on_failure. A start the DAEMON refused is
 // already an *ExitError by the time it gets here; see ensure.
-func commandFailure(command string, code int, runErr error) error {
+func commandFailure(code int, runErr error) error {
 	if runErr != nil {
 		return runErr
 	}
@@ -717,7 +717,7 @@ func commandFailure(command string, code int, runErr error) error {
 		return nil
 	}
 
-	return &ExitError{Command: command, Code: code}
+	return &ExitError{Code: code}
 }
 
 // containerEnv resolves the pipeline's env: names into the NAME=value pairs

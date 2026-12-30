@@ -3,6 +3,7 @@ package venue
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/events"
@@ -28,7 +29,7 @@ func TestPlacedExecMatrix(t *testing.T) {
 		{
 			name:     "exit as error still hands back what was captured",
 			cmd:      shell.Command{Script: "echo out; echo err >&2; exit 4", Stream: shell.StreamStderr, Capture: true},
-			want:     shell.Result{Stdout: "out\n", Stderr: "err\n", Code: 4},
+			want:     shell.Result{Stdout: "out\n", Stderr: "err\n", Code: 4, Tail: "err"},
 			exitErr:  true,
 			streamed: [2]string{"", "[lbl] err\n"},
 		},
@@ -70,6 +71,10 @@ func TestPlacedExecMatrix(t *testing.T) {
 					res, err := runner.Exec(ctx, c.cmd)
 					if c.exitErr != shell.IsExitError(err) || (!c.exitErr && err != nil) {
 						t.Fatalf("err = %v, want exit error %v", err, c.exitErr)
+					}
+
+					if c.exitErr && !strings.HasSuffix(err.Error(), "\n"+c.want.Tail) {
+						t.Errorf("err = %q, want it to end on what the command said, %q", err, c.want.Tail)
 					}
 
 					if res != c.want {

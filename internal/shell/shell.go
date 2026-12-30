@@ -866,7 +866,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 	}
 
 	if runErr != nil {
-		return res, fmt.Errorf("command %q failed: %w", redact.Command(cmd.Script), wrapIfCanceled(ctx, runErr))
+		return res, CommandFailed(ctx, cmd, res, "", runErr)
 	}
 
 	return res, nil

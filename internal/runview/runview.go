@@ -13,6 +13,7 @@ package runview
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -142,6 +143,8 @@ type Step struct {
 	RoutedTo string
 	// routedSeq is the route note's sequence: when a loop GroupLoops builds became news to a reader.
 	routedSeq int64
+	// relayed is a container's error that a step inside it already carries; see Relayed.
+	relayed bool
 	// tolerated is set by a try:'s note; see Tolerated.
 	tolerated bool
 	// expected is how many cells a matrix said it expanded to, and cached how many of those it passed over as unchanged, which never open a row; see Rollup.
@@ -1426,7 +1429,16 @@ func settle(view *Transcript) {
 	}
 
 	markCollateral(view.Roots)
+
+	for _, step := range view.Steps {
+		step.relayed = slices.ContainsFunc(step.Children, func(child *Step) bool {
+			return child.Error != "" && strings.Contains(step.Error, child.Error)
+		})
+	}
 }
+
+// Relayed reports a container whose error is one a step inside it already shows: the wrap adds only the container's name, which its row carries.
+func (s Step) Relayed() bool { return s.relayed }
 
 // markCollateral marks each aborted step among siblings one of which failed
 // on its own, all the way down. Siblings rather than the whole run: a

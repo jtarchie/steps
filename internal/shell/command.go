@@ -66,6 +66,8 @@ const (
 type Result struct {
 	Stdout, Stderr string
 	Code           int
+	// Tail is the last lines a failed command streamed live, masked, for CommandFailed; empty when it succeeded.
+	Tail string
 }
 
 // Run streams both streams live with stdin attached unless ctx is headless (a
@@ -152,6 +154,8 @@ type Output struct {
 	Stdout, Stderr io.Writer
 
 	stdout, stderr *Capture
+	outTail        outputTail
+	errTail        outputTail
 	flushes        []func()
 	secrets        *redact.Secrets
 	scrubbers      []*redact.Scrubber
@@ -160,18 +164,18 @@ type Output struct {
 // Output wires the command's streams for this run.
 func (c Command) Output(ctx context.Context, label string) *Output {
 	o := &Output{secrets: redact.SecretsFrom(ctx)}
-	o.Stdout, o.stdout = o.sink(c, StreamStdout, label, events.Stdout(ctx))
-	o.Stderr, o.stderr = o.sink(c, StreamStderr, label, events.Stderr(ctx))
+	o.Stdout, o.stdout = o.sink(c, StreamStdout, label, events.Stdout(ctx), &o.outTail)
+	o.Stderr, o.stderr = o.sink(c, StreamStderr, label, events.Stderr(ctx), &o.errTail)
 
 	return o
 }
 
-func (o *Output) sink(c Command, which Streams, label string, dst io.Writer) (io.Writer, *Capture) {
-	writers := make([]io.Writer, 0, 2)
+func (o *Output) sink(c Command, which Streams, label string, dst io.Writer, tail *outputTail) (io.Writer, *Capture) {
+	writers := make([]io.Writer, 0, 3)
 
 	if c.Stream&which != 0 {
 		live, flush := prefixedStream(label, dst)
-		writers = append(writers, live)
+		writers = append(writers, live, tail)
 		o.flushes = append(o.flushes, flush)
 	}
 
@@ -222,6 +226,9 @@ func (o *Output) Result(code int) Result {
 	}
 
 	res := Result{Code: code}
+	if code != 0 {
+		res.Tail = o.failureTail()
+	}
 
 	if o.stdout != nil {
 		res.Stdout = o.stdout.Result()

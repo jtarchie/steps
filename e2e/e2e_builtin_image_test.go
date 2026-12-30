@@ -31,7 +31,7 @@ jobs:
 `)
 
 	err := stepsRun(t, []string{"run", path, "--job", "build"})
-	if err == nil || !strings.Contains(err.Error(), `ls-remote`) || !strings.Contains(err.Error(), `failed in image "alpine`) || !strings.Contains(err.Error(), "status 127") {
+	if err == nil || !strings.Contains(err.Error(), `git: not found`) || !strings.Contains(err.Error(), `failed in image "alpine`) || !strings.Contains(err.Error(), "status 127") {
 		t.Fatalf("run = %v, want the built-in's check to fail inside alpine:3, which has no git", err)
 	}
 }

@@ -203,7 +203,7 @@ func executeTask(
 		return dialed, nil
 	})
 	if err != nil {
-		return fmt.Errorf("task %q: %w", rt.Name, err)
+		return err // runTaskCommand named the task, and so does the step around this
 	}
 
 	err = captureHeld(ctx, space.Capture)

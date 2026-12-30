@@ -244,8 +244,8 @@ document.addEventListener('htmx:after:swap', function () {
 {{/* What a row holds under its head. Its own template because the step-body route serves it alone, for a row the page drew with a placeholder (DefersBody). */}}
 {{define "stepbody"}}{{$page := .Page}}{{$step := .Step}}{{$run := .Page.Run}}{{$anchor := $step.Anchor}}{{$attempts := $step.Attempts}}
     {{with $step.Tests}}{{template "tests" .}}{{end}}
-    {{/* Said once: a retried step's error is its last attempt's, and a tolerated try's is the wrapped step's, on that step's row. */}}
-    {{if not (or $attempts $step.Tolerated)}}{{with $step.Error}}<div class="log"><span class="{{if $step.Superseded}}stopped{{else}}err{{end}}">{{.}}</span></div>{{end}}{{end}}
+    {{/* Said once: a retried step's error is its last attempt's, and a tolerated try's, or a container's, is the step's inside it, on that step's row. */}}
+    {{if not (or $attempts $step.Tolerated $step.Relayed)}}{{with $step.Error}}<div class="log"><span class="{{if $step.Superseded}}stopped{{else}}err{{end}}">{{.}}</span></div>{{end}}{{end}}
     {{if eq $step.Kind "agent"}}{{template "placement" (stepctx $page $step)}}{{end}}
     {{with $run.StepMCP $step}}<div class="agentmeta">{{t "tab.mcp"}} {{range $i, $grant := .}}{{if $i}} · {{end}}<span class="seg"><a href="/p/{{$page.Nav.Current}}/mcp#mcp-{{$grant.Server}}">{{$grant.Server}}</a></span> {{if $grant.All}}{{t "mcp.grant.all"}}{{else}}{{join $grant.Tools ", "}}{{end}}{{end}}</div>{{end}}
     {{if $run.MCPBlamedOn $step}}{{template "mcphint" $page}}{{end}}
