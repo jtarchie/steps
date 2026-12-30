@@ -5,27 +5,27 @@ cloud.google.com/go v0.123.0
 cloud.google.com/go/auth v0.24.8
 cloud.google.com/go/auth/oauth2adapt v0.3.1
 cloud.google.com/go/compute/metadata v0.10.0
-github.com/achetronic/adk-utils-go v1.4.0
-github.com/aws/aws-sdk-go-v2 v1.51.0
-github.com/aws/aws-sdk-go-v2/config v1.34.1
-github.com/aws/aws-sdk-go-v2/credentials v1.22.1
-github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15
-github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18
-github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.18
-github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.18
-github.com/aws/aws-sdk-go-v2/service/ec2 v1.355.1
-github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.30
-github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.18
-github.com/aws/aws-sdk-go-v2/service/signin v1.16.1
-github.com/aws/aws-sdk-go-v2/service/ssm v1.86.1
-github.com/aws/aws-sdk-go-v2/service/sso v1.41.1
-github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.1
-github.com/aws/aws-sdk-go-v2/service/sts v1.57.1
-github.com/frioux/leatherman v0.0.0-20261214130312-bb94048a87a5
+github.com/achetronic/adk-utils-go v1.5.0
+github.com/aws/aws-sdk-go-v2 v1.51.4
+github.com/aws/aws-sdk-go-v2/config v1.34.5
+github.com/aws/aws-sdk-go-v2/credentials v1.22.5
+github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19
+github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.22
+github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.22
+github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.22
+github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.2
+github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.34
+github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.22
+github.com/aws/aws-sdk-go-v2/service/signin v1.16.5
+github.com/aws/aws-sdk-go-v2/service/ssm v1.86.5
+github.com/aws/aws-sdk-go-v2/service/sso v1.41.5
+github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.5
+github.com/aws/aws-sdk-go-v2/service/sts v1.57.5
+github.com/frioux/leatherman v0.0.0-20261221130341-2f07150df124
 github.com/go-logr/stdr v1.2.2
-github.com/google/btree v1.1.2
+github.com/google/btree v1.1.3
 github.com/google/go-containerregistry v0.22.1
-github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b
+github.com/google/pprof v0.0.0-20261229172543-bc282936bd86
 github.com/google/s2a-go v0.1.11
 github.com/googleapis/enterprise-certificate-proxy v0.3.26
 github.com/moby/docker-image-spec v1.3.1
@@ -34,8 +34,8 @@ github.com/moby/moby/client v0.6.4
 go.opentelemetry.io/auto/sdk v1.2.2
 go.opentelemetry.io/proto/otlp v1.12.0
 go.opentelemetry.io/proto/slim/otlp v1.12.0
-google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006
-google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006
+google.golang.org/genproto/googleapis/api v0.0.0-20261221170044-6871568f69e5
+google.golang.org/genproto/googleapis/rpc v0.0.0-20261221170044-6871568f69e5
 google.golang.org/grpc v1.86.0
 --------------------------------------------------------------------------------
 Apache License
@@ -409,7 +409,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/aws/smithy-go v1.31.0
+github.com/aws/smithy-go v1.33.1
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 --------------------------------------------------------------------------------
 Apache License
@@ -588,7 +588,7 @@ Apache License
       of your accepting any such warranty or additional liability.
 
 ================================================================================
-github.com/cenkalti/backoff/v7 v7.0.3
+github.com/cenkalti/backoff/v7 v7.1.5
 --------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -1039,7 +1039,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-github.com/dlclark/regexp2/v2 v2.14.0
+github.com/dlclark/regexp2/v2 v2.19.0
 --------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -1477,7 +1477,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-github.com/dop251/goja v0.0.0-20261213222414-9017140e7b25
+github.com/dop251/goja v0.0.0-20261230123208-ecee7c350258
 --------------------------------------------------------------------------------
 Copyright (c) 2016 Dmitry Panov
 
@@ -1765,7 +1765,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0
+github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0
 --------------------------------------------------------------------------------
 Copyright (c) 2015, Gengo, Inc.
 All rights reserved.
@@ -1848,7 +1848,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-github.com/jackc/pgx/v5 v5.13.0
+github.com/jackc/pgx/v5 v5.14.1
 --------------------------------------------------------------------------------
 Copyright (c) 2013-2021 Jack Christensen
 
@@ -2645,7 +2645,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 
 ================================================================================
-github.com/ncruces/go-strftime v1.2.1
+github.com/ncruces/go-strftime v1.3.0
 --------------------------------------------------------------------------------
 MIT License
 
@@ -3214,7 +3214,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-github.com/yuin/goldmark/v2 v2.2.0
+github.com/yuin/goldmark/v2 v2.2.1
 --------------------------------------------------------------------------------
 MIT License
 
@@ -3749,7 +3749,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-google.golang.org/adk/v2 v2.10.0
+google.golang.org/adk/v2 v2.11.0
 --------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -3985,7 +3985,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-google.golang.org/genai v1.83.0
+google.golang.org/genai v1.85.0
 --------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -4880,7 +4880,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 
 ================================================================================
-modernc.org/libc v1.83.2
+modernc.org/libc v1.83.6
 --------------------------------------------------------------------------------
 Copyright (c) 2017 The Libc Authors. All rights reserved.
 
