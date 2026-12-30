@@ -178,6 +178,7 @@ The wrapper is **transparent**: the only thing it changes is whether the plan wa
 - **`assert:` is rejected anywhere inside a `try:`**, on the wrapper and on the step it wraps alike. `assert:` is what makes a step a `steps test` fixture and `try:` swallows exactly the failure it reports, so such an assert could never fail a run.
 - **Composability:** `try:` nests and composes with `attempts:`/`timeout:` on the wrapped step — retry a few times, then shrug.
 - **Artifacts flow through unchanged**: a wrapped task's `outputs:` are available to later steps exactly as if it were unwrapped (note that a *tolerated* step may not have produced them — a later `inputs:` on that artifact is a static contract, not a runtime guarantee).
+- **Not covered: lost outputs.** If steps itself misfiles the outputs of an `across:` matrix, the run stops there even inside a `try:`, since the next step would read one cell's files as if they were all of them.
 - **Output visibility**: when an outcome is tolerated, the run prints `try: <name> failed (tried, continuing)` — or `errored`, naming the class — so the transcript doesn't read all-green while quietly eating one.
 - **Invalid on get steps**, rejected at load time.
 - **Valid as a hook body**: `ensure: { try: { put: slack-notify } }` is the usual home for best-effort notification — a failing `on_success`/`ensure` hook otherwise fails an otherwise-green step, and the wrapper is what stops that.

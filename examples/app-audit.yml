@@ -1015,13 +1015,13 @@ jobs:
       image: alpine:3.21
       network: none
       run: |
-        echo "build-tools: a step said no — steps runs steps -p app-audit"
+        echo "build-tools: a step said no — steps runs steps $STEPS_RUN_ID -p $STEPS_PIPELINE_NAME"
     on_error:
       task: say-errored
       image: alpine:3.21
       network: none
       run: |
-        echo "build-tools: infrastructure said no — steps runs steps -p app-audit"
+        echo "build-tools: infrastructure said no — steps runs steps $STEPS_RUN_ID -p $STEPS_PIPELINE_NAME"
 
   - name: audit
     # One at a time, the CLI-agent rule: @claude/opus is a local CLI session,
@@ -1286,6 +1286,8 @@ jobs:
           let merged = 0, skipped = 0;
           // A worker told to write an empty coverage.json first can die right after, so silent is "no record accepted", not "no file".
           const silent = [];
+          // Why each is silent, for the gate: a cell that failed leaves no directory, one cut short leaves no record, and a bad record is the model's mistake.
+          const why = { missing: [], unwritten: [], refused: [] };
           for (const id of units) {
             const had = merged;
             let recs = null;
@@ -1315,9 +1317,12 @@ jobs:
               u.unresolved = r.status === "covered" ? [] : unresolved;
               merged++;
             }
-            if (merged === had) silent.push(id);
+            if (merged === had) {
+              silent.push(id);
+              why[!fs.existsSync(`candidates0/${id}`) ? "missing" : Array.isArray(recs) && recs.length ? "refused" : "unwritten"].push(id);
+            }
           }
-          fs.writeFileSync("plan/sweep.json", JSON.stringify({ cells: units.length, silent }, null, 2));
+          fs.writeFileSync("plan/sweep.json", JSON.stringify({ cells: units.length, silent, why }, null, 2));
           fs.writeFileSync("plan/coverage-ledger.merged.json", JSON.stringify(ledger, null, 2));
           fs.writeFileSync("plan/.merge-stats", `${merged} ${skipped} ${ledger.length}\n`);
           JS
@@ -1513,10 +1518,13 @@ jobs:
           const cells = Number(sweep?.cells) || 0, silent = list(sweep?.silent).length;
           const checked = list(spot?.checked).length, picked = checked + list(spot?.unchecked).length;
           const why = [];
-          if (silent * 4 > cells) why.push(`${silent} of ${cells} sweep workers recorded nothing`);
+          const n = (k) => list(sweep?.why?.[k]).length;
+          if (silent * 4 > cells) why.push(`${silent} of ${cells} sweep workers left no usable coverage (${n("missing")} left no output: the cell failed; ${n("unwritten")} wrote no record; ${n("refused")} wrote only records the merge refused)`);
           if (checked * 2 < picked) why.push(`${picked - checked} of ${picked} spot-checks never reported`);
           if (why.length) {
-            console.log(`sweep gate: ${why.join(" and ")}. Check "claude auth status" on the daemon's machine, then resume; if the gate trips again the dead cells were skipped, so start a new run.`);
+            // Only a CLI model has a login to expire.
+            const login = "((search_model)) ((judgment_model))".includes("@claude/") ? ` If cells failed, check "claude auth status" on the daemon's machine.` : "";
+            console.log(`sweep gate: ${why.join(" and ")}. See what the cells did: steps runs steps ${process.env.STEPS_RUN_ID} -p ${process.env.STEPS_PIPELINE_NAME}.${login} Then resume; if the gate trips again the dead cells were skipped, so start a new run.`);
             process.exit(1);
           }
           console.log(`sweep gate: ${cells - silent} of ${cells} sweep workers and ${checked} of ${picked} spot-checks reported`);
@@ -2426,13 +2434,13 @@ jobs:
       image: alpine:3.21
       network: none
       run: |
-        echo "app-audit: a step said no — steps runs steps -p app-audit; raw results the run stashed before that are under the archive's newest run-N/raw/"
+        echo "app-audit: a step said no — steps runs steps $STEPS_RUN_ID -p $STEPS_PIPELINE_NAME; raw results the run stashed before that are under the archive's newest run-N/raw/"
     on_error:
       task: say-errored
       image: alpine:3.21
       network: none
       run: |
-        echo "app-audit: infrastructure said no — steps runs steps -p app-audit; raw results the run stashed before that are under the archive's newest run-N/raw/"
+        echo "app-audit: infrastructure said no — steps runs steps $STEPS_RUN_ID -p $STEPS_PIPELINE_NAME; raw results the run stashed before that are under the archive's newest run-N/raw/"
 
   # A short pass over what changed since the last audited commit: one sweep of small cells, each verifier writes its own record, and code does the bookkeeping the audit job gives to agents. No spot-check and no hunting rounds (they found 47 of one run's 80 candidates), so this finds the shallow part and audit stays the deep one.
   - name: quick
@@ -2698,10 +2706,10 @@ jobs:
       image: alpine:3.21
       network: none
       run: |
-        echo "app-audit quick: a step said no — steps runs steps -p app-audit"
+        echo "app-audit quick: a step said no — steps runs steps $STEPS_RUN_ID -p $STEPS_PIPELINE_NAME"
     on_error:
       task: say-errored
       image: alpine:3.21
       network: none
       run: |
-        echo "app-audit quick: infrastructure said no — steps runs steps -p app-audit"
+        echo "app-audit quick: infrastructure said no — steps runs steps $STEPS_RUN_ID -p $STEPS_PIPELINE_NAME"

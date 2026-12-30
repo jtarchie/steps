@@ -191,11 +191,13 @@ func captureAgentOutputs(ctx context.Context, r stepRunner, prepared *agent.Prep
 		return err
 	}
 
-	return holdWatchedOutputs(ctx, r.bw, prepared.Step().Outputs)
+	step := prepared.Step()
+
+	return holdWatchedOutputs(ctx, r.bw, step.Outputs, config.CollectedOutputMapping(step.Outputs, nil, step.OutputSubdir))
 }
 
 // holdWatchedOutputs records what the worker of the agent runner in ctx's sink kept, after its capture.
-func holdWatchedOutputs(ctx context.Context, bw workspace.BuildWorkspace, outputs []string) error {
+func holdWatchedOutputs(ctx context.Context, bw workspace.BuildWorkspace, outputs []string, mapping map[string]string) error {
 	runner := watchedRunner(ctx)
 	if runner == nil {
 		return nil
@@ -203,5 +205,5 @@ func holdWatchedOutputs(ctx context.Context, bw workspace.BuildWorkspace, output
 
 	held, holder, _ := venue.HeldOf(runner)
 
-	return holdRemoteOutputs(ctx, bw, outputs, nil, held, holder)
+	return holdRemoteOutputs(ctx, bw, outputs, mapping, held, holder)
 }

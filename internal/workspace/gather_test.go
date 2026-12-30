@@ -139,3 +139,20 @@ func TestResettingACollectionForgetsItsParts(t *testing.T) {
 		t.Errorf("parts = %v after the reset, want none", parts)
 	}
 }
+
+// TestACellFiledAsTheWholeCollectionIsAnError: a matrix whose cells replaced each other must stop at the matrix, not hand the next step one cell's files as if they were all of them.
+func TestACellFiledAsTheWholeCollectionIsAnError(t *testing.T) {
+	t.Parallel()
+
+	bw, ctx, _, _ := collected(t, map[string]string{"a": "local:"}, nil)
+
+	err := bw.HoldRemote("findings", RemoteArtifact{Digest: "d-b", Holder: "local:", Pull: func(context.Context, string) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = bw.GatherHeld(ctx, "findings")
+	if !errors.Is(err, ErrFiledWhole) {
+		t.Errorf("GatherHeld = %v, want %v", err, ErrFiledWhole)
+	}
+}

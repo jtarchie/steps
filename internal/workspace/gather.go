@@ -13,6 +13,11 @@ import (
 
 // GatherHeld makes a collected artifact one tree again once its cells are done: held whole where the cells left their parts, when one worker has them all, and otherwise brought home. Until it runs, a reader of name would see only the parts that are here.
 func (b *isolatingBuild) GatherHeld(ctx context.Context, name string) error {
+	// The block reset name before its cells ran, so a tree held as name itself is one cell's, filed over every other's.
+	if _, whole := b.remoteArtifact(name); whole {
+		return fmt.Errorf("collected artifact %q: %w", name, ErrFiledWhole)
+	}
+
 	parts := b.partsOf(name)
 	if len(parts) == 0 {
 		return nil
@@ -84,6 +89,9 @@ func (b *isolatingBuild) compose(ctx context.Context, name string, parts map[str
 
 	return RemoteArtifact{Digest: digest, Holder: holder, Pull: holds.Pull(holder, digest)}, true
 }
+
+// ErrFiledWhole is steps losing a matrix's outputs, not a step failing: no try: tolerates it.
+var ErrFiledWhole = errors.New("a cell's output was filed as the whole artifact instead of under the cell's own directory, so the other cells' outputs are lost; this is a bug in steps, not in the pipeline")
 
 var errPartHere = errors.New("a part of the tree is on this machine")
 

@@ -3,12 +3,14 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/workspace"
 )
 
 func tryStep(inner config.Step) config.Step {
@@ -109,5 +111,14 @@ func TestRecordStepExecutionSkipsTryWrapper(t *testing.T) {
 
 	if got := log.snapshot(); !slices.Equal(got, []string{"notify"}) {
 		t.Errorf("execution log = %v, want [notify]", got)
+	}
+}
+
+// TestTryDoesNotTolerateLostOutputs: a step failing is what try: is for; steps losing a matrix's outputs is not, however deeply it is wrapped.
+func TestTryDoesNotTolerateLostOutputs(t *testing.T) {
+	t.Parallel()
+
+	if toleratedByTry(t.Context(), fmt.Errorf("across: %w", workspace.ErrFiledWhole)) {
+		t.Error("a try: tolerated a matrix whose cells' outputs were lost")
 	}
 }

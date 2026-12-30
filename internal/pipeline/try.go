@@ -1,9 +1,10 @@
 package pipeline
 
-// try: — run a step, tolerate its failure or error; only an abort propagates.
+// try: — run a step, tolerate its failure or error; only an abort, or steps losing a matrix's outputs, propagates.
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/merkle"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/workspace"
 )
 
 // runTryStep executes a try: wrapper. It runs the inner step exactly as if it
@@ -64,8 +66,11 @@ func runTryStep(ctx context.Context, r stepRunner, i int, step config.Step, node
 // into steps whose context is already dead. Note this is a wider net than
 // to: routing casts — to: routes only success/failure, so an errored step
 // never routes but IS tolerated here.
+//
+// Nor is steps' own loss of a matrix's outputs: a sweep whose cells sit in a
+// try: went on to spend a run on one cell's files.
 func toleratedByTry(ctx context.Context, err error) bool {
-	return err != nil && outcome.Classify(ctx, err) != outcome.Aborted
+	return err != nil && outcome.Classify(ctx, err) != outcome.Aborted && !errors.Is(err, workspace.ErrFiledWhole)
 }
 
 // tolerateTryFailure is a try: wrapper's whole effect on the plan: it turns the
