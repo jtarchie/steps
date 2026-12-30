@@ -138,6 +138,8 @@ type BuildWorkspace interface {
 	// worker on the build's behalf, so a resume that keeps a get's artifact
 	// can refuse a tree that lost it.
 	HasArtifact(name string) bool
+	// NoteSkipped records that step, whose when: guard was false, would have produced artifact, so a later step needing it is told why it is missing.
+	NoteSkipped(artifact, step string)
 	// Root is where the build's files are: recorded as the run's workspace,
 	// and printed for a resume to continue in.
 	Root() string

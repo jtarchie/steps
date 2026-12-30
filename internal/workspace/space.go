@@ -221,6 +221,10 @@ func (b *isolatingBuild) materializeInput(ctx context.Context, dir, in, artifact
 	src := filepath.Join(b.artifacts, artifact)
 
 	err = rejectSymlinkSrc(src)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = b.unproduced(artifact)
+	}
+
 	if err != nil {
 		return copiedInput{}, fmt.Errorf("input %q: %w", in, err)
 	}
