@@ -69,7 +69,7 @@ func (v *ValidateCmd) Run(streams Streams) error {
 		return err
 	}
 
-	for _, warning := range slices.Concat(pipeline.UnquotedShellValues(cfg), cfg.ProjectHooksOnHost(), cfg.UncachedAgentSources()) {
+	for _, warning := range slices.Concat(pipeline.UnquotedShellValues(cfg), cfg.ProjectHooksOnHost(), cfg.UncachedAgentSources(), cfg.GuardedInputs()) {
 		say(streams.Err, "warning: "+warning)
 	}
 
