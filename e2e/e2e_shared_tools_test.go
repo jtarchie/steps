@@ -315,11 +315,12 @@ func TestAnExportedCommandRunsInTheContainerTheExportNames(t *testing.T) {
 
 	testdocker.Require(t)
 
+	// By digest: an export's call runs on the request's context, which carries no askNoRegistry, so a tag would be looked up on Docker Hub and leave connections goleak reports.
 	served := serveOps(t, `
 mcp_exports:
 - name: shell
   access: "true"
-  image: `+dockerE2EImage+`
+  image: alpine@`+alpineDigest(t)+`
   network: none
   tools:
   - name: whereami
