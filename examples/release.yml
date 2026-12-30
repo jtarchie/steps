@@ -326,7 +326,8 @@ jobs:
           scan before
           # licenses as the laptop's `task` sees them (darwin/arm64), not this container's linux view, or the notices would differ from what the laptop checks.
           # ponytail: linux-only deps (go-landlock, libcap/psx) go unchecked and unlisted; tools/licenses should union GOOS and read dual licenses before this goes.
-          (cd repo && go get -u ./... && go mod tidy && go build -o ../licenses ./tools/licenses && GOOS=darwin GOARCH=arm64 ../licenses -w)
+          # gvisor is held: its default branch, which -u takes, does not build with plain go (two packages in pkg/tcpip/stack). Move the pin by hand.
+          (cd repo && go get -u ./... && go get gvisor.dev/gvisor@v0.0.0-20250503011706-39ed1f5ac29c && go mod tidy && go build -o ../licenses ./tools/licenses && GOOS=darwin GOARCH=arm64 ../licenses -w)
           git -C repo status --porcelain > meta/changed
           if [ ! -s meta/changed ]; then : > meta/fixed; echo "no change"; exit 0; fi
           scan after

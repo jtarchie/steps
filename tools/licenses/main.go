@@ -182,6 +182,7 @@ func modules(ctx context.Context, root string, targets []target) ([]module, erro
 		cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-f", `{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}`, ".")
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOOS="+tgt.goos, "GOARCH="+tgt.goarch, "CGO_ENABLED=0")
+		cmd.Stderr = os.Stderr // go list says why there; its error is only an exit status
 
 		out, err := cmd.Output()
 		if err != nil {
