@@ -560,13 +560,39 @@ func applyDirModes(dir *os.Root, modes map[string]fs.FileMode) error {
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
 
 	for _, name := range names {
-		err := dir.Chmod(name, modes[name])
+		linked, err := throughLink(dir, name)
+		if err != nil {
+			return fmt.Errorf("restoring the mode of %q: %w", name, err)
+		}
+
+		// Chmod follows an in-tree link, so the mode would land on what it names: the root itself, for a link to ".".
+		if linked {
+			continue
+		}
+
+		err = dir.Chmod(name, modes[name])
 		if err != nil {
 			return fmt.Errorf("restoring the mode of %q: %w", name, err)
 		}
 	}
 
 	return nil
+}
+
+// throughLink is whether name is, or passes through, a symlink. Every other component is a real directory by now, and nothing writes the tree while its modes are applied.
+func throughLink(dir *os.Root, name string) (bool, error) {
+	for path := filepath.Clean(name); path != "."; path = filepath.Dir(path) {
+		info, err := dir.Lstat(path)
+		if err != nil {
+			return false, err //nolint:wrapcheck // the caller names the entry
+		}
+
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
 
 // ErrUnsafePath is an archive entry naming a path outside the tree. os.Root

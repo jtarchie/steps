@@ -615,6 +615,50 @@ func TestUnpackLeavesTheRootsModeAlone(t *testing.T) {
 	}
 }
 
+// TestUnpackRestoresNoModeThroughALink: a directory entry reached by an in-tree link named the root itself, which a mode of its own is refused for above.
+func TestUnpackRestoresNoModeThroughALink(t *testing.T) {
+	t.Parallel()
+
+	var archive bytes.Buffer
+
+	w := tar.NewWriter(&archive)
+
+	for _, header := range []*tar.Header{
+		{Typeflag: tar.TypeDir, Name: "real/", Mode: 0o750},
+		{Typeflag: tar.TypeDir, Name: "real/sub/", Mode: 0o711},
+		{Typeflag: tar.TypeSymlink, Name: "l", Linkname: "."},
+		{Typeflag: tar.TypeDir, Name: "l/", Mode: 0o777},
+		{Typeflag: tar.TypeSymlink, Name: "r", Linkname: "real"},
+		{Typeflag: tar.TypeDir, Name: "r/sub/", Mode: 0o777},
+	} {
+		err := w.WriteHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_ = w.Close()
+
+	root := t.TempDir()
+
+	err := os.Chmod(root, 0o700) //nolint:gosec // a directory: the mode under test, not a secret
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = UnpackFetchedTree(&archive, root, UnpackOptions{})
+	if err != nil {
+		t.Fatalf("UnpackFetchedTree: %v", err)
+	}
+
+	for name, want := range map[string]os.FileMode{".": 0o700, "real": 0o750, "real/sub": 0o711} {
+		info, err := os.Stat(filepath.Join(root, name))
+		if err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: %v; want its own mode %o", name, describeMode(info, err), want)
+		}
+	}
+}
+
 // rootModeArchive is a directory entry naming the root with mode, then one file.
 func rootModeArchive(t *testing.T, name string, mode int64) *bytes.Buffer {
 	t.Helper()

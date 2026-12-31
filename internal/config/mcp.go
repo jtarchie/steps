@@ -163,12 +163,14 @@ func (s MCPServer) IsStdio() bool {
 // the client was configured. Setting this makes the redirect URI predictable,
 // so `http://127.0.0.1:<port>/callback` can be registered once. Never hashed: its only reader is `steps mcp login`, so no step ever runs with it.
 type MCPServerAuth struct {
-	Type            string   `yaml:"type"`
-	APIKeyEnv       string   `yaml:"api_key_env,omitempty"`
-	ClientID        string   `yaml:"client_id,omitempty"`
-	ClientSecretEnv string   `yaml:"client_secret_env,omitempty"`
-	CallbackPort    int      `yaml:"callback_port,omitempty"`
-	Scopes          []string `yaml:"scopes,omitempty"`
+	Type            string `yaml:"type"`
+	APIKeyEnv       string `yaml:"api_key_env,omitempty"`
+	ClientID        string `yaml:"client_id,omitempty"`
+	ClientSecretEnv string `yaml:"client_secret_env,omitempty"`
+	CallbackPort    int    `yaml:"callback_port,omitempty"`
+	// Issuer is the authorization server a login may use, since the MCP server is who names one and a client secret goes to whichever it named. Never hashed: like CallbackPort, only a login reads it.
+	Issuer string   `yaml:"issuer,omitempty"`
+	Scopes []string `yaml:"scopes,omitempty"`
 	// Secrets holds the one reference api_key_env names (bearer), handed to the HTTP client and nothing else, or the one client_secret_env names (oauth), fetched once by `steps mcp login` and kept sealed with the login. Never hashed: like the token's value, re-pointing or rotating it changes whether the server answers, not what the step asks; the NAME is hashed through api_key_env.
 	Secrets map[string]string `secret:"ref" yaml:"secrets,omitempty"`
 }

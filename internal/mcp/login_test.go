@@ -662,6 +662,65 @@ func TestLoginPreregisteredClientWithoutDCR(t *testing.T) {
 	assertPersistedTokenWorks(t, ctx, srv)
 }
 
+// TestASecretGoesOnlyToATrustedIssuer: the MCP server names the authorization server, so one turned hostile could name its own and be handed the client secret.
+func TestASecretGoesOnlyToATrustedIssuer(t *testing.T) {
+	t.Parallel()
+
+	const slack = "https://mcp.slack.com/mcp"
+
+	for name, tc := range map[string]struct {
+		endpoint, named, issuer string
+		secret, trusted         bool
+	}{
+		"the same host":                 {slack, "https://mcp.slack.com", "", true, true},
+		"the same site":                 {slack, "https://slack.com/", "", true, true},
+		"another site":                  {slack, "https://evil.example", "", true, false},
+		"another site, nothing to lose": {slack, "https://evil.example", "", false, true},
+		"a shared suffix is no site":    {"https://a.github.io/mcp", "https://b.github.io", "", true, false},
+		"the endpoint in the clear":     {"http://mcp.slack.com/mcp", "https://slack.com", "", true, false},
+		"the issuer in the clear":       {slack, "http://slack.com", "", true, false},
+		"this machine":                  {"http://127.0.0.1:9000/mcp", "http://127.0.0.1:9001", "", true, true},
+		"two addresses":                 {"https://10.0.0.1/mcp", "https://10.0.0.2", "", true, false},
+		"a pinned one elsewhere":        {slack, "https://auth.example.com/", "https://auth.example.com", true, true},
+		"another than the pinned":       {slack, "https://slack.com", "https://auth.example.com", true, false},
+		"a pin with nothing to lose":    {slack, "https://slack.com", "https://auth.example.com", false, false},
+	} {
+		srv := config.MCPServer{Name: "s", Endpoint: tc.endpoint, Auth: config.MCPServerAuth{Type: "oauth", Issuer: tc.issuer}}
+		if tc.secret {
+			srv.Auth.ClientSecretEnv = "SECRET"
+		}
+
+		err := trustedIssuer(srv, tc.named)
+		if (err == nil) != tc.trusted {
+			t.Errorf("%s: trustedIssuer = %v, want trusted %v", name, err, tc.trusted)
+		}
+
+		if err != nil && !strings.Contains(err.Error(), "auth.issuer") {
+			t.Errorf("%s: %v does not name the setting that fixes it", name, err)
+		}
+	}
+}
+
+// TestLoginRefusesAnIssuerNotPinned: the refusal comes before a client is registered or a browser opened.
+func TestLoginRefusesAnIssuerNotPinned(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeOAuthServer(t)
+	srv := config.MCPServer{Name: "pinned", Endpoint: fake.server.URL + "/mcp", Auth: config.MCPServerAuth{Type: "oauth", Issuer: "https://auth.example.com"}}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	err := Login(ctx, testPipeline, srv, func(string) error {
+		t.Error("the browser was sent to an authorization server auth.issuer does not name")
+
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "auth.issuer allows only") {
+		t.Fatalf("Login = %v, want refused by auth.issuer", err)
+	}
+}
+
 // TestLoginWithoutDCRNorClientIDNamesTheFix checks the error a server with
 // no registration endpoint produces when nothing was pre-registered: it has
 // to name client_id, since that is the only way forward.

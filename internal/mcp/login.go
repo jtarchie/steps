@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	"golang.org/x/net/publicsuffix"
 	"golang.org/x/oauth2"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -115,22 +117,9 @@ func checkUnattended(srv config.MCPServer, tok *oauth2.Token) error {
 // otherwise a client dynamically registered with redirectURL as its sole
 // redirect URI.
 func discoverAndRegister(ctx context.Context, srv config.MCPServer, redirectURL string) (*oauthex.AuthServerMeta, *oauthex.ClientRegistrationResponse, error) {
-	prm, err := discoverProtectedResourceMetadata(ctx, srv.Endpoint)
+	asm, err := discoverAuthServer(ctx, srv)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mcp server %q: discover protected resource metadata: %w", srv.Name, err)
-	}
-
-	if len(prm.AuthorizationServers) == 0 {
-		return nil, nil, fmt.Errorf("mcp server %q: protected resource metadata has no authorization servers", srv.Name)
-	}
-
-	asm, err := auth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], signInClient)
-	if err != nil {
-		return nil, nil, fmt.Errorf("mcp server %q: discover authorization server metadata: %w", srv.Name, err)
-	}
-
-	if asm == nil {
-		asm = fallbackAuthServerMeta(prm.AuthorizationServers[0])
+		return nil, nil, err
 	}
 
 	if srv.Auth.ClientID != "" {
@@ -169,6 +158,92 @@ func discoverAndRegister(ctx context.Context, srv config.MCPServer, redirectURL 
 	}
 
 	return asm, reg, nil
+}
+
+// discoverAuthServer is the authorization server srv's metadata names, once it is one a login may use.
+func discoverAuthServer(ctx context.Context, srv config.MCPServer) (*oauthex.AuthServerMeta, error) {
+	prm, err := discoverProtectedResourceMetadata(ctx, srv.Endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("mcp server %q: discover protected resource metadata: %w", srv.Name, err)
+	}
+
+	if len(prm.AuthorizationServers) == 0 {
+		return nil, fmt.Errorf("mcp server %q: protected resource metadata has no authorization servers", srv.Name)
+	}
+
+	err = trustedIssuer(srv, prm.AuthorizationServers[0])
+	if err != nil {
+		return nil, err
+	}
+
+	asm, err := auth.GetAuthServerMetadata(ctx, prm.AuthorizationServers[0], signInClient)
+	if err != nil {
+		return nil, fmt.Errorf("mcp server %q: discover authorization server metadata: %w", srv.Name, err)
+	}
+
+	if asm == nil {
+		asm = fallbackAuthServerMeta(prm.AuthorizationServers[0])
+	}
+
+	if srv.Auth.ClientSecretEnv != "" && !encrypted(asm.TokenEndpoint) {
+		return nil, fmt.Errorf("mcp server %q: token endpoint %q is not https, and auth.client_secret_env would be sent to it in the clear", srv.Name, asm.TokenEndpoint)
+	}
+
+	return asm, nil
+}
+
+// trustedIssuer refuses an authorization server the pipeline has no reason to trust. The MCP server is who names it, and the client secret is sent to whichever it named: so it is the one auth.issuer says, or, with a secret to lose and no issuer:, one on the endpoint's own site.
+func trustedIssuer(srv config.MCPServer, named string) error {
+	if srv.Auth.Issuer != "" {
+		if !issuersEqual(named, srv.Auth.Issuer) {
+			return fmt.Errorf("mcp server %q names authorization server %q, and auth.issuer allows only %q", srv.Name, named, srv.Auth.Issuer)
+		}
+
+		return nil
+	}
+
+	if srv.Auth.ClientSecretEnv == "" || (encrypted(srv.Endpoint) && encrypted(named) && sameSite(srv.Endpoint, named)) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"mcp server %q names authorization server %q, which is not on its own site over https, and auth.client_secret_env would be sent there; if that is who issued the secret, set auth.issuer: %s",
+		srv.Name, named, named)
+}
+
+// encrypted is https, or http that never leaves this machine.
+func encrypted(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+
+	ip := net.ParseIP(parsed.Hostname())
+
+	return parsed.Scheme == "https" || (parsed.Scheme == "http" && (parsed.Hostname() == "localhost" || ip != nil && ip.IsLoopback()))
+}
+
+// sameSite is whether two addresses are one registrable domain (mcp.slack.com and slack.com), or, for an address or a name with no such domain, one host.
+func sameSite(a, b string) bool {
+	first, err1 := url.Parse(a)
+	second, err2 := url.Parse(b)
+
+	if err1 != nil || err2 != nil || first.Hostname() == "" {
+		return false
+	}
+
+	if strings.EqualFold(first.Hostname(), second.Hostname()) {
+		return true
+	}
+
+	if net.ParseIP(first.Hostname()) != nil || net.ParseIP(second.Hostname()) != nil {
+		return false
+	}
+
+	one, err1 := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(first.Hostname()))
+	two, err2 := publicsuffix.EffectiveTLDPlusOne(strings.ToLower(second.Hostname()))
+
+	return err1 == nil && err2 == nil && one == two
 }
 
 // preregisteredClient builds the same ClientRegistrationResponse shape

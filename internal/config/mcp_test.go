@@ -84,6 +84,28 @@ jobs: [{ name: j, plan: [] }]
 			want: "only valid with auth.type: bearer",
 		},
 		{
+			name: "issuer without oauth",
+			pipeline: `
+mcp_servers:
+- name: slack
+  endpoint: https://mcp.slack.com/mcp
+  auth: { type: bearer, api_key_env: TOKEN, issuer: "https://slack.com" }
+jobs: []
+`,
+			want: "issuer is only valid with auth.type: oauth",
+		},
+		{
+			name: "issuer in the clear",
+			pipeline: `
+mcp_servers:
+- name: slack
+  endpoint: https://mcp.slack.com/mcp
+  auth: { type: oauth, issuer: "http://slack.com" }
+jobs: []
+`,
+			want: "must be an https URL",
+		},
+		{
 			name: "client_secret_env without client_id",
 			pipeline: `
 mcp_servers:

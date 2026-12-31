@@ -122,12 +122,30 @@ func validateMCPAuthSecrets(srv MCPServer) error {
 	return nil
 }
 
+func validateMCPIssuer(srv MCPServer) error {
+	switch {
+	case srv.Auth.Issuer == "":
+		return nil
+	case !srv.Auth.OAuth():
+		return fmt.Errorf("mcp server %q: issuer is only valid with auth.type: oauth", srv.Name)
+	case !strings.HasPrefix(srv.Auth.Issuer, "https://"):
+		return fmt.Errorf("mcp server %q: issuer %q must be an https URL: what it says decides where the login is sent", srv.Name, srv.Auth.Issuer)
+	default:
+		return nil
+	}
+}
+
 // validateMCPServerClientCredentials checks the pre-registered oauth client
 // fields. Both are oauth-only, and a secret with no ID names a credential
 // for a client that would still be dynamically registered — configured-
 // looking but bound to nothing, which is the failure mode this codebase
 // rejects at load time rather than at 3am.
 func validateMCPServerClientCredentials(srv MCPServer) error {
+	err := validateMCPIssuer(srv)
+	if err != nil {
+		return err
+	}
+
 	if !srv.Auth.OAuth() {
 		if srv.Auth.ClientID != "" {
 			return fmt.Errorf("mcp server %q: client_id is only valid with auth.type: oauth", srv.Name)

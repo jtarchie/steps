@@ -1801,6 +1801,10 @@
               "type": "string",
               "description": "oauth only, requires client_id. Names the environment variable holding the registered client's secret, or the one key of this block's secrets:."
             },
+            "issuer": {
+              "type": "string",
+              "description": "oauth only. The authorization server a login may use; one the MCP server names instead is refused. Needed with client_secret_env when that server is not on the endpoint's own site."
+            },
             "callback_port": {
               "type": "integer",
               "minimum": 1024,

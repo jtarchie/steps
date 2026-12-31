@@ -830,6 +830,8 @@ linters:
             - "github.com/modelcontextprotocol/go-sdk/auth"
             - "github.com/modelcontextprotocol/go-sdk/mcp"
             - "github.com/modelcontextprotocol/go-sdk/oauthex"
+            # publicsuffix: whether an authorization server is on the MCP endpoint's own site, before a client secret goes to it.
+            - "golang.org/x/net/publicsuffix"
             - "golang.org/x/oauth2"
             # otelhttp traces a remote server's requests under the tool call that made them; a no-op until internal/telemetry installs a provider.
             - "go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
