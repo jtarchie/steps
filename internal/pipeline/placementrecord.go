@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/venue"
@@ -153,7 +154,7 @@ func recordPlacement(ctx context.Context, runner stepRunner, sink *placementSink
 	err := runner.st.RecordPlacement(context.WithoutCancel(ctx), store.Placement{
 		RunID:         runID,
 		StepIndex:     index,
-		StepName:      step.name,
+		StepName:      redact.SecretsFrom(ctx).String(step.name),
 		JobName:       runner.jobName,
 		Slot:          step.slot,
 		NodeHash:      step.node,

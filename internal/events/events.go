@@ -649,6 +649,8 @@ func scrubFrom(ctx context.Context) func(string) string {
 func scrubEvent(ctx context.Context, event Event) Event {
 	scrub := scrubFrom(ctx)
 	event.Text, event.Detail = scrub(event.Text), scrub(event.Detail)
+	// An across: cell's label carries its axis values.
+	event.StepName = scrub(event.StepName)
 
 	return event
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -42,6 +43,10 @@ func (s *Secrets) Add(value string) {
 	// Text often carries a value encoded rather than raw: a tool result through json.Marshal, a presigned URL's & as &, a value substituted into a query string.
 	for _, candidate := range candidates {
 		candidates = append(candidates, url.QueryEscape(candidate))
+
+		// %q spells a control or non-printing byte as an escape, which JSON spells differently.
+		quoted := strconv.Quote(candidate)
+		candidates = append(candidates, quoted[1:len(quoted)-1])
 
 		// JSON inside a JSON string (a tool result marshalled into a record) escapes the escapes again; a spelling equal to the raw value has nothing to escape twice.
 		for _, escapeHTML := range []bool{false, true} {
@@ -105,6 +110,39 @@ func (s *Secrets) String(text string) string {
 	}
 
 	return text
+}
+
+// Value is value with every string in it masked, copied rather than masked in place.
+func (s *Secrets) Value(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return s.String(typed)
+	case map[string]any:
+		return s.Map(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for i, nested := range typed {
+			out[i] = s.Value(nested)
+		}
+
+		return out
+	default:
+		return value
+	}
+}
+
+// Map is values with every string in it masked, copied rather than masked in place; a nil map stays nil.
+func (s *Secrets) Map(values map[string]any) map[string]any {
+	if values == nil || s.Empty() {
+		return values
+	}
+
+	out := make(map[string]any, len(values))
+	for key, nested := range values {
+		out[key] = s.Value(nested)
+	}
+
+	return out
 }
 
 // heldTail is how much of text's end could still become a value once more bytes arrive; holding back only that keeps a quiet step's last line in the live view.

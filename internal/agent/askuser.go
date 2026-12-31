@@ -23,6 +23,7 @@ import (
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -290,10 +291,13 @@ func (g askGrant) ask(ctx context.Context, args map[string]any, env toolEnv) map
 		return errorResult("ask_user: this step is not running inside a recorded run, so there is nobody to ask")
 	}
 
+	// The row is read by pages and notices no run's masking reaches.
+	secrets := redact.SecretsFrom(ctx)
+
 	// Not the step's context: a cancel between the store's INSERT and its read-back committed a row nobody held the id of, left pending forever; once the row is ours, the cancel checks below abandon it.
 	row, existing, err := env.ask.st.AskQuestion(context.WithoutCancel(ctx), store.Question{
-		RunID: runID, JobName: env.ask.jobName, AgentName: env.ask.agentName,
-		Question: question, Options: options,
+		RunID: runID, JobName: env.ask.jobName, AgentName: secrets.String(env.ask.agentName),
+		Question: secrets.String(question), Options: maskStrings(secrets, options),
 		OptionsRequired: g.optionsRequired, Default: g.defaultAnswer,
 	})
 	if err != nil {
@@ -329,6 +333,15 @@ func (g askGrant) ask(ctx context.Context, args map[string]any, env toolEnv) map
 	defer announced()
 
 	return g.waitForAnswer(ctx, env, row)
+}
+
+func maskStrings(secrets *redact.Secrets, texts []string) []string {
+	masked := make([]string, len(texts))
+	for i, text := range texts {
+		masked[i] = secrets.String(text)
+	}
+
+	return masked
 }
 
 // ParkAnnouncer tells someone a question is waiting until expiresAt, reporting whether there was anything to tell them with.

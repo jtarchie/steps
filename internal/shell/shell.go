@@ -859,7 +859,7 @@ func (h HostRunner) Exec(ctx context.Context, cmd Command) (Result, error) {
 
 	if cmd.ExitAsData {
 		if !processStarted(runErr) {
-			return Result{Code: -1}, fmt.Errorf("command %q failed to start: %w", redact.Command(cmd.Script), runErr)
+			return Result{Code: -1}, CommandNotStarted(ctx, cmd, runErr)
 		}
 
 		return res, nil

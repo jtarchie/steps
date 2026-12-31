@@ -87,7 +87,7 @@ func (r *transcriptRecorder) publish(eventType, text, name, detail string) {
 		RunID:     r.live.runID,
 		Job:       r.live.job,
 		StepIndex: r.live.stepIndex,
-		StepName:  r.live.stepName,
+		StepName:  r.live.secrets.String(r.live.stepName),
 		StepID:    r.live.stepID,
 		StepKind:  "agent",
 		Text:      text,
@@ -182,11 +182,11 @@ func (r *transcriptRecorder) call(name string, args map[string]any) {
 	}
 
 	bounded := truncateArgs(args, r.live.secrets)
-	r.publish(events.TypeAgentCall, "", name, renderArgs(bounded))
+	r.publish(events.TypeAgentCall, "", name, renderArgs(bounded, r.live.secrets))
 }
 
-// renderArgs renders a call's arguments as the one string an event carries.
-func renderArgs(args map[string]any) string {
+// renderArgs renders a call's arguments as the one string an event carries, masked before it is cut: truncateArgs masks only top-level strings, and a secret straddling the cut would keep its head.
+func renderArgs(args map[string]any, secrets *redact.Secrets) string {
 	if len(args) == 0 {
 		return ""
 	}
@@ -196,7 +196,7 @@ func renderArgs(args map[string]any) string {
 		return ""
 	}
 
-	return truncateToolOutputLimit(string(data), maxRecordedResultBytes)
+	return truncateToolOutputLimit(secrets.String(string(data)), maxRecordedResultBytes)
 }
 
 // results records the tool results a turn produced, in order.
@@ -210,7 +210,7 @@ func (r *transcriptRecorder) results(parts []*genai.Part) {
 			continue
 		}
 
-		r.result(part.FunctionResponse.Name, renderResultContent(part.FunctionResponse.Response))
+		r.result(part.FunctionResponse.Name, renderResultContent(part.FunctionResponse.Response, r.live.secrets))
 	}
 }
 
@@ -286,14 +286,16 @@ func (r *transcriptRecorder) childRecorder() *transcriptRecorder {
 // concurrent cells while the output never exceeded the cap. Capping first
 // bounds what the encoder ever touches.
 //
+// Masked before each cut, as bounded is: a secret straddling one would keep its head.
+//
 // truncateToolOutputLimit is the package's existing "cap and say so" helper,
 // used here rather than a third spelling of the same marker.
-func renderResultContent(response map[string]any) string {
+func renderResultContent(response map[string]any, secrets *redact.Secrets) string {
 	bounded := make(map[string]any, len(response))
 
 	for key, value := range response {
 		if text, ok := value.(string); ok {
-			bounded[key] = truncateToolOutputLimit(text, maxRecordedResultBytes)
+			bounded[key] = truncateToolOutputLimit(secrets.String(text), maxRecordedResultBytes)
 
 			continue
 		}
@@ -309,5 +311,5 @@ func renderResultContent(response map[string]any) string {
 	// A non-string value (a big structured MCP result) can still overshoot, so
 	// the whole rendering is capped too — now on something already close to
 	// the bound rather than on an unbounded blob.
-	return truncateToolOutputLimit(string(data), maxRecordedResultBytes)
+	return truncateToolOutputLimit(secrets.String(string(data)), maxRecordedResultBytes)
 }

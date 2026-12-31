@@ -326,7 +326,7 @@ func TestTranscriptRecorderSystemAndUserTruncate(t *testing.T) {
 func TestRenderResultContentTruncates(t *testing.T) {
 	t.Parallel()
 
-	content := renderResultContent(map[string]any{"output": strings.Repeat("x", maxRecordedResultBytes*2)})
+	content := renderResultContent(map[string]any{"output": strings.Repeat("x", maxRecordedResultBytes*2)}, nil)
 
 	// The cap plus one marker's worth of slack: values are bounded before the
 	// map is marshaled, so the JSON around them is the only overshoot.
@@ -355,7 +355,7 @@ func TestRenderResultContentBoundsTheLargestRealResult(t *testing.T) {
 	content := renderResultContent(map[string]any{
 		"content": strings.Repeat("y", maxReadFileBytes),
 		"path":    "big.go",
-	})
+	}, nil)
 
 	limit := maxRecordedResultBytes + 2*len("\n... [truncated 999999 bytes]")
 	if len(content) > limit {
@@ -373,7 +373,7 @@ func TestRecorderResultDoesNotReTruncate(t *testing.T) {
 
 	rec := &transcriptRecorder{}
 	log := recorded(t, rec)
-	bounded := renderResultContent(map[string]any{"content": strings.Repeat("x", maxReadFileBytes)})
+	bounded := renderResultContent(map[string]any{"content": strings.Repeat("x", maxReadFileBytes)}, nil)
 
 	rec.result("read_file", bounded)
 
@@ -400,13 +400,24 @@ func TestTranscriptMasksASecretStraddlingTheCut(t *testing.T) {
 	const secret = "s3cr3t-straddles-the-cut"
 
 	straddling := strings.Repeat("x", maxRecordedResultBytes-len(secret)/2) + secret + " tail"
+	// Shorter by the JSON written before it, so the cut of the whole rendering lands inside the secret too.
+	nested := straddling[20:]
 
 	for name, record := range map[string]func(rec *transcriptRecorder){
 		"system":     func(rec *transcriptRecorder) { rec.system(straddling) },
 		"user":       func(rec *transcriptRecorder) { rec.user(straddling) },
 		"compaction": func(rec *transcriptRecorder) { rec.compaction("older turns", straddling) },
 		"call":       func(rec *transcriptRecorder) { rec.call("run_shell", map[string]any{"command": straddling}) },
-		"bounded":    func(rec *transcriptRecorder) { rec.result("read_file", rec.bounded(straddling)) },
+		"nested call argument": func(rec *transcriptRecorder) {
+			rec.call("write", map[string]any{"doc": map[string]any{"body": nested}})
+		},
+		"result": func(rec *transcriptRecorder) {
+			rec.results([]*genai.Part{genai.NewPartFromFunctionResponse("read_file", map[string]any{"content": nested})})
+		},
+		"nested result": func(rec *transcriptRecorder) {
+			rec.results([]*genai.Part{genai.NewPartFromFunctionResponse("mcp", map[string]any{"doc": map[string]any{"body": nested}})})
+		},
+		"bounded": func(rec *transcriptRecorder) { rec.result("read_file", rec.bounded(straddling)) },
 		"cli result": func(rec *transcriptRecorder) {
 			var event cliEvent
 

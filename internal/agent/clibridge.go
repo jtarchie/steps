@@ -242,7 +242,7 @@ func (b *cliBridge) handler(name string, impl toolImpl, env toolEnv) sdkmcp.Tool
 		}
 
 		b.capture(name, args, result, false)
-		fork.result(name, renderResultContent(result))
+		fork.result(name, renderResultContent(result, env.transcript.liveIdentity().secrets))
 
 		payload, err := json.Marshal(result)
 		if err != nil {
@@ -290,7 +290,7 @@ func (b *cliBridge) scriptTools(registry map[string]toolImpl) scriptTools {
 			result := env.shown(runBudgetedTool(ctx, &genai.FunctionCall{Name: name, Args: args}, env, registry, rejection))
 			b.capture(name, args, result, true)
 
-			env.transcript.result(name, renderResultContent(result))
+			env.transcript.result(name, renderResultContent(result, env.transcript.liveIdentity().secrets))
 
 			return result
 		},

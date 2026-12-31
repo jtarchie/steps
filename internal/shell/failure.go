@@ -32,6 +32,11 @@ func CommandFailed(ctx context.Context, cmd Command, res Result, where string, e
 	return fmt.Errorf("%w\n%s", failed, res.Tail)
 }
 
+// CommandNotStarted is the error a runner's Exec reports for a cmd whose process never ran.
+func CommandNotStarted(ctx context.Context, cmd Command, err error) error {
+	return fmt.Errorf("%s failed to start: %w", nameCommand(cmd.Script), wrapIfCanceled(ctx, err))
+}
+
 // nameCommand quotes a command short enough to recognise, and only says "command" for a script.
 func nameCommand(script string) string {
 	script = strings.TrimSpace(script)

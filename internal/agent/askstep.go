@@ -11,6 +11,7 @@ import (
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -37,9 +38,12 @@ func AskForStep(ctx context.Context, st store.Questions, q StepQuestion) (string
 	grant := askGrant{defaultAnswer: q.Default, optionsRequired: len(q.Options) > 0, wait: q.Wait, answerFlags: AnswerFlags(ctx, q.Pipeline)}
 	env := toolEnv{ask: askContext(st, q.Job, q.Name)}
 
+	// The options and default are the pipeline's own text, never a captured value, so only the question is masked.
+	question := redact.SecretsFrom(ctx).String(q.Question)
+
 	// Not the step's context, for ask_user's reason: a cancel between the INSERT and its read-back strands a row nobody holds.
 	row, existing, err := st.AskQuestion(context.WithoutCancel(ctx), store.Question{
-		RunID: runID, JobName: q.Job, AgentName: q.Name, Question: q.Question, Options: q.Options,
+		RunID: runID, JobName: q.Job, AgentName: q.Name, Question: question, Options: q.Options,
 		OptionsRequired: grant.optionsRequired, Default: q.Default, StepKey: q.StepKey,
 	})
 	if err != nil {

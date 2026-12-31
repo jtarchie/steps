@@ -15,6 +15,7 @@ import (
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/merkle"
 	"github.com/jtarchie/steps/internal/outcome"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/store"
 )
 
@@ -45,6 +46,7 @@ const (
 // in a log from "the deploy was never looked at".
 func runApprovalStep(ctx context.Context, r stepRunner, i int, step config.Step, parentHash string) (stepResult, error) {
 	content := map[string]any{"approval": step.Approval.Message}
+	message := redact.SecretsFrom(ctx).String(step.Approval.Message)
 
 	hash, hashErr := merkle.HashNode(merkle.NodeKindApproval, content, parentHash)
 	if hashErr != nil {
@@ -52,7 +54,7 @@ func runApprovalStep(ctx context.Context, r stepRunner, i int, step config.Step,
 	}
 
 	// Keyed by the run and where in it this step sits, so a run a restart resumed while this step waited goes back to waiting on the approval it already made: a new one each time left the old ones pending forever, and a decision on them did nothing.
-	id, err := r.st.RequestApprovalFor(ctx, events.RunID(ctx), hash, r.jobName, step.Approval.Message)
+	id, err := r.st.RequestApprovalFor(ctx, events.RunID(ctx), hash, r.jobName, message)
 	if err != nil {
 		return stepResult{}, fmt.Errorf("step %d (approval): %w", i, err)
 	}
@@ -62,15 +64,15 @@ func runApprovalStep(ctx context.Context, r stepRunner, i int, step config.Step,
 	// Loud, and with the exact command to answer it. A parked approval that
 	// nobody is told about is useless in practice, and this is the last line
 	// anyone sees before the run stops making progress.
-	notef(ctx, "approval %d: %s", id, step.Approval.Message)
+	notef(ctx, "approval %d: %s", id, message)
 
 	flags := agent.AnswerFlags(ctx, r.cfg.Name)
 	notef(ctx, "approval %d: waiting up to %s — steps approvals approve %d %s  |  steps approvals reject %d %s",
 		id, timeout, id, flags, id, flags)
 	slog.WarnContext(ctx, "job.approval_pending",
-		"job", r.jobName, "approval", id, "message", step.Approval.Message, "timeout", timeout.String())
+		"job", r.jobName, "approval", id, "message", message, "timeout", timeout.String())
 
-	announceApproval(ctx, r.st, id, step.Approval.Message, timeout)
+	announceApproval(ctx, r.st, id, message, timeout)
 
 	decision, err := awaitApproval(ctx, r.st, id, timeout)
 

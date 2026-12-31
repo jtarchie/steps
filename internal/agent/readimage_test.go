@@ -367,7 +367,7 @@ func TestImageNeverRendersItsBytes(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString(data)
 
 	for name, rendered := range map[string]string{
-		"transcript": renderResultContent(result),
+		"transcript": renderResultContent(result, nil),
 		"debug log":  debugToolResultPreview(result),
 		"%v":         fmt.Sprintf("%v", result),
 	} {
@@ -380,8 +380,8 @@ func TestImageNeverRendersItsBytes(t *testing.T) {
 		}
 	}
 
-	if len(renderResultContent(result)) > 1000 {
-		t.Errorf("the transcript rendering is %d bytes for a %d-byte image", len(renderResultContent(result)), len(data))
+	if len(renderResultContent(result, nil)) > 1000 {
+		t.Errorf("the transcript rendering is %d bytes for a %d-byte image", len(renderResultContent(result, nil)), len(data))
 	}
 }
 

@@ -38,13 +38,13 @@ func TestScrubMasksPublishedEvents(t *testing.T) {
 	bus.Observe(func(event Event) { seen = append(seen, event) })
 
 	ctx := WithScrub(WithBus(context.Background(), bus), maskHunter)
-	Publish(ctx, Event{Type: TypeStepFinished, Text: "failed: hunter2", Detail: "hunter2"})
+	Publish(ctx, Event{Type: TypeStepFinished, Text: "failed: hunter2", Detail: "hunter2", StepName: "deploy [key=hunter2]"})
 	Note(ctx, NoteInfo, "saw hunter2")
 
 	bus.Close()
 
 	for _, event := range seen {
-		if strings.Contains(event.Text+event.Detail, "hunter2") {
+		if strings.Contains(event.Text+event.Detail+event.StepName, "hunter2") {
 			t.Errorf("event %s carried the secret: %+v", event.Type, event)
 		}
 	}

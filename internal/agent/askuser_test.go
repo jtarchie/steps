@@ -15,6 +15,7 @@ import (
 
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/store/sqlite"
 )
@@ -269,6 +270,28 @@ func TestAskUserRecordsWhatWasOfferedBeforeAnybodyAnswers(t *testing.T) {
 
 	if len(recorded.Options) != 3 || recorded.AgentName != "writer" || recorded.JobName != "release-note" {
 		t.Errorf("recorded question = %+v, want the offered options and the asking step's identity", recorded)
+	}
+}
+
+// TestAskUserMasksWhatItRecords: the questions page reads the row, and no run's masking reaches it there.
+func TestAskUserMasksWhatItRecords(t *testing.T) {
+	t.Parallel()
+
+	fixture := newAskFixture(t)
+
+	secrets := &redact.Secrets{}
+	secrets.Add("hunter2-token")
+	fixture.ctx = redact.WithSecrets(fixture.ctx, secrets)
+
+	fixture.ask(impatient("no"), "Use hunter2-token?", "yes, hunter2-token", "no")
+
+	recorded, err := fixture.store.QuestionStatus(fixture.ctx, 1)
+	if err != nil {
+		t.Fatalf("QuestionStatus: %v", err)
+	}
+
+	if recorded.Question != "Use ***?" || recorded.Options[0] != "yes, ***" {
+		t.Errorf("recorded %q with options %q, want the token masked in both", recorded.Question, recorded.Options)
 	}
 }
 

@@ -869,7 +869,7 @@ func (conv agentConversation) scriptTools(state *resumeCheckpoint, turnStart *in
 				state.satisfied[name] = true
 			}
 
-			env.transcript.result(name, renderResultContent(response))
+			env.transcript.result(name, renderResultContent(response, env.transcript.liveIdentity().secrets))
 
 			return response
 		},

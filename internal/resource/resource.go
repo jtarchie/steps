@@ -76,7 +76,15 @@ func CheckVersions(ctx context.Context, c Call) ([]map[string]any, error) {
 		err = fmt.Errorf("check of resource %q exceeded check_timeout %s and was cancelled: %w", c.Resource.Name, limit, err)
 	}
 
-	return versions, redact.SecretsFrom(ctx).Error(err) //nolint:wrapcheck // masking keeps the chain (Unwrap); the backend already named the stage
+	secrets := redact.SecretsFrom(ctx)
+
+	// A shell check's stdout is masked as it is captured; the in-process backends hand their versions back whole, and the store and every page read them.
+	masked := make([]map[string]any, len(versions))
+	for i, version := range versions {
+		masked[i] = secrets.Map(version)
+	}
+
+	return masked, secrets.Error(err) //nolint:wrapcheck // masking keeps the chain (Unwrap); the backend already named the stage
 }
 
 // runnerSpec is how every shell stage of rt runs, before the stage adds its
@@ -481,7 +489,10 @@ func RunOut(ctx context.Context, c Call) (map[string]any, error) {
 		}
 	}
 
-	return version, redact.SecretsFrom(ctx).Error(err) //nolint:wrapcheck // masking keeps the chain (Unwrap); the backend already named the stage
+	secrets := redact.SecretsFrom(ctx)
+
+	// As CheckVersions does, and as a shell out:'s stdout already was.
+	return secrets.Map(version), secrets.Error(err)
 }
 
 func (shellBackend) out(ctx context.Context, c Call) (map[string]any, error) {

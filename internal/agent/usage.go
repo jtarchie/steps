@@ -16,6 +16,7 @@ import (
 	"github.com/jtarchie/steps/internal/agent/llmclient"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/store"
+	"github.com/jtarchie/steps/internal/redact"
 	"github.com/jtarchie/steps/internal/usage"
 )
 
@@ -528,7 +529,7 @@ func saveAgentUsage(ctx context.Context, st store.Usage, args saveUsageArgs) {
 	err := st.RecordAgentUsage(context.WithoutCancel(ctx), store.AgentUsage{
 		RunID:        runID,
 		StepIndex:    args.stepIndex,
-		StepName:     args.stepName,
+		StepName:     redact.SecretsFrom(ctx).String(args.stepName),
 		JobName:      args.jobName,
 		Kind:         args.kind,
 		NodeHash:     args.nodeHash,

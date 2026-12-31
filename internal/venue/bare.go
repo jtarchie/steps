@@ -79,7 +79,7 @@ func (r bareRunner) Exec(ctx context.Context, cmd shell.Command) (shell.Result, 
 	// Under ExitAsData an error means the command never ran: a guard that could not run is not a guard that said no.
 	if cmd.ExitAsData {
 		if err != nil {
-			return shell.Result{Code: -1}, fmt.Errorf("command %q failed to start: %w", redact.Command(cmd.Script), shell.WrapIfCanceled(ctx, err))
+			return shell.Result{Code: -1}, shell.CommandNotStarted(ctx, cmd, err) //nolint:wrapcheck // it is the wrap
 		}
 
 		return res, nil

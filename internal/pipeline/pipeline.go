@@ -139,13 +139,16 @@ func (r stepResult) published() string {
 // prints is: a hidden load_var: value rendered into a command is in the
 // content its hash was computed from, and the store is read by every page.
 func nodeRecord(ctx context.Context, n merkle.Node) store.NodeRecord {
+	secrets := redact.SecretsFrom(ctx)
+
 	return store.NodeRecord{
 		Hash:       n.Hash,
 		ParentHash: n.ParentHash,
 		Kind:       string(n.Kind),
 		StepIndex:  n.StepIndex,
-		Resource:   n.Resource,
-		Content:    maskedContent(redact.SecretsFrom(ctx), n.Content),
+		// An across: cell's label carries its axis values, which a hidden load_var: can be.
+		Resource: secrets.String(n.Resource),
+		Content:  maskedContent(secrets, n.Content),
 	}
 }
 
@@ -169,33 +172,9 @@ func maskedContent(secrets *redact.Secrets, content map[string]any) map[string]a
 		return content
 	}
 
-	masked, _ := maskValue(secrets, generic).(map[string]any)
+	masked, _ := secrets.Value(generic).(map[string]any)
 
 	return masked
-}
-
-// maskValue is value with every string in it masked, copied rather than masked in place.
-func maskValue(secrets *redact.Secrets, value any) any {
-	switch typed := value.(type) {
-	case string:
-		return secrets.String(typed)
-	case map[string]any:
-		out := make(map[string]any, len(typed))
-		for key, nested := range typed {
-			out[key] = maskValue(secrets, nested)
-		}
-
-		return out
-	case []any:
-		out := make([]any, len(typed))
-		for i, nested := range typed {
-			out[i] = maskValue(secrets, nested)
-		}
-
-		return out
-	default:
-		return value
-	}
 }
 
 // recordStepFailure records a step's failed node, classifying the outcome

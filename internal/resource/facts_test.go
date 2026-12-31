@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jtarchie/steps/internal/config"
@@ -127,5 +128,46 @@ func TestAFactIsMaskedAfterItIsCleaned(t *testing.T) {
 
 	if got := fmt.Sprint(facts()); got != "[{url https://x/?t=***}]" {
 		t.Errorf("facts = %s, want the token masked", got)
+	}
+}
+
+// TestAFactIsMaskedBeforeItIsCleaned: cleaning rewrites a tab and cuts a long value, and neither a respelled secret nor the head of one is a spelling the mask knows.
+func TestAFactIsMaskedBeforeItIsCleaned(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ secret, value string }{
+		"a tab inside the secret":         {"hunter2\ttoken", "hunter2\ttoken"},
+		"a secret straddling the cut":     {"hunter2-token", strings.Repeat("x", 4090) + "hunter2-token"},
+		"short lines of a multi-line one": {"hunter\ntoken", "hunter\ntoken"},
+	} {
+		secrets := &redact.Secrets{}
+		secrets.Add(tc.secret)
+
+		ctx, facts := CollectFacts(redact.WithSecrets(context.Background(), secrets))
+		reportFacts(ctx, []events.Fact{{Name: "note", Value: tc.value}})
+
+		if got := fmt.Sprint(facts()); strings.Contains(got, "hunter") {
+			t.Errorf("%s: facts = %q, want it masked", name, got)
+		}
+	}
+}
+
+// TestAnInProcessChecksVersionsAreMasked: a shell check's stdout is masked as it is read, and an expr: one hands its versions over whole.
+func TestAnInProcessChecksVersionsAreMasked(t *testing.T) {
+	t.Parallel()
+
+	secrets := &redact.Secrets{}
+	secrets.Add("hunter2-token")
+
+	versions, err := CheckVersions(redact.WithSecrets(context.Background(), secrets), Call{
+		Type:     config.ResourceType{Name: "api", Config: config.ResourceTypeConfig{Expr: &config.ExprResourceConfig{Check: `[{"id": "7", "url": "https://x/?t=hunter2-token"}]`}}},
+		Resource: config.Resource{Name: "feed"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := fmt.Sprint(versions); got != "[map[id:7 url:https://x/?t=***]]" {
+		t.Errorf("versions = %s, want the token masked", got)
 	}
 }

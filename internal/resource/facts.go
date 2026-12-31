@@ -30,7 +30,7 @@ func CollectFacts(ctx context.Context) (context.Context, func() []events.Fact) {
 	}
 }
 
-// reportFacts replaces what the stage under ctx reported: a retried attempt's answer is the one that counts. Masked here, under the resource's own secrets, because a fact is kept beside its version where no run's masking reaches it — and only once cleaned, or a control character inside a token would hide it from the mask and the cleaning would then join it back whole.
+// reportFacts replaces what the stage under ctx reported: a retried attempt's answer is the one that counts. Masked here, under the resource's own secrets, because a fact is kept beside its version where no run's masking reaches it. Masked before the cleaning, which cuts a long value and rewrites control characters, and again after it, since dropping a control character can join a token back whole.
 func reportFacts(ctx context.Context, facts []events.Fact) {
 	sink, ok := ctx.Value(factsKey{}).(*factSink)
 	if !ok {
@@ -39,17 +39,21 @@ func reportFacts(ctx context.Context, facts []events.Fact) {
 
 	secrets := redact.SecretsFrom(ctx)
 
-	masked := make([]events.Fact, 0, len(facts))
-	for _, fact := range events.CleanFacts(facts) {
-		masked = append(masked, events.Fact{Name: secrets.String(fact.Name), Value: secrets.String(fact.Value)})
-	}
-
-	facts = masked
+	facts = maskFacts(secrets, events.CleanFacts(maskFacts(secrets, facts)))
 
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 
 	sink.facts = facts
+}
+
+func maskFacts(secrets *redact.Secrets, facts []events.Fact) []events.Fact {
+	masked := make([]events.Fact, 0, len(facts))
+	for _, fact := range facts {
+		masked = append(masked, events.Fact{Name: secrets.String(fact.Name), Value: secrets.String(fact.Value)})
+	}
+
+	return masked
 }
 
 // decodeFacts reads Concourse's metadata, a list of {name, value}. A value that is not a string is shown as the JSON it was; an entry that is not an object is dropped, since a fact is shown, never acted on.

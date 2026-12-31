@@ -52,7 +52,7 @@ func TestTranscriptPublishesCallsWithArgsAndDepth(t *testing.T) {
 func TestRenderResultContentIsJSON(t *testing.T) {
 	t.Parallel()
 
-	if got := renderResultContent(map[string]any{"stdout": "hi", "exit_code": 0}); got != `{"exit_code":0,"stdout":"hi"}` {
+	if got := renderResultContent(map[string]any{"stdout": "hi", "exit_code": 0}, nil); got != `{"exit_code":0,"stdout":"hi"}` {
 		t.Errorf("renderResultContent = %q; want the result as JSON", got)
 	}
 }

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -82,5 +83,31 @@ func TestOutputTailBounds(t *testing.T) {
 		if got := tail.String(); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// %q spells a non-printing byte as an escape, so a mask that knows only the raw value would let the quoted one through, on a command that failed and on one that never started.
+func TestAQuotedCommandsSecretIsMasked(t *testing.T) {
+	t.Parallel()
+
+	const secret = "hunter2\x1bhunter2"
+
+	secrets := &redact.Secrets{}
+	secrets.Add(secret)
+
+	cmd := Command{Script: "login '" + secret + "'"}
+
+	for name, err := range map[string]error{
+		"failed":      CommandFailed(context.Background(), cmd, Result{Code: 1}, "", errors.New("exit status 1")),
+		"not started": CommandNotStarted(context.Background(), cmd, errors.New("argument list too long")),
+	} {
+		if got := secrets.Error(err).Error(); strings.Contains(got, "hunter2") {
+			t.Errorf("%s: %q carries the secret", name, got)
+		}
+	}
+
+	err := CommandNotStarted(context.Background(), Command{Script: strings.Repeat("x", 200)}, errors.New("no"))
+	if err.Error() != "command failed to start: no" {
+		t.Errorf("err = %q, want a long script left out", err)
 	}
 }
