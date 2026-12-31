@@ -56,7 +56,13 @@ config:
       printf 'git: source.token_env names %s, which is unset or empty here\n' {{ .source.token_env | shellquote }} >&2
       exit 1
     fi
-    export STEPS_GIT_TOKEN GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=credential.helper
+    # For the uri's own host only: git asks again for wherever a redirect sends it.
+    uri={{ .source.uri | shellquote }}
+    case "$uri" in
+      *://*) rest=${uri#*://}; rest=${rest%%/*}; scope="credential.${uri%%://*}://${rest##*@}.helper" ;;
+      *) scope=credential.helper ;;
+    esac
+    export STEPS_GIT_TOKEN GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1="$scope"
     export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$STEPS_GIT_TOKEN"; }; f'
     {{- else if index .source "private_key_env" }}
     key=$(mktemp) && known=$(mktemp) && trap 'rm -f "$key" "$known"' EXIT
@@ -88,6 +94,9 @@ config:
       *://*|/*|.*) ;;
       *:*)
         rest=${from#*@}; from="https://${rest%%:*}/${rest#*:}" ;;
+    esac
+    case "$from" in
+      *://*) rest=${from#*://}; rest=${rest%%/*}; export GIT_CONFIG_KEY_1="credential.${from%%://*}://${rest##*@}.helper" ;;
     esac
     {{- else }}
     from=$remote
@@ -208,7 +217,13 @@ config:
       printf 'git: source.token_env names %s, which is unset or empty here\n' {{ .source.token_env | shellquote }} >&2
       exit 1
     fi
-    export STEPS_GIT_TOKEN GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=credential.helper
+    # For the uri's own host only: git asks again for wherever a redirect sends it.
+    uri={{ .source.uri | shellquote }}
+    case "$uri" in
+      *://*) rest=${uri#*://}; rest=${rest%%/*}; scope="credential.${uri%%://*}://${rest##*@}.helper" ;;
+      *) scope=credential.helper ;;
+    esac
+    export STEPS_GIT_TOKEN GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1="$scope"
     export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$STEPS_GIT_TOKEN"; }; f'
     {{- else if index .source "private_key_env" }}
     key=$(mktemp) && known=$(mktemp) && trap 'rm -f "$key" "$known"' EXIT
@@ -253,7 +268,9 @@ config:
   # Pushes the sha, not the name HEAD, so the version printed is what went.
   # --no-verify: a step before this one may have run the tree's own setup,
   # which can install a pre-push hook, and that hook would run holding the
-  # credential.
+  # credential. For the same reason the push runs from an empty repository that
+  # borrows the tree's objects: the tree's own .git/config could rewrite the uri
+  # (url.<base>.insteadOf) or set a proxy, and so send the credential elsewhere.
   out: |
     set -e
     export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -267,7 +284,13 @@ config:
       printf 'git: source.token_env names %s, which is unset or empty here\n' {{ .source.token_env | shellquote }} >&2
       exit 1
     fi
-    export STEPS_GIT_TOKEN GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=credential.helper
+    # For the uri's own host only: git asks again for wherever a redirect sends it.
+    uri={{ .source.uri | shellquote }}
+    case "$uri" in
+      *://*) rest=${uri#*://}; rest=${rest%%/*}; scope="credential.${uri%%://*}://${rest##*@}.helper" ;;
+      *) scope=credential.helper ;;
+    esac
+    export STEPS_GIT_TOKEN GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1="$scope"
     export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$STEPS_GIT_TOKEN"; }; f'
     {{- else if index .source "private_key_env" }}
     key=$(mktemp) && known=$(mktemp) && trap 'rm -f "$key" "$known"' EXIT
@@ -296,5 +319,12 @@ config:
     {{- if index .params "force_with_lease" }}
     set -- "$@" "--force-with-lease=refs/heads/$branch:"{{ .params.force_with_lease | shellquote }}
     {{- end }}
-    git push -q "$@" -- {{ .source.uri | shellquote }} "$sha:refs/heads/$branch" >&2
+    objects=$(git rev-parse --git-path objects) && objects=$(cd "$objects" && pwd)
+    shallow=$(git rev-parse --git-path shallow)
+    bare=$(mktemp -d)
+    trap 'rm -rf "$bare" ${key:+"$key"} ${known:+"$known"}' EXIT
+    if [ ${#sha} = 64 ]; then git init -q --bare --object-format=sha256 "$bare"; else git init -q --bare "$bare"; fi
+    printf '%s\n' "$objects" > "$bare/objects/info/alternates"
+    [ ! -f "$shallow" ] || cp "$shallow" "$bare/shallow"
+    GIT_DIR="$bare" git push -q "$@" -- {{ .source.uri | shellquote }} "$sha:refs/heads/$branch" >&2
     printf '{"ref":"%s"}\n' "$sha"

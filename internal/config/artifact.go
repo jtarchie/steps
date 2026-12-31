@@ -63,11 +63,7 @@ func (c *Config) validateStepArtifactDecls(label string, step Step) error {
 
 	switch kind, _ := step.Kind(); kind {
 	case StepKindGet:
-		if step.InputsDeclared() || step.Outputs != nil {
-			return fmt.Errorf("%s (get %q): inputs/outputs are not valid on get steps", label, step.Get)
-		}
-
-		return nil
+		return validateGetArtifact(label, step)
 	case StepKindPut:
 		if step.Outputs != nil {
 			return fmt.Errorf("%s (put %q): outputs are not valid on put steps", label, step.Put)
@@ -90,6 +86,20 @@ func (c *Config) validateStepArtifactDecls(label string, step Step) error {
 	}
 
 	return validateArtifactNames(label, step.InputNames(), step.Outputs)
+}
+
+func validateGetArtifact(label string, step Step) error {
+	if step.InputsDeclared() || step.Outputs != nil {
+		return fmt.Errorf("%s (get %q): inputs/outputs are not valid on get steps", label, step.Get)
+	}
+
+	// The name becomes a directory before any get runs: a one-off's upload is unpacked under it.
+	err := ValidateArtifactName(step.Get)
+	if err != nil {
+		return fmt.Errorf("%s (get %q): %w", label, step.Get, err)
+	}
+
+	return nil
 }
 
 // validateMappingPlacement enforces that input_mapping/output_mapping — which

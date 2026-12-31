@@ -157,7 +157,7 @@ A git resource authenticates with what its `source:` names and **nothing else**,
 
 - With neither `token_env` nor `private_key_env`, a public https `uri` and a local path work, and nothing else does. An ssh `uri` is a load error, and `fetch: true` on a clone whose remote is ssh fails the check naming `token_env`.
 - A local `uri`'s own `.git/config` is still read: that clone is what `source:` names.
-- `token_env` answers git's https credential request with `x-access-token` and the variable's value. It needs an https `uri`. With `fetch: true` the clone's remote is fetched at its https form even when it is spelled `git@host:path` or `ssh://`, into the same `refs/remotes/<remote>/<branch>`, so a developer's ssh origin never reaches the ssh agent.
+- `token_env` answers git's https credential request with `x-access-token` and the variable's value, for the `uri`'s host only. It needs an https `uri`. With `fetch: true` the clone's remote is fetched at its https form even when it is spelled `git@host:path` or `ssh://`, into the same `refs/remotes/<remote>/<branch>`, so a developer's ssh origin never reaches the ssh agent.
 - `private_key_env` writes the key to a file only the step's user can read, removed when the command ends, and runs ssh with no config file, no agent and that key alone. It needs an ssh `uri`. Host keys are not checked, as Concourse's git resource does not check them.
 - The variable must be one the resource's commands can see: listed in its `env:`, or a key of its [`secrets:`](secrets.md), which keeps the value out of the daemon's own environment and masks it in output. Either way it is read inside the shell, never written into the rendered command. Unset or empty fails the command by name.
 
@@ -175,7 +175,7 @@ A put pushes `HEAD` of a directory in its inputs to `uri`, or the commit `ref` n
 | `force_with_lease` | no | a commit sha the remote branch must still be on, or the push fails; a forced push that cannot overwrite someone else's |
 | `ref` | no | a commit sha, or any revision `git rev-parse --verify <ref>^{commit}` accepts, inside `repository`, pushed instead of `HEAD`; one that is no commit fails the put naming `params.ref` before anything is sent. Combines with `force` and `force_with_lease`, so a put can push exactly the sha an earlier step checked, under a lease |
 
-It never runs the tree's hooks (`--no-verify`): an earlier step may have run the repository's own setup, and a pre-push hook would run holding the credential. The put's version is `{ref}`, the sha it pushed (the one `params.ref` resolved to, when set), and lands in this resource's history like any put's — so as in Concourse, a pipeline that triggers on one branch and pushes another uses two resources, one to read and one to write.
+It never runs the tree's hooks (`--no-verify`): an earlier step may have run the repository's own setup, and a pre-push hook would run holding the credential. Nor does it read the tree's `.git/config`, whose `url.<base>.insteadOf` or proxy could send the credential to another host. The put's version is `{ref}`, the sha it pushed (the one `params.ref` resolved to, when set), and lands in this resource's history like any put's — so as in Concourse, a pipeline that triggers on one branch and pushes another uses two resources, one to read and one to write.
 
 ```yaml noexec=credentials
 resources:

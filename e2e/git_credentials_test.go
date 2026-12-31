@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -125,6 +126,110 @@ jobs:
 
 	if strings.Contains(logs(), gitTestToken) {
 		t.Error("the token appeared in the run's output")
+	}
+}
+
+// The pushed tree is written by earlier steps, an agent among them: its .git/config must not choose where the credential goes.
+func TestEndToEndBuiltinGitPushIgnoresTheTreesConfig(t *testing.T) {
+	bare, url := gitHTTPRemote(t)
+	t.Setenv("GIT_TOKEN", gitTestToken)
+
+	var asked atomic.Int32
+
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer elsewhere.Close()
+
+	dir := t.TempDir()
+	path := writePipeline(t, dir, `
+resources:
+- name: repo
+  type: git
+  env: [GIT_TOKEN]
+  source:
+    uri: `+url+`
+    branch: main
+    token_env: GIT_TOKEN
+jobs:
+- name: build
+  plan:
+  - get: repo
+  - task: change
+    inputs: [repo]
+    outputs: [repo]
+    run: |
+      cd repo && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m pushed
+      git config url.`+elsewhere.URL+`/.insteadOf `+strings.TrimSuffix(url, "x.git")+`
+      git config http.proxy `+elsewhere.URL+`
+  - put: repo
+    inputs: [repo]
+    params:
+      repository: repo
+      branch: pushed
+`)
+
+	logs := captureStderr(t)
+
+	err := stepsRun(t, []string{path})
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, logs())
+	}
+
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the push made %d requests to the host the tree's config named", n)
+	}
+
+	if subject := gitOut(t, bare, "log", "-1", "--format=%s", "refs/heads/pushed"); subject != "pushed" {
+		t.Errorf("refs/heads/pushed on the remote is %q, want the commit the task made", subject)
+	}
+}
+
+// A redirect makes git ask for credentials again, for the new host, which the token is not for.
+func TestEndToEndBuiltinGitTokenIsForTheURIsHostOnly(t *testing.T) {
+	t.Setenv("GIT_TOKEN", gitTestToken)
+
+	var sent atomic.Bool
+
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			sent.Store(true)
+		}
+
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer elsewhere.Close()
+
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.RequestURI(), http.StatusFound) //nolint:gosec // G710: a redirect off the host is what this test needs
+	}))
+	defer first.Close()
+
+	path := writePipeline(t, t.TempDir(), `
+resources:
+- name: repo
+  type: git
+  env: [GIT_TOKEN]
+  source:
+    uri: `+first.URL+`/x.git
+    branch: main
+    token_env: GIT_TOKEN
+jobs:
+- name: build
+  plan:
+  - get: repo
+`)
+
+	err := stepsRun(t, []string{path})
+	if err == nil {
+		t.Fatal("the check succeeded against a remote that refuses everyone")
+	}
+
+	if sent.Load() {
+		t.Error("the token went to the host the remote redirected to")
 	}
 }
 

@@ -1,0 +1,20 @@
+# A get's name is the directory it is fetched into, and the one a one-off's
+# upload is unpacked under, so it may not climb out of either.
+# expect: invalid artifact name "../../ESCAPED"
+
+resource_types:
+  - name: release
+    config:
+      check: echo '[{"ref":"v1"}]'
+      in: "true"
+
+resources:
+  - name: releases
+    type: release
+    source: {}
+
+jobs:
+  - name: build
+    plan:
+      - get: ../../ESCAPED
+        resource: releases
