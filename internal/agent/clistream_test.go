@@ -534,3 +534,37 @@ func TestCheckCLIToolSurface(t *testing.T) {
 		t.Errorf("checkCLIToolSurface(nil, nil): a step granted nothing should attest cleanly: %v", err)
 	}
 }
+
+// TestACrashedAttemptIsBilledWhatItStreamed: no result event ever reports it, and the CLI repeats one message's bill on each of its content blocks.
+func TestACrashedAttemptIsBilledWhatItStreamed(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = `{"type":"assistant","message":{"id":"m1","content":[],"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20}}}`
+		second = `{"type":"assistant","message":{"id":"m2","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`
+		result = `{"type":"result","subtype":"success","result":"ok","usage":{"input_tokens":7,"output_tokens":3}}`
+	)
+
+	for name, tc := range map[string]struct {
+		lines []string
+		want  [4]int
+	}{
+		"crashed":  {[]string{first, first, second}, [4]int{131, 6, 120, 20}},
+		"finished": {[]string{first, second, result}, [4]int{7, 3, 0, 0}},
+	} {
+		run := cliRunResult{}
+
+		for _, line := range tc.lines {
+			err := parseCLILine(t.Context(), []byte(line), &run, nil, map[string]int{}, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		run.billStreamed()
+
+		if got := [4]int{run.inputTokens, run.outputTokens, run.cachedTokens, run.cacheWriteTokens}; got != tc.want {
+			t.Errorf("%s: billed input, output, cached, written = %v, want %v", name, got, tc.want)
+		}
+	}
+}

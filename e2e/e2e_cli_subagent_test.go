@@ -334,7 +334,11 @@ jobs:
       - Delegate the summary.
 `, fake.URL+"/v1/"))
 
-	mustRun(t, path)
+	// The lead's own answer fails with it: the job is over its ceiling however much of the spend was the child's.
+	err := stepsRun(t, []string{path})
+	if err == nil || !strings.Contains(err.Error(), "job budget exceeded: cap 1000 tokens") {
+		t.Errorf("err = %v, want the job's ceiling to fail the step", err)
+	}
 
 	if got := readFileString(t, captured); !strings.Contains(got, "job budget exceeded") {
 		t.Errorf("the delegation was not bound by the job's token ceiling; bridge answered:\n%s", got)

@@ -157,3 +157,61 @@ func TestE2ECLIAgentBudgetExhaustionFailsTheStep(t *testing.T) {
 		t.Errorf("the fake claude ran %d times, want 1 — an exhausted budget stops the attempts", got)
 	}
 }
+
+// TestE2EAJobTokenBudgetStopsCLIAgents: a CLI agent's tokens were added to the job's total and never weighed against its ceiling, so every later one ran.
+func TestE2EAJobTokenBudgetStopsCLIAgents(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		body string
+		err  string
+	}{
+		"finished": {
+			fmt.Sprintf("echo '%s'\necho '%s'\necho '%s'\n", cliInitEvent("mcp__steps__read_file"), cliUsageOnlyRun(900, 200),
+				`{"type":"result","subtype":"success","result":"done","num_turns":1,"usage":{"input_tokens":900,"output_tokens":200}}`),
+			"job budget exceeded: cap 1000 tokens, spent 1100",
+		},
+		"crashed": {
+			fmt.Sprintf("echo '%s'\necho '%s'\nexit 1\n", cliInitEvent("mcp__steps__read_file"), cliUsageOnlyRun(900, 200)),
+			"job budget exceeded: cap 1000 tokens, spent 1100",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			claude := writeFakeClaude(t, tc.body)
+			path := writePipeline(t, t.TempDir(), `
+defaults:
+  preflight:
+    disabled: true
+agents:
+- name: spender
+  source:
+    model: "@claude/sonnet"
+  system: You spend.
+  attempts: 3
+  tools: [read_file]
+jobs:
+- name: spend
+  budget:
+    tokens: 1000
+  plan:
+  - agent: spender
+    inputs: []
+    messages: [Go.]
+  - agent: spender
+    inputs: []
+    messages: [Go again.]
+`)
+
+			err := stepsRun(t, []string{path})
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("err = %v, want %q", err, tc.err)
+			}
+
+			if got := claude.invocations(t); got != 1 {
+				t.Errorf("claude ran %d times, want 1: the job was over its budget after the first", got)
+			}
+		})
+	}
+}

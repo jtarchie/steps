@@ -68,3 +68,33 @@ func TestRunBoundedWalksTheParentChain(t *testing.T) {
 		}
 	}
 }
+
+// TestASiblingsInFlightSpendCountsAgainstTheCeiling: concurrent steps each used to weigh only their own spend, so N of them could overshoot the cap N-fold.
+func TestASiblingsInFlightSpendCountsAgainstTheCeiling(t *testing.T) {
+	t.Parallel()
+
+	job := NewRun(100)
+	block, branch := NewScopedRun(job), NewScopedRun(job)
+
+	block.Spend(60)
+
+	if branch.WouldExceed(40) || !branch.WouldExceed(41) {
+		t.Error("a branch did not weigh its sibling's 60 in-flight tokens against the 100-token job")
+	}
+
+	branch.Spend(50)
+
+	if branch.Exceeded() != job {
+		t.Error("the breached ceiling is the job's, through the scoped accumulator that has none")
+	}
+
+	block.Settle(Step{Step: "a", Total: 60}, 60)
+
+	if job.Spent() != 110 || job.Total() != 60 || block.Total() != 60 || branch.Total() != 0 {
+		t.Errorf("after settling: job spent %d total %d, block %d, branch %d; want 110, 60, 60, 0", job.Spent(), job.Total(), block.Total(), branch.Total())
+	}
+
+	if got := job.RunningTotals(Step{Step: "c", Total: 20}); got != "a 60 -> still running 30 -> c 20 (tripped here)" {
+		t.Errorf("RunningTotals = %q", got)
+	}
+}

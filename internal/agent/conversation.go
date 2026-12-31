@@ -956,8 +956,13 @@ func generateOnce(ctx context.Context, llm model.LLM, req *model.LLMRequest) (*m
 
 // generateWithinBudget makes one model call and folds its reported token usage
 // into this step's and the job's totals, failing the conversation when either
-// ceiling is breached.
+// ceiling is breached. A job ceiling something else already crossed is refused
+// before the call: a request is what the budget exists not to buy.
 func (conv agentConversation) generateWithinBudget(ctx context.Context, llm model.LLM, req *model.LLMRequest) (*model.LLMResponse, error) {
+	if conv.usage.jobExceeded() {
+		return nil, conv.usage.exceededError()
+	}
+
 	resp, err := generateOnce(ctx, llm, req)
 	if err != nil {
 		return nil, err
@@ -994,6 +999,11 @@ func (conv agentConversation) nextResponse(
 	ctx context.Context, llm model.LLM, req *model.LLMRequest, size *reportedSize, state *resumeCheckpoint,
 	slowest *time.Duration, warn func(),
 ) (*model.LLMResponse, error) {
+	// Here as well as in generateWithinBudget, because a compaction summary is a paid request too.
+	if conv.usage.jobExceeded() {
+		return nil, conv.usage.exceededError()
+	}
+
 	err := maybeCompact(ctx, llm, req, conv, size, state)
 	if err != nil {
 		return nil, err

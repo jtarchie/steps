@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,8 +16,8 @@ import (
 
 	"github.com/jtarchie/steps/internal/agent/llmclient"
 	"github.com/jtarchie/steps/internal/events"
-	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/redact"
+	"github.com/jtarchie/steps/internal/store"
 	"github.com/jtarchie/steps/internal/usage"
 )
 
@@ -30,6 +31,8 @@ type stepUsage struct {
 	// job run. Held so a job ceiling can stop work mid-step instead of after
 	// the step has already spent past it.
 	run *usage.Run
+	// inFlight is what this step has reported to run through Spend, for finish to settle.
+	inFlight int
 	// parent is the invocation that DELEGATED to this one, nil for a
 	// top-level step. A sub-agent spends its parent's allowance rather than
 	// adding to it (see delegatedBudget), so its spend is charged back up the
@@ -162,11 +165,21 @@ func (s *stepUsage) countLocked(meta *genai.GenerateContentResponseUsageMetadata
 	// delegated counts here: a step that handed most of its allowance to
 	// sub-agents has that much less for itself, or the ceiling would bound
 	// the parent's own turns while the subtree spent freely beside it.
-	if s.budget > 0 && s.total+s.delegated > s.budget {
-		return true
+	exceeded := s.budget > 0 && s.total+s.delegated > s.budget
+
+	return s.spendLocked(int(meta.TotalTokenCount)) || exceeded
+}
+
+// spendLocked reports tokens to the job as they are billed and says whether its ceiling is now exceeded. The caller holds s.mu.
+func (s *stepUsage) spendLocked(tokens int) bool {
+	if s.run == nil {
+		return false
 	}
 
-	return s.run != nil && s.run.WouldExceed(s.total)
+	s.inFlight += tokens
+	s.run.Spend(tokens)
+
+	return s.run.WouldExceed(0)
 }
 
 // addTokens folds in a spend reported all at once rather than response by
@@ -174,9 +187,9 @@ func (s *stepUsage) countLocked(meta *genai.GenerateContentResponseUsageMetadata
 // inside a subprocess and only its total comes back (see cli.go).
 //
 // Unlike record it reports no breach: by the time these numbers exist the
-// process has already exited, so there is nothing left to stop. The job-level
-// total still counts them, which is the point — a job budget: must see what a
-// CLI agent spent even though a per-agent budget: cannot cap it.
+// process has already exited. The job-level total counts them, and the caller
+// asks jobExceeded before it spends again — a job budget: must see what a CLI
+// agent spent even though a per-agent budget: cannot cap it.
 func (s *stepUsage) addTokens(prompt, completion int) {
 	if prompt == 0 && completion == 0 {
 		return
@@ -188,6 +201,7 @@ func (s *stepUsage) addTokens(prompt, completion int) {
 	s.prompt += prompt
 	s.completion += completion
 	s.total += prompt + completion
+	s.spendLocked(prompt + completion)
 }
 
 // reportedCost is a dollar figure a provider actually reported, or nil.
@@ -262,13 +276,13 @@ func (s *stepUsage) remaining() int {
 	return max(s.budget-(s.total+s.delegated), 0)
 }
 
-// jobExceeded reports whether the JOB's ceiling, not this step's own, is what
-// the spend so far breaches.
+// jobExceeded reports whether the JOB's ceiling, not this step's own, is
+// already breached — by this step, or by one before or beside it.
 func (s *stepUsage) jobExceeded() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.run != nil && s.run.WouldExceed(s.total)
+	return s.run != nil && s.run.WouldExceed(0)
 }
 
 // budgetWarningFraction mirrors timeoutWarningFraction: warn once a fifth of
@@ -377,8 +391,10 @@ func (s *stepUsage) exceededError() error {
 	}
 
 	if s.run != nil {
+		run := cmp.Or(s.run.Exceeded(), s.run)
+
 		return fmt.Errorf("job budget exceeded: cap %d tokens, spent %d\n  running total: %s",
-			s.run.Budget(), s.run.Total()+spent.Total, s.run.RunningTotals(spent))
+			run.Budget(), run.Spent(), run.RunningTotals(spent))
 	}
 
 	return fmt.Errorf("agent budget exceeded (spent %d tokens), but neither an agent nor a job ceiling explains why", spent.Total+delegated)
@@ -406,7 +422,12 @@ func (s *stepUsage) finish(ctx context.Context) {
 	logStepUsage(ctx, spent, s.budget)
 
 	if s.run != nil {
-		_ = s.run.Add(spent)
+		s.mu.Lock()
+		inFlight := s.inFlight
+		s.inFlight = 0
+		s.mu.Unlock()
+
+		s.run.Settle(spent, inFlight)
 	}
 
 	// A delegation spends its parent's allowance. Charged once, here, rather than per response: a hosted turn executes its sub-agent calls one at a time, so the parent's remaining is accurate by the time it decides whether to delegate again. A CLI parent's calls arrive on the bridge's own goroutines and CAN overlap, where each in-flight delegation sizes itself against a remaining the others have not been debited from yet — the job ceiling still bounds them (record consults it live), the agent's own is soft under a concurrent fan-out. The run total is untouched — s.run.Add above already counted these tokens exactly once.

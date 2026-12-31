@@ -1193,6 +1193,32 @@ func TestRunAgentConversationStopsWhenTheSummaryCrossesABudget(t *testing.T) {
 	}
 }
 
+// TestRunAgentConversationRefusesToStartPastTheJobCeiling: each later step or across: cell used to buy one request before noticing the job was already over.
+func TestRunAgentConversationRefusesToStartPastTheJobCeiling(t *testing.T) {
+	t.Parallel()
+
+	for name, spend := range map[string]func(*usage.Run){
+		"spent by a finished step":     func(run *usage.Run) { run.Add(usage.Step{Step: "planner", Total: 101}) },
+		"spent by one still running":   func(run *usage.Run) { run.Spend(101) },
+		"spent by a parent, mid-scope": func(run *usage.Run) { usage.NewScopedRun(run).Spend(101) },
+	} {
+		job := usage.NewRun(100)
+		spend(job)
+
+		fake := &fakeLLM{responses: []*model.LLMResponse{textResponse("done")}}
+		conv := newTestConversation(t, "write it", t.TempDir())
+
+		_, err := runAgentConversation(usage.With(context.Background(), usage.NewScopedRun(job)), fake, conv)
+		if err == nil || !strings.Contains(err.Error(), "job budget exceeded: cap 100 tokens, spent 101") {
+			t.Errorf("%s: err = %v, want the job's ceiling named", name, err)
+		}
+
+		if len(fake.requests) != 0 {
+			t.Errorf("%s: made %d paid requests, want none", name, len(fake.requests))
+		}
+	}
+}
+
 // TestRunAgentConversationCompactionPreservesToolPairBoundary drives three
 // padded tool-call turns whose natural (pre-pair-adjustment) split point
 // lands exactly on a FunctionCall entry -- the case walkBackToPairBoundary

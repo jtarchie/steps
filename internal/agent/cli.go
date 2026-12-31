@@ -185,6 +185,11 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 				sent, len(prepared.conv.messages), attempt, lastErr)))
 		}
 
+		// Nothing inside the child can see the job's ceiling, so it is asked before each one starts and after each one exits.
+		if prepared.conv.usage.jobExceeded() {
+			return retry.Stop(prepared.conv.usage.exceededError())
+		}
+
 		attemptErr := runCLIAttempt(attemptCtx, prepared, plan, state)
 		lastErr = attemptErr
 
@@ -201,25 +206,13 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 				"error", attemptErr)
 		}
 
-		// A step-level failure (the CLI reported the task failed, or finished
-		// without the verdict the step requires) is an answer, not an outage:
-		// retrying it would just pay twice for the same conclusion.
-		var failure *outcome.Failure
-		if errors.As(attemptErr, &failure) {
+		if cliAnswerStands(attemptErr) {
 			return retry.Stop(attemptErr)
 		}
 
-		// An attestation failure is steps refusing to trust the child, not the
-		// child's own answer to its task — an infrastructure condition (fires
-		// on_error) rather than outcome.Fail, and retrying is deterministic
-		// waste: a second attempt just re-triggers the same fence.
-		if errors.Is(attemptErr, errCLIToolSurface) {
-			return retry.Stop(attemptErr)
-		}
-
-		// A resume would rejoin a worker that is gone.
-		if errors.Is(attemptErr, tree.ErrNoAccess) {
-			return retry.Stop(attemptErr)
+		// A finished answer fails too, as a hosted one does: the job would go on to spend on the steps after it.
+		if prepared.conv.usage.jobExceeded() {
+			return retry.Stop(prepared.conv.usage.exceededError())
 		}
 
 		return retry.StopOnDeadlineAs(ctx, attemptCtx, attemptErr, outcome.Fail)
@@ -232,6 +225,25 @@ func runCLIConversation(ctx context.Context, prepared preparedAgentStep, timeout
 	// its own — a step that died mid-task is the one whose trace is needed
 	// most.
 	return state.result(prepared.ri.ModelName), runErr
+}
+
+// cliAnswerStands is whether another attempt could only repeat what this one came to.
+func cliAnswerStands(err error) bool {
+	// A step-level failure (the CLI reported the task failed, or finished
+	// without the verdict the step requires) is an answer, not an outage:
+	// retrying it would just pay twice for the same conclusion.
+	var failure *outcome.Failure
+	if errors.As(err, &failure) {
+		return true
+	}
+
+	// An attestation failure is steps refusing to trust the child, not the
+	// child's own answer to its task — an infrastructure condition (fires
+	// on_error) rather than outcome.Fail, and retrying is deterministic
+	// waste: a second attempt just re-triggers the same fence.
+	//
+	// ErrNoAccess: a resume would rejoin a worker that is gone.
+	return errors.Is(err, errCLIToolSurface) || errors.Is(err, tree.ErrNoAccess)
 }
 
 // runCLIMessages asks the step's messages in turn, each one resuming the same
@@ -690,6 +702,7 @@ func runCLIAttempt(
 	expected := cliToolPermissions(prepared.conv)
 
 	run, runErr := execCLI(ctx, prepared, mcpConfig, plan, expected)
+	run.billStreamed()
 
 	state.absorb(ctx, prepared.ri.ModelName, run, bridge)
 	prepared.conv.usage.addTokens(run.inputTokens, run.outputTokens)

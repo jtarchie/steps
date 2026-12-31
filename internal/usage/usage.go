@@ -107,6 +107,8 @@ type Run struct {
 	// apart from steps rather than faked in as one.
 	prior  int
 	budget int
+	// inFlight is what steps still running have spent: counted against the ceiling, but in no step's record until Settle moves it there.
+	inFlight int
 	// parent is the accumulator this one forwards its steps to, nil for the
 	// job-level accumulator itself. A SCOPED accumulator (see
 	// NewScopedRun) exists so a nested piece of work — an across: block —
@@ -168,7 +170,7 @@ func (u *Run) Prior() int {
 func (u *Run) Add(step Step) (exceeded bool) {
 	u.mu.Lock()
 	u.steps = append(u.steps, step)
-	exceeded = u.budget > 0 && u.total() > u.budget
+	exceeded = u.budget > 0 && u.total()+u.inFlight > u.budget
 	parent := u.parent
 	u.mu.Unlock()
 
@@ -179,6 +181,32 @@ func (u *Run) Add(step Step) (exceeded bool) {
 	}
 
 	return exceeded
+}
+
+// Spend counts tokens a running step was just billed against every ceiling up the chain, so concurrent steps, and a sub-agent and the parent waiting on it, see each other's spend before either finishes.
+func (u *Run) Spend(tokens int) {
+	for run := u; run != nil; {
+		run.mu.Lock()
+		run.inFlight += tokens
+		parent := run.parent
+		run.mu.Unlock()
+
+		run = parent
+	}
+}
+
+// Settle is Add for a step that reported its tokens through Spend as it ran: spent leaves the in-flight count as the step's own record takes its place.
+func (u *Run) Settle(step Step, spent int) {
+	u.Spend(-spent)
+	u.Add(step)
+}
+
+// Spent is every token the ceiling counts: finished steps, earlier attempts, and steps still running.
+func (u *Run) Spent() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	return u.total() + u.inFlight
 }
 
 // Steps is the per-step breakdown, in execution order.
@@ -198,12 +226,13 @@ func (u *Run) Total() int {
 }
 
 // WouldExceed reports whether the job's ceiling is breached once pending
-// tokens (an in-flight step's spend, not yet added) are counted. Checking a
-// step's running spend against it is what lets a job budget stop work mid-step
-// rather than after paying for the overrun.
+// tokens (a spend not yet reported through Spend) are counted, on top of what
+// every running step has reported. Checking a step's running spend against it
+// is what lets a job budget stop work mid-step rather than after paying for
+// the overrun.
 func (u *Run) WouldExceed(pending int) bool {
 	u.mu.Lock()
-	own := u.budget > 0 && u.total()+pending > u.budget
+	own := u.budget > 0 && u.total()+u.inFlight+pending > u.budget
 	parent := u.parent
 	u.mu.Unlock()
 
@@ -214,6 +243,24 @@ func (u *Run) WouldExceed(pending int) bool {
 	// A scoped accumulator usually has no ceiling of its own; the job's still
 	// has to stop work mid-step, so the question passes up the chain.
 	return parent != nil && parent.WouldExceed(pending)
+}
+
+// Exceeded is the accumulator, this one or one it forwards to, whose ceiling is breached; nil when none is. A scoped one has no ceiling to name in a message.
+func (u *Run) Exceeded() *Run {
+	for run := u; run != nil; {
+		run.mu.Lock()
+		breached := run.budget > 0 && run.total()+run.inFlight > run.budget
+		parent := run.parent
+		run.mu.Unlock()
+
+		if breached {
+			return run
+		}
+
+		run = parent
+	}
+
+	return nil
 }
 
 // Bounded reports whether this accumulator or any it forwards to has a ceiling: a scoped accumulator's Budget is 0 even when the job's binds it.
@@ -229,7 +276,8 @@ func (u *Run) Bounded() bool {
 // RunningTotals renders the per-step breakdown a job breach must report,
 // with the in-flight step last: "planner 120338 -> coder 79662 (tripped here)".
 // A job breach is cumulative, so naming only the step that crossed the line
-// tells the reader almost nothing about where the money went.
+// tells the reader almost nothing about where the money went. Steps running
+// beside it are one figure, or the parts would not add up to what was spent.
 func (u *Run) RunningTotals(pending Step) string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -237,6 +285,10 @@ func (u *Run) RunningTotals(pending Step) string {
 	parts := make([]string, 0, len(u.steps)+1)
 	for _, step := range u.steps {
 		parts = append(parts, step.Step+" "+strconv.Itoa(step.Total))
+	}
+
+	if beside := u.inFlight - pending.Total; beside > 0 {
+		parts = append(parts, "still running "+strconv.Itoa(beside))
 	}
 
 	parts = append(parts, pending.Step+" "+strconv.Itoa(pending.Total)+" (tripped here)")

@@ -61,6 +61,8 @@ type cliRunResult struct {
 	// emits no result event, so costUSD and the usage fields above are all
 	// zero however much it actually spent. See estimateCLICost.
 	streamed cliUsage
+	// billed is the id of the message last added to streamed.
+	billed string
 	// isError is the CLI's own verdict on its run — it exited having failed
 	// at the task, as distinct from having crashed (which shows up as an exit
 	// status instead).
@@ -94,6 +96,7 @@ type cliEvent struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
 	Message struct {
+		ID      string            `json:"id"`
 		Content []cliContentBlock `json:"content"`
 		Model   string            `json:"model"`
 		// Usage on an ASSISTANT event is that turn's own bill, reported as the
@@ -259,12 +262,8 @@ func parseCLILine(
 	case "assistant":
 		recordCLIToolCalls(result, index, event, redact.SecretsFrom(ctx))
 		recordCLITurn(rec, event)
-		addCLIUsage(&result.streamed, event.Message.Usage)
 
-		// The CLI stamps a message it fabricated itself (an API error, an overload) with this, and no model answered it.
-		if event.Message.Model != "" && event.Message.Model != "<synthetic>" {
-			result.model = event.Message.Model
-		}
+		recordCLIMessage(result, event)
 	case "user":
 		markCLIToolResults(result, index, event)
 		recordCLIResults(rec, result.trajectory, index, event)
@@ -279,6 +278,20 @@ func parseCLILine(
 	}
 
 	return nil
+}
+
+// recordCLIMessage takes what one assistant event says of its message: the bill, and the model that answered.
+func recordCLIMessage(result *cliRunResult, event cliEvent) {
+	// The CLI sends one event per content block, each repeating its message's one bill.
+	if event.Message.ID == "" || event.Message.ID != result.billed {
+		addCLIUsage(&result.streamed, event.Message.Usage)
+		result.billed = event.Message.ID
+	}
+
+	// The CLI stamps a message it fabricated itself (an API error, an overload) with this, and no model answered it.
+	if event.Message.Model != "" && event.Message.Model != "<synthetic>" {
+		result.model = event.Message.Model
+	}
 }
 
 // recordCLIInit handles one system event: recorded only when it is the
@@ -349,6 +362,18 @@ func recordCLIResult(result *cliRunResult, event cliEvent) {
 	if len(event.Errors) > 0 {
 		result.errMessage = event.Errors[0]
 	}
+}
+
+// billStreamed takes the turns' own bills as the attempt's when no result event arrived to report one: a child that crashed still spent what it streamed.
+func (r *cliRunResult) billStreamed() {
+	if r.sawResult {
+		return
+	}
+
+	r.inputTokens = r.streamed.prompt()
+	r.outputTokens = r.streamed.OutputTokens
+	r.cachedTokens = r.streamed.cached()
+	r.cacheWriteTokens = r.streamed.CacheCreationInputTokens
 }
 
 // addCLIUsage folds one turn's bill into a running total. Each assistant
