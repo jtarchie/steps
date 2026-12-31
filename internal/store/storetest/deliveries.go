@@ -235,3 +235,50 @@ func (s suite) TestAHeldDeliveryIsRecordedButNotDispatched(t *testing.T) {
 		t.Error("a held delivery moved the current version; the poll after unpause would see nothing to dispatch")
 	}
 }
+
+// TestAReplayedDeliveryIsADuplicateAfterItsVersionIsPruned: the version was the only memory of a delivery, so a captured one built again as soon as version_history: moved past it.
+func (s suite) TestAReplayedDeliveryIsADuplicateAfterItsVersionIsPruned(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "test")
+
+	signed := func(id, once string) store.Delivery {
+		one := delivery(id)
+		one.Once = once
+
+		return one
+	}
+
+	for _, tc := range []struct {
+		why      string
+		delivery store.Delivery
+		want     bool
+	}{
+		{"the first", signed("a", ""), true},
+		{"a newer one, which prunes it", signed("b", ""), true},
+		{"the first, replayed", signed("a", ""), false},
+		{"a dated one", signed("c", "100:body"), true},
+		{"the same signed text under another id", signed("d", "100:body"), false},
+		{"that id, on a delivery of its own", signed("d", "101:body"), true},
+	} {
+		recorded, err := st.RecordDelivery(ctx, "push", tc.delivery, store.Dispatch{}, 1)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.why, err)
+		}
+
+		if recorded != tc.want {
+			t.Errorf("%s: recorded = %v, want %v", tc.why, recorded, tc.want)
+		}
+	}
+
+	versions, err := st.ResourceVersionsJSON(ctx, "push")
+	if err != nil || !slices.Equal(versions, []store.VersionKey{encoded(t, delivery("d").Version)}) {
+		t.Errorf("versions = %v (err %v), want the last delivery alone: a refused replay leaves no version behind", versions, err)
+	}
+
+	recorded, err := s.open(t, "other").RecordDelivery(ctx, "push", signed("a", "100:body"), store.Dispatch{}, 1)
+	if err != nil || !recorded {
+		t.Errorf("another pipeline's first delivery: recorded=%v err=%v, want its own memory", recorded, err)
+	}
+}

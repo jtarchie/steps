@@ -34,8 +34,8 @@ func (s *Store) RecordDelivery(ctx context.Context, resourceName string, deliver
 	recorded := false
 
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		added, err := insertNewVersions(ctx, tx, s.pipelineID, resourceName, []store.VersionKey{encoded})
-		if err != nil || added == 0 {
+		err := s.fileDelivery(ctx, tx, resourceName, encoded, delivery.Once)
+		if err != nil {
 			return err
 		}
 
@@ -56,11 +56,57 @@ func (s *Store) RecordDelivery(ctx context.Context, resourceName string, deliver
 
 		return pruneAfterDelivery(ctx, tx, s.pipelineID, resourceName, encoded, limit, s.heldPins())
 	})
+	if errors.Is(err, errReplayed) {
+		return false, nil
+	}
+
 	if err != nil {
 		return false, fmt.Errorf("could not record a delivery to %q: %w", resourceName, err)
 	}
 
 	return recorded, nil
+}
+
+// fileDelivery files the delivery's version and remembers it, or is errReplayed.
+func (s *Store) fileDelivery(ctx context.Context, tx *sql.Tx, resourceName string, encoded store.VersionKey, once string) error {
+	added, err := insertNewVersions(ctx, tx, s.pipelineID, resourceName, []store.VersionKey{encoded})
+	if err != nil {
+		return err
+	}
+
+	if added == 0 {
+		return errReplayed
+	}
+
+	return s.rememberDelivery(ctx, tx, resourceName, store.DeliveryKeys(encoded, once))
+}
+
+// errReplayed rolls back whatever a delivery already accepted had just filed.
+var errReplayed = errors.New("delivery already accepted")
+
+// rememberDelivery is errReplayed when any of keys was seen within store.DeliveryMemory, and remembers them otherwise.
+func (s *Store) rememberDelivery(ctx context.Context, tx *sql.Tx, resourceName string, keys []string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM webhook_seen WHERE pipeline_id = $1 AND resource_name = $2 AND seen_at < $3`,
+		s.pipelineID, resourceName, now().Add(-store.DeliveryMemory))
+	if err != nil {
+		return err //nolint:wrapcheck // the caller names the resource
+	}
+
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO webhook_seen (pipeline_id, resource_name, delivery_key, seen_at)
+		SELECT $1, $2, key, $3 FROM unnest($4::text[]) AS key
+		ON CONFLICT (pipeline_id, resource_name, delivery_key) DO NOTHING
+	`, s.pipelineID, resourceName, now(), keys)
+	if err != nil {
+		return err //nolint:wrapcheck // the caller names the resource
+	}
+
+	added, err := result.RowsAffected()
+	if err == nil && added != int64(len(keys)) {
+		return errReplayed
+	}
+
+	return err //nolint:wrapcheck // the caller names the resource
 }
 
 func (s *Store) dispatchDelivery(ctx context.Context, tx *sql.Tx, resourceName string, encoded store.VersionKey, dispatch store.Dispatch) error {

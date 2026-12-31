@@ -45,8 +45,10 @@ type ActivityFilter struct {
 	// name of the pipeline it was recorded against, so a rename keeps its
 	// history.
 	Pipeline string
-	Actor    string
-	Action   string
+	// Live keeps only entries of the pipeline that holds Pipeline's name now, for a page its viewers are let into: a destroyed pipeline's entries keep its name, and whoever takes that name next was never let into the old one.
+	Live   bool
+	Actor  string
+	Action string
 	// Actions keeps entries with any of these actions; empty keeps all. Beside Action because a page about one thing — an export — asks for every verb that thing has.
 	Actions []string
 	// Target matches what the verb was done to: a job, a run, an export.

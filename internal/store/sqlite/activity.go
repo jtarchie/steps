@@ -49,7 +49,7 @@ func (s *Store) RecordActivity(ctx context.Context, entry store.ActivityEntry, l
 
 // activityWhere is the one filter Activity and ActivityTally share, so a count can never disagree with the listing it stands for.
 const activityWhere = `
-		WHERE (? = '' OR pipeline = ? OR pipeline_id = (SELECT id FROM pipelines WHERE name = ?))
+		WHERE (? = '' OR (NOT ? AND pipeline = ?) OR pipeline_id = (SELECT id FROM pipelines WHERE name = ?))
 		  AND (? = '' OR actor = ?)
 		  AND (? = '' OR action = ?)
 		  AND (? = 0 OR action IN (SELECT value FROM json_each(?)))
@@ -65,7 +65,7 @@ func activityArgs(filter store.ActivityFilter) []any {
 	}
 
 	return []any{
-		filter.Pipeline, filter.Pipeline, filter.Pipeline,
+		filter.Pipeline, filter.Live, filter.Pipeline, filter.Pipeline,
 		filter.Actor, filter.Actor,
 		filter.Action, filter.Action,
 		len(filter.Actions), jsonList(filter.Actions),

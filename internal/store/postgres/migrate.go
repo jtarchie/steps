@@ -169,6 +169,29 @@ DROP TABLE resource_configs, resource_checks, resource_check_errors`,
 CREATE INDEX IF NOT EXISTS idx_run_events_turns ON run_events(run_id, step_id, seq) WHERE substr(type, 1, 6) = 'agent_'`,
 	`DROP TABLE node_transcripts;
 ALTER TABLE run_step_outputs ADD COLUMN zipped BOOLEAN NOT NULL DEFAULT FALSE`,
+	`CREATE TABLE job_built_versions (
+    pipeline_id   BIGINT NOT NULL,
+    job_name      TEXT NOT NULL,
+    resource_name TEXT NOT NULL,
+    version_json  TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, job_name, resource_name, version_json),
+    FOREIGN KEY (pipeline_id, resource_name, version_json)
+        REFERENCES resource_versions(pipeline_id, resource_name, version_json) ON DELETE CASCADE,
+    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX idx_job_built_versions_version ON job_built_versions(pipeline_id, resource_name, version_json);
+CREATE TABLE webhook_seen (
+    pipeline_id   BIGINT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    resource_name TEXT NOT NULL,
+    delivery_key  TEXT NOT NULL,
+    seen_at       TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (pipeline_id, resource_name, delivery_key),
+    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX idx_webhook_seen_at ON webhook_seen(pipeline_id, resource_name, seen_at);
+INSERT INTO job_built_versions (pipeline_id, job_name, resource_name, version_json)
+SELECT DISTINCT r.pipeline_id, r.job_name, i.resource_name, i.version_json FROM run_inputs i JOIN runs r ON r.id = i.run_id
+JOIN resource_versions v ON v.pipeline_id = r.pipeline_id AND v.resource_name = i.resource_name AND v.version_json = i.version_json`,
 }
 
 // migrate brings a schema from found to schemaVersion inside the caller's transaction, which also holds the schema lock — so a failed step leaves it exactly as it was, Postgres DDL being transactional.

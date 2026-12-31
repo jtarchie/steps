@@ -241,6 +241,27 @@ func TestARedeliveredHookQueuesNothing(t *testing.T) {
 	}
 }
 
+// TestAReplayUnderAnotherDeliveryIDBuildsNothing: Linear signs its body and not its delivery id, so whoever holds one delivery had five minutes of new ones.
+func TestAReplayUnderAnotherDeliveryIDBuildsNothing(t *testing.T) {
+	f := newHookFixture(t, map[string]any{"provider": "linear"})
+	body := []byte(`{"action":"create","webhookTimestamp":` + strconv.FormatInt(time.Now().UnixMilli(), 10) + `}`)
+
+	mac := hmac.New(sha256.New, []byte(hookSecret))
+	mac.Write(body)
+
+	for _, id := range []string{"d1", "d2"} {
+		header := http.Header{"Linear-Signature": {hex.EncodeToString(mac.Sum(nil))}, "Linear-Delivery": {id}, "Linear-Event": {"Issue"}}
+
+		if code := f.deliver(t, "push", header, body); code != http.StatusOK && code != http.StatusAccepted {
+			t.Fatalf("%s: status = %d, want accepted", id, code)
+		}
+	}
+
+	if got := f.versions(t); len(got) != 1 {
+		t.Errorf("versions = %v, want the one delivery", got)
+	}
+}
+
 // TestAPausedHookBuildsOnUnpause: a paused pipeline keeps the delivery and queues nothing, and the first poll after unpause queues it — answering 200 and dropping it would be a loss the sender could not redeliver, since it thinks it succeeded.
 func TestAPausedHookBuildsOnUnpause(t *testing.T) {
 	f := newHookFixture(t, nil)

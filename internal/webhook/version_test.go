@@ -62,3 +62,54 @@ func TestEveryHeaderEventIsMarkedUnsigned(t *testing.T) {
 		}
 	}
 }
+
+// A timestamped scheme's delivery is named by an unsigned header (Linear) or by nothing (a Slack form, custom), so what was signed is what makes a replay one.
+func TestADatedSchemeSaysWhatWasSigned(t *testing.T) {
+	t.Parallel()
+
+	stamp := func(in Input) (string, error) { return in.Headers["x-time"], nil }
+
+	for name, tc := range map[string]struct {
+		receiver Receiver
+		dated    bool
+	}{
+		"linear":              {Receiver{Provider: "linear"}, true},
+		"slack":               {Receiver{Provider: "slack"}, true},
+		"custom, dated":       {Receiver{Provider: Custom, Scheme: &Scheme{Header: "X-Sig", Timestamp: stamp}}, true},
+		"custom, undated":     {Receiver{Provider: Custom, Scheme: &Scheme{Header: "X-Sig"}}, false},
+		"github, undated":     {Receiver{Provider: "github"}, false},
+		"stripe, a signed id": {Receiver{Provider: "stripe"}, false},
+	} {
+		once := func(id, sent, body string) string {
+			header := http.Header{}
+			header.Set("Linear-Delivery", id)
+			header.Set("X-Slack-Request-Timestamp", sent)
+			header.Set("X-Time", sent)
+
+			result, err := tc.receiver.Accept(Request{Method: http.MethodPost, Header: header, Body: []byte(body)})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+
+			return result.Delivery.Once
+		}
+
+		first := once("d1", "100", "command=/deploy")
+
+		if !tc.dated {
+			if first != "" {
+				t.Errorf("%s: Once = %q, want nothing: the same text twice may be meant", name, first)
+			}
+
+			continue
+		}
+
+		if first == "" || once("d2", "100", "command=/deploy") != first {
+			t.Errorf("%s: one signed text under two ids is not one delivery", name)
+		}
+
+		if once("d1", "100", "command=/rollback") == first {
+			t.Errorf("%s: two bodies read as one delivery", name)
+		}
+	}
+}

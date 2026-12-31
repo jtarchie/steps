@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jtarchie/steps/internal/store"
 )
@@ -31,17 +32,9 @@ func (s *Store) RecordDelivery(ctx context.Context, resourceName string, deliver
 
 	defer func() { _ = tx.Rollback() }()
 
-	added, err := insertNewVersions(ctx, tx, s.pipelineID, resourceName, []store.VersionKey{encoded})
-	if err != nil || added == 0 {
+	fresh, err := s.fileDelivery(ctx, tx, resourceName, encoded, delivery, string(headers))
+	if err != nil || !fresh {
 		return false, err
-	}
-
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO webhook_deliveries (pipeline_id, resource_name, version_json, body, headers_json)
-		VALUES (?, ?, ?, ?, ?)
-	`, s.pipelineID, resourceName, encoded, delivery.Body, string(headers))
-	if err != nil {
-		return false, fmt.Errorf("could not record a delivery to %q: %w", resourceName, err)
 	}
 
 	err = s.dispatchDelivery(ctx, tx, resourceName, encoded, dispatch)
@@ -60,6 +53,54 @@ func (s *Store) RecordDelivery(ctx context.Context, resourceName string, deliver
 	}
 
 	return true, nil
+}
+
+// fileDelivery files the version, its memory and its payload, or reports false for a delivery already accepted, whose version the caller's rollback takes back.
+func (s *Store) fileDelivery(ctx context.Context, tx *sql.Tx, resourceName string, encoded store.VersionKey, delivery store.Delivery, headers string) (bool, error) {
+	added, err := insertNewVersions(ctx, tx, s.pipelineID, resourceName, []store.VersionKey{encoded})
+	if err != nil || added == 0 {
+		return false, err
+	}
+
+	fresh, err := s.rememberDelivery(ctx, tx, resourceName, store.DeliveryKeys(encoded, delivery.Once))
+	if err != nil || !fresh {
+		return false, err
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO webhook_deliveries (pipeline_id, resource_name, version_json, body, headers_json)
+		VALUES (?, ?, ?, ?, ?)
+	`, s.pipelineID, resourceName, encoded, delivery.Body, headers)
+	if err != nil {
+		return false, fmt.Errorf("could not record a delivery to %q: %w", resourceName, err)
+	}
+
+	return true, nil
+}
+
+// rememberDelivery reports whether none of keys was seen within store.DeliveryMemory, and remembers them. After insertNewVersions, which files the resource this row references.
+func (s *Store) rememberDelivery(ctx context.Context, tx *sql.Tx, resourceName string, keys []string) (bool, error) {
+	_, err := tx.ExecContext(ctx, `DELETE FROM webhook_seen WHERE pipeline_id = ? AND resource_name = ? AND seen_at < ?`,
+		s.pipelineID, resourceName, time.Now().Add(-store.DeliveryMemory).UTC().Format(sortableNano))
+	if err != nil {
+		return false, fmt.Errorf("could not forget old deliveries to %q: %w", resourceName, err)
+	}
+
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO webhook_seen (pipeline_id, resource_name, delivery_key, seen_at)
+		SELECT ?, ?, value, ? FROM json_each(?) WHERE true
+		ON CONFLICT (pipeline_id, resource_name, delivery_key) DO NOTHING
+	`, s.pipelineID, resourceName, nowNano(), jsonList(keys))
+	if err != nil {
+		return false, fmt.Errorf("could not remember a delivery to %q: %w", resourceName, err)
+	}
+
+	added, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("could not remember a delivery to %q: %w", resourceName, err)
+	}
+
+	return added == int64(len(keys)), nil
 }
 
 func (s *Store) dispatchDelivery(ctx context.Context, tx *sql.Tx, resourceName string, encoded store.VersionKey, dispatch store.Dispatch) error {

@@ -69,6 +69,27 @@ func (s Scheme) Verify(r Request, secret []byte, now time.Time) bool {
 	return equalHex(got, mac.Sum(nil))
 }
 
+// once is Provider.Once for this scheme: nil when it signs no timestamp, since a sender may then mean the same text twice.
+func (s Scheme) once() func(Request) string {
+	if s.Timestamp == nil {
+		return nil
+	}
+
+	return func(r Request) string {
+		in := r.input(Custom, "")
+		signed := string(r.Body)
+
+		if s.Signed != nil {
+			// Verify evaluated both on this delivery already, so neither fails here.
+			signed, _ = s.Signed(in)
+		}
+
+		stamp, _ := s.Timestamp(in)
+
+		return stamp + ":" + signed
+	}
+}
+
 func (s Scheme) hash() func() hash.Hash {
 	switch s.Algorithm {
 	case "sha1":

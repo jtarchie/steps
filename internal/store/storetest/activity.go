@@ -88,6 +88,31 @@ func (s suite) TestActivityOutlivesItsPipeline(t *testing.T) {
 	}
 }
 
+// TestLiveActivityIsNotAReusedNamesPast: a page shown to a new pipeline's viewers must not carry what was done to the destroyed one whose name it took.
+func (s suite) TestLiveActivityIsNotAReusedNamesPast(t *testing.T) {
+	t.Parallel()
+
+	old := s.open(t, "app")
+	recordActivity(t, old, store.ActivityEntry{Action: "old"}, 0)
+
+	err := old.Delete(ctxFor(t))
+	if err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+
+	next := s.open(t, "app")
+	recordActivity(t, next, store.ActivityEntry{Action: "new"}, 0)
+
+	got := readActivity(t, next, store.ActivityFilter{Pipeline: "app", Live: true})
+	if len(got) != 1 || got[0].Action != "new" {
+		t.Errorf("live activity = %+v, want the new pipeline's alone", got)
+	}
+
+	if got = readActivity(t, next, store.ActivityFilter{Pipeline: "app"}); len(got) != 2 {
+		t.Errorf("activity by name = %+v, want both: the whole log keeps a destroyed pipeline's record", got)
+	}
+}
+
 // TestActivityFollowsARename: a pipeline's history answers to its new name.
 func (s suite) TestActivityFollowsARename(t *testing.T) {
 	t.Parallel()

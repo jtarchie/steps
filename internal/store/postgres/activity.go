@@ -40,7 +40,7 @@ func (s *Store) RecordActivity(ctx context.Context, entry store.ActivityEntry, l
 
 // activityWhere is the filter Activity and ActivityTally share; $7 is each one's limit.
 const activityWhere = `
-		WHERE ($1 = '' OR pipeline = $1 OR pipeline_id = (SELECT id FROM pipelines WHERE name = $1))
+		WHERE ($1 = '' OR (NOT $9::boolean AND pipeline = $1) OR pipeline_id = (SELECT id FROM pipelines WHERE name = $1))
 		  AND ($2 = '' OR actor = $2)
 		  AND ($3 = '' OR action = $3)
 		  AND ($4 = '' OR target = $4)
@@ -50,7 +50,7 @@ const activityWhere = `
 `
 
 func activityArgs(filter store.ActivityFilter) []any {
-	return []any{filter.Pipeline, filter.Actor, filter.Action, filter.Target, sinceArg(filter.Since), filter.Before, rowLimit(filter.Limit), nonNilStrings(filter.Actions)}
+	return []any{filter.Pipeline, filter.Actor, filter.Action, filter.Target, sinceArg(filter.Since), filter.Before, rowLimit(filter.Limit), nonNilStrings(filter.Actions), filter.Live}
 }
 
 // Activity reads the log newest first; see the sqlite driver for the pipeline filter.

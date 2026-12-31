@@ -369,7 +369,14 @@ func (s *Store) RecordRunInput(ctx context.Context, runID string, inputs ...stor
 		return fmt.Errorf("could not record the inputs of run %q: %w", runID, err)
 	}
 
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("could not record the inputs of run %q: %w", runID, err)
+	}
+
+	defer func() { _ = tx.Rollback() }()
+
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO run_inputs (run_id, input_name, resource_name, version_json)
 		SELECT ?, value ->> 'input', value ->> 'resource', value ->> 'version' FROM json_each(?)
 		WHERE EXISTS (SELECT 1 FROM runs WHERE id = ? AND pipeline_id = ?)
@@ -379,10 +386,26 @@ func (s *Store) RecordRunInput(ctx context.Context, runID string, inputs ...stor
 		return fmt.Errorf("could not record the inputs of run %q: %w", runID, err)
 	}
 
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO job_built_versions (pipeline_id, job_name, resource_name, version_json)
+		SELECT DISTINCT r.pipeline_id, r.job_name, i.resource_name, i.version_json FROM run_inputs i JOIN runs r ON r.id = i.run_id
+		JOIN resource_versions v ON v.pipeline_id = r.pipeline_id AND v.resource_name = i.resource_name AND v.version_json = i.version_json
+		WHERE i.run_id = ? AND r.pipeline_id = ?
+		ON CONFLICT (pipeline_id, job_name, resource_name, version_json) DO NOTHING
+	`, runID, s.pipelineID)
+	if err != nil {
+		return fmt.Errorf("could not record what run %q built: %w", runID, err)
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		return fmt.Errorf("could not record the inputs of run %q: %w", runID, err)
+	}
+
 	return s.requireRun(ctx, result, runID)
 }
 
-// JobBuiltVersion reports whether a run of the job took this version of the resource.
+// JobBuiltVersion reports whether a run of the job took this version of the resource, whether or not the run is still kept; run_inputs answers for a version no history holds.
 func (s *Store) JobBuiltVersion(ctx context.Context, jobName, resourceName string, version store.VersionKey) (bool, error) {
 	var built bool
 
@@ -390,8 +413,11 @@ func (s *Store) JobBuiltVersion(ctx context.Context, jobName, resourceName strin
 		SELECT EXISTS (
 			SELECT 1 FROM run_inputs i JOIN runs r ON r.id = i.run_id
 			WHERE i.resource_name = ? AND i.version_json = ? AND r.pipeline_id = ? AND r.job_name = ?
+		) OR EXISTS (
+			SELECT 1 FROM job_built_versions
+			WHERE resource_name = ? AND version_json = ? AND pipeline_id = ? AND job_name = ?
 		)
-	`, resourceName, version, s.pipelineID, jobName).Scan(&built)
+	`, resourceName, version, s.pipelineID, jobName, resourceName, version, s.pipelineID, jobName).Scan(&built)
 	if err != nil {
 		return false, fmt.Errorf("could not read whether job %q built a version of %q: %w", jobName, resourceName, err)
 	}

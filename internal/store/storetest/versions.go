@@ -1332,6 +1332,50 @@ func (s suite) TestJobBuiltVersionAsksOneJobOneResourceOneVersion(t *testing.T) 
 	}
 }
 
+// TestJobBuiltVersionOutlivesItsRun: run_history: is about how much history to show, and a passed: gate that forgot with it built an old version again by itself.
+func (s suite) TestJobBuiltVersionOutlivesItsRun(t *testing.T) {
+	t.Parallel()
+
+	ctx := ctxFor(t)
+	st := s.open(t, "web")
+
+	versions := []map[string]any{{"ref": "one"}, {"ref": "two"}}
+
+	_, err := st.RecordVersions(ctx, "repo", versions, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, id := range []string{"RUN1", "RUN2"} {
+		seedRuns(t, st, "deploy", id)
+
+		err = errors.Join(
+			st.RecordRunInput(ctx, id, store.RunInput{Input: "repo", Resource: "repo", Version: encoded(t, versions[i])}),
+			st.FinishRun(ctx, id, store.RunSucceeded),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err = st.Prune(ctx, store.Retention{JobName: "deploy", Runs: 1}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inputs, err := st.RunInputs(ctx, "RUN1")
+	if err != nil || len(inputs) != 0 {
+		t.Fatalf("inputs of the pruned run = %v (err %v), want the run gone", inputs, err)
+	}
+
+	for _, version := range versions {
+		built, err := st.JobBuiltVersion(ctx, "deploy", "repo", encoded(t, version))
+		if err != nil || !built {
+			t.Errorf("JobBuiltVersion(%v) = %v, %v after the prune; want it remembered", version, built, err)
+		}
+	}
+}
+
 // TestRunInputsAreKeptPerGet: two gets of one resource in a run are two
 // records, each under its own name; and a run is created once, so recording
 // a get again is the same row.

@@ -166,6 +166,29 @@ UPDATE approvals SET notified_at = substr(notified_at, 1, 19) || '.000000000Z' W
 UPDATE questions SET notified_at = substr(notified_at, 1, 19) || '.000000000Z' WHERE length(notified_at) = 20;
 UPDATE jobs SET held_at = substr(held_at, 1, 19) || '.000000000Z' WHERE length(held_at) = 20;
 UPDATE resources SET check_failed_at = substr(check_failed_at, 1, 19) || '.000000000Z' WHERE length(check_failed_at) = 20;`),
+	execStep(`CREATE TABLE job_built_versions (
+    pipeline_id   INTEGER NOT NULL,
+    job_name      TEXT NOT NULL,
+    resource_name TEXT NOT NULL,
+    version_json  TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, job_name, resource_name, version_json),
+    FOREIGN KEY (pipeline_id, resource_name, version_json)
+        REFERENCES resource_versions(pipeline_id, resource_name, version_json) ON DELETE CASCADE,
+    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX idx_job_built_versions_version ON job_built_versions(pipeline_id, resource_name, version_json);
+CREATE TABLE webhook_seen (
+    pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    resource_name TEXT NOT NULL,
+    delivery_key  TEXT NOT NULL,
+    seen_at       TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, resource_name, delivery_key),
+    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX idx_webhook_seen_at ON webhook_seen(pipeline_id, resource_name, seen_at);
+INSERT INTO job_built_versions (pipeline_id, job_name, resource_name, version_json)
+SELECT DISTINCT r.pipeline_id, r.job_name, i.resource_name, i.version_json FROM run_inputs i JOIN runs r ON r.id = i.run_id
+JOIN resource_versions v ON v.pipeline_id = r.pipeline_id AND v.resource_name = i.resource_name AND v.version_json = i.version_json;`),
 }
 
 // ensureJobPausesParent is ensureParents for job_pauses, apart because that text is frozen; migration 52 runs this one, and 53 drops the table.

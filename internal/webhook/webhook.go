@@ -84,12 +84,22 @@ type Provider struct {
 	Event func(r Request) string
 	// EventUnsigned marks an event read from a header the signature does not cover: whoever holds one signed body can send it under any event. It is left out of a version the pipeline keys with source.id (Receiver.version).
 	EventUnsigned bool
+	// Once, for a scheme that signs a timestamp and names a delivery only in an unsigned header or not at all, is the signed text: the same twice is a replay, whatever id it came under.
+	Once func(r Request) string
 	// Handshake, when set, answers a verified delivery that is the sender checking the URL rather than reporting anything.
 	Handshake func(r Request) ([]byte, bool)
 	// Secret, when set, turns the configured secret into the key; a nil Secret uses its bytes.
 	Secret func(raw string) ([]byte, error)
 	// Signed names the headers that carry the credential, which never reach headers.json; the first is the one Verify reads.
 	Signed []string
+}
+
+func (p Provider) once(r Request) string {
+	if p.Once == nil {
+		return ""
+	}
+
+	return p.Once(r)
 }
 
 // Input is what an expression sees: the delivery, already verified.
@@ -124,6 +134,8 @@ type Delivery struct {
 	Version map[string]any
 	Body    []byte
 	Headers map[string]string
+	// Once is Provider.Once's answer, "" for a scheme without one.
+	Once string
 }
 
 // Result is what one delivery came to. At most one of Handshake and Filtered is set; with neither, Delivery is to be recorded.
@@ -173,7 +185,7 @@ func (r *Receiver) provider() (Provider, bool) {
 			return Provider{}, false
 		}
 
-		return Provider{Verify: r.Scheme.Verify, ID: none, Event: none, Signed: []string{r.Scheme.Header}}, true
+		return Provider{Verify: r.Scheme.Verify, ID: none, Event: none, Once: r.Scheme.once(), Signed: []string{r.Scheme.Header}}, true
 	}
 
 	provider, ok := Providers[r.Provider]
@@ -246,7 +258,9 @@ func (r *Receiver) Accept(request Request) (Result, error) {
 		return Result{}, err
 	}
 
-	return Result{Delivery: Delivery{Version: version, Body: request.Body, Headers: kept(request.Header, provider.Signed)}}, nil
+	delivery := Delivery{Version: version, Body: request.Body, Headers: kept(request.Header, provider.Signed), Once: provider.once(request)}
+
+	return Result{Delivery: delivery}, nil
 }
 
 // version is {id, event, ...what the pipeline projects}; event is left out when the sender names none, and when the pipeline gave the id and the event is one the sender does not sign: the id is then the whole of what makes two deliveries one, or a single signed body would be a new version under every event name it is sent with.

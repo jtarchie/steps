@@ -51,12 +51,12 @@ func (s *Server) exportRowFor(ctx context.Context, pipeline *Pipeline, export co
 		}
 	}
 
-	calls, err := pipeline.Store.Reader().Activity(ctx, store.ActivityFilter{Pipeline: pipeline.Slug, Action: "mcp call", Target: export.Name, Since: startOfDay(time.Now())})
+	calls, err := pipeline.Store.Reader().Activity(ctx, store.ActivityFilter{Pipeline: pipeline.Slug, Live: true, Action: "mcp call", Target: export.Name, Since: startOfDay(time.Now())})
 	if err == nil {
 		row.CallsToday = len(calls)
 	}
 
-	refused, err := pipeline.Store.Reader().Activity(ctx, store.ActivityFilter{Pipeline: pipeline.Slug, Action: "mcp refused", Target: export.Name, Since: startOfDay(time.Now())})
+	refused, err := pipeline.Store.Reader().Activity(ctx, store.ActivityFilter{Pipeline: pipeline.Slug, Live: true, Action: "mcp refused", Target: export.Name, Since: startOfDay(time.Now())})
 	if err == nil {
 		row.RefusedToday = len(refused)
 	}
@@ -109,7 +109,7 @@ func (s *Server) handleExportPage(c *echo.Context) error {
 	row := s.exportRowFor(ctx, pipeline, export)
 	address := s.resourceURL(pipeline.Slug, export.Name)
 
-	recent, err := pipeline.Store.Reader().Activity(ctx, store.ActivityFilter{Pipeline: pipeline.Slug, Actions: exportActions, Target: export.Name, Limit: recentExportCalls})
+	recent, err := pipeline.Store.Reader().Activity(ctx, store.ActivityFilter{Pipeline: pipeline.Slug, Live: true, Actions: exportActions, Target: export.Name, Limit: recentExportCalls})
 	if err != nil {
 		return echoError(err)
 	}

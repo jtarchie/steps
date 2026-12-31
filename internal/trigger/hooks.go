@@ -288,7 +288,7 @@ func record(ctx context.Context, w http.ResponseWriter, cfg *config.Config, st H
 		return
 	}
 
-	delivery := store.Delivery{Version: accepted.Version, Body: accepted.Body, Headers: accepted.Headers}
+	delivery := store.Delivery{Version: accepted.Version, Body: accepted.Body, Headers: accepted.Headers, Once: accepted.Once}
 
 	recorded, err := st.RecordDelivery(ctx, name, delivery, dispatch, cfg.VersionHistoryLimit())
 	if err != nil {
@@ -408,6 +408,7 @@ func DeliverLocally(ctx context.Context, cfg *config.Config, st HookStore, name 
 	}
 
 	accepted := result.Delivery
+	// No Once: it catches a stranger's replay, and this one is the operator's own.
 	delivery := store.Delivery{Version: accepted.Version, Body: accepted.Body, Headers: accepted.Headers}
 
 	recorded, err := st.RecordDelivery(ctx, name, delivery, store.Dispatch{}, cfg.VersionHistoryLimit())

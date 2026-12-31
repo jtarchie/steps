@@ -54,6 +54,7 @@ var Providers = map[string]Provider{
 		Verify:    slackVerify,
 		ID:        jsonField("event_id"),
 		Event:     slackEvent,
+		Once:      func(r Request) string { return r.Header.Get("X-Slack-Request-Timestamp") + ":" + string(r.Body) },
 		Handshake: slackHandshake,
 		Signed:    []string{"X-Slack-Signature"},
 	},
@@ -72,6 +73,7 @@ var Providers = map[string]Provider{
 	},
 	"linear": {
 		Verify:        linearVerify,
+		Once:          func(r Request) string { return string(r.Body) },
 		ID:            header("Linear-Delivery"),
 		Event:         header("Linear-Event"),
 		EventUnsigned: true,

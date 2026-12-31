@@ -126,7 +126,7 @@ package sqlite
 // 3 added run_placements. An older database opened without it and every
 // INSERT naming it failed — and the run-event sink only warns, so the build
 // went green having recorded nothing.
-const schemaVersion = 55
+const schemaVersion = 56
 
 const schema = `
 -- Which pipelines this database holds. One state file may carry several (see
@@ -528,6 +528,30 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
     FOREIGN KEY (pipeline_id, resource_name, version_json)
         REFERENCES resource_versions(pipeline_id, resource_name, version_json) ON DELETE CASCADE
 );
+
+-- Which versions a job has already built, for a passed: gate that must not build one twice (JobBuiltVersion). run_inputs says it only while the run is kept, and run_history: is about how much history to show: pruned, a version the job had taken read as new and ran again. It goes with the version instead, which no gate can offer once it is gone.
+CREATE TABLE IF NOT EXISTS job_built_versions (
+    pipeline_id   INTEGER NOT NULL,
+    job_name      TEXT NOT NULL,
+    resource_name TEXT NOT NULL,
+    version_json  TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, job_name, resource_name, version_json),
+    FOREIGN KEY (pipeline_id, resource_name, version_json)
+        REFERENCES resource_versions(pipeline_id, resource_name, version_json) ON DELETE CASCADE,
+    FOREIGN KEY (pipeline_id, job_name) REFERENCES jobs(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_job_built_versions_version ON job_built_versions(pipeline_id, resource_name, version_json);
+
+-- Every webhook delivery accepted lately, by digest (store.DeliveryKeys), so a captured one replayed after version_history: pruned its version is still a duplicate. Kept by age (store.DeliveryMemory) and never by count: whoever can replay can also flood.
+CREATE TABLE IF NOT EXISTS webhook_seen (
+    pipeline_id   INTEGER NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    resource_name TEXT NOT NULL,
+    delivery_key  TEXT NOT NULL,
+    seen_at       TEXT NOT NULL,
+    PRIMARY KEY (pipeline_id, resource_name, delivery_key),
+    FOREIGN KEY (pipeline_id, resource_name) REFERENCES resources(pipeline_id, name) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_webhook_seen_at ON webhook_seen(pipeline_id, resource_name, seen_at);
 
 -- How far a job has FANNED OUT under get: version: every -- the highest
 -- check_order it has taken, per resource.
