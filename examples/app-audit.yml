@@ -2521,17 +2521,24 @@ jobs:
         run: |
           set -eu
           python3 - <<'PY'
-          import glob, json, os, re, subprocess
+          import glob, json, os, re, shutil, subprocess, tempfile
+          uri = "((repo_uri))"
           env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
           cfg = ["-c", "safe.directory=*", "-c", "credential.helper="]
-          # The helper reads the token from the environment when git asks, so it is never in argv.
+          # The helper reads the token from the environment when git asks, so it is never in argv, and answers for repo_uri's host only.
           if os.environ.get("GH_TOKEN"):
-              cfg += ["-c", 'credential.helper=!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f']
+              cfg += ["-c", "credential." + "/".join(uri.split("/")[:3]) + '.helper=!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f']
           def git(*a):
-              r = subprocess.run(["git", *cfg, "-C", "repo", *a], env=env, capture_output=True, text=True)
+              r = subprocess.run(["git", *cfg, *a], env=env, capture_output=True, text=True)
               if r.returncode: raise RuntimeError(" ".join(r.stderr.split())[:300])
               return r.stdout
-          head = git("rev-parse", "HEAD").strip()
+          head = git("-C", "repo", "rev-parse", "HEAD").strip()
+          # Everything after runs in an empty repository that borrows the tree's objects: the build ran the target's code in repo, whose .git/config could send the token elsewhere or name a diff command to run beside it.
+          bare = tempfile.mkdtemp()
+          git("init", "-q", "--bare", bare)
+          open(f"{bare}/objects/info/alternates", "w").write(os.path.abspath("repo/.git/objects") + "\n")
+          if os.path.exists("repo/.git/shallow"): shutil.copy("repo/.git/shallow", f"{bare}/shallow")
+          env["GIT_DIR"] = bare
           runs = sorted((int(m.group(1)), d) for d in glob.glob("prior/run-*") if (m := re.fullmatch(r"prior/run-(\d+)", d)))
           def load(f):
               try: return json.load(open(f))
@@ -2547,7 +2554,7 @@ jobs:
           elif base == head: why = f"run-{run} audited this same commit"
           else:
               try:
-                  git("fetch", "-q", "--no-tags", "--no-auto-gc", "--depth", "1", "origin", base)
+                  git("fetch", "-q", "--no-tags", "--no-auto-gc", "--depth", "1", uri, base)
                   changed = [p for p in git("diff", "--name-only", "--no-renames", base, head).split("\n") if p]
                   patch = git("diff", "--no-renames", base, head)
                   if not changed: why = f"nothing differs from the commit run-{run} audited"

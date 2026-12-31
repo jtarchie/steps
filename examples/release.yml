@@ -55,9 +55,11 @@ resource_types:
         set -e
         export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
         [ -n "$GH_TOKEN" ] || { echo "git-patch-tag: GH_TOKEN is unset or empty" >&2; exit 1; }
-        export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=credential.helper
-        export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
         uri={{ .source.uri | shellquote }}
+        # For the uri's own host only: git asks again for wherever a redirect sends it.
+        rest=${uri#*://}
+        export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1="credential.${uri%%://*}://${rest%%/*}.helper"
+        export GIT_CONFIG_VALUE_1='!f() { [ "$1" != get ] || printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
         sha=$(git -C repo rev-parse HEAD)
         tags=$(git ls-remote --tags "$uri")
         have=$(printf '%s\n' "$tags" | awk -v s="$sha" '$1 == s { sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2; exit }')
@@ -69,7 +71,12 @@ resource_types:
         last=$(printf '%s\n' "$tags" | sed -n 's#.*refs/tags/\(v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | sort -V | tail -1)
         [ -n "$last" ] || { echo "git-patch-tag: no vX.Y.Z tag on $uri to bump" >&2; exit 1; }
         next=$(echo "${last#v}" | awk -F. '{ printf "v%d.%d.%d", $1, $2, $3 + 1 }')
-        git -C repo push -q --no-verify "$uri" "$sha:refs/tags/$next" >&2
+        # From an empty repository that borrows the tree's objects, as the built-in put pushes: the gate ran the bumped modules' code in repo, whose .git/config could send the token elsewhere.
+        bare=$(mktemp -d)
+        git init -q --bare "$bare"
+        echo "$PWD/repo/.git/objects" > "$bare/objects/info/alternates"
+        [ ! -f repo/.git/shallow ] || cp repo/.git/shallow "$bare/shallow"
+        GIT_DIR="$bare" git push -q --no-verify "$uri" "$sha:refs/tags/$next" >&2
         echo "tagged $sha as $next (after $last)" >&2
         printf '{"tag":"%s","ref":"%s"}\n' "$next" "$sha"
 
