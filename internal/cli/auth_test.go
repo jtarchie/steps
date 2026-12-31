@@ -251,9 +251,19 @@ func TestAnAllowedHostThatIsAURLIsRefused(t *testing.T) {
 }
 
 // Not t.Parallel(): captureLog swaps the process-wide default logger.
-func TestALoopbackListenAndAnAuthedPublicOneAreQuiet(t *testing.T) {
+func TestAnUnauthenticatedLoopbackListenWarnsOfOtherAccounts(t *testing.T) {
+	logs := captureLog(t)
+	_ = (&WebCmd{Listen: unservable("127.0.0.1"), Interval: time.Second, SecretCache: time.Minute, ToolHookTimeout: time.Second, DB: DB(filepath.Join(t.TempDir(), "steps.db"))}).Run(std())
+
+	if out := logs(); strings.Count(out, "msg=web.no_auth") != 1 || !strings.Contains(out, "every account on this machine") {
+		t.Errorf("a loopback listen with no credentials did not say who else can reach it:\n%s", out)
+	}
+}
+
+// Not t.Parallel(): captureLog swaps the process-wide default logger.
+func TestAnAuthedListenIsQuiet(t *testing.T) {
 	for _, cmd := range []*WebCmd{
-		{Listen: unservable("127.0.0.1"), Interval: time.Second, SecretCache: time.Minute, ToolHookTimeout: time.Second, DB: DB(filepath.Join(t.TempDir(), "steps.db"))},
+		{Listen: unservable("127.0.0.1"), Interval: time.Second, SecretCache: time.Minute, ToolHookTimeout: time.Second, DB: DB(filepath.Join(t.TempDir(), "steps.db")), BasicAuthUsername: "ops", BasicAuthPassword: "s3cret"},
 		{Listen: unservable("0.0.0.0"), Interval: time.Second, SecretCache: time.Minute, ToolHookTimeout: time.Second, DB: DB(filepath.Join(t.TempDir(), "steps.db")), BasicAuthUsername: "ops", BasicAuthPassword: "s3cret"},
 	} {
 		logs := captureLog(t)

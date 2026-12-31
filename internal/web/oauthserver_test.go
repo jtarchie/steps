@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jtarchie/steps/internal/actor"
 	"github.com/jtarchie/steps/internal/config"
 	"github.com/jtarchie/steps/internal/events"
 	"github.com/jtarchie/steps/internal/scheduler"
@@ -412,6 +413,114 @@ func TestARefreshAsksAgain(t *testing.T) {
 	_, found, err := accounts.FindToken(t.Context(), server.digest(pair["access_token"]))
 	if err != nil || found {
 		t.Errorf("the grant's access token still works after access ended (%v, %v)", found, err)
+	}
+}
+
+// TestARefreshNeedsARecentSignIn: a provider's teams are asked for at a sign-in alone, so an agent refreshing for ever kept what a team since left had let in.
+func TestARefreshNeedsARecentSignIn(t *testing.T) {
+	t.Parallel()
+
+	server, accounts := exportServer(t)
+
+	for name, tc := range map[string]struct {
+		who      string
+		signedIn time.Duration
+		stale    bool
+	}{
+		"a sign-in this week":      {"github:recent", time.Hour, false},
+		"one past a session's end": {"github:gone", sessionTTL + time.Minute, true},
+		"an account kept here":     {"local:alex", 0, false},
+	} {
+		who := actor.Parse(tc.who)
+		if !who.IsLocal() {
+			err := accounts.SaveUser(t.Context(), store.User{Actor: tc.who, RefreshedAt: time.Now().Add(-tc.signedIn)})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if got := server.identityStale(t.Context(), who); got != tc.stale {
+			t.Errorf("%s: stale = %v, want %v", name, got, tc.stale)
+		}
+	}
+
+	if !server.identityStale(t.Context(), actor.Parse("github:never")) {
+		t.Error("somebody this daemon has no record of reads as recently signed in")
+	}
+}
+
+// TestAStaleRefreshIsRefusedUnspent: refused, and still good once the person signs in.
+func TestAStaleRefreshIsRefusedUnspent(t *testing.T) {
+	t.Parallel()
+
+	server, accounts := exportServer(t)
+
+	err := accounts.SaveUser(t.Context(), store.User{Actor: "github:gone", RefreshedAt: time.Now().Add(-sessionTTL - time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := register(t, server, "https://agent.example/cb")
+
+	err = accounts.IssueToken(t.Context(), store.OAuthToken{TokenHash: server.digest("old"), Kind: store.TokenRefresh, Grant: store.Grant{Kind: store.GrantRead, ClientID: client, Actor: "github:gone"}, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := serve(t, server, http.MethodPost, tokenPath, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"old"}, "client_id": {client}}.Encode(), "")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sign in to the daemon again") {
+		t.Errorf("a refresh on a stale record = %d %s, want refused", rec.Code, rec.Body.String())
+	}
+
+	_, found, err := accounts.FindToken(t.Context(), server.digest("old"))
+	if err != nil || !found {
+		t.Errorf("the refused refresh spent the token (%v, %v), want it good once they sign in", found, err)
+	}
+}
+
+// TestDisconnectingAnAgentEndsItsUnusedCode: the code outlived the disconnect, so the agent came back with a new pair.
+func TestDisconnectingAnAgentEndsItsUnusedCode(t *testing.T) {
+	t.Parallel()
+
+	server, _ := exportServer(t)
+	redirect := "https://agent.example/cb"
+
+	code := func(client string) string {
+		page := serve(t, server, http.MethodGet, authorizeURL(client, redirect), "", "alex")
+		consent := consentField.FindStringSubmatch(page.Body.String())[1]
+		allowed := serve(t, server, http.MethodPost, authorizePath, "consent="+consent+"&decision=allow", "alex")
+		to, _ := url.Parse(allowed.Header().Get("Location"))
+
+		return to.Query().Get("code")
+	}
+
+	redeem := func(client, code string) int {
+		return serve(t, server, http.MethodPost, tokenPath, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {client}, "redirect_uri": {redirect}, "code_verifier": {verifier}}.Encode(), "").Code
+	}
+
+	gone, kept := register(t, server, redirect), register(t, server, redirect)
+	goneCode, keptCode := code(gone), code(kept)
+
+	revoke := url.Values{"client": {gone}, "pipeline": {"ops"}, "export": {"support"}}.Encode()
+	if rec := serve(t, server, http.MethodPost, "/connections/revoke", revoke, "alex"); rec.Code != http.StatusSeeOther {
+		t.Fatalf("disconnecting = %d", rec.Code)
+	}
+
+	if got := redeem(gone, goneCode); got != http.StatusBadRequest {
+		t.Errorf("a disconnected agent's code = %d, want refused", got)
+	}
+
+	if got := redeem(kept, keptCode); got != http.StatusOK {
+		t.Errorf("another agent's code = %d, want it still good", got)
+	}
+
+	// Access that ended between Allow and the exchange is asked about too, as a refresh does.
+	last := code(kept)
+
+	delete(server.auth.users, "alex")
+
+	if got := redeem(kept, last); got != http.StatusBadRequest {
+		t.Errorf("a code whose person is no longer let in = %d, want refused", got)
 	}
 }
 

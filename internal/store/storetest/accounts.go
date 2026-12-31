@@ -149,7 +149,7 @@ func (s accountsSuite) TestAUserIsReplacedAtEachSignIn(t *testing.T) {
 	}
 }
 
-// TestClientRegistrationIsBounded: registration answers anybody, so past the limit it refuses rather than growing.
+// TestClientRegistrationIsBounded: registration answers anybody, so past the limit it makes room rather than growing, and refuses only when every client is in use.
 func (s accountsSuite) TestClientRegistrationIsBounded(t *testing.T) {
 	t.Parallel()
 
@@ -158,6 +158,11 @@ func (s accountsSuite) TestClientRegistrationIsBounded(t *testing.T) {
 	err := accounts.RegisterClient(ctxFor(t), store.OAuthClient{ID: "one", Name: "Claude", RedirectURIs: []string{"https://claude.ai/cb"}, CreatedAt: time.Now()}, 1)
 	if err != nil {
 		t.Fatalf("RegisterClient: %v", err)
+	}
+
+	err = accounts.IssueToken(ctxFor(t), store.OAuthToken{TokenHash: "one", Kind: store.TokenAccess, Grant: store.Grant{Kind: store.GrantRead, ClientID: "one", Actor: "a"}, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("IssueToken: %v", err)
 	}
 
 	err = accounts.RegisterClient(ctxFor(t), store.OAuthClient{ID: "two", Name: "More", RedirectURIs: []string{"https://x/cb"}, CreatedAt: time.Now()}, 1)
@@ -171,7 +176,7 @@ func (s accountsSuite) TestClientRegistrationIsBounded(t *testing.T) {
 	}
 }
 
-// TestAFullTableOfUnusedClientsStillRegisters: nothing else ever deletes a client, so unauthenticated registration used to fill the table for good and lock every agent out. Unused clients past the TTL make room; a client holding a token never does, and a fresh unused one is kept.
+// TestAFullTableOfUnusedClientsStillRegisters: nothing else ever deletes a client, so unauthenticated registration used to fill the table for good and lock every agent out. Unused clients past the TTL make room; a client holding a token never does, and a fresh unused one only when nothing else can: refusing instead let a flood younger than the TTL shut every new agent out.
 func (s accountsSuite) TestAFullTableOfUnusedClientsStillRegisters(t *testing.T) {
 	t.Parallel()
 
@@ -200,8 +205,8 @@ func (s accountsSuite) TestAFullTableOfUnusedClientsStillRegisters(t *testing.T)
 	assertTokensLive(t, accounts, map[string]bool{"t": true})
 
 	err = accounts.RegisterClient(ctxFor(t), store.OAuthClient{ID: "over", Name: "over", RedirectURIs: []string{"https://x/cb"}, CreatedAt: now}, 2)
-	if !errors.Is(err, store.ErrTooManyClients) {
-		t.Errorf("a table of in-use and fresh clients = %v, want ErrTooManyClients", err)
+	if err != nil {
+		t.Errorf("a table of in-use and fresh clients = %v, want the unused one evicted", err)
 	}
 }
 

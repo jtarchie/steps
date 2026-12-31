@@ -494,10 +494,14 @@ func (s *Server) exchangeCode(c *echo.Context) error {
 		return oauthError(c, http.StatusBadRequest, "invalid_grant", "code_verifier does not match the challenge")
 	}
 
+	if !s.stillAllowed(c.Request().Context(), req.grant) {
+		return oauthError(c, http.StatusBadRequest, "invalid_grant", "access under this grant has ended")
+	}
+
 	return s.issuePair(c, req.grant)
 }
 
-// refresh mints the next pair and ends the refresh token it was given. It asks again whether the person may use the export: leaving the team that let them in ends their agent's access at its next refresh, within the hour.
+// refresh mints the next pair and ends the refresh token it was given. It asks again whether the person may use the export: what it knows of a provider's account is from their last sign-in, so leaving the team that let them in ends their agent's access once that is a sign-in old (identityStale).
 func (s *Server) refresh(c *echo.Context) error {
 	ctx := c.Request().Context()
 
@@ -510,6 +514,11 @@ func (s *Server) refresh(c *echo.Context) error {
 
 	if !found || !mintedFor(refresh, actor.Parse(token.Grant.Actor)) || token.Kind != store.TokenRefresh || token.Grant.ClientID != c.FormValue("client_id") {
 		return oauthError(c, http.StatusBadRequest, "invalid_grant", "unknown, used or expired refresh token")
+	}
+
+	// Before the token is spent, so signing in again is all it takes to carry on.
+	if s.identityStale(ctx, actor.Parse(token.Grant.Actor)) {
+		return oauthError(c, http.StatusBadRequest, "invalid_grant", "the person behind this grant has not signed in for a week; sign in to the daemon again")
 	}
 
 	revoked, err := s.sessions.RevokeToken(ctx, token.TokenHash)
@@ -528,6 +537,17 @@ func (s *Server) refresh(c *echo.Context) error {
 	}
 
 	return s.issuePair(c, token.Grant)
+}
+
+// identityStale is whether what this daemon knows of a provider's account is older than a sign-in lasts: only a sign-in asks the provider for their teams, so an agent that never needed one would keep what they let in for good.
+func (s *Server) identityStale(ctx context.Context, who actor.Actor) bool {
+	if who.IsLocal() {
+		return false
+	}
+
+	user, found, err := s.sessions.FindUser(ctx, who.String())
+
+	return err != nil || !found || time.Since(user.RefreshedAt) > sessionTTL
 }
 
 // stillAllowed asks again, from the daemon's record of the person, whether a grant's person may still do what it let their client do.

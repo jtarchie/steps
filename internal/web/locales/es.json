@@ -367,6 +367,7 @@
  "login.expired": "ese inicio de sesión caducó o no se empezó aquí; inténtalo de nuevo",
  "login.failed": "no se pudo iniciar tu sesión",
  "login.failedwith": "no se pudo iniciar tu sesión con %[1]s",
+ "login.toomany": "demasiados intentos fallidos de iniciar sesión; vuelve a intentarlo en un minuto",
  "login.or": "o con una cuenta local",
  "login.password": "contraseña",
  "login.signin": "Iniciar sesión",

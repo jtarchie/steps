@@ -9,7 +9,8 @@ import (
 
 // unscopedByDesign is every statement in each driver allowed to touch a pipeline-scoped table without naming pipeline_id, keyed by a fragment of it, with the reason that is safe. An entry that excuses nothing fails the test, so the list cannot outlive the code it describes. One list per driver, because each writes its own SQL.
 var unscopedByDesign = map[string]map[string]string{
-	"../../internal/store/sqlite": {
+	"../../internal/store/sqlite": { //nolint:gosec // G101: SQL that names a tokens table, not a credential
+		"WHERE id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY":                                "a full table drops its oldest client holding no grant in ANY pipeline; clients and tokens are store.Accounts', daemon-level",
 		"(SELECT COUNT(*) FROM runs) + (SELECT COUNT(*) FROM nodes)":                                   "freshlyCreated asks whether the FILE is empty, which is a question about every pipeline at once",
 		"LEFT JOIN pipeline_revisions v ON v.id = p.current_revision_id":                               "Reader.Pipelines lists every pipeline in the file; the join is one row per pipeline through its own RESTRICTed revision id",
 		"JOIN pipeline_revisions r ON r.id = p.current_revision_id":                                    "CurrentRevision is scoped by WHERE p.id = ?, the pipelines row itself, and reaches the revision through that row's own foreign key",
@@ -20,7 +21,8 @@ var unscopedByDesign = map[string]map[string]string{
 		"DELETE FROM oauth_tokens WHERE expires_at <= ? OR revoked_at IS NOT NULL":                     "the sweep of ended tokens is daemon-wide by design: tokens are store.Accounts', and an ended token is dead whatever pipeline it named",
 		"UPDATE oauth_tokens SET revoked_at = ? WHERE token_hash = ?":                                  "a token is found and revoked by its digest, which is unique across the daemon; tokens are store.Accounts', not a pipeline handle's",
 	},
-	"../../internal/store/postgres": {
+	"../../internal/store/postgres": { //nolint:gosec // G101: SQL that names a tokens table, not a credential
+		"WHERE id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY":                                 "a full table drops its oldest client holding no grant in ANY pipeline; clients and tokens are store.Accounts', daemon-level",
 		"LEFT JOIN pipeline_revisions v ON v.id = p.current_revision_id":                                "Reader.Pipelines lists every pipeline in the schema; the join is one row per pipeline through its own RESTRICTed revision id",
 		"JOIN pipeline_revisions r ON r.id = p.current_revision_id":                                     "CurrentRevision is scoped by WHERE p.id = $1, the pipelines row itself, and reaches the revision through that row's own foreign key",
 		"AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.content_hash = c.content_hash)":                  "node_content is global, keyed by a hash of the content, and its sweep must stay pipeline-blind or the RESTRICT fires (see pruneNodeContent)",

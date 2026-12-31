@@ -85,6 +85,36 @@ func TestAnUnknownNameCostsWhatAWrongPasswordDoes(t *testing.T) {
 	}
 }
 
+// An operator's htpasswd picks each hash's cost, so a cost-5 account answered a wrong password in 2ms where an unknown name took 44.
+func TestAnUnknownNameCostsTheMostAnyAccountDoes(t *testing.T) {
+	t.Parallel()
+
+	auth := &basicAuth{users: map[string][]byte{
+		"cheap": []byte("$2a$05$" + strings.Repeat("a", 53)),
+		"dear":  []byte("$2a$12$" + strings.Repeat("a", 53)),
+	}}
+
+	for name, want := range map[string][2]int{"cheap": {5, 12}, "dear": {12, 12}, "nobody": {0, 12}} {
+		if own, most := auth.costs(name); own != want[0] || most != want[1] {
+			t.Errorf("costs(%s) = %d, %d; want %v", name, own, most, want)
+		}
+	}
+
+	if _, most := (&basicAuth{}).costs("nobody"); most != bcrypt.DefaultCost {
+		t.Errorf("with no hashed account the cost is %d, want the default", most)
+	}
+
+	cost, err := bcrypt.Cost(timingHashAt(5))
+	if err != nil || cost != 5 {
+		t.Fatalf("timingHashAt(5) costs %d, %v", cost, err)
+	}
+
+	err = bcrypt.CompareHashAndPassword(timingHashAt(5), []byte("not-it"))
+	if !errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+		t.Fatalf("comparing against timingHashAt(5) = %v, want a mismatch reached by hashing", err)
+	}
+}
+
 func mustHash(t *testing.T, password string) string {
 	t.Helper()
 

@@ -141,7 +141,14 @@ func (s *Server) handleLogin(c *echo.Context) error {
 	username, password := c.FormValue("username"), c.FormValue("password")
 
 	// One sentence for every failure: which half was wrong is what somebody guessing names wants to know.
-	if !s.auth.matches(username, password) {
+	ok, wait := s.auth.admits(c.Request(), username, password)
+	if wait > 0 {
+		retryAfter(c, wait)
+
+		return s.renderLogin(c, http.StatusTooManyRequests, username, s.say(c, "login.toomany"))
+	}
+
+	if !ok {
 		return s.renderLogin(c, http.StatusUnauthorized, username, s.say(c, "login.failed"))
 	}
 

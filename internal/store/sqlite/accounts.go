@@ -173,7 +173,7 @@ func (a *Accounts) FindUser(ctx context.Context, who string) (store.User, bool, 
 	return user, true, nil
 }
 
-// RegisterClient records a self-registered agent, refusing one past limit. The count and the insert share a transaction, so two registrations racing for the last place cannot both have it.
+// RegisterClient records a self-registered agent. At limit the oldest client holding no token makes room, and only a table of clients in use refuses. The count and the insert share a transaction, so two registrations racing for the last place cannot both have it.
 func (a *Accounts) RegisterClient(ctx context.Context, client store.OAuthClient, limit int) error {
 	tx, err := a.held.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -196,7 +196,23 @@ func (a *Accounts) RegisterClient(ctx context.Context, client store.OAuthClient,
 	}
 
 	if limit > 0 && count >= limit {
-		return store.ErrTooManyClients
+		evicted, err := tx.ExecContext(ctx, `
+			DELETE FROM oauth_clients WHERE id IN (
+				SELECT id FROM oauth_clients WHERE id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY created_at, rowid LIMIT ?
+			)
+		`, count-limit+1)
+		if err != nil {
+			return fmt.Errorf("could not register a client: %w", err)
+		}
+
+		gone, err := evicted.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("could not register a client: %w", err)
+		}
+
+		if gone < int64(count-limit+1) {
+			return store.ErrTooManyClients
+		}
 	}
 
 	_, err = tx.ExecContext(ctx, `INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)`,

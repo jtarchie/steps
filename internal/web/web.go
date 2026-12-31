@@ -50,6 +50,9 @@ const defaultRunEventLimit = 5000
 // them is holding a connection, not making a request.
 const readHeaderTimeout = 5 * time.Second
 
+// idleTimeout is how long a kept-alive connection may sit between requests.
+const idleTimeout = 2 * time.Minute
+
 // maxUploadSize bounds a `steps pipeline set`. It is the only unauthenticated write this server takes, and what it holds is buffered whole and then written into TEXT columns retention cannot reap while they are the current revision — every other free-text column here already declares a cap.
 const maxUploadSize int64 = 8 << 20
 
@@ -655,6 +658,9 @@ func startConfig(addr string) echo.StartConfig {
 
 			// Explicitly NOT echo's own 30s default, which bounds the whole request: net/http starts a background read on a bodyless GET whose handler is still running, and that read hitting the deadline cancels the REQUEST CONTEXT (connReader.handleReadErrorLocked) — every live stream would drop and reconnect every 30 seconds, with the reader's fold lost each time.
 			server.ReadTimeout = 0
+
+			// Set because unset falls back to ReadTimeout's 0, forever; it runs only between requests, so no live stream meets it.
+			server.IdleTimeout = idleTimeout
 
 			return nil
 		},

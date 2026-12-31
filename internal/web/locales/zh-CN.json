@@ -351,6 +351,7 @@
  "login.expired": "该登录已过期，或不是在这里发起的——请重试",
  "login.failed": "无法让你登录",
  "login.failedwith": "无法使用 %[1]s 让你登录",
+ "login.toomany": "登录失败次数过多，请一分钟后再试",
  "login.or": "或使用本地账户",
  "login.password": "密码",
  "login.signin": "登录",

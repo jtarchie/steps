@@ -143,6 +143,23 @@ func TestRotatingAPasswordEndsWhatItSignedIn(t *testing.T) {
 	}
 }
 
+func TestRotatingAPasswordTurnsOffItsDisplays(t *testing.T) {
+	t.Parallel()
+
+	server, _ := exportServer(t)
+
+	display := addDisplay(t, server, "office TV")
+	if rec := onDisplay(t, server, wallPath, display, nil); rec.Code != http.StatusOK {
+		t.Fatalf("alex's display = %d", rec.Code)
+	}
+
+	server.auth.users["alex"] = []byte(mustHash(t, "rotated"))
+
+	if rec := onDisplay(t, server, wallPath, display, nil); rec.Code == http.StatusOK {
+		t.Error("the old password's display still shows the wall after a rotation")
+	}
+}
+
 // The one account given in the clear is bound the same way: its password is its credential.
 func TestRotatingThePlainPasswordEndsItsSession(t *testing.T) {
 	t.Parallel()

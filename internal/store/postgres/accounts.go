@@ -184,7 +184,10 @@ func (a *Accounts) RegisterClient(ctx context.Context, client store.OAuthClient,
 		}
 
 		if limit > 0 && count >= limit {
-			return store.ErrTooManyClients
+			err = evictUnusedClients(ctx, tx, count-limit+1)
+			if err != nil {
+				return err
+			}
 		}
 
 		_, err = tx.ExecContext(ctx, `INSERT INTO oauth_clients (id, name, redirect_uris, created_at) VALUES ($1, $2, $3, $4)`,
@@ -198,6 +201,29 @@ func (a *Accounts) RegisterClient(ctx context.Context, client store.OAuthClient,
 
 	if err != nil {
 		return fmt.Errorf("could not register a client: %w", err)
+	}
+
+	return nil
+}
+
+// evictUnusedClients makes room for n by dropping the oldest clients holding no token, or is ErrTooManyClients.
+func evictUnusedClients(ctx context.Context, tx *sql.Tx, n int) error {
+	evicted, err := tx.ExecContext(ctx, `
+		DELETE FROM oauth_clients WHERE id IN (
+			SELECT id FROM oauth_clients WHERE id NOT IN (SELECT client_id FROM oauth_tokens) ORDER BY created_at, id LIMIT $1
+		)
+	`, n)
+	if err != nil {
+		return err //nolint:wrapcheck // the caller says what it was doing
+	}
+
+	gone, err := evicted.RowsAffected()
+	if err != nil {
+		return err //nolint:wrapcheck // the caller says what it was doing
+	}
+
+	if gone < int64(n) {
+		return store.ErrTooManyClients
 	}
 
 	return nil

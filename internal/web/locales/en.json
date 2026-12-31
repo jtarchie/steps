@@ -367,6 +367,7 @@
  "login.expired": "that sign-in expired or was not started here — try again",
  "login.failed": "couldn't sign you in",
  "login.failedwith": "couldn't sign you in with %[1]s",
+ "login.toomany": "too many failed sign-ins; try again in a minute",
  "login.or": "or with a local account",
  "login.password": "password",
  "login.signin": "Sign in",

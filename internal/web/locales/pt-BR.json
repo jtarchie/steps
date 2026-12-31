@@ -367,6 +367,7 @@
  "login.expired": "esse login expirou ou não foi iniciado aqui — tente novamente",
  "login.failed": "não foi possível entrar",
  "login.failedwith": "não foi possível entrar com %[1]s",
+ "login.toomany": "muitas tentativas de entrar sem sucesso; tente de novo em um minuto",
  "login.or": "ou com uma conta local",
  "login.password": "senha",
  "login.signin": "Entrar",

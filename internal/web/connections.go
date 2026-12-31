@@ -154,6 +154,9 @@ func (s *Server) handleRevoke(c *echo.Context) error {
 		return echo.NewHTTPError(http.StatusForbidden, "only an admin can disconnect somebody else's agent")
 	}
 
+	// Before the tokens: a code the client has not exchanged yet would mint a pair after they were gone.
+	s.auths.codes.drop(func(req authRequest) bool { return req.grant == grant })
+
 	err := s.sessions.RevokeGrant(context.WithoutCancel(ctx), grant)
 	if err != nil {
 		return echoError(err)

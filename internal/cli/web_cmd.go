@@ -548,9 +548,15 @@ func (w *WebCmd) serve(ctx context.Context, opts []web.Option, base pipeline.Run
 	slog.InfoContext(ctx, "web.serving", "url", "http://"+w.Listen, "state", state)
 
 	// A pipeline is arbitrary commands and a set is the endpoint that installs them, so an address anybody can reach with no credentials is worth saying out loud once.
-	if len(opts) == 0 && !loopbackOnly(w.Listen) {
-		slog.WarnContext(ctx, "web.no_auth", "listen", w.Listen,
-			"risk", "anyone who can reach it can set a pipeline, which is arbitrary command execution",
+	if len(opts) == 0 {
+		level, risk := slog.LevelWarn, "anyone who can reach it can set a pipeline, which is arbitrary command execution"
+		if loopbackOnly(w.Listen) {
+			// Said, not warned: on a machine with one account it is nothing to act on, and it is the default.
+			level, risk = slog.LevelInfo, "every account on this machine can set a pipeline, which is arbitrary command execution as you"
+		}
+
+		slog.Log(ctx, level, "web.no_auth", "listen", w.Listen,
+			"risk", risk,
 			"fix", "set --local-user (or --basic-auth-username and --basic-auth-password), and --allowed-host to refuse names that are not this daemon's (DNS rebinding)")
 	}
 

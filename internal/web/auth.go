@@ -82,6 +82,8 @@ type basicAuth struct {
 	plain *plainUser
 	users map[string][]byte
 	seen  verifiedCache
+	// failures slows guessing (attempts).
+	failures attempts
 }
 
 type plainUser struct{ name, password string }
@@ -147,24 +149,78 @@ func (s *Server) authFor() *basicAuth {
 // timingHash is compared against when a name is unknown, so a miss costs what a wrong password does and the time taken does not say which names exist. A literal, not generated: hashing at package init cost every steps invocation, `--help` included, ~90ms.
 var timingHash = []byte("$2a$10$ah46yEBqIh8ksDNb5jc/W.JaYOmgjrYFiDTz.mD4VOyD8ek7tHUEe")
 
-// matches checks a pair. bcrypt is deliberately slow — 50-100ms a check — and the browser and the CLI send credentials on every request, so a success is remembered briefly (verifiedCache).
-func (a *basicAuth) matches(username, password string) bool {
-	if a.plain != nil && a.plainMatches(username, password) {
-		return true
+// timingHashAt is timingHash read at another cost, which is all a compare takes its time from.
+func timingHashAt(cost int) []byte {
+	return fmt.Appendf(nil, "$2a$%02d%s", cost, timingHash[len("$2a$10"):])
+}
+
+// costs is what name's hash costs to check, and the most any account's does. An operator's htpasswd picks the cost (-B is 5 unless told), so the names that answer sooner than an unknown one would be the ones that exist.
+func (a *basicAuth) costs(name string) (own, most int) {
+	for user, hash := range a.users {
+		cost, _ := bcrypt.Cost(hash)
+		most = max(most, cost)
+
+		if user == name {
+			own = cost
+		}
 	}
 
+	if most == 0 {
+		most = bcrypt.DefaultCost
+	}
+
+	return own, most
+}
+
+// admits is matches behind the limit on guessing: wait is how long this source must hold off naming this account, and the pair was not looked at. A pair verified a moment ago is let past, so somebody else's guesses do not lock out who is already working.
+func (a *basicAuth) admits(r *http.Request, username, password string) (ok bool, wait time.Duration) {
+	if a.seen.has(username, password) {
+		return true, 0
+	}
+
+	keys := []string{username + "\x00" + registrationSource(r.RemoteAddr), username}
+
+	// Counted before the check and forgiven after, or guesses sent at once would all be let in on the count before any of them failed.
+	wait = a.failures.start(a.failures.clock(), keys)
+	if wait > 0 {
+		return false, wait
+	}
+
+	ok = a.matches(username, password)
+	if ok {
+		a.failures.forgive(keys)
+	}
+
+	return ok, 0
+}
+
+// matches checks a pair. bcrypt is deliberately slow — 50-100ms a check — and the browser and the CLI send credentials on every request, so a success is remembered briefly (verifiedCache).
+func (a *basicAuth) matches(username, password string) bool {
 	if a.seen.has(username, password) {
 		return true
 	}
 
+	if a.plain != nil && a.plainMatches(username, password) {
+		a.seen.add(username, password)
+
+		return true
+	}
+
 	hash, known := a.users[username]
+	own, most := a.costs(username)
+
 	if !known {
-		_ = bcrypt.CompareHashAndPassword(timingHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(timingHashAt(most), []byte(password))
 
 		return false
 	}
 
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
+		// Each cost doubles the last, so its own and every one up to the most add up to the most, what an unknown name takes.
+		for cost := own; cost < most; cost++ {
+			_ = bcrypt.CompareHashAndPassword(timingHashAt(cost), []byte(password))
+		}
+
 		return false
 	}
 
@@ -248,21 +304,30 @@ func (s *Server) authenticate(next echo.HandlerFunc) echo.HandlerFunc {
 			return next(c)
 		}
 
-		_, _, sent := c.Request().BasicAuth()
+		return s.challenge(c)
+	}
+}
 
-		if !sent && s.sessions != nil && wantsPage(c.Request()) {
-			return c.Redirect(http.StatusSeeOther, loginPath+"?next="+url.QueryEscape(c.Request().URL.RequestURI()))
-		}
+// challenge refuses a request nobody is named by, in the form whoever sent it can act on.
+func (s *Server) challenge(c *echo.Context) error {
+	if wait, _ := c.Get(retryAfterKey).(time.Duration); wait > 0 {
+		return tooManyAttempts(c, wait)
+	}
 
-		// A page's own refresh, on a daemon browsers sign in to, is a session that ended: say so plainly and let the page tell its reader. A challenge here would have the browser pop its password dialog over the page.
-		if s.sessions != nil && c.Request().Header.Get("HX-Request") != "" {
-			return echo.ErrUnauthorized
-		}
+	_, _, sent := c.Request().BasicAuth()
 
-		c.Response().Header().Set(echo.HeaderWWWAuthenticate, `basic realm="`+authRealm+`"`)
+	if !sent && s.sessions != nil && wantsPage(c.Request()) {
+		return c.Redirect(http.StatusSeeOther, loginPath+"?next="+url.QueryEscape(c.Request().URL.RequestURI())) //nolint:wrapcheck // echo's redirect error is returned verbatim
+	}
 
+	// A page's own refresh, on a daemon browsers sign in to, is a session that ended: say so plainly and let the page tell its reader. A challenge here would have the browser pop its password dialog over the page.
+	if s.sessions != nil && c.Request().Header.Get("HX-Request") != "" {
 		return echo.ErrUnauthorized
 	}
+
+	c.Response().Header().Set(echo.HeaderWWWAuthenticate, `basic realm="`+authRealm+`"`)
+
+	return echo.ErrUnauthorized
 }
 
 // credentialed is who a request's credential names: its session, else a wall display's key on /wall, else a Basic pair that matches. session says which, since only a session is a browser that signed in.
@@ -276,9 +341,16 @@ func (s *Server) credentialed(c *echo.Context) (who actor.Actor, session, found 
 	}
 
 	username, password, sent := c.Request().BasicAuth()
-	if sent && s.auth.matches(username, password) {
+	if !sent {
+		return actor.Actor{}, false, false
+	}
+
+	ok, wait := s.auth.admits(c.Request(), username, password)
+	if ok {
 		return actor.Local(username), false, true
 	}
+
+	c.Set(retryAfterKey, wait)
 
 	return actor.Actor{}, false, false
 }

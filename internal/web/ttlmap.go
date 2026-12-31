@@ -128,6 +128,21 @@ func (m *ttlMap[V]) take(key string) (V, bool) {
 	return entry.value, true
 }
 
+// drop removes every entry gone says to.
+func (m *ttlMap[V]) drop(gone func(V) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for el := m.order.Front(); el != nil; {
+		next := el.Next()
+		if entry, _ := el.Value.(*ttlEntry[V]); entry != nil && gone(entry.value) {
+			m.removeLocked(el)
+		}
+
+		el = next
+	}
+}
+
 func (m *ttlMap[V]) len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()

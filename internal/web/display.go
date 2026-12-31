@@ -52,9 +52,9 @@ func (s *Server) handleAddDisplay(c *echo.Context) error {
 		return echoError(err)
 	}
 
-	key := randomToken()
+	key := mintToken(actor.From(ctx))
 
-	err = s.sessions.IssueToken(ctx, store.OAuthToken{TokenHash: tokenDigest(key), Kind: store.TokenDisplay, Grant: store.Grant{Kind: store.GrantRead, ClientID: client.ID, Actor: me}, CreatedAt: now, ExpiresAt: now.AddDate(displayLife, 0, 0)})
+	err = s.sessions.IssueToken(ctx, store.OAuthToken{TokenHash: s.digest(key), Kind: store.TokenDisplay, Grant: store.Grant{Kind: store.GrantRead, ClientID: client.ID, Actor: me}, CreatedAt: now, ExpiresAt: now.AddDate(displayLife, 0, 0)})
 	if err != nil {
 		return echoError(err)
 	}
@@ -86,14 +86,14 @@ func (s *Server) displayActor(ctx context.Context, key string) (actor.Actor, boo
 		return actor.Actor{}, false
 	}
 
-	token, live, err := s.sessions.FindToken(ctx, tokenDigest(key))
+	token, live, err := s.sessions.FindToken(ctx, s.digest(key))
 	if err != nil || !live || token.Kind != store.TokenDisplay || token.Grant.Kind != store.GrantRead {
 		return actor.Actor{}, false
 	}
 
 	who := actor.Parse(token.Grant.Actor)
 
-	return who, s.signsIn(who)
+	return who, mintedFor(key, who) && s.signsIn(who)
 }
 
 // displayCredential is the display a request to /wall carries, by its cookie. Only /wall: the cookie is scoped there by the browser, and asked for nowhere else here, so a copied cookie opens nothing more.

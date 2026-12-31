@@ -35,15 +35,16 @@ Each account is a name and a **bcrypt hash** — the daemon never holds the pass
 
 Everyone signs in the same way — the browser prompts, the CLI carries `name:password@` in `--target` — and what each one does is recorded under their own name: a run they trigger says `by alex (local)` ([web.md](web.md#the-transcript)). The `--basic-auth-*` pair still works, and is one more account beside these.
 
-bcrypt is slow on purpose (tens of milliseconds a check) and a browser sends credentials on every request, so a pair that checked out is remembered for a minute. A changed file reaches a running daemon only on restart, and an account removed from it then ends: its browser sessions and its agents' connections stop working. A changed password ends them the same way: a session or an agent's token is good only for the password (or hash) it was issued under, so rotating one cuts off whatever the old one signed in.
+bcrypt is slow on purpose (tens of milliseconds a check) and a browser sends credentials on every request, so a pair that checked out is remembered for a minute. A changed file reaches a running daemon only on restart, and an account removed from it then ends: its browser sessions and its agents' connections stop working. A changed password ends them the same way: a session, an agent's token or a wall display's key is good only for the password (or hash) it was issued under, so rotating one cuts off whatever the old one signed in.
 
-**Unset is open access**, which is what every local workflow is. `steps web` on a routable address with no credentials logs a warning once at startup (`web.no_auth`) naming `--local-user` (or the `--basic-auth-*` pair) and `--allowed-host`; it does not refuse, because an operator who has put the daemon behind a tunnel or a reverse proxy has already answered the question.
+**Unset is open access**, which is what every local workflow is. `steps web` with no credentials says once at startup (`web.no_auth`) who can then run commands as you (a warning on a routable address, where that is anyone who can reach it; a plain line on loopback, where it is every account on the machine) and naming `--local-user` (or the `--basic-auth-*` pair) and `--allowed-host`; it does not refuse, because an operator who has put the daemon behind a tunnel or a reverse proxy has already answered the question.
 
 ## Signing in from a browser
 
 A browser that is not signed in is sent to **`/login`**, a form asking for an account and its password, and on to the page it asked for once signed in. The session lasts a week and lives on the daemon — the cookie holds a random token, and the state database holds only a digest of it — so **sign out**, in the menu under your name, ends it everywhere at once: a copied cookie stops working too.
 
 - A wrong name and a wrong password get the same sentence, `couldn't sign you in`, and the name you typed is kept.
+- Guessing is slowed: after 20 failures in a row at one account from one address (200 from everywhere together), each further try waits, a second at first and doubling to a minute, and is answered `429` with `Retry-After` until then. It holds for the CLI's Basic pair too, and for names that do not exist, so it says nothing about which do. Whoever is already signed in is not held up. Behind a reverse proxy every address is the proxy's.
 - After signing in you are sent only to a page on this daemon; anything else goes to `/`.
 - The cookie is `HttpOnly` and `SameSite=Lax`, and `Secure` when the daemon is reached over https (directly, or through a proxy that sets `X-Forwarded-Proto`).
 - A page's own refresh is never redirected to the form, or challenged: a session that ends while a page sits open answers `401`, and the page stops refreshing and says `signed out · sign in again` where it lists what needs you, linking back to itself.
@@ -56,7 +57,8 @@ A TV showing [`/wall`](web.md#what-it-shows) cannot type a password, and a sessi
 - The screen trades the key for a cookie and is sent on to plain `/wall`, so the key does not stay in its address bar or history, or in a photo of it.
 - The cookie is scoped to `/wall` and the daemon takes it nowhere else: no other page, no button, and not the [read MCP server](mcp.md#reading-the-daemon-from-an-agent), which refuses it as a token.
 - The screen sees what the person who added it can see, as that person: their role and each pipeline's `access:` apply on every refresh, and a person this daemon no longer lets in turns their screens off.
-- A display key does not expire; **Revoke** beside it on `/connections` is how it is turned off, and the screen is asked to sign in at its next refresh. An admin's *everyone* view lists every display.
+- A local account's display key ends with its password, like its sessions; add the display again after changing one.
+- A display key does not expire otherwise; **Revoke** beside it on `/connections` is how it is turned off, and the screen is asked to sign in at its next refresh. An admin's *everyone* view lists every display.
 - Only the key's digest is stored, as for a session; a lost address is replaced by adding the display again and revoking the old one.
 
 ## Signing in with GitHub or Google

@@ -33,6 +33,10 @@ func TestTheListenerKeepsItsOwnReadTimeouts(t *testing.T) {
 	}
 
 	// echo's own default is 30s, which bounds the WHOLE request: net/http's background read on a bodyless GET hits that deadline while the handler still runs and cancels the request context, dropping every live stream every 30 seconds and costing the reader their fold on each reconnect.
+	if server.IdleTimeout != idleTimeout {
+		t.Errorf("IdleTimeout = %v, want %v — unset, an idle connection is held forever", server.IdleTimeout, idleTimeout)
+	}
+
 	if server.ReadTimeout != 0 {
 		t.Errorf("ReadTimeout = %v, want 0 — a live stream outlives any whole-request deadline", server.ReadTimeout)
 	}
