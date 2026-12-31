@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jtarchie/steps/internal/config"
+	"github.com/jtarchie/steps/internal/shell"
 	"github.com/jtarchie/steps/internal/venue"
 )
 
@@ -33,6 +34,14 @@ func WithWorkers(ctx context.Context, mappings map[string]string) (context.Conte
 		worker, err := venue.ParseWorker(mappings[tag])
 		if err != nil {
 			return nil, fmt.Errorf("--worker %s: %w", tag, err)
+		}
+
+		// The key logs in to the worker, and a fenced step beside this process runs as the user who can read it.
+		if worker.Identity != "" {
+			err = shell.HideFile(worker.Identity)
+			if err != nil {
+				return nil, fmt.Errorf("--worker %s: %w", tag, err)
+			}
 		}
 
 		workers[tag] = worker

@@ -58,9 +58,33 @@ func helperArgv(registered bool) ([]string, error) {
 var credentialPaths = []string{ //nolint:gochecknoglobals // static, read-only list
 	".ssh", ".aws", ".config/gh", ".config/gcloud", ".kube", ".gnupg", ".netrc", ".docker", "Library/Keychains",
 	".git-credentials", ".config/git/credentials", ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
-	".azure", ".terraform.d", ".config/op", ".pgpass", privateDir,
-	// The agent CLIs' file logins, which steps hands HOME to the CLI child to find. The files, not ~/.claude: a fenced command may be there for its settings and skills, and the CLI child is never fenced.
-	".claude/.credentials.json", ".claude.json", ".codex/auth.json",
+	".azure", ".terraform.d", ".config/op", ".pgpass", ".pg_service.conf", privateDir,
+	// flyctl's login only: ~/.fly/bin is where its installer puts the binary.
+	".fly/config.yml", ".config/doctl", "Library/Application Support/doctl",
+	// The agent CLIs' file logins, which steps hands HOME to the CLI child to find, and claude's transcripts, which hold what every other step's agent read. Not all of ~/.claude: a fenced command may be there for its settings and skills, and the CLI child is never fenced.
+	".claude/.credentials.json", ".claude.json", ".claude/projects", ".codex/auth.json",
+}
+
+// credentialEnv are the variables that move one of those files, each with what under its value to deny: "" is the value itself. A tool, the daemon's own docker and AWS clients among them, reads the moved file, so the fixed list alone would hide an empty place.
+var credentialEnv = map[string][]string{ //nolint:gochecknoglobals // static, read-only table
+	"AWS_SHARED_CREDENTIALS_FILE":    {""},
+	"AWS_CONFIG_FILE":                {""},
+	"AWS_WEB_IDENTITY_TOKEN_FILE":    {""},
+	"GOOGLE_APPLICATION_CREDENTIALS": {""},
+	"CLOUDSDK_CONFIG":                {""},
+	"AZURE_CONFIG_DIR":               {""},
+	"DOCKER_CONFIG":                  {""},
+	"KUBECONFIG":                     {""}, // a list, as PATH is
+	"GH_CONFIG_DIR":                  {""},
+	"GNUPGHOME":                      {""},
+	"NETRC":                          {""},
+	"NPM_CONFIG_USERCONFIG":          {""},
+	"PGPASSFILE":                     {""},
+	"PGSERVICEFILE":                  {""},
+	"CARGO_HOME":                     {"credentials", "credentials.toml"},
+	"CLAUDE_CONFIG_DIR":              {".credentials.json", ".claude.json", "projects"},
+	"CODEX_HOME":                     {"auth.json"},
+	"XDG_CONFIG_HOME":                {"gh", "git/credentials", "op", "doctl"},
 }
 
 // privateDir is home-relative, not under the temp dir: home is already walked child by child for the paths above, where hiding one entry of the shared temp dir would make Landlock stop reading whatever appears there after the command starts.
@@ -156,12 +180,96 @@ func (f *hostFence) build(cwd string) error {
 	return nil
 }
 
-// denyReadPaths names each credential path both as spelled and as resolved, so a dotfile manager symlinking ~/.ssh elsewhere does not slip it past a rule matching the real path.
-func denyReadPaths(home string) []string {
+// hiddenFiles are the credential files this process was told of by a flag or a worker's URL, by absolute path.
+var hiddenFiles sync.Map //nolint:gochecknoglobals // what one process was started with
+
+// HideFile puts a file this process authenticates with on the deny-read list of every fence built after.
+func HideFile(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("sandbox: resolve %q: %w", path, err)
+	}
+
+	hiddenFiles.Store(abs, struct{}{})
+
+	return nil
+}
+
+// movedCredentials are the paths credentialEnv names in this process's environment. One that is home or above it is left out: denying that denies every toolchain under it.
+func movedCredentials(home string) []string {
 	var out []string
 
+	for name, under := range credentialEnv {
+		for _, value := range filepath.SplitList(os.Getenv(name)) {
+			if value == "" {
+				continue
+			}
+
+			value, err := filepath.Abs(value)
+			if err != nil {
+				continue
+			}
+
+			for _, rel := range under {
+				path := filepath.Join(value, rel)
+
+				inside, err := filepath.Rel(path, home)
+				if err == nil && filepath.IsLocal(inside) {
+					continue
+				}
+
+				out = append(out, path)
+			}
+		}
+	}
+
+	return out
+}
+
+// stateBackups are the copies an upgrade left beside a state database, <db>.v<n>.bak, and one it was still writing. Listed rather than globbed: a path holding [ or * is a pattern to Glob.
+func stateBackups(db string) []string {
+	dir, base := filepath.Split(db)
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil // no directory yet, so no backup in it
+	}
+
+	var out []string
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, base+".v") && (strings.HasSuffix(name, ".bak") || strings.HasSuffix(name, ".bak.tmp")) {
+			out = append(out, dir+name)
+		}
+	}
+
+	return out
+}
+
+// denyReadPaths names each credential path both as spelled and as resolved, so a dotfile manager symlinking ~/.ssh elsewhere does not slip it past a rule matching the real path.
+func denyReadPaths(home string) []string {
+	paths := movedCredentials(home)
+
 	for _, rel := range credentialPaths {
-		path := filepath.Join(home, rel)
+		paths = append(paths, filepath.Join(home, rel))
+	}
+
+	// steps' own MCP logins from before they were sealed into the database; one not used since is still there in the clear.
+	config, err := os.UserConfigDir()
+	if err == nil {
+		paths = append(paths, filepath.Join(config, "steps", "mcp"))
+	}
+
+	hiddenFiles.Range(func(path, _ any) bool {
+		paths = append(paths, path.(string)) //nolint:forcetypeassert // HideFile stores nothing else
+
+		return true
+	})
+
+	var out []string
+
+	for _, path := range paths {
 		out = append(out, path)
 
 		// realPath, not EvalSymlinks: the private dir may not exist until an agent step first needs it, and seatbelt still has to match it under a symlinked home then.
@@ -179,6 +287,7 @@ func denyReadPaths(home string) []string {
 	// The sidecars are named off the resolved database too: sqlite keeps them beside the file a symlinked database points at.
 	for _, path := range slices.Compact([]string{*db, realPath(*db)}) {
 		out = append(out, path, path+"-wal", path+"-shm")
+		out = append(out, stateBackups(path)...)
 	}
 
 	return out

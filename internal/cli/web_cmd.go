@@ -320,6 +320,11 @@ func (w *WebCmd) localUsers() ([]web.LocalUser, error) {
 	}
 
 	if w.LocalUsersFile != "" {
+		err := shell.HideFile(w.LocalUsersFile)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // it names the file
+		}
+
 		file, err := os.Open(w.LocalUsersFile)
 		if err != nil {
 			return nil, fmt.Errorf("web: --local-users-file: %w", err)

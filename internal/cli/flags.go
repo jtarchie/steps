@@ -120,6 +120,9 @@ func checkSQLiteDB(raw string) error {
 		return errors.New("sqlite:// names no file: write sqlite://<path>")
 	case !isURL && strings.HasPrefix(raw, "sqlite:"):
 		return errors.New("sqlite: needs //: write sqlite://<path>")
+	case strings.HasPrefix(strings.TrimPrefix(raw, "sqlite://"), "file:"):
+		// The driver opens a file: name as a URI while steps creates, hides and backs up a file of that literal name.
+		return errors.New("--db does not take a file: URI: write the plain path, or sqlite://<path>")
 	case strings.Contains(raw, "?"):
 		// The sqlite driver splits its DSN at the first '?', so a query
 		// string here swallows the pragmas steps sets after the file name

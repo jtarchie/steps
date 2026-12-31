@@ -131,8 +131,93 @@ func TestDenyReadNamesTheAgentCLILoginFiles(t *testing.T) {
 		}
 	}
 
+	for _, want := range []string{"/home/op/.claude/projects", "/home/op/.pg_service.conf", "/home/op/.fly/config.yml", "/home/op/.config/doctl"} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("denyReadPaths does not name %s", want)
+		}
+	}
+
 	if slices.Contains(paths, "/home/op/.claude") {
 		t.Error("denyReadPaths names all of ~/.claude: only its login file is a credential")
+	}
+}
+
+// A credential moved by its tool's own variable is read from there, by the tool and by the daemon's clients.
+func TestDenyReadFollowsACredentialItsVariableMoved(t *testing.T) {
+	t.Setenv("KUBECONFIG", "/etc/k8s/one"+string(filepath.ListSeparator)+"/etc/k8s/two")
+	t.Setenv("DOCKER_CONFIG", "/srv/docker")
+	t.Setenv("CARGO_HOME", "/srv/cargo")
+	t.Setenv("CLOUDSDK_CONFIG", "/home") // above home: denying it denies the machine
+	t.Setenv("XDG_CONFIG_HOME", "/srv/xdg")
+
+	paths := denyReadPaths("/home/op")
+
+	for _, want := range []string{"/etc/k8s/one", "/etc/k8s/two", "/srv/docker", "/srv/cargo/credentials.toml", "/srv/xdg/gh"} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("deny-read list is missing %s", want)
+		}
+	}
+
+	for _, open := range []string{"/srv/cargo", "/home", "/srv/xdg"} {
+		if slices.Contains(paths, open) {
+			t.Errorf("deny-read list names %s, which holds more than credentials", open)
+		}
+	}
+}
+
+// Logins from before the database held them are cleartext files in the user's config directory.
+func TestDenyReadNamesTheOldMCPLogins(t *testing.T) {
+	t.Setenv("HOME", "/home/op")
+
+	config, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := filepath.Join(config, "steps", "mcp"); !slices.Contains(denyReadPaths("/home/op"), want) {
+		t.Errorf("deny-read list is missing %s", want)
+	}
+}
+
+func TestDenyReadNamesAFileTheProcessWasToldOf(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	abs, err := filepath.Abs("worker-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { hiddenFiles.Delete(abs) })
+
+	err = HideFile("worker-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Contains(denyReadPaths("/home/op"), abs) {
+		t.Errorf("deny-read list is missing %s", abs)
+	}
+}
+
+// An upgrade leaves a whole copy of the database beside it.
+func TestDenyReadNamesTheStateDatabasesBackups(t *testing.T) {
+	root := mustResolve(t, t.TempDir())
+
+	for _, name := range []string{"steps.db", "steps.db.v12.bak", "steps.db.v13.bak.tmp", "steps.db.bak", "other.db.v1.bak"} {
+		err := os.WriteFile(filepath.Join(root, name), nil, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hideState(t, filepath.Join(root, "steps.db"))
+
+	paths := denyReadPaths("/home/op")
+
+	for name, denied := range map[string]bool{"steps.db.v12.bak": true, "steps.db.v13.bak.tmp": true, "steps.db.bak": false, "other.db.v1.bak": false} {
+		if slices.Contains(paths, filepath.Join(root, name)) != denied {
+			t.Errorf("%s denied = %v, want %v", name, !denied, denied)
+		}
 	}
 }
 

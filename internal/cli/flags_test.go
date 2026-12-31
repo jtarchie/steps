@@ -94,6 +94,9 @@ func TestDBRefusesWhatWouldOpenTheWrongThing(t *testing.T) {
 		"sqlite:state.db":              "sqlite: needs //",
 		"sqlite://":                    "names no file",
 		"state.db?_busy_timeout=1":     "no query string",
+		"file:/srv/state.db":           "does not take a file: URI",
+		"file:state.db?mode=ro":        "does not take a file: URI",
+		"sqlite://file:state.db":       "does not take a file: URI",
 		"postgres://u:hunter22@h:x/db": "does not parse",
 	} {
 		var db DB
