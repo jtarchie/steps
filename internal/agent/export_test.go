@@ -125,3 +125,27 @@ func TestAnExportRefusesAHeredocBecauseTheShellExpandsInsideIt(t *testing.T) {
 		t.Errorf("CheckExportedCommands = %v, want the heredoc refused", err)
 	}
 }
+
+// shellquote makes a caller's value one word, and an option is one word: git log's --output= wrote a file wherever the caller said.
+func TestAnExportRefusesAValueTheCommandWouldReadAsAnOption(t *testing.T) {
+	t.Parallel()
+
+	for run, refused := range map[string]bool{
+		"git log {{ .args.ref | shellquote }}":       true,
+		"git log -- {{ .args.ref | shellquote }}":    false,
+		"git log --ref={{ .args.ref | shellquote }}": false,
+	} {
+		spec := config.ToolSpec{Name: "log", Description: "d", Run: run}
+		calls := newCallSpace(&config.Config{}, config.MCPExport{Name: "e", Tools: []config.ToolSpec{spec}}, nil)
+
+		err := calls.refuseOption("log", map[string]any{"ref": "--output=/tmp/x"})
+		if (err != nil) != refused {
+			t.Errorf("%q given --output=: err = %v, want refused %v", run, err, refused)
+		}
+
+		err = calls.refuseOption("log", map[string]any{"ref": "main", "other": "-x"})
+		if err != nil {
+			t.Errorf("%q refused an ordinary value: %v", run, err)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package template
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"text/template"
 	"text/template/parse"
 )
@@ -34,7 +35,7 @@ func UnquotedRefs(tmpl string, roots ...string) []string {
 	return scan.found
 }
 
-// QuotedRefs reports each root-derived action that IS piped through shellquote but sits inside a quoted string of the surrounding command: shellquote makes a word, and a word written inside "…" or '…' is no longer one — "$(id)" still substitutes, and '{{ x }}' closes the quote around a value holding one. Each is returned once, as text/template prints the action.
+// QuotedRefs reports each root-derived action that IS piped through shellquote but sits inside a quoted string of the surrounding command: shellquote makes a word, and a word written inside "…" or '…' is no longer one — "$(id)" still substitutes, and '{{ x }}' closes the quote around a value holding one. Inside a # comment is refused too: a value's newline ends the comment, and what follows it runs. Each is returned once, as text/template prints the action.
 //
 // Quoting is followed through the template's text in document order, as sh reads it. ponytail: it does not know which branch of an if ran, so a template that opens a quote in one branch and closes it in another can be over- or under-reported.
 func QuotedRefs(tmpl string, roots ...string) []string {
@@ -54,13 +55,36 @@ func QuotedRefs(tmpl string, roots ...string) []string {
 	return scan.found
 }
 
+// OptionArgs is the names of root's fields (.args.name) that tmpl prints as the whole start of a word with no -- before it, where the command would read a value beginning with - as one of its options: shellquote keeps a value one word, and an option is one word. "" stands for a value reached some other way (a variable, with/range), whose name the scan cannot tell. ponytail: a redirect's target counts too.
+func OptionArgs(tmpl, root string) []string {
+	parsed, err := template.New("scan").Funcs(funcMap).Parse(tmpl)
+	if err != nil {
+		return nil
+	}
+
+	scan := &refScan{roots: []string{root}, tainted: map[string]bool{}, trackQuotes: true}
+	scan.walkAll(parsed)
+
+	return scan.options
+}
+
+// optionArg is the field of the root a pipe starts from, or "".
+func optionArg(pipe *parse.PipeNode, d dot) string {
+	field, ok := pipe.Cmds[0].Args[0].(*parse.FieldNode)
+	if !ok || d != dotRoot || len(pipe.Cmds[0].Args) != 1 || len(field.Ident) != 2 {
+		return ""
+	}
+
+	return field.Ident[1]
+}
+
 func (s *refScan) walkAll(parsed *template.Template) {
 	for _, t := range parsed.Templates() {
 		if t.Tree == nil {
 			continue
 		}
 
-		s.quote = 0
+		s.quote, s.comment, s.word, s.operands = 0, false, "", false
 
 		if t.Name() == parsed.Name() {
 			s.walk(t.Root, dotRoot)
@@ -103,11 +127,18 @@ type refScan struct {
 	trackQuotes bool
 	// quote is the quote sh is inside as text is read: 0 none, ' or ".
 	quote byte
+	// comment is whether sh is inside a # comment, where a quote opens nothing.
+	comment bool
+	// word is the word read so far, empty between words; operands is whether a -- has already ended this command's options.
+	word     string
+	operands bool
+	// options is the args OptionArgs found where a command reads its options.
+	options []string
 	// sawHazard is whether any text matched expandsTwice; hazard is that answer, known in advance on the second pass.
 	sawHazard, hazard bool
 }
 
-// feed advances the quote state over literal command text.
+// feed advances the quote state, and the word being read, over literal command text.
 func (s *refScan) feed(text string) {
 	if expandsTwice.MatchString(text) {
 		s.sawHazard = true
@@ -117,19 +148,70 @@ func (s *refScan) feed(text string) {
 		c := text[i]
 
 		switch {
-		case s.quote == '\'':
-			if c == '\'' {
-				s.quote = 0
-			}
+		case s.comment && c != '\n':
+			// Nothing in a comment opens anything.
+		case s.quote != 0:
+			i += s.quoted(c)
 		case c == '\\':
 			i++
-		case s.quote == '"':
-			if c == '"' {
-				s.quote = 0
-			}
-		case c == '\'' || c == '"':
-			s.quote = c
+			s.escaped(text[min(i, len(text)):])
+		case strings.IndexByte(" \t\n;&|()<>", c) >= 0:
+			s.endWord(c)
+		default:
+			s.open(c)
 		}
+	}
+}
+
+// escaped reads what an unquoted backslash came before: a newline joins two lines and leaves the word whatever it was.
+func (s *refScan) escaped(rest string) {
+	if rest != "" && rest[0] != '\n' {
+		s.word += "\\"
+	}
+}
+
+// open reads one unquoted character of a word, which may start a quote or, where a word would begin, a comment.
+func (s *refScan) open(c byte) {
+	if c == '#' && s.word == "" {
+		s.comment = true
+
+		return
+	}
+
+	s.word += string(c)
+
+	if c == '\'' || c == '"' {
+		s.quote = c
+	}
+}
+
+// quoted reads one character inside a quote, answering how many after it a backslash took with it.
+func (s *refScan) quoted(c byte) int {
+	s.word += string(c)
+
+	if c == '\\' && s.quote == '"' {
+		return 1
+	}
+
+	if c == s.quote {
+		s.quote = 0
+	}
+
+	return 0
+}
+
+// endWord ends the word being read at sep: a -- makes every later word of this command an operand, and a separator starts another command.
+func (s *refScan) endWord(sep byte) {
+	s.comment = false
+
+	if s.word == "--" {
+		s.operands = true
+	}
+
+	s.word = ""
+
+	if strings.IndexByte("\n;&|()", sep) >= 0 {
+		s.operands = false
 	}
 }
 
@@ -151,6 +233,7 @@ func (s *refScan) walk(node parse.Node, d dot) {
 	case *parse.ActionNode:
 		s.action(n, d)
 	case *parse.IfNode:
+		s.declare(n.Pipe, d)
 		s.walk(n.List, d)
 		s.walk(n.ElseList, d)
 	case *parse.WithNode:
@@ -171,6 +254,13 @@ func (s *refScan) action(n *parse.ActionNode, d dot) {
 		return
 	}
 
+	if s.trackQuotes && s.word == "" && !s.operands && s.pipeTainted(n.Pipe, d) {
+		s.options = append(s.options, optionArg(n.Pipe, d))
+	}
+
+	// Whatever it prints, the text after it carries on the word.
+	s.word += "x"
+
 	if s.trackQuotes {
 		s.quotedAction(n, d)
 
@@ -189,7 +279,7 @@ func (s *refScan) action(n *parse.ActionNode, d dot) {
 
 // quotedAction records a shellquote'd root-derived value the shell would read as more than one word, or expand a second time.
 func (s *refScan) quotedAction(n *parse.ActionNode, d dot) {
-	if !endsInShellquote(n.Pipe) || (s.quote == 0 && !s.hazard) || !s.pipeTainted(n.Pipe, d) {
+	if !endsInShellquote(n.Pipe) || (s.quote == 0 && !s.comment && !s.hazard) || !s.pipeTainted(n.Pipe, d) {
 		return
 	}
 

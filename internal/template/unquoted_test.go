@@ -29,6 +29,7 @@ func TestUnquotedRefs(t *testing.T) {
 		{"with over a non-root", "{{ with .other }}echo {{ .ref }}{{ end }}", nil},
 		{"dollar reaches the root", "{{ with .other }}echo {{ $.version.ref }}{{ end }}", []string{"{{$.version.ref}}"}},
 		{"variable from a root", "{{ $r := .version.ref }}echo {{ $r }}", []string{"{{$r}}"}},
+		{"variable declared by an if", "{{ if $r := .args.ref }}echo {{ $r }}{{ end }}", []string{"{{$r}}"}},
 		{"variable quoted", "{{ $r := .version.ref }}echo {{ $r | shellquote }}", nil},
 		{"parenthesized", "echo {{ (printf \"%s\" .args.x) }}", []string{"{{(printf \"%s\" .args.x)}}"}},
 		{"args root", "gh pr comment {{ .args.body }}", []string{"{{.args.body}}"}},
@@ -82,11 +83,43 @@ func TestQuotedRefs(t *testing.T) {
 		{"eval", "eval echo {{ .args.x | shellquote }}", []string{"{{.args.x | shellquote}}"}},
 		{"nested sh -c", "bash -c {{ .args.x | shellquote }}", []string{"{{.args.x | shellquote}}"}},
 		{"a word that merely contains eval", "retrieval {{ .args.x | shellquote }}", nil},
+		{"an apostrophe in a comment opens nothing", "# don't\necho '{{ .args.x | shellquote }}'", []string{"{{.args.x | shellquote}}"}},
+		{"a double quote in a trailing comment", "true; # say \"hi\necho \"{{ .args.x | shellquote }}\"", []string{"{{.args.x | shellquote}}"}},
+		{"a bare word after a comment", "# don't\necho {{ .args.x | shellquote }}", nil},
+		{"inside a comment, which its own newline would end", "true # {{ .args.x | shellquote }}", []string{"{{.args.x | shellquote}}"}},
+		{"a # inside a word is not a comment", "echo a#'b' '{{ .args.x | shellquote }}'", []string{"{{.args.x | shellquote}}"}},
+		{"a # after a printed value is not a comment", "echo {{ .args.x | shellquote }}#'{{ .args.x | shellquote }}'", []string{"{{.args.x | shellquote}}"}},
+		{"a # inside quotes is not a comment", "echo '#' {{ .args.x | shellquote }}", nil},
+		{"a # on a joined line ends no word", "echo a\\\n#'{{ .args.x | shellquote }}'", []string{"{{.args.x | shellquote}}"}},
 		{"inside an if", `{{ if .args.y }}echo "{{ .args.x | shellquote }}"{{ end }}`, []string{"{{.args.x | shellquote}}"}},
 	} {
 		got := QuotedRefs(tc.tmpl, "args")
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s: QuotedRefs(%q) = %v, want %v", tc.name, tc.tmpl, got, tc.want)
+		}
+	}
+}
+
+func TestOptionArgs(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		tmpl string
+		want []string
+	}{
+		{"an argument of its own", "git log {{ .args.ref | shellquote }}", []string{"ref"}},
+		{"after --", "grep -i -- {{ .args.x | shellquote }} OWNERS", nil},
+		{"after a -- of an earlier command", "git fetch -- a; git log {{ .args.ref | shellquote }}", []string{"ref"}},
+		{"attached to its flag", "grep --term={{ .args.x | shellquote }} f", nil},
+		{"the tail of a word", "curl https://x/status/{{ .args.x | shellquote }}", nil},
+		{"after a quoted word", `echo "a" {{ .args.x | shellquote }}`, []string{"x"}},
+		{"through a variable", "{{ $r := .args.ref }}git log {{ $r | shellquote }}", []string{""}},
+		{"through with", "{{ with .args.ref }}git log {{ . | shellquote }}{{ end }}", []string{""}},
+		{"not the caller's", "git log {{ .other.ref | shellquote }}", nil},
+	} {
+		if got := OptionArgs(tc.tmpl, "args"); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: OptionArgs(%q) = %q, want %q", tc.name, tc.tmpl, got, tc.want)
 		}
 	}
 }

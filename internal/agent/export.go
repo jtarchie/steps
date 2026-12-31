@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -115,7 +116,7 @@ func CheckExportedCommands(export config.MCPExport) error {
 		}
 
 		for _, hit := range template.QuotedRefs(spec.Run, "args") {
-			return fmt.Errorf("tool %q: %s is not a bare word the shell reads once: it sits inside quotes of its own, or the command uses a heredoc, backticks, $'…', eval or sh -c, where shellquote's quoting no longer holds (\"$(id)\" still runs); write it as a bare word and keep those out of the command", spec.Name, hit)
+			return fmt.Errorf("tool %q: %s is not a bare word the shell reads once: it sits inside quotes of its own or a # comment, or the command uses a heredoc, backticks, $'…', eval or sh -c, where shellquote's quoting no longer holds (\"$(id)\" still runs); write it as a bare word and keep those out of the command", spec.Name, hit)
 		}
 	}
 
@@ -160,13 +161,39 @@ func callEnv(specs []config.ToolSpec) map[string][]string {
 	return env
 }
 
+func callOptions(specs []config.ToolSpec) map[string][]string {
+	options := map[string][]string{}
+
+	for _, spec := range specs {
+		if spec.Run != "" {
+			options[spec.Name] = template.OptionArgs(spec.Run, "args")
+		}
+	}
+
+	return options
+}
+
+// refuseOption refuses a caller's value the command would take as an option rather than the operand its author wrote: git log's --output= writes a file wherever the caller likes. shellquote cannot tell the two apart.
+func (c callSpace) refuseOption(tool string, args map[string]any) error {
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		reached := slices.Contains(c.options[tool], name) || slices.Contains(c.options[tool], "")
+		if reached && strings.HasPrefix(fmt.Sprint(args[name]), "-") {
+			return fmt.Errorf("%s: %q may not begin with -, which the command would read as an option", tool, name)
+		}
+	}
+
+	return nil
+}
+
 // callSpace makes what one call works in: nothing for an upstream call, a directory removed afterwards for the rest, and for a command or an image: agent the runner that places it. Nothing lives past the call, so two callers never share a file.
 type callSpace struct {
 	export config.MCPExport
 	kinds  map[string]callKind
 	// env is each command's env: — what its runner passes through, and what is masked in what it returns.
-	env    map[string][]string
-	runner RunnerFactory
+	env map[string][]string
+	// options is each command's args a value beginning with - would reach as one of the command's own options.
+	options map[string][]string
+	runner  RunnerFactory
 	// agents are the exported image: agents' containers: with no parent runner to share, the child would build its own through shell.NewRunner, which refuses a tree (#246).
 	agents map[string]shell.RunnerSpec
 }
@@ -185,7 +212,7 @@ func newCallSpace(cfg *config.Config, export config.MCPExport, runner RunnerFact
 		}
 	}
 
-	return callSpace{export: export, kinds: callKinds(export.Tools), env: callEnv(export.Tools), runner: runner, agents: agents}
+	return callSpace{export: export, kinds: callKinds(export.Tools), env: callEnv(export.Tools), options: callOptions(export.Tools), runner: runner, agents: agents}
 }
 
 // secrets are the values of tool's env: as they are now, the ones its result must not carry.
@@ -258,14 +285,13 @@ func exportHandler(name string, impl toolImpl, calls callSpace, hooks ExportHook
 			}
 		}
 
-		names := make([]string, 0, len(args))
-		for key := range args {
-			names = append(names, key)
+		names := slices.Sorted(maps.Keys(args))
+
+		env, done, err := toolEnv{}, func() {}, calls.refuseOption(name, args)
+		if err == nil {
+			env, done, err = calls.open(ctx, name)
 		}
 
-		slices.Sort(names)
-
-		env, done, err := calls.open(ctx, name)
 		if err != nil {
 			// A call that could not even start is still a call: the caller was told no, and the log and the page should say so.
 			if hooks.After != nil {

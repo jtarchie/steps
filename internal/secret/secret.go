@@ -186,7 +186,7 @@ func checkShape(spec Source) error {
 	}
 
 	for _, hit := range template.QuotedRefs(spec.Command, "path") {
-		return fmt.Errorf("command: %s is not a bare word the shell reads once: it sits inside quotes of its own, or the command uses a heredoc, backticks, $'…', eval or sh -c, where shellquote's quoting no longer holds (\"$(id)\" still runs); write {{ .path | shellquote }} as a bare word and keep those out of the command", hit)
+		return fmt.Errorf("command: %s is not a bare word the shell reads once: it sits inside quotes of its own or a # comment, or the command uses a heredoc, backticks, $'…', eval or sh -c, where shellquote's quoting no longer holds (\"$(id)\" still runs); write {{ .path | shellquote }} as a bare word and keep those out of the command", hit)
 	}
 
 	// Backstop for spellings the scan cannot trace to .path, such as {{ index . "path" }}.
