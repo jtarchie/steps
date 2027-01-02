@@ -6,26 +6,26 @@ cloud.google.com/go/auth v0.24.8
 cloud.google.com/go/auth/oauth2adapt v0.3.1
 cloud.google.com/go/compute/metadata v0.10.0
 github.com/achetronic/adk-utils-go v1.5.0
-github.com/aws/aws-sdk-go-v2 v1.51.4
-github.com/aws/aws-sdk-go-v2/config v1.34.5
-github.com/aws/aws-sdk-go-v2/credentials v1.22.5
-github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19
-github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.22
-github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.22
-github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.22
-github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.2
+github.com/aws/aws-sdk-go-v2 v1.51.5
+github.com/aws/aws-sdk-go-v2/config v1.34.6
+github.com/aws/aws-sdk-go-v2/credentials v1.22.6
+github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.20
+github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.23
+github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.23
+github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.23
+github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.3
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.34
-github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.22
-github.com/aws/aws-sdk-go-v2/service/signin v1.16.5
-github.com/aws/aws-sdk-go-v2/service/ssm v1.86.5
-github.com/aws/aws-sdk-go-v2/service/sso v1.41.5
-github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.5
-github.com/aws/aws-sdk-go-v2/service/sts v1.57.5
+github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.23
+github.com/aws/aws-sdk-go-v2/service/signin v1.16.6
+github.com/aws/aws-sdk-go-v2/service/ssm v1.86.6
+github.com/aws/aws-sdk-go-v2/service/sso v1.41.6
+github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.6
+github.com/aws/aws-sdk-go-v2/service/sts v1.57.6
 github.com/frioux/leatherman v0.0.0-20261221130341-2f07150df124
 github.com/go-logr/stdr v1.2.2
 github.com/google/btree v1.1.3
 github.com/google/go-containerregistry v0.22.1
-github.com/google/pprof v0.0.0-20261229172543-bc282936bd86
+github.com/google/pprof v0.0.0-20261230204839-d7239a2d8d7f
 github.com/google/s2a-go v0.1.11
 github.com/googleapis/enterprise-certificate-proxy v0.3.26
 github.com/moby/docker-image-spec v1.3.1
@@ -409,7 +409,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/aws/smithy-go v1.33.1
+github.com/aws/smithy-go v1.34.0
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 --------------------------------------------------------------------------------
 Apache License
@@ -1039,7 +1039,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-github.com/dlclark/regexp2/v2 v2.19.0
+github.com/dlclark/regexp2/v2 v2.20.0
 --------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -1477,7 +1477,7 @@ Apache License
    limitations under the License.
 
 ================================================================================
-github.com/dop251/goja v0.0.0-20261230123208-ecee7c350258
+github.com/dop251/goja v0.0.0-20270101231914-ac483033daac
 --------------------------------------------------------------------------------
 Copyright (c) 2016 Dmitry Panov
 
@@ -2336,7 +2336,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-github.com/landlock-lsm/go-landlock v0.11.2
+github.com/landlock-lsm/go-landlock v0.11.3
 --------------------------------------------------------------------------------
 MIT License
 
@@ -4880,7 +4880,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 
 ================================================================================
-modernc.org/libc v1.83.6
+modernc.org/libc v1.83.7
 --------------------------------------------------------------------------------
 Copyright (c) 2017 The Libc Authors. All rights reserved.
 

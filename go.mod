@@ -7,18 +7,18 @@ require (
 	github.com/achetronic/adk-utils-go v1.5.0
 	github.com/alecthomas/chroma/v3 v3.1.1
 	github.com/alecthomas/kong v1.17.0
-	github.com/aws/aws-sdk-go-v2 v1.51.4
-	github.com/aws/aws-sdk-go-v2/config v1.34.5
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.2
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.5
-	github.com/aws/smithy-go v1.33.1
+	github.com/aws/aws-sdk-go-v2 v1.51.5
+	github.com/aws/aws-sdk-go-v2/config v1.34.6
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.358.3
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.6
+	github.com/aws/smithy-go v1.34.0
 	github.com/chromedp/cdproto v0.161.1
 	github.com/chromedp/chromedp v0.24.3
 	github.com/containerd/errdefs v1.0.0
 	github.com/digitalocean/godo v1.250.0
 	github.com/distribution/reference v0.6.0
-	github.com/dlclark/regexp2/v2 v2.19.0
-	github.com/dop251/goja v0.0.0-20261230123208-ecee7c350258
+	github.com/dlclark/regexp2/v2 v2.20.0
+	github.com/dop251/goja v0.0.0-20270101231914-ac483033daac
 	github.com/expr-lang/expr v1.18.2
 	github.com/fergusstrange/embedded-postgres v1.34.0
 	github.com/frioux/leatherman v0.0.0-20261221130341-2f07150df124
@@ -32,7 +32,7 @@ require (
 	github.com/klauspost/compress v1.21.0
 	github.com/labstack/echo-otel/v5 v5.0.0
 	github.com/labstack/echo/v5 v5.5.0
-	github.com/landlock-lsm/go-landlock v0.11.2
+	github.com/landlock-lsm/go-landlock v0.11.3
 	github.com/lmittmann/tint v1.2.1
 	github.com/markbates/goth v1.82.0
 	github.com/moby/moby/api v1.57.1
@@ -75,17 +75,17 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.5 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.22 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.22 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.22 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.6 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.20 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.23 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.23 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.23 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.34 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.22 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.5 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.5 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.5 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.5 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.23 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.6 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.6 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.6 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.6 // indirect
 	github.com/cenkalti/backoff/v7 v7.1.5 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
@@ -104,7 +104,7 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/google/jsonschema-go v0.4.4 // indirect
-	github.com/google/pprof v0.0.0-20261229172543-bc282936bd86 // indirect
+	github.com/google/pprof v0.0.0-20261230204839-d7239a2d8d7f // indirect
 	github.com/google/s2a-go v0.1.11 // indirect
 	github.com/googleapis/enterprise-certificate-proxy v0.3.26 // indirect
 	github.com/googleapis/gax-go/v2 v2.27.1 // indirect
@@ -139,7 +139,7 @@ require (
 	google.golang.org/grpc v1.86.0 // indirect
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c // indirect
 	kernel.org/pub/linux/libs/security/libcap/psx v1.2.78 // indirect
-	modernc.org/libc v1.83.6 // indirect
+	modernc.org/libc v1.83.7 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.2 // indirect
 )
